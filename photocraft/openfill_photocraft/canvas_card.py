@@ -5,7 +5,7 @@
 import tkinter as tk
 
 from . import ui
-from .canvas_strip import BG, LINE, moved
+from .canvas_strip import BG, DIM, LINE, moved
 
 
 class Card:
@@ -81,20 +81,28 @@ class Card:
     def measure(self):
         # The scrollbars are only needed if a user resizes below the compact layout.
         self.body.update_idletasks()
+        return self._fit()
+
+    def _fit(self, preferred=None, footer=0):
         width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
-        max_w, max_h = max(80, self.ws.width - 12), max(80, self.ws.height - 16)
+        max_w, max_h = max(80, self.ws.width - 12), max(80, self.ws.height - 16 - footer)
         v = 13 if height + 2 > max_h else 0
         h = 13 if width + v + 2 > max_w else 0
         if height + h + 2 > max_h:
             v = 13
+        if preferred:
+            width = max(width, min(max_w, preferred[0]) - v - 2)
+            height = max(height, min(max_h, preferred[1] - footer) - h - 2)
         ww, hh = min(width + v + 2, max_w), min(height + h + 2, max_h)
-        size = ww, hh
+        size = ww, hh + footer
         measured = width, height, size
         if measured != getattr(self, "measured", None):
             self.measured = measured
             self.size = size
+            if preferred:
+                self.viewport.itemconfigure(self.item, width=width, height=height)
             self.viewport.configure(scrollregion=(0, 0, width, height))
-            self.viewport.pack_configure(padx=(1, 1 + v), pady=(1, 1 + h))
+            self.viewport.pack_configure(padx=(1, 1 + v), pady=(1, 1 + h + footer))
             if v:
                 self.vertical.place(x=ww - v - 1, y=1, width=v, height=hh - h - 2)
             else:
@@ -172,3 +180,93 @@ class Card:
     def up(self, event):
         if self.cancel_drag():
             self.ws.pin(self)
+
+
+class ModelsCard(Card):
+    """Resize the model manager without rebuilding its search field or model list."""
+
+    GRIP_HEIGHT = 19
+
+    @staticmethod
+    def saved_size(prefs):
+        pair = prefs.get("canvasModelsSize")
+        if isinstance(pair, list) and len(pair) == 2 and all(type(n) is int and n > 0 for n in pair):
+            return tuple(pair)
+        return None
+
+    def __init__(self, ws, name, build):
+        super().__init__(ws, name, build)
+        self.grips = {}
+        # The default position is near the right edge. A left grip lets the window
+        # grow into the canvas without first moving the whole panel.
+        footer = tk.Frame(self.window, bg=BG, bd=0)
+        footer.place(x=1, rely=1, y=-1, anchor="sw", relwidth=1, width=-2, height=self.GRIP_HEIGHT)
+        for direction, edge in [(-1, "left"), (1, "right")]:
+            grip = tk.Canvas(footer, bg=BG, width=24, bd=0, highlightthickness=0)
+            try:
+                grip.configure(cursor=f"bottom_{edge}_corner")
+            except tk.TclError:
+                # Some Tk builds do not provide diagonal resize cursors.
+                grip.configure(cursor="arrow")
+            grip.pack(side=edge, fill="y")
+            self.grips[direction] = grip
+            x = 21 if direction > 0 else 3
+            for offset in (4, 8, 12):
+                grip.create_line(x - direction * offset, 15, x, 15 - offset, width=2, fill=DIM)
+            ui.tip(grip, "Drag either bottom corner to resize Manage models.")
+        if self.window.tk.call("tk", "windowingsystem") == "x11":
+            self.window.bind("<Button-4>", self.wheel, add="+")
+            self.window.bind("<Button-5>", self.wheel, add="+")
+
+    def wheel(self, event):
+        num = getattr(event, "num", None)
+        if num in (4, 5):
+            event.delta = 120 if num == 4 else -120
+        listing = getattr(self, "model_list", None)
+        if listing:
+            # On a very short display the outer panel can scroll too. Keep the
+            # list itself scrollable when the pointer is over one of its rows.
+            widget = getattr(event, "widget", None)
+            while widget and widget is not listing.canvas:
+                widget = getattr(widget, "master", None)
+            if widget is listing.canvas or not self.vertical.winfo_manager():
+                return listing.wheel(event)
+        return super().wheel(event)
+
+    def measure(self):
+        self.body.update_idletasks()
+        preferred = self.ws.models_size or (520, min(950, round(self.ws.height * 0.84)))
+        return self._resize(*preferred)
+
+    def _resize(self, width, height):
+        return self._fit((max(430, width), max(440, height)), self.GRIP_HEIGHT)
+
+    def down(self, event):
+        if not self.point or event.widget not in self.grips.values():
+            return super().down(event)
+        self.press = (event.x_root, event.y_root), self.point, event.widget
+        self.original_size = self.size
+        self.dragged = False
+        self.window.lift()
+
+    def motion(self, event):
+        if not self.press or self.press[2] not in self.grips.values():
+            return super().motion(event)
+        origin, (x, y), grip = self.press
+        if not self.dragged and not moved(origin, (event.x_root, event.y_root)):
+            return
+        self.dragged = True
+        left = grip is self.grips[-1]
+        dx, dy = event.x_root - origin[0], event.y_root - origin[1]
+        w, h = self.original_size
+        self._resize(w - dx if left else w + dx, h + dy)
+        self.ws.drag(self, (x + w - self.size[0] if left else x, y))
+
+    def up(self, event):
+        if self.press and self.press[2] in self.grips.values() and self.dragged:
+            # The normal pin operation saves the new position and size together.
+            self.ws.models_size = self.size
+        super().up(event)
+        listing = getattr(self, "model_list", None)
+        if listing and not self.closed:
+            listing.fit_width()

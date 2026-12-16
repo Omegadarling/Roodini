@@ -9,6 +9,7 @@ import tkinter as tk
 
 from . import canvas_widgets as cw
 from . import ui
+from .canvas_model_list import ModelList, model_label
 from .cloud_settings import PROVIDERS
 
 TOOLS = {"generate": "Generate", "edit": "Edit", "remove": "Remove", "outpaint": "Expand"}
@@ -81,15 +82,16 @@ def manage(card, body, local, pick, hint):
     providers = {"local": "ComfyUI", **{key: spec[0] for key, spec in PROVIDERS.items()}}
     strip = cw.frame(body, pady=(0, 8))
     cw.label(strip, "Provider", color=cw.DIM)
-    holder = cw.frame(body)
+    holder = cw.frame(body, fill="both", expand=True)
     refresh_page = None
 
     def choose(provider):
         nonlocal refresh_page
         selector.configure(text=providers[provider] + "   ▾")
+        card.model_list = None
         for child in holder.winfo_children():
             child.destroy()
-        page = cw.frame(holder)
+        page = cw.frame(holder, fill="both", expand=True)
         if provider == "local":
             refresh_page = local(card, page)
         else:
@@ -129,8 +131,7 @@ def _catalog(card, body, provider, pick, hint):
     if provider == "anthropic":
         hint(body, "Anthropic can advise Automatic. It has no image models to add here.")
         return None
-    page, added, tool = 0, False, ""
-    capacity = max(1, min(4, (card.ws.height - 330) // 92))
+    added, tool = False, ""
     query = tk.StringVar(body)
     buttons = cw.frame(body, pady=(0, 7))
     search = cw.frame(body, pady=(0, 6))
@@ -139,7 +140,7 @@ def _catalog(card, body, provider, pick, hint):
     info = hint(body, "")
     hint(body, NOTE, cw.MINT)
     cw.line(body)
-    listing = cw.frame(body)
+    inventory = ModelList(card, body)
     footer = cw.frame(body, pady=(7, 0))
 
     def save(row, modes):
@@ -147,25 +148,26 @@ def _catalog(card, body, provider, pick, hint):
         try:
             data = cloud.set_model(row["id"], modes)
         except (OSError, ValueError, RuntimeError):
+            inventory.invalidate(row["id"])
             draw()
             info.configure(text="Could not save. Check Cloud setup and try again.")
             return
         bar._fill_models()
         draw()
 
-    def model_row(row):
+    def model_row(listing, row):
         name = row["name"]
         line = cw.frame(listing, pady=(3, 0))
         modes = row["modes"]
         tasks = [t for t in TOOLS if t in row["tasks"]]
-        title = cw.label(line, ui.ellipsize(name, bar.fonts.bold, 242), bold=True)
-        ui.tip(title, name + "\n" + row["id"].split(":", 2)[-1])
         if row["added"]:
             cw.button(line, "Remove", lambda: save(row, []), side="right", tone="flat")
         elif row["available"]:
             button = cw.button(line, "Add", lambda: save(row, [tool] if tool else tasks), side="right", tone="active")
             destination = TOOLS.get(tool, "all supported tools")
             ui.tip(button, "Add to " + destination + ". This does not enable cloud services.")
+        title = model_label(line, name, bar.fonts.bold, bold=True, expand=True)
+        ui.tip(title, name + "\n" + row["id"].split(":", 2)[-1])
         if not row["available"]:
             hint(listing, "No longer listed. Remove it or try refreshing.")
         elif not row["added"]:
@@ -181,8 +183,7 @@ def _catalog(card, body, provider, pick, hint):
                 cw.check(checks, TOOLS[t], enabled, toggle, padx=1)
         cw.line(listing)
 
-    def draw():
-        nonlocal page
+    def draw(*, reset=False):
         all_rows = [row for row in data["models"] if row["provider"] == provider]
         mine = sum(row["added"] for row in all_rows)
         for view, button in tabs.items():
@@ -194,28 +195,15 @@ def _catalog(card, body, provider, pick, hint):
         needle = query.get().casefold().strip()
         rows = [r for r in all_rows if (not added or r["added"]) and (not tool or tool in r["tasks"])
                 and needle in (r["name"] + " " + r["id"]).casefold()]
-        page = min(max(page, 0), max(0, (len(rows) - 1) // capacity))
-        start = page * capacity
-        for child in listing.winfo_children():
-            child.destroy()
-        if not rows:
-            empty = "No matches." if needle or tool else "No models added. Open Catalog to choose one."
-            hint(listing, empty if all_rows else "Refresh the public catalog to see available image models.")
-        for row in rows[start:start + capacity]:
-            model_row(row)
-        counter.configure(text=f"{start + 1}–{min(start + capacity, len(rows))} / {len(rows)}" if rows else "0")
-        back.configure(state="normal" if start else "disabled")
-        more.configure(state="normal" if start + capacity < len(rows) else "disabled")
+        empty = "No matches." if needle or tool else "No models added. Open Catalog to choose one."
+        if not all_rows:
+            empty = "Refresh the public catalog to see available image models."
+        inventory.populate(rows, model_row, reset=reset, scope=tool, empty=empty, hint=hint)
 
     def change(view, selected):
-        nonlocal added, tool, page
-        added, tool, page = view, selected, 0
-        draw()
-
-    def move(delta):
-        nonlocal page
-        page += delta
-        draw()
+        nonlocal added, tool
+        added, tool = view, selected
+        draw(reset=True)
 
     def refresh():
         nonlocal data
@@ -252,9 +240,7 @@ def _catalog(card, body, provider, pick, hint):
     if provider in data["refreshable"]:
         reload_button = cw.button(footer, "Refresh", discover, tone="flat")
         ui.tip(reload_button, "Fetch the public list of image models. No image or API key is sent.")
-    back = cw.button(footer, "‹", lambda: move(-1), tone="flat")
-    counter = cw.label(footer, "", small=True, color=cw.DIM)
-    more = cw.button(footer, "›", lambda: move(1), tone="flat")
+    inventory.navigation(footer)
     cw.button(footer, "Done", card.close, tone="go", icon="check", side="right", fill="x", expand=True)
     query.trace_add("write", lambda *_: change(added, tool))
     draw()

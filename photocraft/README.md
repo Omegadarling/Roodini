@@ -20,6 +20,8 @@ The standard tools share the engine from [upstream OpenFill](https://github.com/
 
 ## Choose a cloud model
 
+In the desktop **Manage models** panel, drag either bottom corner to resize. Pull the left corner toward the center if the panel is against the right edge of PhotoCraft. A taller window shows more models. A wider one adds columns when you release the corner. Scroll with the wheel, the scrollbar or the arrow buttons. The panel remembers its size when you save toolbar positions. **Restore default positions** also resets the panel size.
+
 1. Open **Manage models** from the model menu. Choose a provider and browse its catalog. **No cloud models are added by default.** You can browse with cloud services off and without a key.
 2. Search by model name or ID. Choose **All tools** to add it everywhere it works, or filter by tool before pressing **Add**. Use **Added** to change individual tools later or **Remove** to take a model out of the menus.
 3. Use **Cloud setup** on the desktop or **Cloud settings** in the browser. Enable cloud services and the provider, then set its API key. Edit, Remove and Expand also require permission to send the full image and mask.

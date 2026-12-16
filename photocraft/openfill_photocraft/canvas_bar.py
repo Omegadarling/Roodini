@@ -14,7 +14,7 @@ from openfill.config import model_visible
 
 from . import canvas_actions, canvas_cloud, canvas_layout, removal_plan, ui
 from . import canvas_widgets as cw
-from .canvas_card import Card
+from .canvas_card import Card, ModelsCard
 from .canvas_strip import SIZES, Display, Strip
 from .removal_advice import AUTO
 from .selection import saved_grow_pixels
@@ -167,6 +167,7 @@ class Workspace:
         self.last_layout = None
         self.bounds = None
         self.pins = canvas_layout.clean_pins(bar.prefs.get("canvasPins"))
+        self.models_size = ModelsCard.saved_size(bar.prefs) if self.remember else None
         if not self.remember:
             self.pins.clear()
         self.pixels = saved_grow_pixels(bar.prefs.get("canvasGrow", bar.service.selection.grow_pixels))
@@ -271,7 +272,8 @@ class Workspace:
                 if name == "refine":
                     # Opening the mask editor cancels a queued automatic removal.
                     self.bar._quick_remove = ""
-                self.side = Card(self, "panel:" + name, builder(name))
+                card_type = ModelsCard if name == "models" else Card
+                self.side = card_type(self, "panel:" + name, builder(name))
             except Exception:  # noqa: BLE001 - retain a route to the tools on older editor versions
                 traceback.print_exc()
                 self.notice("This panel could not open. Close it and try again.")
@@ -442,6 +444,8 @@ class Workspace:
         self._save()
 
     def reset(self, name, *, all_bars=False):
+        if all_bars or name == "panel:models":
+            self.models_size = None
         if all_bars:
             self.pins.clear()
         else:
@@ -451,6 +455,10 @@ class Workspace:
     def _save(self):
         self.last_layout = None
         self.bar.prefs["canvasPins"] = dict(self.pins) if self.remember else {}
+        if self.remember and self.models_size:
+            self.bar.prefs["canvasModelsSize"] = list(self.models_size)
+        else:
+            self.bar.prefs.pop("canvasModelsSize", None)
         self.bar._save_prefs()
         self.sync()
 

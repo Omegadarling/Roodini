@@ -16,6 +16,7 @@ from openfill.config import (
 
 from . import canvas_cloud, ui
 from . import canvas_widgets as cw
+from .canvas_model_list import ModelList, model_label
 from .engine_routes import MODES, mode_for
 from .modelinfo import download_card_line, model_detail
 from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
@@ -754,19 +755,19 @@ def _visible_rows(rows, installed, tool, query):
 
 def models(card):
     body = _body(card, "Manage models")
+    body.pack_configure(fill="both", expand=True)
     return canvas_cloud.manage(card, body, _local_models, _pick, _hint)
 
 
 def _local_models(card, body):
     bar = card.bar
     query = tk.StringVar(body)
-    installed, tool, page = True, "All tools", 0
+    installed, tool = True, "All tools"
     last = None
-    capacity = max(1, min(4, (card.ws.height - 260) // 82))
 
     def change(view, filter_label):
-        nonlocal installed, tool, page
-        installed, tool, page = view, filter_label, 0
+        nonlocal installed, tool
+        installed, tool = view, filter_label
         for flag, tab in tabs.items():
             tab.configure(bg=cw.ACTIVE if flag == installed else cw.BG, fg=cw.MINT if flag == installed else cw.DIM)
         picker.configure(text=tool + "   ▾")
@@ -777,6 +778,7 @@ def _local_models(card, body):
         try:
             bar.api.post("/api/models/visibility", {"id": row["id"], **update})
         except (OSError, ValueError, RuntimeError):
+            inventory.invalidate(row["id"])
             last = None
             refresh()
             status.configure(text="Could not save the model preference.", fg=WARNING)
@@ -833,7 +835,7 @@ def _local_models(card, body):
         threading.Thread(target=work, name="OpenFill model request", daemon=True).start()
         status.configure(text="Request sent. Check model progress below.", fg=cw.MINT)
 
-    def controls(row):
+    def controls(listing, row):
         modes = row["visibleModes"]
         supported = row.get("supportedModes", ())
         scope = "Global" if modes is None else "Per mode"
@@ -860,8 +862,7 @@ def _local_models(card, body):
                 box = cw.check(line, mode.title(), var, changed, padx=1)
                 ui.tip(box, CONTROLS["models.visible"])
 
-    def model_row(row):
-        row = visibility_row(bar.service.app.settings, row)
+    def model_row(listing, row):
         line = cw.frame(listing, pady=3)
         name = row["name"]
         progress = row.get("statusText") or ""
@@ -888,40 +889,30 @@ def _local_models(card, body):
                 name, detail, parent=body.winfo_toplevel()), tone="flat", side="right")
             ui.tip(button, name + "\n" + detail)
         column = cw.frame(line, side="left", expand=True)
-        width = 198 if action or removable else 263
-        cw.label(column, ui.ellipsize(name, bar.fonts.bold, width), bold=True, side="top", anchor="w",
-                 color=cw.TEXT if visible else cw.DIM)
-        cw.label(column, ui.ellipsize(detail, bar.fonts.small, width), small=True, side="top", anchor="w",
-                 color=cw.DIM)
+        title = model_label(column, name, bar.fonts.bold, bold=True, color=cw.TEXT if visible else cw.DIM)
+        ui.tip(title, name + "\n" + detail)
+        model_label(column, detail, bar.fonts.small, small=True, color=cw.DIM)
         if installed and row.get("runnable"):
-            controls(row)
+            controls(listing, row)
         cw.line(listing)
 
-    def move(delta):
-        nonlocal page
-        page += delta
-        refresh()
-
     def refresh():
-        nonlocal last, page
+        nonlocal last
         facts = bar.refresher.get()
         rows = facts.get("rows") or []
         hidden = visibility_key(bar.service.app.settings)
-        key = rows, hidden, query.get(), installed, tool, page, facts.get("error"), _managed(card)
+        key = rows, hidden, query.get(), installed, tool, facts.get("error"), _managed(card)
         if last == key:
             return
-        if last and last[2] != query.get():
-            page = 0
+        reset = last is None or last[2:5] != key[2:5]
         last = key
-        matches = _visible_rows(rows, installed, tool, query.get())
-        page = min(max(page, 0), max(0, (len(matches) - 1) // capacity))
-        start = page * capacity
-        for child in listing.winfo_children():
-            child.destroy()
+        matches = [visibility_row(bar.service.app.settings, row)
+                   for row in _visible_rows(rows, installed, tool, query.get())]
         if _managed(card) and not installed:
-            cw.button(cw.frame(listing), "Hugging Face key…", token, tone="flat")
-        for row in matches[start:start + capacity]:
-            model_row(row)
+            token_row.pack(after=status, fill="x")
+        else:
+            token_row.pack_forget()
+        inventory.populate(matches, model_row, reset=reset, scope=_managed(card))
         hint = "Global shows or hides a model across supported tools." if installed else "Choose a model to download."
         if not matches:
             hint = "No matching models." if query.get() else "No models available for this filter."
@@ -933,9 +924,6 @@ def _local_models(card, body):
             elif not installed and tool == "All tools":
                 hint = "No additional models available on this computer."
         status.configure(text=hint, fg=cw.DIM)
-        back.configure(state="normal" if start else "disabled")
-        more.configure(state="normal" if len(matches) > start + capacity else "disabled")
-        counter.configure(text=f"{start + 1}–{min(start + capacity, len(matches))} / {len(matches)}" if matches else "0")
 
     strip = cw.frame(body, pady=(0, 9))
     tabs = {True: cw.button(strip, "Installed", lambda: change(True, tool), fill="x", expand=True),
@@ -945,13 +933,13 @@ def _local_models(card, body):
     cw.entry(search, query, expand=True, fill="x")
     picker = _pick(search, tool, [(k, k) for k in FILTERS], lambda key: change(installed, key), side="right")
     status = _hint(body, "")
+    token_row = cw.frame(body)
+    cw.button(token_row, "Hugging Face key…", token, tone="flat")
     cw.line(body)
-    listing = cw.frame(body)
+    inventory = ModelList(card, body)
     nav = cw.frame(body, pady=(8, 0))
     cw.button(nav, "Refresh", bar.refresher.wake.set, tone="flat")
-    back = cw.button(nav, "‹", lambda: move(-1), tone="flat")
-    counter = cw.label(nav, "", small=True, color=cw.DIM)
-    more = cw.button(nav, "›", lambda: move(1), tone="flat")
+    inventory.navigation(nav)
     cw.button(nav, "Done", card.close, tone="go", icon="check", side="right", fill="x", expand=True)
     change(True, tool)
     return refresh

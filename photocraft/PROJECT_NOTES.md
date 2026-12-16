@@ -1,5 +1,13 @@
 # OpenFill for PhotoCraft development notes
 
+## 0.44.1 · Resizable model manager · 2026-12-16
+
+Manage models uses ModelsCard, a dedicated floating panel. Keep the normal drag behavior and let users pull either bottom corner. A single lower-right grip leaves little room to grow when the panel opens near the right edge. Save the size with remembered positions and bound it to the active work area without overwriting the preferred size on smaller displays.
+
+ModelList replaces the old four-row pagination for both local and cloud catalogs. Keep the header and footer outside the scrolling area. Let the inner canvas take all remaining space. Reusing unchanged rows keeps search responsive. An unsuccessful save must invalidate the changed row so a checkbox reflects the real state. Reflow columns at the end of a drag and keep the top model visible. Changing the number of columns while scrolled deep into the list can leave a Tk embedded window outside its viewport. Move to the start before rearranging and restore the offset when the new scroll region arrives.
+
+For a withdrawn Tk test, explicitly trigger a geometry request before reading child dimensions. Inspect actual visible rows, confirm scroll position, and exercise a long remote listing with no live account. The model manager shares window layout and preference code with the other tools, so keep all Canvas panel regressions.
+
 ## 0.44.0 · Manual cloud models · 2026-12-16
 
 Manage models opens on the installed inventory. The desktop and browser read a separate, per-profile cloud menu. Each entry is an explicit provider, model ID and set of supported tools. Add with All tools or narrow to one, then adjust individual tools. The file cloud-models.json holds public catalog metadata and menu choices. Keep keys and provider consent in CloudSettings. Browsing is offline until the user requests a public OpenRouter refresh. A successful refresh replaces the starter list and preserves unavailable additions so they can be removed. A failed refresh must leave the previous inventory intact.

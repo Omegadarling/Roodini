@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.44.1
+
+- Drag either bottom corner of Manage models. The panel remembers its size with the other layout preferences.
+- Scroll local and cloud lists while the filters stay in place. Wide windows show more columns and keep the current model in view.
+- Reuse unchanged rows during search and selection. In the browser, drag the bottom edge of the cloud list to change its height.
+
 ### 0.44.0
 
 - Browse cloud models by provider in Manage models. Search the catalog, add models for specific tools and change them in the Added view. The cloud list starts empty.
