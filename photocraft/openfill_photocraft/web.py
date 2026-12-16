@@ -324,6 +324,37 @@ class Api:
             ],
         }
 
+    def _all_model_scopes(self, body):
+        """Change the scope of one inventory using one settings write, without rescanning its server."""
+        per_mode = body.get("perMode")
+        supplied = body.get("models")
+        if set(body) != {"perMode", "models"} or not isinstance(per_mode, bool) or not supplied:
+            raise ValueError("Choose a visibility scope for the installed models.")
+        supported = normalize_model_modes(supplied)
+        if not isinstance(supplied, dict) or len(supported) != len(supplied) or any(
+            not modes or model_id.startswith("cloud:") for model_id, modes in supported.items()
+        ):
+            raise ValueError("Choose installed models with supported tools.")
+        with self._preferences_lock:
+            settings = self.service.app.settings
+            hidden = set(settings.hidden_models)
+            overrides = dict(settings.model_modes)
+            saved = dict(settings.saved_model_modes)
+            for model_id, modes in supported.items():
+                if per_mode:
+                    if model_id not in overrides:
+                        # An explicit [] means hidden in every mode. Keep it distinct from a missing entry.
+                        overrides[model_id] = saved.pop(model_id, [] if model_id in hidden else modes)
+                elif model_id in overrides:
+                    saved[model_id] = overrides.pop(model_id)
+                    if saved[model_id]:
+                        hidden.discard(model_id)
+                    else:
+                        hidden.add(model_id)
+            if overrides != settings.model_modes:
+                self._save_preference("hidden_models", sorted(hidden), model_modes=overrides, saved_model_modes=saved)
+        return {"perMode": per_mode, "count": len(supported)}
+
     def post(self, path: str, body: dict[str, Any]) -> Any:
         svc, app = self.service, self.service.app
         if path == "/api/cloud":
@@ -372,6 +403,8 @@ class Api:
                 raise ValueError("The engine changed. Choose the model again.")
             entry = target.set_active(str(body["id"]))
             return {"active": entry.id}
+        if path == "/api/models/visibility-all":
+            return self._all_model_scopes(body)
         if path == "/api/models/visibility":
             model_id, visible = body.get("id"), body.get("visible")
             if not isinstance(model_id, str) or not 0 < len(model_id) <= 256:
@@ -394,7 +427,13 @@ class Api:
                         hidden.discard(model_id)
                     else:
                         hidden.add(model_id)
-                self._save_preference("hidden_models", sorted(hidden), model_modes=overrides)
+                # A later individual choice takes precedence over the last bulk switch.
+                related = {"model_modes": overrides}
+                if model_id in getattr(app.settings, "saved_model_modes", {}):
+                    saved = dict(app.settings.saved_model_modes)
+                    del saved[model_id]
+                    related["saved_model_modes"] = saved
+                self._save_preference("hidden_models", sorted(hidden), **related)
             return {"id": model_id, "visible": model_id not in hidden, "visibleModes": overrides.get(model_id)}
         if path == "/api/layout":
             layout = normalize_panel_layout(body)

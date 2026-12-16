@@ -763,6 +763,8 @@ def _local_models(card, body):
     bar = card.bar
     query = tk.StringVar(body)
     installed, tool = True, "All tools"
+    scope_state = tk.StringVar(body, "none")
+    targets = {}
     last = None
 
     def change(view, filter_label):
@@ -771,6 +773,18 @@ def _local_models(card, body):
         for flag, tab in tabs.items():
             tab.configure(bg=cw.ACTIVE if flag == installed else cw.BG, fg=cw.MINT if flag == installed else cw.DIM)
         picker.configure(text=tool + "   ▾")
+        refresh()
+
+    def toggle_all():
+        nonlocal last
+        try:
+            bar.api.post("/api/models/visibility-all", {"perMode": scope_state.get() == "all", "models": targets})
+        except (OSError, ValueError, RuntimeError):
+            last = None
+            refresh()
+            status.configure(text="Could not save model visibility.", fg=WARNING)
+            return
+        bar.refresh_model_visibility()
         refresh()
 
     def toggle(row, update):
@@ -897,7 +911,7 @@ def _local_models(card, body):
         cw.line(listing)
 
     def refresh():
-        nonlocal last
+        nonlocal last, targets
         facts = bar.refresher.get()
         rows = facts.get("rows") or []
         hidden = visibility_key(bar.service.app.settings)
@@ -906,14 +920,28 @@ def _local_models(card, body):
             return
         reset = last is None or last[2:5] != key[2:5]
         last = key
+        # Apply the switch to the whole installed inventory before search and tool filters.
+        targets = {r["id"]: r["supportedModes"] for r in rows
+                   if installed and r.get("installed") and r.get("runnable") and r.get("supportedModes")
+                   and not r["id"].startswith("cloud:")}
+        custom = sum(model_id in bar.service.app.settings.model_modes for model_id in targets)
+        scope_state.set("none" if not custom else "all" if custom == len(targets) else "mixed")
+        if targets:
+            scope_button.pack(side="left", padx=(0, 10), before=status)
+            status.configure(wraplength=211)
+        else:
+            scope_button.pack_forget()
+            status.configure(wraplength=352)
         matches = [visibility_row(bar.service.app.settings, row)
                    for row in _visible_rows(rows, installed, tool, query.get())]
         if _managed(card) and not installed:
-            token_row.pack(after=status, fill="x")
+            token_row.pack(after=summary, fill="x")
         else:
             token_row.pack_forget()
         inventory.populate(matches, model_row, reset=reset, scope=_managed(card))
-        hint = "Global shows or hides a model across supported tools." if installed else "Choose a model to download."
+        hint = "Global applies to every supported tool." if installed else "Choose a model to download."
+        if targets:
+            hint = f"{custom} of {len(targets)} use Per mode."
         if not matches:
             hint = "No matching models." if query.get() else "No models available for this filter."
             if not rows:
@@ -932,7 +960,12 @@ def _local_models(card, body):
     cw.label(search, "Find", color=cw.DIM)
     cw.entry(search, query, expand=True, fill="x")
     picker = _pick(search, tool, [(k, k) for k in FILTERS], lambda key: change(installed, key), side="right")
-    status = _hint(body, "")
+    summary = cw.frame(body)
+    scope_button = cw.check(summary, "Per mode for all", scope_state, toggle_all)
+    scope_button.configure(onvalue="all", offvalue="none", tristatevalue="mixed")
+    ui.tip(scope_button, "Apply to all installed models on this engine, including filtered results. "
+           "Turn off for Global. Turn on again to restore each model’s tool choices.")
+    status = _hint(summary, "")
     token_row = cw.frame(body)
     cw.button(token_row, "Hugging Face key…", token, tone="flat")
     cw.line(body)

@@ -1,5 +1,13 @@
 # OpenFill for PhotoCraft development notes
 
+## 0.44.2 · All installed models in Per mode · 2026-12-16
+
+Use Per mode for all in the desktop and browser model managers. Derive the switch from installed, runnable model IDs with supportedModes in the complete current inventory before search, filters and scroll layout. Mixed goes to Per mode. Exclude downloads, assets and cloud entries. Visibility preferences remain shared by model ID across routed engines.
+
+One request to /api/models/visibility-all sends the supported tools from the existing catalog. The preferences lock protects a single save. Preserve existing overrides and give a globally hidden model an explicit empty list. Switching to Global follows the same visibility rule as the individual control and keeps the inactive choices in saved_model_modes. Restore those choices only on the next bulk switch. Invalidate a saved choice after an individual edit. Live menus and Automatic continue reading only active settings. On write failure restore all three fields and redraw the original control state.
+
+Exercise a mixed inventory with a filter, a hidden model, an edited subset and uninstalled or unsupported rows. Verify the per-model controls, preference reload, write failure and both directions of the switch. The browser handler test needs Node on the build host only.
+
 ## 0.44.1 · Resizable model manager · 2026-12-16
 
 Manage models uses ModelsCard, a dedicated floating panel. Keep the normal drag behavior and let users pull either bottom corner. A single lower-right grip leaves little room to grow when the panel opens near the right edge. Save the size with remembered positions and bound it to the active work area without overwriting the preferred size on smaller displays.

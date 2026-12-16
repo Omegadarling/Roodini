@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.44.2
+
+- Use **Per mode for all** in Manage models to switch the installed models on the current engine in one click. Search and tool filters do not limit the switch.
+- Switching the list back to Global remembers each model’s tool choices. Individual changes take precedence. Cloud models keep their separate controls.
+
 ### 0.44.1
 
 - Drag either bottom corner of Manage models. The panel remembers its size with the other layout preferences.

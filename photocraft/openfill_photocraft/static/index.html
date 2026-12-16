@@ -302,7 +302,15 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div class="small">Global uses one visibility setting in every supported mode. Choose Per mode to show the model only where you need it.</div>
       <div class="small" id="hw" data-tip="models.hardware">Looking...</div>
       <div class="note" id="mnote" hidden></div>
-      <div class="stack" style="gap:6px" id="inst-box"><div class="label">Installed</div><div class="list" id="installed"></div></div>
+      <div class="stack" style="gap:6px" id="inst-box">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+          <div class="label">Installed</div>
+          <label class="model-visible" title="Apply Per mode to all installed models on this engine. Turn it off for Global visibility. Your tool choices are remembered.">
+            <input type="checkbox" id="all-per-mode" disabled>Per mode for all
+          </label>
+        </div>
+        <div class="list" id="installed"></div>
+      </div>
       <div class="stack" style="gap:6px" id="avail-box"><div class="label">Available</div><div class="list" id="available"></div></div>
       <div class="stack" style="gap:6px"><div class="label">Hugging Face key (for FLUX)</div><div style="display:flex;gap:8px"><input id="token" type="password" data-tip="models.token" placeholder="hf_..." aria-label="Hugging Face key"><button class="btn" id="save-token" data-tip="models.save_token">Save</button></div></div>
       </div>
@@ -1474,12 +1482,14 @@ function visibilityChange(row, field, checked) {
 }
 $("installed").onchange = async event => {
   const target = event.target, group = target.closest("[data-visible]");
-  if (!group) return;
+  if (!group || $("installed").inert) return;
   const row = models.find(model => model.id === group.dataset.visible);
   if (!row) return;
   const scope = target.tagName === "SELECT";
   const change = visibilityChange(row, scope ? "scope" : target.value, target.checked);
   const hadFocus = target === document.activeElement;
+  visibilityWrites++;
+  allPerMode.disabled = true;
   group.querySelectorAll("input,select").forEach(el => el.disabled = true);
   try {
     await post("/api/models/visibility", change);
@@ -1491,11 +1501,47 @@ $("installed").onchange = async event => {
   } finally {
     loadModels.last = loadModels.sequence;
     await loadModels();
+    visibilityWrites--;
+    updateAllPerMode();
     group.querySelectorAll("input,select").forEach(el => el.disabled = false);
     if (hadFocus && document.activeElement === document.body) {
       const current = [...$("installed").querySelectorAll("[data-visible]")].find(item => item.dataset.visible === row.id);
       current?.querySelector(scope ? "select" : `input[value="${target.value}"]`)?.focus({preventScroll:true});
     }
+  }
+};
+const allPerMode = $("all-per-mode");
+let visibilityWrites = 0;
+function scopeRows() {
+  return models.filter(r => r.installed && r.runnable && !r.id.startsWith("cloud:") && r.supportedModes?.length);
+}
+function updateAllPerMode() {
+  const rows = scopeRows(), custom = rows.filter(r => Array.isArray(r.visibleModes)).length;
+  allPerMode.disabled = !!visibilityWrites || !rows.length;
+  if ($("installed").inert) return;
+  allPerMode.checked = custom > 0 && custom === rows.length;
+  allPerMode.indeterminate = custom > 0 && custom < rows.length;
+}
+allPerMode.onchange = async () => {
+  const rows = scopeRows();
+  if (visibilityWrites || !rows.length) return updateAllPerMode();
+  const hadFocus = document.activeElement === allPerMode;
+  const body = {perMode:allPerMode.checked, models:Object.fromEntries(rows.map(r => [r.id, r.supportedModes]))};
+  visibilityWrites++;
+  allPerMode.disabled = $("installed").inert = true;
+  try {
+    await post("/api/models/visibility-all", body);
+    mnote("");
+  } catch (error) {
+    mnote(error.message);
+  } finally {
+    // Ignore polls started before the write, then reflect the persisted state even on failure.
+    loadModels.last = loadModels.sequence;
+    await loadModels();
+    visibilityWrites--;
+    $("installed").inert = false;
+    updateAllPerMode();
+    if (hadFocus && document.activeElement === document.body) allPerMode.focus({preventScroll:true});
   }
 };
 async function loadModels(){
@@ -1507,6 +1553,7 @@ async function loadModels(){
   inventoryReady=true;models=m.rows||[];removalScenes=m.removalScenes||[];autoEdit=!!m.autoEdit;generateDefault=m.generateDefault||"";generateNone=m.generateNone||null;modelTips=m.tips||{};generateTips=m.generateTips||{};$("hw").textContent=m.hardware||m.error||"";
   fillSelect();tipSelects();if(layout.collapsed.includes("models"))return;
   const inst=models.filter(r=>r.installed).sort((a,b)=>(!a.runnable)-(!b.runnable)||(!a.active)-(!b.active)||a.name.localeCompare(b.name));
+  updateAllPerMode();
   const avail=models.filter(r=>!r.installed&&r.runnable).sort((a,b)=>a.name.localeCompare(b.name));
   const row=(r)=>{const st=r.statusText||"";let right="",extra="";const busyRow=/^(Downloading|Waiting)/.test(st);
     if(r.installed){if((r.missing_models||[]).length)right=`<button class="btn" data-get="${r.id}" data-tip="models.download">Download</button>`;else if(/^(Removing|Installing|Working)/.test(st))right=`<span class="pct">${esc(st)}</span>`;else if(r.runnable&&!r.remote)right=`<button class="icon-btn" data-remove="${r.id}" data-tip="models.uninstall" aria-label="Uninstall ${esc(r.name)}">${svg("trash","currentColor")}</button>`}

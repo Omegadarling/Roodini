@@ -248,6 +248,8 @@ class Settings:
     debug: bool = False
     active_model: str = ""  # catalog id set active by hand; "" = the automatic default (catalog.auto_active)
     model_modes: dict[str, list[str]] = field(default_factory=dict)
+    # Inactive choices retained when Manage models switches the whole list to Global.
+    saved_model_modes: dict[str, list[str]] = field(default_factory=dict)
     hidden_models: list[str] = field(default_factory=list)  # chooser only, independently of installed models
     panel_layout: dict[str, list[str]] = field(default_factory=lambda: normalize_panel_layout(None))
     hf_token: str = field(default="", repr=False)  # Hugging Face access token for gated files (local only)
@@ -303,8 +305,8 @@ class Settings:
                 try:
                     if key == "panel_layout":
                         settings.panel_layout = normalize_panel_layout(value)
-                    elif key == "model_modes":
-                        settings.model_modes = normalize_model_modes(value)
+                    elif key in ("model_modes", "saved_model_modes"):
+                        setattr(settings, key, normalize_model_modes(value))
                     elif key == "comfy_servers":
                         if isinstance(value, list):
                             settings.comfy_servers = value
