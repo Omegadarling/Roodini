@@ -18,6 +18,17 @@ The standard tools share the engine from [upstream OpenFill](https://github.com/
 
 [Archived browser screenshots and credits for 0.20.3](https://github.com/Omegadarling/OpenFill-s-Baby/blob/photocraft-v0.43.1/docs/screenshots/README.md#photocraft-0203)
 
+## Choose a cloud model
+
+1. Open **Manage models** from the model menu. Choose a provider and browse its catalog. **No cloud models are added by default.** You can browse with cloud services off and without a key.
+2. Search by model name or ID. Choose **All tools** to add it everywhere it works, or filter by tool before pressing **Add**. Use **Added** to change individual tools later or **Remove** to take a model out of the menus.
+3. Use **Cloud setup** on the desktop or **Cloud settings** in the browser. Enable cloud services and the provider, then set its API key. Edit, Remove and Expand also require permission to send the full image and mask.
+4. Pick the provider and model in the tool’s usual model menu. Use one variation, a random seed, default strength and no negative prompt or references. For Remove, include shadows in your selection. A request can incur a charge. A failed manual request stops without substituting a different model or retrying with another provider.
+
+The menu lists supported integrations. OpenRouter starts with a short offline list. Use **Refresh** to fetch its public image catalog without sending a key, prompt or picture. The other providers use lists bundled with OpenFill. Anthropic is available for text advice to Automatic. Select uses your existing engine.
+
+Saved additions control the manual menus. Automatic still uses its own routing rules and the providers enabled in Cloud services. Turning cloud services off preserves your list. OpenFill never selects a paid model as the default when there are no local choices.
+
 ## Optional cloud services for Automatic
 
 Cloud services start **off**. The switch is independent of your shared ComfyUI server and Multi-engine settings.
@@ -37,7 +48,7 @@ Cloud services start **off**. The switch is independent of your shared ComfyUI s
 
 An eligible job may make **one paid routing request and one paid image request**. Anthropic takes priority over OpenRouter for advice when both are checked. The text advisor sees route descriptions and up to 4,000 characters of the request. It can select only an available route. You can leave both advisors unchecked and use the built-in rules with the other image providers. Enabling a service does not guarantee it will be chosen.
 
-Select, manually chosen models, reference edits, fixed seeds, multiple requested variations, negative prompts and custom strengths continue to use existing engines. Automatic keeps small removals and recognized local color and sign-text work on those engines. A cloud result supplies one image. When a cloud request fails, OpenFill falls back to the existing Automatic path without trying another paid provider. Cancelling stops OpenFill from applying a pending image. A request already submitted may still incur a charge.
+Select and manually chosen local models continue to use existing engines. Automatic also keeps reference edits, fixed seeds, multiple variations, negative prompts, custom strengths, small removals and recognized local color and sign-text work on those engines. If a cloud request fails in Automatic, OpenFill falls back to the existing Automatic path without trying another paid provider. Cancelling stops OpenFill from applying a pending image. A request already submitted may still incur a charge.
 
 Cloud routing is experimental. The ranking rules are provisional until cloud results have been rated. Turning the master switch off restores the existing Automatic choices without deleting saved keys.
 

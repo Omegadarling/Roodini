@@ -31,6 +31,7 @@ def submit(ws, margins=None):
     prompt = ws.drafts[mode].get().strip()
     params = {"model": bar._model(), "prompt": prompt, "variations": bar.variation_count(mode),
               "negative": "", "seed": -1, **ws.settings[mode]}
+    manual = str(params["model"]).startswith("cloud:")
     facts = bar.refresher.get()
     if "source" in facts:
         params["engineSource"] = facts["source"]
@@ -57,26 +58,27 @@ def submit(ws, margins=None):
         # in Advanced for a fresh run, and leave random seeds to the engine.
         if service.layers and params["seed"] >= 0:
             params["seed"] = (params["seed"] + len(service.layers)) % (1 << 32)
-        if bar._reference_options(facts)[0] and service.reference_rows():
+        if (manual or bar._reference_options(facts)[0]) and service.reference_rows():
             params["useReferences"] = True
-        if not service.app_for("fill").settings.remote_fibo:
+        if not manual and not service.app_for("fill").settings.remote_fibo:
             params.setdefault("strength", 1.0)
     elif mode == "expand":
         if not pc.get("document") or not margins or not any(margins):
             ws.notice("Open an image and choose the margins to expand.")
             return
-        if service.app_for("fill").settings.remote_fibo:
+        if manual or service.app_for("fill").settings.remote_fibo:
             # The shared engine's band planner works on an empty selection around the image.
             kind = "fill"
             request.margins = tuple(margins)
-            params["model"] = AUTO_EDIT
+            if not manual:
+                params["model"] = AUTO_EDIT
             params["prompt"] = prompt or "outpaint"
         else:
             left, top, right, bottom = margins
             params.update(left=left, top=top, right=right, bottom=bottom)
     params["_canvas_request"] = request
     try:
-        if mode != "generate":
+        if mode != "generate" and not manual:
             values = bar.settings_view.generation_options()
             if values is None:
                 ws.panel("generation")
@@ -88,7 +90,7 @@ def submit(ws, margins=None):
     except Exception as err:  # noqa: BLE001 - service reports setup and stale-document errors here
         ws.notice(str(err))
         return
-    if mode != "generate":
+    if mode != "generate" and not manual:
         bar.settings_view.generation_submitted()
     bar._remember(prompt)
     bar._save_prefs()

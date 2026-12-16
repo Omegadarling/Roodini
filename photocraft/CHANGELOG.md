@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.44.0
+
+- Browse cloud models by provider in Manage models. Search the catalog, add models for specific tools and change them in the Added view. The cloud list starts empty.
+- Pick a specific provider and model for Generate, Edit, Remove or Expand. OpenFill checks permissions and stops if that model cannot run.
+- Refresh OpenRouter’s public image catalog without a key. Keep the saved list available offline and flag models that have left the catalog.
+
 ## [0.43.1] - 2026-12-16
 
 This release collects the following changes since 0.29.0.

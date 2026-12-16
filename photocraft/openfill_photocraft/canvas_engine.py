@@ -14,8 +14,8 @@ from openfill.config import (
     validate_generation_settings,
 )
 
+from . import canvas_cloud, ui
 from . import canvas_widgets as cw
-from . import ui
 from .engine_routes import MODES, mode_for
 from .modelinfo import download_card_line, model_detail
 from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
@@ -68,7 +68,7 @@ def _pick(parent, label, choices, select, **pack):
 
 def unavailable(bar):
     """Avoid treating an empty startup inventory, Select or a local setup issue as a dropped host."""
-    if bar.tab.get() == "select":
+    if bar.tab.get() == "select" or canvas_cloud.manual(bar._model()):
         return False
     facts = bar.refresher.get()
     return bool(facts.get("remote") and (facts.get("error") or facts.get("comfy_ok") is False))
@@ -650,7 +650,7 @@ def cloud(card):
     enabled = tk.BooleanVar(body, data["enabled"])
     uploads = tk.BooleanVar(body, data["allow_images"])
     cw.check(cw.frame(body, pady=3), "Use cloud services", enabled)
-    _hint(body, "Automatic can send prompts to enabled providers.")
+    _hint(body, "Automatic and models you add can send prompts to enabled providers.")
     _hint(body, "API charges may apply.", WARNING)
     cw.line(body)
     cw.check(cw.frame(body, pady=3), "Allow sending the image and mask", uploads)
@@ -718,6 +718,7 @@ def cloud(card):
             status.configure(text="Could not save. Check the key and wait for active jobs to finish.", fg=WARNING)
             return
         pending.clear()
+        card.bar._fill_models()
         card.close()
         card.ws.notice("Cloud settings saved.")
 
@@ -753,6 +754,10 @@ def _visible_rows(rows, installed, tool, query):
 
 def models(card):
     body = _body(card, "Manage models")
+    return canvas_cloud.manage(card, body, _local_models, _pick, _hint)
+
+
+def _local_models(card, body):
     bar = card.bar
     query = tk.StringVar(body)
     installed, tool, page = True, "All tools", 0

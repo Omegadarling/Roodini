@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw
 from openfill.config import model_visible
 from openfill.remote_models import H3_IMAGE_ID
 
-from . import edit_plan, generate_size, ui
+from . import canvas_cloud, edit_plan, generate_size, ui
 from . import generate as gen
 from .cast import OPTION as CAST_OPTION
 from .edit_plan import AUTO_EDIT
@@ -416,6 +416,7 @@ class Bar:
         self._images: list[Any] = []  # keep PhotoImages alive
         self._thumbs_for: tuple = ()
         self._model_ids: dict[str, str] = {}
+        self._cloud_picks: dict[str, str] = {}  # Explicit, per-tool choices for this session only.
         self._last_state = ""
         self._note: tuple[str, str, str] | None = None  # (text, colour, the context it replaced)
         self._shown: dict[str, Any] = {}  # what each part last showed, so a tick changes only what changed
@@ -658,6 +659,8 @@ class Bar:
         if label == ui.MANAGE:
             return tips.MANAGE
         model_id = self._model_ids.get(label)
+        if canvas_cloud.manual(model_id):
+            return canvas_cloud.NOTE + "\n" + model_id.split(":", 2)[-1]
         return tips.model_tip(model_id, self.refresher.get().get("rows") or [], self.tab.get()) if model_id else ""
 
     def _scene_tip(self, label: str) -> str:
@@ -1035,8 +1038,8 @@ class Bar:
         self._inner_changed()
 
     def single_result_edit(self, mode: str) -> bool:
-        """LaMa and MAT always produce a single fill, regardless of the batch preference."""
-        return mode == "fill" and self._model() in PROMPT_FREE
+        """Manual cloud models, LaMa and MAT always produce a single result."""
+        return canvas_cloud.manual(self._model()) or (mode == "fill" and self._model() in PROMPT_FREE)
 
     def variation_count(self, mode: str) -> int:
         """Do not carry a hidden batch size into Remove or Expand.
@@ -1095,7 +1098,8 @@ class Bar:
         kind = self.tab.get()
         facts = self.refresher.get()
         rows = {r["id"]: r for r in facts.get("rows") or []}
-        shown = {key: rows.get(key, {"name": name}) for name, key in self._model_ids.items() if key != gen.AUTO}
+        shown = {key: rows.get(key, {"name": name}) for name, key in self._model_ids.items()
+                 if key != gen.AUTO and not canvas_cloud.manual(key)}
         count = len(self.references.current_rows()) if kind == gen.KIND else 0
         return generate_size.resolve(self.service.app_for(kind), self._model(), self.size_name.get(),
                                      self.megapixels.get(), prompt=prompt, references=count, rows=shown)
@@ -1131,6 +1135,7 @@ class Bar:
         return self._model_ids.get(self.model_choice.get(), "active")
 
     def _scene_picked(self, label: str) -> None:
+        self._cloud_picks.pop("remove", None)
         choice = self.scene_choices.get(label)
         self.remove_scene = label if choice or label == AUTO else ""
         self._quick_remove = ""
@@ -1145,12 +1150,21 @@ class Bar:
     def _model_picked(self, label: str) -> None:
         """The Model select: the model picked becomes the active one (Remove keeps its own
         choice; a removal model picked in Fill is used for that run only)."""
+        selected = self._model_ids.get(label)
         if self.tab.get() == "remove":
             self.remove_scene = ""
             self._quick_remove = ""
-            self.prefs["removalGuide"] = ""
+            if not canvas_cloud.manual(selected):
+                self.prefs["removalGuide"] = ""
+        tool = canvas_cloud.task(self)
+        if canvas_cloud.manual(selected):
+            self._cloud_picks[tool] = selected
+        else:
+            self._cloud_picks.pop(tool, None)
         self.model_choice.set(label)
         self._fill_models()
+        if canvas_cloud.manual(selected) or (tool == "outpaint" and self.tab.get() == "fill"):
+            return  # Do not install a cloud model, or alter the local Edit preference.
         if self.tab.get() == "remove":
             self.prefs["removal"] = label
             return
@@ -1185,7 +1199,7 @@ class Bar:
             self.service.app_for(kind).settings.remote_fibo or self._model() == TEXTURE_REMOVAL
         )
         # Generate's picture takes nothing from the document, so the edit settings do not apply to it.
-        no_settings = independent_removal or kind == gen.KIND
+        no_settings = independent_removal or kind == gen.KIND or canvas_cloud.manual(self._model())
         generation_options = {} if no_settings else self.settings_view.generation_options()
         if generation_options is None:
             self.canvas_bars.panel("generation")
@@ -1409,16 +1423,22 @@ class Bar:
                 choices = {AUTO: AUTO_EDIT, **choices}
                 if self.prefs.get("editModel", AUTO) == AUTO:
                     wanted = AUTO
+        if tab == "fill" and canvas_cloud.task(self) == "outpaint" and choices:
+            # The shared engine always uses its automatic band planner for Expand.
+            choices, wanted = {AUTO: AUTO_EDIT}, AUTO
+        current = canvas_cloud.extend(self, choices, wanted)
         self._model_ids = choices
         names = list(choices)
         if self.model_box.values != names:
             self.model_box.close()
             self.model_box.set_values(names)
-        current = self.model_choice.get()
-        if current not in names:
-            current = wanted if wanted in names else (names[0] if names else "")
+        if self.model_choice.get() != current:
             self.model_choice.set(current)
-        if not facts and tab != "remove":
+        if current == canvas_cloud.UNAVAILABLE:
+            shown = current
+        elif names and not current:
+            shown = "Choose model…"
+        elif not facts and tab != "remove" and not names:
             shown = "Checking..."
         elif not names:
             has_options = bool(
@@ -1486,8 +1506,9 @@ class Bar:
                 self.reference_status.pack(anchor="w", pady=(6, 0))
         elif self.reference_status.winfo_manager():
             self.reference_status.pack_forget()
-        blocked_refs = (tab == gen.KIND or bool(limit)) and (count > limit or self.references.adding)
-        self.go.set(disabled=busy or waiting_for_advice or not names or blocked_refs)
+        manual_edit = canvas_cloud.manual(self._model()) and canvas_cloud.task(self) == "edit"
+        blocked_refs = (tab == gen.KIND or manual_edit or bool(limit)) and (count > limit or self.references.adding)
+        self.go.set(disabled=busy or waiting_for_advice or self.model_choice.get() not in choices or blocked_refs)
 
     def _context_base(self) -> tuple[str, str, str]:
         """(text, colour, icon) for the line under the modes."""
@@ -1568,7 +1589,9 @@ class Bar:
     def _engine_status(self, facts: dict[str, Any]) -> str:
         if self.tab.get() == "select":
             return "Select"
-        if self.tab.get() == "remove" and self._model() == TEXTURE_REMOVAL:
+        if canvas_cloud.manual(self._model()):
+            pass  # A cloud request does not require a working local engine.
+        elif self.tab.get() == "remove" and self._model() == TEXTURE_REMOVAL:
             return "Ready"
         engine = self.service.engine
         if not facts:

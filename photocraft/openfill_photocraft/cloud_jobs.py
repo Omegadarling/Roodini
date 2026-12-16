@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Optional Automatic routes. Keep document guards and PhotoCraft's single-commit path in Service."""
+"""Optional cloud routes. Keep document guards and PhotoCraft's single-commit path in Service."""
 
 from __future__ import annotations
 
@@ -27,8 +27,88 @@ def _shape_ok(size):
     return min(size) > 0 and max(size) <= 8192 and size[0] * size[1] <= _MAX_PIXELS
 
 
+def manual_id(params):
+    """Identify both Model and Remove's separate Method field. Reject ambiguous paid requests."""
+    model, method = params.get("model"), params.get("removal")
+    explicit = next((s for s in (model, method) if isinstance(s, str) and s.startswith("cloud:")), "")
+    if not explicit:
+        return ""
+    if type(params.get("remove", False)) is not bool:
+        raise ValueError("Choose Edit or Remove before running a cloud model.")
+    if "adviceKey" in params:
+        raise ValueError("Choose either Automatic or a cloud model.")
+    if params.get("remove"):
+        if model not in (None, "", "active", explicit) or method not in (None, "", "default", explicit):
+            raise ValueError("Choose one removal method.")
+    elif method:
+        raise ValueError("Choose Remove to run a cloud removal method.")
+    return explicit
+
+
+def _manual_controls(params):
+    if type(params.get("variations", 1)) is not int or params.get("variations", 1) != 1:
+        raise ValueError("Choose one variation for a manual cloud model.")
+    if params.get("useReferences") or params.get("_reference_images"):
+        raise ValueError("Remove the reference images or choose a model that supports them.")
+    if params.get("generation_settings"):
+        raise ValueError("Local generation settings cannot be applied to cloud models.")
+    if params.get("seed", -1) != -1 or str(params.get("negative", "")).strip() or params.get("strength") not in (None, 1.0):
+        raise ValueError("Cloud models require a random seed, no negative prompt and default strength.")
+
+
+def prepare_manual(svc, kind, params):
+    """Validate explicit paid choices before changing local settings or starting a worker."""
+    from .canvas_work import CanvasRequest, get_request
+
+    model = manual_id(params)
+    if kind not in (generate.KIND, "fill", "expand") or (params.get("remove") and kind != "fill"):
+        raise ValueError("This operation does not support manual cloud models.")
+    _manual_controls(params)
+    if not params.get("remove") and not isinstance(params.get("prompt", ""), str):
+        raise ValueError("Describe the picture or change you want.")
+    if kind == "expand":
+        # A browser supplies four margins. Use the same guarded in-memory canvas as the native toolbar.
+        margins = tuple(params.get(side, 0) for side in ("left", "top", "right", "bottom"))
+        params["_canvas_request"] = CanvasRequest(margins=margins)
+        params["prompt"] = params.get("prompt", "").strip() or "outpaint"
+        kind = "fill"
+    request = get_request(params)
+    if params.get("remove"):
+        params["removal"] = model
+        task = "remove"
+    elif kind == generate.KIND:
+        task = "generate"
+    else:
+        task = "outpaint" if request and request.margins else "edit"
+    if task != "remove" and not params.get("prompt", "").strip():
+        raise ValueError("Describe the picture or change you want.")
+    # Edit may actually be outpainting an empty border. Recheck the exact task after reading the selection.
+    if task == "edit":
+        try:
+            svc.cloud.manual(model, "edit")
+        except ValueError:
+            svc.cloud.manual(model, "outpaint")
+    else:
+        svc.cloud.manual(model, task)
+    params["model"] = model
+    return kind
+
+
 def _ready(service, p, seed, variations, *, images):
     config = getattr(service, "cloud", None)
+    model = manual_id(p)
+    if model:
+        _manual_controls(p)
+        if seed != -1 or variations != 1:
+            raise ValueError("Choose one variation and a random seed for cloud models.")
+        if config is None:
+            raise ValueError("Set up the selected cloud provider first.")
+        revision, keys = config.snapshot(images)
+        if not keys:
+            if images:
+                raise ValueError("Enable the cloud provider, add its key and allow sending the image and mask.")
+            raise ValueError("Enable the cloud provider and add its key.")
+        return _ManualSession(service, revision, keys, model)
     if config is None or not cloud_route.eligible(p, seed, variations):
         return None
     revision, keys = config.snapshot(images)
@@ -123,6 +203,59 @@ class _Session:
             self.service.state.text = f"Done with {name}."
 
 
+class _ManualSession(_Session):
+    """A named model is the entire route. A failed request may already have cost money."""
+
+    def __init__(self, service, revision, keys, model):
+        super().__init__(service, revision, keys)
+        self.model = model
+
+    def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True):
+        from . import cloud_catalog
+
+        svc = self.service
+        self.check()
+        row = svc.cloud.manual(self.model, task)
+        provider = row["provider"]
+        if row["id"] != self.model or task not in row["tasks"] or provider not in self.keys:
+            raise ValueError("Check the selected cloud model, provider and key in Manage models.")
+        if provider != "openrouter" and max(size) > 3 * min(size):
+            raise ValueError("This cloud model supports aspect ratios up to 3:1.")
+        if provider == "magnific" and task == "outpaint" and not rectangular:
+            raise ValueError("Choose rectangular expansion margins for Magnific.")
+        name, model = PROVIDERS[provider][0], row["name"]
+        svc._check_document()
+        client = self._client(provider)
+        try:
+            words = outpaint.instruction(prompt) if task == "outpaint" else prompt
+            result = cloud_catalog.render(row, self.keys[provider], task, words, size, image, mask, client)
+            if result.size != size or result.convert("RGBA").getchannel("A").getextrema()[1] == 0:
+                raise ValueError("Invalid cloud image.")
+            result.info.clear()
+        except GenerationCancelled:
+            raise GenerationCancelled("Cloud job cancelled.") from None
+        except Exception:  # noqa: BLE001 - never include provider replies, signed links or keys in job logs
+            result = None
+        finally:
+            with svc.state.lock:
+                svc.state.model = ""
+        self.check()
+        svc._check_document()
+        if result is None:
+            raise RuntimeError(
+                f"{name} could not return a usable image with {model}. Check the provider before trying again. "
+                "No other model was run."
+            )
+        return result, name, model
+
+    def accept(self, name, model):
+        self.check()
+        self.service._check_document()
+        self.service._notice(f"Used {name} ({model}).")
+        with self.service.state.lock:
+            self.service.state.text = f"Done with {name}."
+
+
 def generation(svc, app, image, p, seed, variations):
     """Return (completed, local model). A text-only request never exports visible document pixels."""
     session = _ready(svc, p, seed, variations, images=False)
@@ -130,7 +263,13 @@ def generation(svc, app, image, p, seed, variations):
         return False, generate.AUTO
     bridge = svc.bridge
     selection = None
+    manual = isinstance(session, _ManualSession)
     if image is None:
+        if manual and "ratio" in p:
+            from . import generate_size
+
+            plan = generate_size.resolve(app, session.model, p["ratio"], p["megapixels"])
+            p.update(width=plan["width"], height=plan["height"])
         size = int(p.get("width", 0)), int(p.get("height", 0))
         if min(size) <= 0:
             size = GENERATE_SIZE
@@ -142,9 +281,11 @@ def generation(svc, app, image, p, seed, variations):
         if selection is not None and not bridge.capture_selection(image):
             raise RuntimeError("Selection changed before generation.")
     if not _shape_ok(size):
+        if manual:
+            raise ValueError("Cloud jobs support up to 20 MP and 8192 pixels per side.")
         return False, generate.AUTO
     local = {}
-    if any(provider in session.keys for provider in cloud_advice.ADVISORS):
+    if not manual and any(provider in session.keys for provider in cloud_advice.ADVISORS):
         try:
             shown = [e.id for e in app.installed_models(generate.CAPABILITY)
                      if model_visible(app.settings, e.id, generate.KIND)]
@@ -159,7 +300,7 @@ def generation(svc, app, image, p, seed, variations):
     buffer = io.BytesIO()
     result.save(buffer, "PNG")
     files = [buffer.getvalue()]
-    title = f"Generate ({name})"
+    title = f"Generate ({name} · {model})" if manual else f"Generate ({name})"
     # After this boundary never retry a failed document operation through another engine.
     if image is None:
         bridge.new_image_from_pngs(files, title, app.paths.temp, size=size)
@@ -200,26 +341,35 @@ def _bad_expansion(result, source, found):
     return False
 
 
-def fill(svc, app, image, p, seed, variations, *, removing=False):
-    """Only the existing Automatic branches call this. Preserve the exact edit or widened removal mask."""
+def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
+    """Preserve the exact edit or widened removal mask. Only Automatic permits local fallback."""
     session = _ready(svc, p, seed, variations, images=True)
     if session is None:
         return None
-    source, mask = svc.bridge._snapshot(image)
+    manual = isinstance(session, _ManualSession)
+    source, mask = frame if frame is not None else svc.bridge._snapshot(image)
     if mask is None or not mask.getbbox() or not _shape_ok(source.size) or mask.size != source.size:
+        if manual:
+            raise ValueError("Check the selection and canvas size. Cloud jobs support up to 20 MP and 8192 pixels per side.")
         return None
     area = sum(level * n for level, n in enumerate(mask.histogram())) / (255 * source.width * source.height)
     prompt = _REMOVE if removing else str(p.get("prompt", "")).strip()
     if not prompt:
+        if manual:
+            raise ValueError("Describe what you want to change.")
         return None
     found = None if removing else outpaint.find(source, mask)
+    if frame is not None and not found:
+        raise ValueError("Could not locate the empty margins. Try extending a larger area.")
     rectangular = False
     if removing:
-        if area < 0.12 or area >= 0.98:
+        if not manual and (area < 0.12 or area >= 0.98):
             return None
         task = "remove"
     elif found:
         if found.spare or not found.bands:
+            if manual:
+                raise ValueError("Select just the empty margins to extend your picture.")
             return None
         requested = Image.new("L", source.size)
         for band in found.bands:
@@ -231,7 +381,7 @@ def fill(svc, app, image, p, seed, variations, *, removing=False):
         task = "outpaint"
     else:
         # The measured local recolor and exact text paths must retain their edge quality and quick preview.
-        if area < 0.005 or recolor._instructions(prompt) or local_text.request(prompt):
+        if not manual and (area < 0.005 or recolor._instructions(prompt) or local_text.request(prompt)):
             return None
         task = "edit"
     app._check_image(image)
@@ -243,9 +393,11 @@ def fill(svc, app, image, p, seed, variations, *, removing=False):
     pixels = result.crop(box).convert("RGBA")
     change = ImageChops.difference(pixels.convert("RGB"), source.crop(box).convert("RGB")).convert("L")
     if not ImageChops.multiply(change, mask.crop(box)).getbbox() or (found and _bad_expansion(result, source, found)):
+        if manual:
+            raise RuntimeError(f"{name} left the selected area unfilled. No other model was run.")
         svc._notice("Cloud result left the selection unfilled. Using the existing Automatic engine.")
         return None
-    label = f"{name} cloud"
+    label = f"{name} · {model}" if manual else f"{name} cloud"
     layer = PCLayer(
         None,
         f"{task.capitalize()} ({name})",
@@ -260,8 +412,10 @@ def fill(svc, app, image, p, seed, variations, *, removing=False):
 
         checks = RemovalChecks(source, mask)
         if checks.object_remains(layer) or checks.guide_left(layer):
-            svc._notice("Cloud repair left part of the object. Using the existing Automatic engine.")
-            return None
+            if not manual:
+                svc._notice("Cloud repair left part of the object. Using the existing Automatic engine.")
+                return None
+            svc._notice("Part of the object may remain. Check the repair before keeping it.")
         svc._removal_share = round(area, 5)
     else:
         svc._edit_share = round(area, 5)

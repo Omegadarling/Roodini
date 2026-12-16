@@ -9,10 +9,10 @@ from tkinter import messagebox, simpledialog
 
 from . import ui
 
-NOTICE = "Automatic may send prompts to enabled providers. API fees may apply."
+NOTICE = "Automatic and manual cloud models can send prompts to enabled providers. API fees may apply."
 HOW = (
-    "Automatic considers cloud services for one result with default settings. "
-    "Select, manual choices, custom seeds and references stay local. "
+    "Choose which cloud models appear under Manage models. Cloud jobs require one result "
+    "and default settings. Select and manually chosen local models stay on your engine. "
     "Anthropic helps choose a method using text only. OpenRouter can advise or render. "
     "Other providers render images."
 )

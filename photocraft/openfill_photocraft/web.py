@@ -295,10 +295,41 @@ class Api:
         except Exception:  # noqa: BLE001 - do not echo a storage, validation or credential error to the page
             raise RuntimeError("Cloud settings unavailable. Check the key and wait for any active job.") from None
 
+    def cloud_models(self, changes=None):
+        """Only public catalog fields cross the browser boundary, never credentials or endpoints."""
+        cloud = self.service.cloud
+        if changes is None:
+            data = cloud.model_status()
+        elif set(changes) == {"refresh"}:
+            data = cloud.refresh_models(changes["refresh"])
+        elif set(changes) == {"id", "modes"}:
+            with self._preferences_lock:
+                if self.service.busy():
+                    raise RuntimeError("Wait for the current job before changing the cloud menu.")
+                data = cloud.set_model(changes["id"], changes["modes"])
+        else:
+            raise ValueError("Unknown model setting.")
+        return {
+            "enabled": data["enabled"],
+            "allow_images": data["allow_images"],
+            "revision": data["revision"],
+            "refreshable": data["refreshable"],
+            "providers": {
+                pid: {k: entry[k] for k in ("name", "enabled", "configured")}
+                for pid, entry in data["providers"].items()
+            },
+            "models": [
+                {k: entry[k] for k in ("id", "provider", "name", "tasks", "added", "modes", "available")}
+                for entry in data["models"]
+            ],
+        }
+
     def post(self, path: str, body: dict[str, Any]) -> Any:
         svc, app = self.service, self.service.app
         if path == "/api/cloud":
             return self.cloud(body)
+        if path == "/api/cloud/models":
+            return self.cloud_models(body)
         if path == "/api/select/preview":
             return svc.selection_preview(body.get("key"), show_mask=body.get("showMask") is True)
         if path == "/api/generate/size":
@@ -509,6 +540,8 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     self._json(200, api.sources())
                 elif path == "/api/cloud":
                     self._json(200, api.cloud())
+                elif path == "/api/cloud/models":
+                    self._json(200, api.cloud_models())
                 elif path == "/api/settings":
                     self._json(200, api.settings())
                 elif path == "/api/layout":

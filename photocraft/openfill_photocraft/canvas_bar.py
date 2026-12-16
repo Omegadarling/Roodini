@@ -12,7 +12,7 @@ import traceback
 
 from openfill.config import model_visible
 
-from . import canvas_actions, canvas_layout, removal_plan, ui
+from . import canvas_actions, canvas_cloud, canvas_layout, removal_plan, ui
 from . import canvas_widgets as cw
 from .canvas_card import Card
 from .canvas_strip import SIZES, Display, Strip
@@ -82,12 +82,20 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False):
     else:
         n = bar.variation_count(mode)
         count = f"{n} variation" + ("s" if n != 1 else "")
-    if bar._note:
-        tip = count = bar._note[0]
     app = service.app_for(mode)
     source = app.source_label() if app.settings.remote_fibo else "Local"
+    status = bar._engine_status(facts)
+    if mode != "select" and canvas_cloud.manual(bar._model()):
+        source = canvas_cloud.provider_name(bar._model())
+        status = "Cloud"
+        if mode == "remove":
+            tip = method + "\n" + canvas_cloud.NOTE
+            if can_remove:
+                count = canvas_cloud.NOTE
+    if bar._note:
+        tip = count = bar._note[0]
     return Display((pc.get("document") or {}).get("name", ""), label, source,
-                   bar._engine_status(facts), method or "Choose method", tip or count, count, pixels,
+                   status, method or "Choose method", tip or count, count, pixels,
                    bar.remove_cast.get(), editable, can_remove, have_selection, busy, mode, locked)
 
 

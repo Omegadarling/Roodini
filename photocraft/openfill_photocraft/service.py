@@ -502,6 +502,11 @@ class Service:
 
     def _start(self, kind: str, params: dict[str, Any]) -> None:
         params = dict(params)
+        manual = any(str(params.get(key, "")).startswith("cloud:") for key in ("model", "removal"))
+        if manual:
+            from . import cloud_jobs
+
+            kind = cloud_jobs.prepare_manual(self, kind, params)
         removing = kind == "fill" and bool(params.get("remove"))
         app = self.app_for(mode_for(kind, removing))
         expected = params.pop("engineSource", None)
@@ -515,7 +520,7 @@ class Service:
                 raise ValueError("Choose between one and five pictures.")
             if "ratio" in params or "megapixels" in params:
                 generate_size.parse(params.get("ratio"), params.get("megapixels"))
-        if app.settings.remote_fibo and kind not in ("select", generate.KIND):
+        if not manual and app.settings.remote_fibo and kind not in ("select", generate.KIND):
             if kind != "fill":
                 raise RuntimeError("Choose Generate, Select, Edit, or Remove for this ComfyUI source.")
             if removing and params.get("removal", "default") in ("", "default", None):
@@ -591,6 +596,7 @@ class Service:
             self.state.notices = []  # a note about one job says nothing about the next
             self.state.stage, self.state.stage_word = (0, 1), "Repair"
             self.state.local_removal = local_removal
+            self._cloud_active = manual  # Cancel must not interrupt an unrelated ComfyUI job.
             self.state.fraction, self.state.started, self.state.finished = 0.0, time.time(), 0.0
             self.state.cancel_requested = False
             self.state.committing = False
@@ -634,6 +640,8 @@ class Service:
         from . import canvas_work
 
         request = canvas_work.get_request(p)
+        manual = any(str(p.get(key, "")).startswith("cloud:") for key in ("model", "removal"))
+        self._cloud_active = manual
         new_image = bool(request and kind == generate.KIND and request.new_image)
         expanding = bool(request and kind == "fill" and request.margins)
         draft = None
@@ -643,6 +651,7 @@ class Service:
         if (
             app is self.app
             and kind != "select"
+            and not manual
             and not self.state.local_removal
             and self._warm is not None
             and self._warm.is_alive()
@@ -734,14 +743,19 @@ class Service:
                 draft = canvas_work.render(self, image, app, p, seed, variations, model, request)
             cloud_generated = False
             cloud_layers = None
-            if kind == generate.KIND and model == generate.AUTO and not p.get("_reference_images"):
+            if kind == generate.KIND and (manual or (model == generate.AUTO and not p.get("_reference_images"))):
                 from . import cloud_jobs
 
                 cloud_generated, model = cloud_jobs.generation(self, app, image, p, seed, variations)
-            elif kind == "fill" and not expanding and not p.get("remove") and model == AUTO_EDIT and not previous:
+                if manual and not cloud_generated:
+                    raise RuntimeError("The selected cloud model did not produce an image.")
+            elif (kind == "fill" and not expanding and not p.get("remove")
+                  and (manual or (model == AUTO_EDIT and not previous))):
                 from . import cloud_jobs
 
                 cloud_layers = cloud_jobs.fill(self, app, image, p, seed, variations)
+                if manual and not cloud_layers:
+                    raise RuntimeError("The selected cloud model did not produce an edit.")
             if draft is not None:
                 layers = draft.pending
             elif cloud_generated:
@@ -932,6 +946,7 @@ class Service:
                     self.state.message = describe_error(err)
         finally:
             self._guard = None
+            self._cloud_active = False
             if kind == generate.KIND:
                 self.bridge.on_canvas_image = None
                 self.bridge.on_transfer = None
@@ -999,14 +1014,24 @@ class Service:
         how = str(p.get("removal") or "default")
         self._removal_share, self._removal_older = None, ""
         self._cast_words, self._cast_missed = "", ""
+        manual = how.startswith("cloud:")
         if p.get("cast", True):
-            self._take_cast_along(image, app, how)
+            if manual:
+                self._notice("Cloud removal uses local edge cleanup. Include any shadows you want removed in the selection.")
+            else:
+                self._take_cast_along(image, app, how)
             if how == AUTO_REMOVAL:
                 self._take_rim_along(image, automatic=True)
             else:
                 self._take_rim_along(image)
             self._check_document()  # the look-up can take a while, an engine start more
-        if how == AUTO_REMOVAL:
+        if manual:
+            from . import cloud_jobs
+
+            layers = cloud_jobs.fill(self, app, image, p, seed, variations, removing=True)
+            if not layers:
+                raise RuntimeError("The selected cloud model did not produce a repair.")
+        elif how == AUTO_REMOVAL:
             from . import cloud_jobs
 
             layers = None

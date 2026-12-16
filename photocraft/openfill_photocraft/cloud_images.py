@@ -1,6 +1,6 @@
 # OpenFill for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
-"""Image API adapters used only after Automatic has picked a configured cloud route.
+"""Image adapters for Automatic and explicit, validated model choices.
 
 A request returns one complete image aligned to the requested canvas. The caller
 applies the artist's original selection locally, including any soft edges.
@@ -23,6 +23,42 @@ MODELS = {
     **{("fal", task): "FLUX.1 Fill Pro" for task in _FILL},
     ("magnific", "generate"): "Mystic Realism",
     ("magnific", "outpaint"): "FLUX Pro Expand",
+}
+# Only advertise models whose request schema matches an adapter below. In
+# particular, a fal endpoint must always be one of these fixed paths.
+_GEN = ("generate",)
+MODEL_OPTIONS = {
+    "openai": {
+        f"gpt-image-{suffix.lower().replace(' ', '-')}": ("GPT Image " + suffix, _GEN + _FILL)
+        for suffix in ("2.6 Flare", "2.6 Sunburst", "2.5 Flare", "2.5 Sunburst", "2")
+    },
+    "fal": {
+        "fal-ai/flux-2-pro": ("FLUX.2 Pro", _GEN),
+        "fal-ai/flux-2-max": ("FLUX.2 Max", _GEN),
+        "fal-ai/flux-2-flex": ("FLUX.2 Flex", _GEN),
+        "fal-ai/flux-2": ("FLUX.2 Dev", _GEN),
+        "fal-ai/flux-2/klein/4b": ("FLUX.2 Klein 4B", _GEN),
+        "fal-ai/flux-2/klein/9b": ("FLUX.2 Klein 9B", _GEN),
+        "fal-ai/flux-pro/v1.1": ("FLUX.1.1 Pro", _GEN),
+        "fal-ai/flux/dev": ("FLUX.1 Dev", _GEN),
+        "fal-ai/flux/schnell": ("FLUX.1 Schnell", _GEN),
+        "fal-ai/qwen-image": ("Qwen Image", _GEN),
+        "fal-ai/qwen-image-2512": ("Qwen Image 2512", _GEN),
+        "fal-ai/z-image/base": ("Z-Image Base", _GEN),
+        "fal-ai/z-image/turbo": ("Z-Image Turbo", _GEN),
+        "fal-ai/flux-pro/v1/fill": ("FLUX.1 Fill Pro", _FILL),
+        "fal-ai/flux-lora/inpainting": ("FLUX LoRA Inpainting", _FILL),
+        "fal-ai/qwen-image-edit/inpaint": ("Qwen Image Inpaint", _FILL),
+    },
+    "magnific": {
+        "mystic/realism": ("Mystic Realism", _GEN),
+        "mystic/super_real": ("Mystic Super Real", _GEN),
+        "mystic/editorial_portraits": ("Mystic Editorial Portraits", _GEN),
+        "mystic/fluid": ("Mystic Fluid", _GEN),
+        "mystic/zen": ("Mystic Zen", _GEN),
+        "mystic/flexible": ("Mystic Flexible", _GEN),
+        "image-expand/flux-pro": ("FLUX Pro Expand", ("outpaint",)),
+    },
 }
 _MYSTIC = {
     1: "square_1_1",
@@ -82,15 +118,15 @@ def _first(result, name, field):
     return _required(entries[0].get(field))
 
 
-def _openai(client, key, prompt, size, pixels, mask):
+def _openai(client, key, prompt, size, pixels, mask, model):
     url = "https://api.openai.com/v1/images/"
     headers = {"Authorization": "Bearer " + key}
     body = {"prompt": prompt, "size": f"{size[0]}x{size[1]}", "quality": "medium", "output_format": "png"}
     if pixels is None:
-        body["model"] = "gpt-image-2.5-flare"
+        body["model"] = model or "gpt-image-2.5-flare"
         result = client.json(url + "generations", headers=headers, data=body)
     else:
-        body["model"] = "gpt-image-2.5-sunburst"
+        body["model"] = model or "gpt-image-2.5-sunburst"
         # OpenAI edits transparent mask pixels. OpenFill marks editable pixels white.
         protect = Image.new("RGBA", size, "white")
         protect.putalpha(ImageOps.invert(mask))
@@ -102,17 +138,16 @@ def _openai(client, key, prompt, size, pixels, mask):
     return client.image(_first(result, "data", "b64_json"))
 
 
-def _fal(client, key, prompt, size, pixels, mask):
+def _fal(client, key, prompt, size, pixels, mask, model):
     headers = {"Authorization": "Key " + key, "X-Fal-Store-IO": "0"}
     body = {"prompt": prompt, "output_format": "png", "sync_mode": True}
-    if pixels is None:
-        path = "flux-2-pro"
+    path = model or ("fal-ai/flux-2-pro" if pixels is None else "fal-ai/flux-pro/v1/fill")
+    if path != "fal-ai/flux-pro/v1/fill":
         body["image_size"] = {"width": size[0], "height": size[1]}
-    else:
-        path = "flux-pro/v1/fill"
+    if pixels is not None:
         body["image_url"] = "data:image/png;base64," + _base64(pixels)
         body["mask_url"] = "data:image/png;base64," + _base64(mask)
-    result = client.json("https://fal.run/fal-ai/" + path, headers=headers, data=body)
+    result = client.json("https://fal.run/" + path, headers=headers, data=body)
     if any(result.get("has_nsfw_concepts") or []):
         raise ValueError(_NO_IMAGE)
     return client.image(_first(result, "images", "url"), hosts=("fal.media",))
@@ -134,21 +169,22 @@ def _expand(image, mask):
     return {"image": _base64(_pixels(source, source.size)), **sides}
 
 
-def _magnific(client, key, prompt, size, image, mask):
+def _magnific(client, key, prompt, size, image, mask, model):
     url = "https://api.magnific.com/v1/ai/"
     headers = {"x-magnific-api-key": key}
     if image is None:
         url += "mystic"
         ratio = size[0] / size[1]
         closest = min(_MYSTIC, key=lambda r: abs(math.log(ratio / r)))
-        body = {"model": "realism", "aspect_ratio": _MYSTIC[closest], "resolution": "1k"}
+        variant = model.removeprefix("mystic/") if model else "realism"
+        body = {"model": variant, "aspect_ratio": _MYSTIC[closest], "resolution": "1k"}
     else:
         url += "image-expand/flux-pro"
         body = _expand(image, mask)
     body["prompt"] = prompt
     state = client.json(url, headers=headers, data=body).get("data")
     if not isinstance(state, dict):
-        raise ValueError(_NO_IMAGE)
+        raise ValueError(_NO_IMAGE)  # noqa: TRY004 - malformed provider response
     # Poll the known API host only. Never attach a key to a URL from a response.
     task_id = _required(state.get("task_id"))
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id):
@@ -177,12 +213,18 @@ def render(
     image: Image.Image | None,
     mask: Image.Image | None,
     client,
+    *,
+    model: str | None = None,
 ) -> Image.Image:
     """Render one image. Fail before upload for invalid requests, without retrying a paid call."""
     if not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,4096}", key):
         raise ValueError("Invalid cloud credential.")
     if (provider, task) not in MODELS or min(size) < 1:
         raise ValueError("Invalid cloud image request.")
+    if model is not None:
+        entry = MODEL_OPTIONS[provider].get(model) if isinstance(model, str) else None
+        if not entry or task not in entry[1]:
+            raise ValueError("This model does not support the requested operation.")
     if task == "generate":
         if image is not None or mask is not None:
             raise ValueError("Text generation accepts a prompt only.")
@@ -196,7 +238,7 @@ def render(
         if mask.getbbox() is None:
             raise ValueError("The selection is empty.")
     if provider == "magnific":
-        result = _magnific(client, key, prompt, size, image, mask)
+        result = _magnific(client, key, prompt, size, image, mask, model)
         if image is None:
             return ImageOps.fit(result, size, Image.Resampling.LANCZOS)
     else:
@@ -208,7 +250,7 @@ def render(
                 raise ValueError("The selection is too small for this resolution.")
             pixels = _pixels(image, work)
         adapter = _openai if provider == "openai" else _fal
-        result = adapter(client, key, prompt, work, pixels, mask)
+        result = adapter(client, key, prompt, work, pixels, mask, model)
     # FLUX Expand rounds both edges to 16 pixels, and may proportionally
     # scale down the entire canvas. A substantial aspect change is unsafe.
     if abs(math.log(result.width * size[1] / (result.height * size[0]))) > 0.06:

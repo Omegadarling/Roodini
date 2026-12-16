@@ -35,7 +35,7 @@
 - **Automatic feathering** softens the mask inward so an edit blends into the original along the selection edge.
 - **FIBO 2.0 context controls** give the model either the full image or an adjustable crop around the selection. The selection still controls where the edit appears. Optional boundary color matching helps blend it into the original.
 - **Movable Canvas controls.** Drag the toolbars into place. Click Joey or press **Ctrl+Alt+O** (**Control+Option+O** on macOS) to hide or restore them. Choose which models to show globally or for each mode.
-- **Optional cloud services.** Cloud routing starts off. Sending images and masks requires a separate opt-in. [Provider setup and costs](photocraft/README.md#optional-cloud-services-for-automatic).
+- **Optional cloud services.** [Choose cloud models by provider](photocraft/README.md#choose-a-cloud-model) or [configure Automatic](photocraft/README.md#optional-cloud-services-for-automatic). Cloud routing starts off. Sending images and masks requires a separate opt-in.
 - **Compare more variations.** Click **Generate** again in Image Edit or Fill on the same document to add to the choices already shown. **Keep**, **Keep all**, and **Discard** sit below the thumbnails.
 - **Find and remember your engines.** **Find servers** discovers running ComfyUI servers; **Add server** saves an HTTP(S) address or trusted SSH alias. All modes share one engine by default. Enable **Multi-engine** to give Generate, Select, Edit and Remove their own servers. [Engine setup](photocraft/README.md#find-or-add-a-comfyui-server).
 

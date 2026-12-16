@@ -240,7 +240,7 @@ class Strip:
     def _paint_engine(self, state):
         # Select skips periodic model discovery. Its mode label is neither
         # a connection warning nor evidence that the encoder is installed.
-        color = {"Ready": MINT, "Select": DIM}.get(state.status, "#ffbd73")
+        color = {"Ready": MINT, "Cloud": MINT, "Select": DIM}.get(state.status, "#ffbd73")
         detail = "Select · Open to check the connection" if state.status == "Select" else state.status
         self._image(13, 20, ui.dot(color, BG, 8))
         self._button((23, 6, 106, 36), "engine", state.source + " · " + detail,

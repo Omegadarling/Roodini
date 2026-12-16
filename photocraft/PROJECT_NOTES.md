@@ -1,5 +1,13 @@
 # OpenFill for PhotoCraft development notes
 
+## 0.44.0 · Manual cloud models · 2026-12-16
+
+Manage models opens on the installed inventory. The desktop and browser read a separate, per-profile cloud menu. Each entry is an explicit provider, model ID and set of supported tools. Add with All tools or narrow to one, then adjust individual tools. The file cloud-models.json holds public catalog metadata and menu choices. Keep keys and provider consent in CloudSettings. Browsing is offline until the user requests a public OpenRouter refresh. A successful refresh replaces the starter list and preserves unavailable additions so they can be removed. A failed refresh must leave the previous inventory intact.
+
+Do not feed manual additions into Automatic or treat a lone cloud choice as a default. Recheck the selected route, operation, image permission and key before sending. An unavailable choice blocks submission. A failed manual request stops without a second charge or silent substitution. Generate sends no document pixels. Masked work can send the full picture. The shared Expand toolbar borrows Edit controls and needs its own outpaint menu. Remove has a method field separate from the model field.
+
+Test with isolated settings, mock image endpoints and a disposable editor bridge. Cover stale choices, permission changes, cancellation, feathering, support for outpaint only, no local engine, reference conflicts, and restart after a delisting. The JavaScript tests run with Node on the build host. A successful mock response cannot establish account access, price or provider output quality.
+
 ## 0.43.1 · Variation latency and broad repairs · 2026-12-16
 
 The editor processes queued requests once per frame. Two authenticated loopback streams can share that frame. Send one layer operation on the short-lived stream and inspect on the existing one. Require its own matching acknowledgement and validate the observed document before every next change. A stale observation permits a new read only. The serial fallback also avoids write retries. Preserve the existing tab, revision, layer, visibility, selection and undo checks. Do not extend this shortcut to unrelated commands.

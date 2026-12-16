@@ -33,7 +33,8 @@ def render(service, image, app, params, seed, variations, model, request):
     if len(margins) != 4 or not any(margins) or any(
             type(v) is not int or (v != 0 and not 8 <= v <= geometry.EXPAND_LIMIT) for v in margins):
         raise ValueError("Check the expansion margins.")
-    if not service._outpaint_model(app, model):
+    manual = model.startswith("cloud:")
+    if not manual and not service._outpaint_model(app, model):
         raise RuntimeError("No enabled outpainting model is available. Check the Edit engine and models.")
     service._check_document()
     visible, _ = service.bridge._snapshot(image)
@@ -41,6 +42,11 @@ def render(service, image, app, params, seed, variations, model, request):
     width, height = visible.width + lft + right, visible.height + top + bottom
     if geometry.fit_expand_margins(margins, visible.width, visible.height) != margins:
         raise ValueError("The requested canvas exceeds the expansion limit. Reduce the margins.")
+    if manual:
+        from . import cloud_jobs
+
+        if not cloud_jobs._shape_ok((width, height)):
+            raise ValueError("Cloud jobs support up to 20 MP and 8192 pixels per side.")
     draft = Draft(service.bridge, image.name, image.index)
     draft.rgb_profile = image.rgb_profile
     full = Image.new("RGBA", (width, height))
@@ -49,7 +55,10 @@ def render(service, image, app, params, seed, variations, model, request):
     chosen.paste(0, (lft, top, lft + visible.width, top + visible.height))
     draft._snapshot = (service.bridge._revision(image), full, chosen)
     service._check_document()
-    layers = service._outpaint(draft, app, params, seed, variations, model)
+    if manual:
+        layers = cloud_jobs.fill(service, app, draft, params, seed, variations, frame=(full, chosen))
+    else:
+        layers = service._outpaint(draft, app, params, seed, variations, model)
     if not layers or not draft.pending:
         raise RuntimeError("Could not plan an expansion for this frame. Try larger margins.")
     return draft

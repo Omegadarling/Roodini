@@ -12,22 +12,7 @@ from PIL import Image
 ADVISORS = {"anthropic": "claude-haiku-5-5", "openrouter": "google/gemini-3.1-flash-lite"}
 IMAGE_MODEL = "google/gemini-3.1-flash-image"
 _OPENROUTER = "https://openrouter.ai/api/v1"
-_RATIOS = (
-    (1, 1),
-    (4, 5),
-    (5, 4),
-    (3, 4),
-    (4, 3),
-    (2, 3),
-    (3, 2),
-    (9, 16),
-    (16, 9),
-    (21, 9),
-    (1, 4),
-    (4, 1),
-    (1, 8),
-    (8, 1),
-)
+IMAGE_RATIOS = ("1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9", "21:9", "1:4", "4:1", "1:8", "8:1")
 _INSTRUCTIONS = (
     "Classify an image task. Select one route from the supplied list. "
     "Use the provided strengths and task, favoring faithful instructions, composition, "
@@ -129,24 +114,41 @@ def advise(provider: str, key: str, task: str, prompt: str, candidates: dict[str
     raise ValueError("The cloud advisor did not return a complete answer.")
 
 
-def generate(key: str, prompt: str, size: tuple[int, int], client) -> Image.Image:
+def generate(
+    key: str,
+    prompt: str,
+    size: tuple[int, int],
+    client,
+    *,
+    model=IMAGE_MODEL,
+    ratios=IMAGE_RATIOS,
+    resolution="1K",
+    output_format=None,
+    supports_n=True,
+) -> Image.Image:
     """Request one inline image at the nearest supported aspect ratio. The caller fits the final canvas."""
     _check_key(key)
     width, height = size
     if not prompt.strip() or width <= 0 or height <= 0:
         raise ValueError("Image generation needs a prompt and a positive canvas size.")
-    x, y = min(_RATIOS, key=lambda pair: abs(math.log((width * pair[1]) / (height * pair[0]))))
+
+    def distance(ratio):
+        x, y = map(float, ratio.split(":"))
+        return abs(math.log(width * y / (height * x)))
+
+    body = {"model": model, "prompt": prompt, "response_format": "b64_json"}
+    if ratios:
+        body["aspect_ratio"] = min(ratios, key=distance)
+    if resolution:
+        body["resolution"] = resolution
+    if output_format:
+        body["output_format"] = output_format
+    if supports_n:
+        body["n"] = 1
     response = client.json(
         _OPENROUTER + "/images",
         headers={"Authorization": "Bearer " + key},
-        data={
-            "model": IMAGE_MODEL,
-            "prompt": prompt,
-            "n": 1,
-            "resolution": "1K",
-            "aspect_ratio": f"{x}:{y}",
-            "response_format": "b64_json",
-        },
+        data=body,
     )
     if isinstance(response, dict) and not response.get("error"):
         images = response.get("data")

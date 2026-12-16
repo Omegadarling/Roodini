@@ -78,6 +78,21 @@ def dimensions(app, spec, ratio, megapixels, name=""):
 
 def resolve(app, model, ratio, megapixels, *, prompt="", references=0, rows=None):
     """Use the current engine's inventory. Never rescan a server on a keystroke."""
+    if str(model).startswith("cloud:"):
+        if references:
+            raise ValueError("Remove the references or choose a model that accepts them.")
+        value = parse(ratio, megapixels)
+        a, b = map(float, ratio.split(":"))
+        if max(a, b) > 3 * min(a, b) and not model.startswith("cloud:openrouter:"):
+            raise ValueError("Choose a cloud image ratio between 1:3 and 3:1.")
+        # The adapter fits the returned raster to this canvas. No engine lookup
+        # or new credential lookup is needed while someone types a size.
+        low, high, step = 1024**2, 1536 * 1024, 16
+        w, h = _grid(ratio, min(high, max(low, value * MP)), step, low, high)
+        if not model.startswith("cloud:openrouter:"):
+            w, h = min(w, 3 * h), min(h, 3 * w)
+        return {"width": w, "height": h, "megapixels": w * h / MP, "step": step,
+                "minMP": low / MP, "maxMP": high / MP, "model": "Cloud canvas"}
     catalog = getattr(app, "catalog", ())
     if not isinstance(catalog, (list, tuple)):
         catalog = ()

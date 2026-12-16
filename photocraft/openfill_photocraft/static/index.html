@@ -243,6 +243,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     <div class="stack" id="model-options">
       <div class="row" data-tip="variations"><label>Variations</label><div class="seg s12" id="vars"><button class="on">1</button><button>2</button><button>3</button><button>4</button><button>5</button></div></div>
       <div class="row"><label>Model</label><div class="select"><select id="model" aria-label="Model"></select><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9a9ba2" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></div></div>
+      <div id="manual-cloud-hint" class="small" role="status" hidden></div>
     </div>
     <details id="advanced"><summary>More options</summary><div class="stack">
       <div class="field" data-tip="neg"><span class="label">Avoid</span><input id="neg" type="text" placeholder="What should not appear"></div>
@@ -275,12 +276,36 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     </div>
     <div id="body-models" class="section-body stack" hidden>
     <div class="stack" id="sec-models" style="gap:12px">
+      <label class="field">
+        <span class="label">Provider</span>
+        <select id="model-provider" aria-label="Model provider"><option value="">Local and ComfyUI</option></select>
+      </label>
+      <div id="cloud-library" class="stack" style="gap:10px" hidden>
+        <div class="small" id="library-access"></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" id="library-setup" class="btn">Cloud settings</button>
+          <button type="button" id="library-refresh" class="btn" title="Read this provider’s public image catalog. No API key or image is sent.">Refresh catalog</button>
+        </div>
+        <div id="library-filters" class="row" style="gap:6px;flex-wrap:wrap">
+          <select id="library-tool" aria-label="Filter by tool" class="flex">
+            <option value="">All tools</option><option value="generate">Generate</option>
+            <option value="edit">Edit</option><option value="remove">Remove</option><option value="outpaint">Expand</option>
+          </select>
+          <button id="library-added" type="button" class="btn" aria-pressed="false">Added only</button>
+        </div>
+        <input id="library-search" type="search" aria-label="Search provider models" placeholder="Search models">
+        <div id="library-result" class="small" role="status"></div>
+        <div id="library-models" class="list" style="max-height:340px;overflow-y:auto"></div>
+        <div class="small">Adding a model changes your menus only. Automatic has separate routing. Each manual cloud request can incur an API charge.</div>
+      </div>
+      <div id="local-library" class="stack" style="gap:12px">
       <div class="small">Global uses one visibility setting in every supported mode. Choose Per mode to show the model only where you need it.</div>
       <div class="small" id="hw" data-tip="models.hardware">Looking...</div>
       <div class="note" id="mnote" hidden></div>
       <div class="stack" style="gap:6px" id="inst-box"><div class="label">Installed</div><div class="list" id="installed"></div></div>
       <div class="stack" style="gap:6px" id="avail-box"><div class="label">Available</div><div class="list" id="available"></div></div>
       <div class="stack" style="gap:6px"><div class="label">Hugging Face key (for FLUX)</div><div style="display:flex;gap:8px"><input id="token" type="password" data-tip="models.token" placeholder="hf_..." aria-label="Hugging Face key"><button class="btn" id="save-token" data-tip="models.save_token">Save</button></div></div>
+      </div>
       <div style="height:4px"></div>
     </div>
     </div>
@@ -297,9 +322,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         <button type="button" class="btn" id="cloud-setup" aria-controls="cloud-options" aria-expanded="false">Set up…</button>
       </div>
       <div class="small" id="cloud-status" role="status"></div>
-      <div class="small">Automatic may send prompts to enabled providers. API fees may apply.</div>
+        <div class="small">Automatic and manually chosen cloud models may send prompts to enabled providers. API fees may apply.</div>
       <div class="stack" id="cloud-options" hidden>
-        <div class="small">Automatic considers cloud services for one result with default settings. Select, manual choices, custom seeds and references stay local. Anthropic helps choose a method using text only. OpenRouter can advise or render. Other providers render images.</div>
+        <div class="small">Add manual cloud choices in Models. Use one result and default settings. Select and manual local models stay on your engine. Anthropic offers text advice only.</div>
         <label class="check"><input type="checkbox" id="cloud-images" disabled><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span>Allow sending the image and mask</span></label>
         <div class="small">For eligible edits, removals and outpainting, the provider may see the entire picture.</div>
         <div class="stack" id="cloud-list"></div>
@@ -768,6 +793,7 @@ function showRemovalGuide(opts) {
 $("remove-scene").onchange = () => {
   quickRemove = "";
   selectedScene = $("remove-scene").value;
+  $("model").cloud?.pick("remove","");
   const choice = removalScenes.find(r => r.scene === selectedScene);
   if (choice && choice.method && removalChoices().some(o => o[1] === choice.method)) removal = choice.method;
   fillSelect();refreshAdvice();
@@ -894,7 +920,7 @@ function referenceBlocked() {
   if (!state) return false;
   if (state.pending || !state.ready) return true;
   const limit = referenceLimit();
-  return (mode === "generate" || limit > 0) && state.rows.length > limit;
+  return (mode === "generate" || limit > 0 || $("model").value.startsWith("cloud:")) && state.rows.length > limit;
 }
 function referenceNote(message) {
   const note = $("reference-note");
@@ -970,7 +996,7 @@ function drawReferences() {
   if (state.pending) help = "Updating references…";
   else if (!state.ready) help = "Checking references…";
   const incompatible = count > limit && !attaching;
-  const warning = incompatible ? (generating || limit
+  const warning = incompatible ? (generating || limit || $("model").value.startsWith("cloud:")
     ? "Change models or remove references before running."
     : "This edit will ignore the attached images.") : "";
   referenceNote(state.message || warning);
@@ -1080,11 +1106,14 @@ $("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$(
 $("strength").oninput=()=>$("str-v").textContent=(+$("strength").value).toFixed(2);
 $("model").onchange=async()=>{const v=$("model").value;
   if(v==="__manage"){delete $("model").dataset.key;fillSelect();openSection("models");return}
+  $("model").cloud?.pick(mode,v);
+  if(v.startsWith("cloud:")){if(mode==="remove"){quickRemove="";selectedScene="";removal=""} fillSelect();drawReferences();updateSize();return}
   drawReferences();
   if(mode==="txt2img")updateSize();
   if(mode==="remove"){quickRemove="";removal=v;selectedScene="";fillSelect();return}
   if(mode==="generate"){generateId=v;fillSelect();return}  // not the Edit model, so nothing is activated
   if(mode==="fill")editAuto=v===AUTO_EDIT;  // a picked model ends Automatic
+  if(mode==="fill"||mode==="expand") $("model").cloud?.hideHint();
   if(v&&v!==activeId&&usable().some(r=>r.id===v&&(r.capabilities||[]).includes(mode))){try{await post("/api/models/activate",{id:v,mode,source:backendSource});activeId=v}catch(e){say(e.message,"bad")}}};
 function seedOf(){const v=$("seed").value.trim();return v===""?-1:parseInt(v)}
 function say(t,kind){note=t?{text:t,kind:kind||"bad",base:baseContext()[0]}:null;context()}
@@ -1109,8 +1138,8 @@ function generationValues() {
 }
 async function start(kind,body){
   try {
-    // Jobs the edit settings do not apply to: a removal that runs by itself, and Generate.
-    const independentRemoval = kind === "generate" || (body.remove && (remoteFibo || body.removal === TEXTURE_REMOVAL));
+    // Never forward local sampler settings to an explicit cloud model.
+    const independentRemoval = kind === "generate" || [body.model, body.removal].some(id=>String(id).startsWith("cloud:")) || (body.remove && (remoteFibo || body.removal === TEXTURE_REMOVAL));
     const submitted = independentRemoval ? [] : [...generationDirty].map(id => [id, $(id).value, $(id).checked]);
     if (!independentRemoval) body.generation_settings = generationValues();
     await post("/api/"+kind, body);
@@ -1124,6 +1153,7 @@ async function start(kind,body){
   }
 }
 $("go").onclick=()=>{if(mode==="select"){submitSelection("describe");return}if(busy||!$("model").value||$("model").value==="__manage")return;const prompt=$("prompt").value.trim(),model=$("model").value;
+  if(model.startsWith("cloud:")&&variations!==1){say("Choose one variation for a manual cloud request.","bad");return}
   if(referenceBlocked()){openSection("references");return}
   if(mode==="fill"||mode==="remove"){if(!sel){say(mode==="remove"?REMOVE_SELECTION:NO_SEL,"bad");return}
     const b={prompt:mode==="remove"?"":prompt,negative:mode==="fill"?$("neg").value:"",variations,strength:remoteFibo?undefined:(mode==="fill"?+$("strength").value:1),seed:mode==="fill"?seedOf():-1,remove:mode==="remove",engineSource:backendSource};
@@ -1198,11 +1228,12 @@ function fillSelect(){const s=$("model");let opts;
     if(mode==="fill"&&autoEdit)opts.unshift(["Automatic",AUTO_EDIT])}
   const auto=mode==="fill"&&autoEdit&&editAuto;
   const offered=id=>id&&opts.some(o=>o[1]===id);
-  const want=mode==="remove"?(offered(removal)?removal:(opts[0]||[])[1]):mode==="generate"?[generateId,generateDefault].find(offered)||(opts[0]||[])[1]:auto?AUTO_EDIT:(offered(activeId)?activeId:(opts[0]||[])[1]);
+  let want=mode==="remove"?(offered(removal)?removal:(opts[0]||[])[1]):mode==="generate"?[generateId,generateDefault].find(offered)||(opts[0]||[])[1]:auto?AUTO_EDIT:(offered(activeId)?activeId:(opts[0]||[])[1]);
+  if(s.cloud)want=s.cloud.menu(mode,opts,want);
   // What an empty menu says. Generate counts only models that can start from a description: Edit's models do not make it "visible".
   const canRun=r=>r.installed&&r.runnable&&(mode!=="generate"||canGenerate(r));
   const none=opts.length?"":models.some(canRun)?"No visible models":models.length||!comfy?"No models installed":"Checking...";
-  const waiting=autoWaiting(), key=JSON.stringify([mode,opts,want,waiting,none,referenceLimit()]);$("go").disabled=busy||!opts.length||waiting||referenceBlocked();if(s.dataset.key===key)return;s.dataset.key=key;
+  const waiting=autoWaiting(), key=JSON.stringify([mode,opts,want,waiting,none,referenceLimit()]);$("go").disabled=busy||!want||!opts.length||waiting||referenceBlocked();if(s.dataset.key===key)return;s.dataset.key=key;
   s.innerHTML="";if(!opts.length){const o=document.createElement("option");o.value="";o.textContent=none;s.appendChild(o)}
   for(const[label,value]of opts){const o=document.createElement("option");o.value=value;o.textContent=label;s.appendChild(o)}
   s.appendChild(document.createElement("hr"));const m=document.createElement("option");m.value="__manage";m.textContent="Manage models...";s.appendChild(m);
@@ -1211,7 +1242,7 @@ function fillSelect(){const s=$("model");let opts;
   s.value=waiting?(h3Default?H3_IMAGE_ID:""):want||"";drawReferences()}
 
 function setupCard(s){const c=$("setup");let html="";const dl=models.find(r=>(r.statusText||"").startsWith("Downloading"))||models.find(r=>r.statusText==="Waiting");
-  if(mode==="select"||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL))html="";
+  if(($("model").value||"").startsWith("cloud:")||mode==="select"||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL))html="";
   else if(!s.comfyReady&&s.remoteFibo)html=`<div class="head">${svg("warn",C.warn)}<span class="t">${esc(s.backendName)} is unavailable</span></div><div class="small">${esc(s.comfyProblem||"Start ComfyUI on the selected computer, then press Check.")}</div>`;
   else if(!s.comfyReady)html=`<div class="head">${svg("warn",C.warn)}<span class="t">AI engine not found</span></div><div class="small">OpenFill runs on ComfyUI. Choose its folder (the one with main.py), or install it.</div><div style="display:flex;gap:8px"><button class="btn accent flex" id="setup-folder" data-tip="setup.folder">Choose folder</button><button class="btn flex" id="setup-help" data-tip="setup.help">How to install</button></div>`;
   else if(dl){const pct=dl.statusText.startsWith("Downloading")?parseInt(dl.statusText.split(" ").pop()):0;html=`<div class="head">${svg("download",C.accent)}<span class="t">Downloading ${esc(short(dl.name))}</span><span class="r">${pct}%</span></div><div class="bar"><i style="width:${pct}%"></i></div><div class="small">You can keep working.</div>`}
@@ -1384,7 +1415,7 @@ async function tick(){
   if(backendSource!==s.backendSource){backendSource=s.backendSource;inventoryReady=false;models=[];advice=null;fillSelect();void loadModels()}
   pc=s.photocraft||{};doc=pc.document||null;sel=pc.selection||null;comfy=s.comfyReady;sizeRow();
   if(s.activeModel!==activeId){activeId=s.activeModel||"";fillSelect()}
-  const ready=comfy||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL);
+  const ready=($('model').value||'').startsWith('cloud:')||comfy||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL);
   const st=mode==="select"?["Select","dim"]:ready?["Ready","ok"]:["Not set up","warn"];$("status").textContent=st[0];$("dot").style.background=C[st[1]];
   context();if(mode==="expand"){presets();expSize()}setupCard(s);
   const j=s.job, running=j.state==="running";busy=s.busy||running;
@@ -1511,6 +1542,154 @@ $("save-engine").onclick=async()=>{
 };
 
 // A key lives in a one-use masked dialog, never in the page settings or its saved preferences.
+// The model picker is local by default. Only a direct choice may arm a paid model.
+function cloudLibrary() {
+  const selector = $("model-provider"), search = $("library-search"), list = $("library-models");
+  const note = $("library-result"), refresh = $("library-refresh"), picker = $("model");
+  const filter = $("library-tool"), added = $("library-added");
+  let addedOnly = false;
+  const labels = {generate:"Generate", edit:"Edit", remove:"Remove", outpaint:"Expand"};
+  const active = Object.create(null);
+  let data, saving = false, sequence = 0;
+  const matches = (row, tool) => {
+    const p = data.providers[row.provider];
+    if (!data.enabled || !p?.enabled || !p.configured || !row.added || !row.available) return false;
+    if (tool !== "generate" && !data.allow_images) return false;
+    return tool === "fill" ? row.modes.includes("edit") || row.modes.includes("outpaint")
+      : row.modes.includes(tool === "expand" ? "outpaint" : tool);
+  };
+  const render = () => {
+    const pid = selector.value;
+    $("local-library").hidden = !!pid;
+    $("cloud-library").hidden = !pid;
+    if (!pid || !data) return;
+    const provider = data.providers[pid], term = search.value.toLowerCase().trim();
+    const all = data.models.filter(m => m.provider === pid);
+    const tool = filter.value;
+    const rows = all.filter(m => (!addedOnly || m.added) && (!tool || m.tasks.includes(tool)))
+      .filter(m => (m.name + " " + m.id).toLowerCase().includes(term))
+      .sort((a,b) => Number(b.added) - Number(a.added) || a.name.localeCompare(b.name));
+    const message = !data.enabled ? "Cloud services are off. You can still organize models."
+      : !provider.enabled || !provider.configured ? "Enable this provider and add an API key to use its models."
+      : !data.allow_images && all.some(m => m.tasks.some(t => t !== "generate"))
+        ? "Sending images and masks is off. Only Generate is available."
+        : "Enabled. Choose which models to show in each mode.";
+    $("library-access").textContent = pid === "anthropic" ? "Anthropic offers text advice to Automatic. It has no image models in OpenFill." : message;
+    refresh.hidden = !data.refreshable.includes(pid);
+    search.hidden = !all.length;
+    $("library-filters").hidden = !all.length;
+    added.className = "btn" + (addedOnly ? " accent" : "");
+    added.setAttribute("aria-pressed",String(addedOnly));
+    note.textContent = saving ? "Updating…" : !all.length ? "" :
+      all.filter(m=>m.added).length + " added · " + (rows.length
+        ? rows.length + " of " + all.length + " compatible models" : "No matches. Try changing the filters.");
+    list.hidden = !rows.length;
+    list.replaceChildren();
+    for (const model of rows) {
+      const row = document.createElement("div"), top = document.createElement("div");
+      const name = document.createElement("div"), button = document.createElement("button");
+      row.className = "mrow"; top.className = "top"; name.className = "names";
+      name.textContent = model.name;
+      name.title = model.id.split(":").slice(2).join(":");
+      button.className = "btn" + (model.added ? "" : " accent");
+      button.type = "button";
+      button.textContent = model.added ? "Remove" : "Add";
+      button.setAttribute("aria-label",button.textContent+" "+model.name);
+      button.disabled = saving;
+      button.title = model.added ? "Remove from every tool" : "Add to " + (labels[tool] || "all supported tools");
+      button.onclick = () => change({id:model.id, modes:model.added ? [] : tool ? [tool] : model.tasks});
+      top.append(name, button); row.append(top);
+      const details = document.createElement("div");
+      details.className = "small";
+      if (!model.available) details.textContent = "No longer listed by provider";
+      else if (!model.added) details.textContent = model.tasks.map(t=>labels[t]).join(" · ");
+      else {
+        details.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px";
+        for (const task of model.tasks) {
+          const toggle = document.createElement("button");
+          const on = model.modes.includes(task);
+          toggle.className = "btn" + (on ? " accent" : "");
+          toggle.type = "button";
+          toggle.textContent = (on ? "✓ " : "") + labels[task];
+          toggle.setAttribute("aria-pressed",String(on));
+          toggle.title = (on ? "Hide in " : "Show in ") + labels[task];
+          toggle.disabled = saving;
+          toggle.onclick = () => change({id:model.id, modes:on
+            ? model.modes.filter(t => t !== task) : [...model.modes,task]});
+          details.append(toggle);
+        }
+      }
+      row.append(details); list.append(row);
+    }
+  };
+  const accept = result => {
+    if (data && result.revision < data.revision) return;
+    const prev = selector.value;
+    data = result;
+    selector.replaceChildren(new Option("Local and ComfyUI",""));
+    for (const [pid,p] of Object.entries(data.providers)) {
+      const n = data.models.filter(m=>m.provider===pid && m.added).length;
+      selector.append(new Option(p.name + (n ? " · "+n : ""),pid));
+    }
+    selector.value = prev in data.providers ? prev : "";
+    render(); fillSelect();
+  };
+  async function change(payload) {
+    if (saving) return;
+    const token = ++sequence;
+    saving = !!payload; refresh.disabled = saving;
+    if (saving) render();
+    try {
+      const value = payload ? await post("/api/cloud/models",payload) : await get("/api/cloud/models");
+      if (token === sequence) { saving = false; accept(value); }
+    } catch {
+      if (token === sequence) {
+        saving = false; render();
+        note.textContent = "Could not update models. Your saved list is unchanged.";
+      }
+    } finally {
+      if (token === sequence) { saving = false; refresh.disabled = false; }
+    }
+  }
+  selector.onchange = () => { search.value = filter.value = ""; addedOnly = false; render(); };
+  filter.onchange = render;
+  added.onclick = () => { addedOnly = !addedOnly; render(); };
+  search.oninput = render;
+  refresh.onclick = () => change({refresh:selector.value});
+  $("library-setup").onclick = () => {
+    openSection("engine");
+    if ($("cloud-options").hidden) $("cloud-setup").click();
+    $("cloud-enabled").focus();
+  };
+  picker.cloud = {
+    refresh: () => change(),
+    hideHint() { $("manual-cloud-hint").hidden = true; },
+    pick(tool,id) { active[tool] = id.startsWith("cloud:") ? id : ""; },
+    menu(tool, options, fallback) {
+      const selected = active[tool];
+      const compatible = data ? data.models.filter(m=>matches(m,tool)) : [];
+      for (const m of compatible) {
+        const suffix = tool === "fill" && !m.modes.includes("edit") ? " · Expand only" : "";
+        options.push([data.providers[m.provider].name+" · "+m.name+" (cloud)"+suffix,m.id]);
+      }
+      const ready = selected && compatible.some(m=>m.id===selected);
+      const help = $("manual-cloud-hint");
+      help.hidden = !selected;
+      help.textContent = !ready ? "Cloud choice unavailable. Pick another model or check Cloud settings."
+        : "Paid cloud request · Use one variation and default settings. " +
+          (tool === "generate" ? "Only the prompt is sent." : "The full image and mask may be sent.");
+      if (ready) return selected;
+      if (selected || (!fallback && compatible.length)) {
+        options.unshift([selected ? "Choose another model…" : "Choose a model…",""]);
+        return "";
+      }
+      return fallback;
+    }
+  };
+  change();
+}
+cloudLibrary();
+
 function cloudKey(name,apply){
   const dialog=document.createElement("dialog"), box=document.createElement("div");
   dialog.id="cloud-key";box.className="stack";
@@ -1543,6 +1722,7 @@ function cloudPanel(){
   function render(data){
     if(!data?.providers)throw new Error("No cloud settings");
     shown=data;
+    $("model").cloud?.refresh();
     master.disabled=images.disabled=false;
     master.checked=data.enabled;images.checked=data.allow_images;
     const count=Object.values(data.providers).filter(p=>p.enabled&&p.configured).length;

@@ -87,6 +87,78 @@ class CloudSettings:
         self.lock = threading.RLock()
         self._data = _read(self.path)
         self.revision = 0
+        self._menu = None
+
+    def _inventory(self):
+        if self._menu is None:
+            from .cloud_menu import CloudMenu
+
+            self._menu = CloudMenu(self.path.parent)
+        return self._menu
+
+    def model_status(self):
+        from .cloud_menu import REFRESHABLE
+
+        with self.lock:
+            return dict(self.status(), models=self._inventory().status(),
+                        refreshable=list(REFRESHABLE), revision=self.revision)
+
+    def set_model(self, model_id, modes):
+        """Add, change visibility or remove. Never enable a provider as a side effect."""
+        with self.lock:
+            self._inventory().set_model(model_id, modes)
+            self.revision += 1
+            return self.model_status()
+
+    def refresh_models(self, provider):
+        from . import cloud_catalog
+        from .cloud_menu import REFRESHABLE
+
+        if provider not in REFRESHABLE:
+            raise ValueError("This provider uses the included catalog.")
+        # No lock, credential access or user content during public catalog discovery.
+        try:
+            inventory = cloud_catalog.discover(provider)
+            with self.lock:
+                self._inventory().update(provider, inventory)
+                self.revision += 1
+                return self.model_status()
+        except Exception:  # noqa: BLE001 - don't expose provider responses
+            raise RuntimeError("Could not refresh the model list. Your saved choices are unchanged.") from None
+
+    def choices(self, task):
+        """Return only explicit, enabled additions. Never change local Automatic's inventory."""
+        with self.lock:
+            if not self._data.get("enabled") or (task != "generate" and not self._data.get("allow_images")):
+                return []
+            menu = self._inventory()
+            ready, choices = {}, []
+            for key, modes in menu.added.items():
+                if task not in modes or key in menu.missing:
+                    continue
+                row = menu.rows[key]
+                provider = row["provider"]
+                if provider not in ready:
+                    config = self._data.get("providers", {}).get(provider, {})
+                    ready[provider] = config.get("enabled") and bool(_key(provider, config)[0])
+                if ready[provider]:
+                    label = f'{PROVIDERS[provider][0]} · {row["name"]} (cloud)'
+                    choices.append((key, label))
+            return sorted(choices, key=lambda x: (x[1].casefold(), x[0]))
+
+    def manual(self, model_id, task):
+        """Recheck consent when executing. A stale or forged UI choice cannot opt in."""
+        with self.lock:
+            row = self._inventory().require(model_id, task)
+            if not self._data.get("enabled"):
+                raise ValueError("Turn on cloud services before using a cloud model.")
+            if task != "generate" and not self._data.get("allow_images"):
+                raise ValueError("Allow sending the image and mask in Cloud services for this operation.")
+            provider = row["provider"]
+            config = self._data.get("providers", {}).get(provider, {})
+            if not config.get("enabled") or not _key(provider, config)[0]:
+                raise ValueError(f"Enable {PROVIDERS[provider][0]} and add a key in Cloud services.")
+            return dict(row)
 
     def status(self):
         with self.lock:

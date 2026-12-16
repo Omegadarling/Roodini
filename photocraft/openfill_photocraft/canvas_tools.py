@@ -5,8 +5,8 @@
 import tkinter as tk
 from tkinter import filedialog
 
+from . import canvas_cloud, generate_size, ui
 from . import canvas_widgets as cw
-from . import generate_size, ui
 from .edit_plan import AUTO_EDIT
 from .removal_advice import AUTO
 from .selection import MAX_GROW_PIXELS
@@ -205,17 +205,28 @@ def prompt(card):
             issue = f"This model takes {limit} {noun}. Remove extras or change models."
         elif bar.references.adding:
             issue = "Loading reference images…"
-        if not bar._model_ids:
+        cloud = canvas_cloud.manual(bar._model())
+        refs.configure(state="disabled" if cloud and not images else "normal")
+        if cloud and images:
+            issue = "Clear references or switch models. Manual cloud requests cannot use references."
+        elif cloud and canvas_cloud.pending_settings(ws):
+            issue = "Reset Advanced settings to use this cloud model."
+        elif bar.model_choice.get() == canvas_cloud.UNAVAILABLE:
+            issue = "Select a model or check Cloud setup in Manage models."
+        elif bar._model_ids and not bar.model_choice.get():
+            issue = "Choose a model to continue. Cloud API charges may apply."
+        elif not bar._model_ids:
             issue = ("No models shown. Check visibility in Manage models."
                      if bar.model_box.get() == "No models shown"
                      else "Waiting for models. Check the engine or choose another computer.")
-        _text(status, ui.ellipsize(issue, bar.fonts.small, max(280, min(670, ws.width - 74))))
+        message = issue or (canvas_cloud.NOTE if cloud else "")
+        _text(status, ui.ellipsize(message, bar.fonts.small, max(280, min(670, ws.width - 74))))
         # Empty packed frames otherwise retain the height of the last message.
-        if issue and not status_row.winfo_manager():
+        if message and not status_row.winfo_manager():
             status_row.pack(fill="x")
-        elif not issue and status_row.winfo_manager():
+        elif not message and status_row.winfo_manager():
             status_row.pack_forget()
-        run.configure(state="disabled" if (generate and issue) or bar.go.disabled or bar.service.busy() or (
+        run.configure(state="disabled" if ((generate or cloud) and issue) or bar.go.disabled or bar.service.busy() or (
             not generate and not pc.get("selection")) else "normal")
         if callable(recent):
             recent()
@@ -416,12 +427,16 @@ def advanced(card):
     manual = tk.BooleanVar(area, "strength" in values)
     line = cw.frame(area, pady=(0, 7))
     cw.label(line, "Model")
-    if mode == "expand" and bar.service.app_for("fill").settings.remote_fibo:
-        cw.label(line, "Automatic outpainting", color=cw.MINT, side="right")
-    else:
-        model = cw.button(line, _method_text(bar, 246), lambda: ws.panel("method"), side="right")
-        model.configure(justify="left")
-        ui.tip(model, lambda _: bar.model_choice.get() or "Choose model")
+    model = cw.button(line, _method_text(bar, 246), lambda: ws.panel("method"), side="right")
+    model.configure(justify="left")
+    ui.tip(model, lambda _: bar.model_choice.get() or "Choose model")
+    cloud = canvas_cloud.manual(bar._model())
+    if cloud:
+        hint = "Cloud models need a random seed and an empty Avoid field."
+        if mode == "fill":
+            hint += " Leave Change amount off."
+        note = cw.label(cw.frame(area, pady=(0, 5)), hint, small=True, color=cw.DIM)
+        note.configure(wraplength=320, justify="left")
     if mode == "fill":
         line = cw.frame(area, pady=(0, 7))
         cw.check(line, "Change amount", manual)
@@ -434,7 +449,7 @@ def advanced(card):
     cw.entry(row, seed, width=15, side="right")
     cw.label(cw.frame(area, pady=(10, 4)), "Avoid")
     cw.prompt_tip(cw.entry(cw.frame(area), avoid, width=39, fill="x", expand=True))
-    if mode in ("fill", "generate"):
+    if mode in ("fill", "generate") and (not cloud or bar.references.current_rows()):
         cw.button(cw.frame(area, pady=(8, 0)), "Reference images   +", lambda: ws.panel("references"),
                   tone="flat")
     cw.line(area)

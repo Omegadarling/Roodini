@@ -1,0 +1,239 @@
+# OpenFill for PhotoCraft
+# SPDX-License-Identifier: Apache-2.0
+"""Withdrawn Canvas controls, real offline inventory and a mock job service."""
+
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+
+if __package__:
+    from . import test_canvas_bar as canvas
+else:
+    import test_canvas_bar as canvas
+
+from openfill_photocraft import canvas_bar, canvas_cloud, canvas_widgets, cloud_catalog, cloud_settings
+
+MODEL = "cloud:openai:gpt-image-2.5-flare"
+
+
+class CloudModelTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = canvas.CanvasTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.bar, self.ws, self.service = self.fixture.bar, self.fixture.canvas, self.fixture.service
+        self.profile = self.service.app.paths.config.parent.parent
+        keys = patch.object(cloud_settings, "_key", return_value=("fake", "environment"))
+        self.keys = keys.start()
+        self.addCleanup(keys.stop)
+        self.cloud = self.service.cloud = cloud_settings.CloudSettings(self.profile)
+        self.errors = []
+        self.bar.root.report_callback_exception = lambda kind, value, tb: self.errors.append(value)
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+        del self.bar, self.ws, self.service
+
+    def enable(self, modes=None):
+        self.cloud.configure({"enabled": True, "allow_images": True, "providers": {"openai": {"enabled": True}}})
+        self.cloud.set_model(MODEL, modes or list(canvas_cloud.TOOLS))
+
+    def widgets(self, kind=tk.Button, *, main=False):
+        card = self.ws.main if main else self.ws.side
+        return list(self.fixture._widgets(card.body, kind))
+
+    def find(self, text, kind=tk.Button, *, main=False):
+        choices = {w.cget("text").strip(): w for w in self.widgets(kind, main=main)}
+        self.assertIn(text, choices)
+        return choices[text]
+
+    def choose(self, label, name):
+        def invoke(_, menu):
+            menu.invoke(name)
+            menu.destroy()
+        with patch.object(canvas_widgets, "popup", side_effect=invoke):
+            self.find(label + "   ▾").invoke()
+        self.ws.sync()
+
+    def select(self):
+        self.ws.panel("method")
+        next(w for w in self.widgets() if "OpenAI" in w.cget("text")).invoke()
+        self.assertEqual(self.bar._model(), MODEL)
+
+    def test_catalog_search_add_modes_remove_and_access_setup_without_consent(self):
+        self.ws.navigate("generate")
+        self.ws.panel("models")
+        self.find("Installed")
+        self.find("Available")
+        self.choose("ComfyUI", "OpenAI")
+        self.find("Added (0)")
+        self.assertTrue(any("Cloud setup" in w.cget("text") for w in self.widgets(tk.Label)))
+        self.widgets(tk.Entry)[0].insert(0, "2.5 flare")
+        self.find("Add").invoke()
+        self.assertEqual(self.cloud.choices("generate"), [])
+        self.assertFalse(self.cloud.status()["enabled"])
+        self.find("Added (1)").invoke()
+        self.find("Edit", tk.Checkbutton).invoke()
+        saved = cloud_settings.CloudSettings(self.profile).model_status()
+        row = next(r for r in saved["models"] if r["id"] == MODEL)
+        self.assertEqual(row["modes"], ["generate", "remove", "outpaint"])
+        self.find("Remove").invoke()
+        self.find("Added (0)")
+        self.assertFalse(any(r["added"] for r in self.cloud.model_status()["models"]))
+        self.find("Cloud setup").invoke()
+        self.assertEqual(self.ws.side_key, "cloud")
+        self.service.configure_cloud.assert_not_called()
+        self.service.start.assert_not_called()
+
+    def test_openrouter_discovery_is_explicit_and_missing_choice_can_be_removed(self):
+        model_id = "cloud:openrouter:studio/example"
+        row = dict(id=model_id, provider="openrouter", name="Example", tasks=["generate"],
+                   ratios=["1:1"], resolution=None, output_format=None, supports_n=False)
+        self.ws.navigate("generate")
+        self.ws.panel("models")
+        with patch.object(cloud_catalog, "discover", return_value=[row]) as discover, \
+                patch.object(canvas_cloud.threading, "Thread") as worker, \
+                patch.object(self.bar, "call_soon", side_effect=lambda fn, *args: fn(*args)):
+            self.choose("ComfyUI", "OpenRouter")
+            self.find("Refresh").invoke()
+            worker.return_value.start.assert_called_once()
+            discover.assert_not_called()
+            worker.call_args.kwargs["target"]()
+            discover.assert_called_once_with("openrouter")
+            self.widgets(tk.Entry)[0].insert(0, "studio/example")
+            self.find("Add").invoke()
+            discover.return_value = [dict(row, id=model_id + "2", name="Other")]
+            self.find("Refresh").invoke()
+            worker.call_args.kwargs["target"]()
+            self.find("Added (1)").invoke()
+            self.find("Remove").invoke()
+            self.find("Added (0)")
+        self.service.start.assert_not_called()
+
+    def test_cloud_only_requires_an_explicit_choice_and_caches_credentials(self):
+        self.enable(["generate"])
+        self.ws.navigate("generate")
+        self.assertTrue(self.bar.go.disabled)
+        self.assertEqual(self.bar.model_choice.get(), "")
+        self.bar.pick_variations(5)
+        self.select()
+        self.keys.reset_mock()
+        self.bar._fill_models()
+        self.bar._fill_models()
+        self.keys.assert_not_called()
+        self.assertFalse(self.bar.go.disabled)
+        self.assertNotIn("cloud:", repr(self.bar.prefs))
+        self.assertEqual(self.bar.variation_count("generate"), 1)
+        self.assertEqual(self.bar.variations.get(), 5)
+        self.assertTrue(any("API charges" in w.cget("text") for w in self.widgets(tk.Label, main=True)))
+        self.ws.target = "image"
+        self.ws.drafts["generate"].set("a river")
+        self.ws.submit()
+        kind, params = self.service.start.call_args.args
+        self.assertEqual((kind, params["model"], params["variations"]), ("generate", MODEL, 1))
+        self.assertGreater(params["width"], 0)
+        self.service.app.install_model.assert_not_called()
+        self.ws.navigate("fill")
+        self.assertNotIn(MODEL, self.bar._model_ids.values())
+
+    def test_remove_and_shared_expand_are_separate_from_edit(self):
+        self.enable()
+        self.bar.pick_variations(4)
+        with patch.object(self.bar.settings_view, "generation_options", return_value={}) as local:
+            self.ws.navigate("remove")
+            self.select()
+            display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
+            self.assertEqual(display.source, "OpenAI")
+            self.assertIn("API charges", display.count)
+            self.ws.submit()
+            kind, params = self.service.start.call_args.args
+            self.assertEqual((kind, params["removal"], params["remove"]), ("fill", MODEL, True))
+            self.assertNotIn("adviceKey", params)
+            self.assertEqual(params["variations"], 1)
+            self.ws._method("Automatic")
+            self.assertNotEqual(self.bar._model(), MODEL)
+            self.ws.navigate("fill")
+            self.select()
+            self.ws.drafts["fill"].set("green foliage")
+            self.ws.submit()
+            self.assertEqual(self.service.start.call_args.args[1]["model"], MODEL)
+            self.ws.navigate("expand")
+            self.assertNotEqual(self.bar._model(), MODEL)
+            self.select()
+            self.ws.submit(margins=(0, 0, 120, 0))
+            params = self.service.start.call_args.args[1]
+            self.assertEqual(params["model"], MODEL)
+            self.assertEqual(params["_canvas_request"].margins, (0, 0, 120, 0))
+            self.assertEqual(params["variations"], 1)
+            local.assert_not_called()
+        self.ws.navigate("fill")
+        self.assertEqual(self.bar._model(), MODEL)
+
+    def test_unavailable_pick_does_not_turn_into_a_local_request(self):
+        self.enable()
+        self.ws.navigate("remove")
+        self.select()
+        self.cloud.configure({"allow_images": False})
+        self.bar._fill_models()
+        self.assertEqual(self.bar.model_choice.get(), canvas_cloud.UNAVAILABLE)
+        self.assertNotIn(MODEL, self.bar._model_ids.values())
+        self.assertTrue(self.bar.go.disabled)
+        self.ws.submit()
+        self.service.start.assert_not_called()
+        self.ws._method("Automatic")
+        self.assertFalse(self.bar.go.disabled)
+        self.ws.navigate("generate")
+        self.assertIn(MODEL, self.bar._model_ids.values())
+
+    def test_managed_expand_and_per_tool_add_without_losing_local_choices(self):
+        self.service.app.settings.remote_fibo = False
+        self.cloud.configure({"enabled": True, "allow_images": True, "providers": {"openai": {"enabled": True}}})
+        self.bar.refresher.get()["models"]["expand"] = [("local-expand", "Local painter")]
+        self.ws.navigate("expand")
+        self.assertEqual(self.bar.tab.get(), "expand")
+        self.ws.panel("models")
+        self.choose("ComfyUI", "OpenAI")
+        self.choose("All tools", "Expand")
+        self.widgets(tk.Entry)[0].insert(0, "2.5 flare")
+        self.find("Add").invoke()
+        self.assertEqual(self.cloud.choices("edit"), [])
+        self.assertEqual(self.cloud.choices("generate"), [])
+        self.find("Done").invoke()
+        self.ws.sync()
+        self.assertEqual(self.bar._model(), "local-expand")
+        self.find("Local painter   ▾", main=True).invoke()
+        self.assertEqual(self.ws.side_key, "method")
+        self.select()
+        self.ws.submit(margins=(0, 0, 120, 0))
+        kind, params = self.service.start.call_args.args
+        self.assertEqual((kind, params["model"]), ("fill", MODEL))
+        self.assertEqual(params["_canvas_request"].margins, (0, 0, 120, 0))
+
+    def test_cloud_guidance_and_reset_for_incompatible_local_controls(self):
+        self.enable()
+        self.ws.navigate("generate")
+        self.ws.settings["generate"] = {"seed": 42, "negative": "noise"}
+        self.select()
+        self.assertEqual(str(self.find("Generate", main=True)["state"]), "disabled")
+        self.assertTrue(any("Reset Advanced" in w.cget("text") for w in self.widgets(tk.Label, main=True)))
+        self.ws.panel("advanced")
+        self.find("Reset").invoke()
+        self.find("Done").invoke()
+        self.ws.sync()
+        self.assertEqual(str(self.find("Generate", main=True)["state"]), "normal")
+        self.assertEqual(str(self.find("Reference", main=True)["state"]), "disabled")
+        self.service.start.assert_not_called()
+
+    def test_cloud_edit_blocks_attached_references_without_clearing_them(self):
+        self.enable()
+        file = self.profile / "sample.png"
+        Image.new("RGB", (12, 12), "red").save(file)
+        self.service.references.add_files([file])
+        self.ws.navigate("fill")
+        self.select()
+        self.assertTrue(self.bar.go.disabled)
+        self.ws.submit()
+        self.service.start.assert_not_called()
+        self.assertEqual(len(self.service.references.rows()), 1)

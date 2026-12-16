@@ -11,8 +11,8 @@ from PIL import Image, ImageDraw
 
 from openfill import ui_expand as geometry
 
+from . import canvas_cloud, ui
 from . import canvas_widgets as cw
-from . import ui
 from .expand_view import TK_CURSORS
 
 EDGES = ("Left", "Top", "Right", "Bottom")
@@ -91,6 +91,12 @@ class _Expand:
         prompt = card.field = cw.entry(row, self.ws.drafts["expand"], width=22, fill="x", expand=True)
         prompt.bind("<Return>", self.submit)
         cw.prompt_tip(prompt, "Describe what should continue into the new space.")
+        self.model_row = cw.frame(area, pady=(0, 4))
+        self.model = cw.button(self.model_row, "", lambda: self.ws.panel("method"), expand=True, fill="x",
+                               side="top" if compact else "left")
+        ui.tip(self.model, lambda _: self.bar.model_choice.get() or "Choose model")
+        self.model_note = cw.label(self.model_row, "", small=True, color=cw.DIM, side="bottom" if compact else "right")
+        self.prompt_row = prompt_row
         card.numeric_fields = []
         for i, name in enumerate(EDGES):
             if not i or (compact and i == 2):
@@ -173,7 +179,27 @@ class _Expand:
             if view.image_key == (doc["name"], *self.size) and view.thumbnail is not None:
                 self.use_local_thumb = False
                 self._loaded(key, view.thumbnail)
-        self.go.configure(state="normal" if self.size and not pc.get("waiting") else "disabled")
+        ready = bool(self.size and not pc.get("waiting"))
+        # Keep the compact shared-engine layout when it only offers Automatic.
+        choices = getattr(self.bar, "_model_ids", {})
+        if any(map(canvas_cloud.manual, choices.values())) or "outpaint" in getattr(self.bar, "_cloud_picks", {}):
+            if not self.model_row.winfo_manager():
+                self.model_row.pack(fill="x", after=self.prompt_row, pady=(0, 4))
+            choice = self.bar.model_choice.get()
+            manual = canvas_cloud.manual(self.bar._model())
+            message = canvas_cloud.NOTE if manual else ""
+            if manual and canvas_cloud.pending_settings(self.ws):
+                message = "Reset Advanced settings to use this model."
+                ready = False
+            label = ui.ellipsize(choice or "Choose model", self.bar.fonts.body, 257)
+            if label + "   ▾" != self.model.cget("text"):
+                self.model.configure(text=label + "   ▾")
+            if message != self.model_note.cget("text"):
+                self.model_note.configure(text=message)
+            ready = ready and not self.bar.go.disabled
+        elif self.model_row.winfo_manager():
+            self.model_row.pack_forget()
+        self.go.configure(state="normal" if ready else "disabled")
 
     def load(self):
         if self.loading or not self.size or self.bar.service.busy() or self.bar.service.layers:
