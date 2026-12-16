@@ -106,6 +106,11 @@ def _connect(card, status, *, source=None, retry=False):
             summary = ui.ellipsize(" ".join(message.split()), bar.fonts.small, 880)
             status.configure(text=summary, fg=cw.MINT if ok else WARNING)
 
+    _check_computer(bar, mode, source, finish)
+
+
+def _check_computer(bar, mode, source, finish):
+    """Run the same non-blocking check for the toolbar menu and the settings card."""
     def run():
         try:
             if source is not None:
@@ -120,6 +125,59 @@ def _connect(card, status, *, source=None, retry=False):
         bar.call_soon(finish, ok, message)
 
     threading.Thread(target=run, name="OpenFill connection check", daemon=True).start()
+
+
+def engine_menu(ws, menu, choose):
+    """Offer the active tool's computer, or the shared computer when routing is off."""
+    bar, mode = ws.bar, mode_for(ws.mode)
+    service = bar.service
+    data = service.routes.describe()
+    routed = data["enabled"]
+    scope = f"{mode.title()} computer" if routed else "Shared computer"
+    model = bar._model() if mode != "select" else None
+    cloud = f" · {canvas_cloud.provider_name(model)} stays selected" if canvas_cloud.manual(model) else ""
+    menu.add_command(label=scope + cloud, state="disabled")
+    if routed:
+        choices, current = _routes(data, mode), data["routes"][mode]
+    else:
+        choices = _computers(service, data)
+        current = data["sharedId"] if "sharedId" in data else service.app.settings.fibo_source
+
+    def check(source=None):
+        def finish(ok, _detail):
+            # Keep server URLs and backend error details out of the floating notice.
+            ws.notice("Computer connected." if ok else "Could not connect. Check Computer settings.")
+
+        _check_computer(bar, mode, source, finish)
+
+    def switch(key, name):
+        if key == current:
+            return
+        fresh = service.routes.describe()
+        if fresh["enabled"] != routed:
+            ws.notice("Computer assignments changed. Choose the computer again.")
+            return
+        if not routed:
+            check(key)
+            return
+        try:
+            service.configure_engines(True, {**fresh["routes"], mode: key})
+        except (RuntimeError, ValueError, OSError):
+            ws.notice("Could not save the computer assignment. Check Computer settings.")
+            return
+        bar.refresher.wake.set()
+        ws.notice(f"{scope} set to {name}.")
+
+    if choices:
+        menu.engine_choice = tk.StringVar(menu, current)
+        for name, key in choices:
+            menu.add_radiobutton(label=_short_label(name, bar.fonts.body, 340), value=key,
+                                 variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
+    else:
+        menu.add_command(label=data["shared"], state="disabled")
+    menu.add_separator()
+    menu.add_command(label="Check connection", command=choose(check))
+    menu.add_command(label="Computer settings…", command=choose(lambda: ws.panel("engine")))
 
 
 def _assign(card, status, enabled, mode=None, choice=None):

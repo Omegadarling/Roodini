@@ -5,7 +5,7 @@
 import tkinter as tk
 from tkinter import filedialog
 
-from . import canvas_cloud, generate_size, ui
+from . import canvas_cloud, canvas_dropdown, generate_size, ui
 from . import canvas_widgets as cw
 from .edit_plan import AUTO_EDIT
 from .removal_advice import AUTO
@@ -132,7 +132,7 @@ def prompt(card):
         unit = cw.label(sizing, "MP", color=cw.DIM)
         dimensions = cw.label(sizing, "", color=cw.MINT, small=True, padx=(7 if compact else 14, 3))
     row = cw.frame(pad, pady=(gap, 0))
-    model = cw.button(row, "Choose model", lambda: ws.panel("method"), fill="y")
+    model = cw.button(row, "Choose model", lambda: canvas_dropdown.show(ws, model), fill="y")
     model.configure(justify="left", pady=2 if compact else 6)
     ui.tip(model, lambda _: bar.model_choice.get() or "Choose model")
     model_key = None
@@ -292,7 +292,7 @@ def pixels(card):
     cw.label(row, "px", color=cw.DIM, side="right")
     field = cw.entry(row, var, width=6, side="right")
     row = cw.frame(body, pady=8)
-    for n in (1, 2, 4, 6, 8, 12):
+    for n in canvas_dropdown.GROW_AMOUNTS:
         cw.button(row, str(n), lambda v=n: var.set(str(v)), tone="active" if n == ws.pixels else "", padx=2)
     info = cw.label(cw.frame(body), f"Choose 1–{MAX_GROW_PIXELS} px, then click Grow.", color=cw.DIM, small=True)
 
@@ -322,8 +322,7 @@ def view(card):
             card.close()
         ws._editor(value, key)
 
-    for label, value in (("Fit on screen", "fit"), ("Actual pixels       100%", "actual"),
-                         ("Zoom in                 +", "zoom_in"), ("Zoom out               −", "zoom_out")):
+    for label, value in canvas_dropdown.VIEW_ACTIONS:
         cw.button(card.body, label, lambda v=value: choose(v), tone="flat", side="top",
                   fill="x", padx=9, pady=2).configure(anchor="w", width=23)
 
@@ -365,7 +364,7 @@ def references(card):
     bar = card.bar
     generate = card.ws.mode == "generate"
     header = cw.header(card, ("Generate" if generate else "Edit") + " references")
-    cw.button(header, "Model", lambda: card.ws.panel("method"), tone="flat", side="right")
+    model = cw.button(header, "Model   ▾", lambda: canvas_dropdown.show(card.ws, model), tone="flat", side="right")
     area = cw.frame(card.body, padx=11, pady=9)
     description = cw.label(cw.frame(area), "", color=cw.DIM, small=True)
     description.configure(wraplength=340, justify="left")
@@ -427,16 +426,16 @@ def advanced(card):
     manual = tk.BooleanVar(area, "strength" in values)
     line = cw.frame(area, pady=(0, 7))
     cw.label(line, "Model")
-    model = cw.button(line, _method_text(bar, 246), lambda: ws.panel("method"), side="right")
+    model = cw.button(line, _method_text(bar, 246), lambda: canvas_dropdown.show(ws, model), side="right")
     model.configure(justify="left")
     ui.tip(model, lambda _: bar.model_choice.get() or "Choose model")
-    cloud = canvas_cloud.manual(bar._model())
-    if cloud:
-        hint = "Cloud models need a random seed and an empty Avoid field."
-        if mode == "fill":
-            hint += " Leave Change amount off."
-        note = cw.label(cw.frame(area, pady=(0, 5)), hint, small=True, color=cw.DIM)
-        note.configure(wraplength=320, justify="left")
+    model_row = line
+    hint = "Cloud models need a random seed and an empty Avoid field."
+    if mode == "fill":
+        hint += " Leave Change amount off."
+    guidance = cw.frame(area, pady=(0, 5))
+    note = cw.label(guidance, hint, small=True, color=cw.DIM)
+    note.configure(wraplength=320, justify="left")
     if mode == "fill":
         line = cw.frame(area, pady=(0, 7))
         cw.check(line, "Change amount", manual)
@@ -449,10 +448,31 @@ def advanced(card):
     cw.entry(row, seed, width=15, side="right")
     cw.label(cw.frame(area, pady=(10, 4)), "Avoid")
     cw.prompt_tip(cw.entry(cw.frame(area), avoid, width=39, fill="x", expand=True))
-    if mode in ("fill", "generate") and (not cloud or bar.references.current_rows()):
-        cw.button(cw.frame(area, pady=(8, 0)), "Reference images   +", lambda: ws.panel("references"),
-                  tone="flat")
-    cw.line(area)
+    refs = cw.frame(area, pady=(8, 0))
+    cw.button(refs, "Reference images   +", lambda: ws.panel("references"), tone="flat")
+    rule = cw.line(area)
+
+    # The menu leaves this inspector open. Refresh only the parts that depend
+    # on the model, preserving focus and all the fields the artist is editing.
+    last = None
+
+    def refresh():
+        nonlocal last
+        cloud = canvas_cloud.manual(bar._model())
+        show_refs = mode in ("fill", "generate") and (not cloud or bool(bar.references.current_rows()))
+        key = bar.model_choice.get(), cloud, show_refs
+        if key == last:
+            return
+        last = key
+        _text(model, _method_text(bar, 246))
+        if cloud:
+            guidance.pack(after=model_row, fill="x", pady=(0, 5))
+        else:
+            guidance.pack_forget()
+        if show_refs:
+            refs.pack(before=rule, fill="x", pady=(8, 0))
+        else:
+            refs.pack_forget()
 
     def reset():
         seed.set("Random")
@@ -486,6 +506,8 @@ def advanced(card):
     row = cw.frame(area, pady=(6, 0))
     cw.button(row, "Reset", reset)
     cw.button(row, "Done", done, tone="go", fill="x", expand=True)
+    refresh()
+    return refresh
 
 
 def settings(card):

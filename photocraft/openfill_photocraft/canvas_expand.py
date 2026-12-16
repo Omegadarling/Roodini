@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 from openfill import ui_expand as geometry
 
-from . import canvas_cloud, ui
+from . import canvas_cloud, canvas_dropdown, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
 
@@ -92,8 +92,8 @@ class _Expand:
         prompt.bind("<Return>", self.submit)
         cw.prompt_tip(prompt, "Describe what should continue into the new space.")
         self.model_row = cw.frame(area, pady=(0, 4))
-        self.model = cw.button(self.model_row, "", lambda: self.ws.panel("method"), expand=True, fill="x",
-                               side="top" if compact else "left")
+        self.model = cw.button(self.model_row, "", lambda: canvas_dropdown.show(self.ws, self.model),
+                               expand=True, fill="x", side="top" if compact else "left")
         ui.tip(self.model, lambda _: self.bar.model_choice.get() or "Choose model")
         self.model_note = cw.label(self.model_row, "", small=True, color=cw.DIM, side="bottom" if compact else "right")
         self.prompt_row = prompt_row

@@ -6,6 +6,8 @@ In **Generate**, choose **New image** to set an aspect ratio and a target in meg
 
 Canvas puts movable controls over PhotoCraft. Click **Joey** or the **OpenFill** name to hide them. Click the small Joey logo to restore them. The **×** on the computer toolbar also hides the controls. Your prompt and toolbar positions stay in place, and jobs keep running.
 
+Use the dropdown arrows to pick a model, computer, zoom action or Grow amount. Select an item to close the menu, or dismiss it with Escape or a click outside. Choosing a pixel amount sets the next **Grow** step. **Custom…** lets you type an exact amount. **Model details…**, **Manage models…** and **Computer settings…** open their full controls when you need them.
+
 Press **Ctrl+Alt+O** on Windows or Linux, or **Control+Option+O** on macOS. On Windows use the left Alt key. On Windows and macOS the shortcut also works from the PhotoCraft window launched by OpenFill. On Linux focus OpenFill first. The browser view remains available separately.
 
 Open **Settings → Generation** for generation options. Use **Settings → Computer** to choose an engine. **Local setup** appears there for a managed local engine. If PhotoCraft is too small for Canvas, only Joey appears until the window is enlarged. Deliberately hidden controls stay hidden when you resize the editor.

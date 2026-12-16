@@ -203,13 +203,40 @@ class CloudModelTests(unittest.TestCase):
         self.find("Done").invoke()
         self.ws.sync()
         self.assertEqual(self.bar._model(), "local-expand")
-        self.find("Local painter   ▾", main=True).invoke()
-        self.assertEqual(self.ws.side_key, "method")
-        self.select()
+        with patch.object(tk.Menu, "tk_popup", autospec=True) as popup:
+            self.find("Local painter   ▾", main=True).invoke()
+        menu = popup.call_args.args[0]
+        menu.invoke(next(label for label, key in self.bar._model_ids.items() if key == MODEL))
+        self.assertIsNone(self.ws.side)
+        self.assertEqual(self.bar._model(), MODEL)
         self.ws.submit(margins=(0, 0, 120, 0))
         kind, params = self.service.start.call_args.args
         self.assertEqual((kind, params["model"]), ("fill", MODEL))
         self.assertEqual(params["_canvas_request"].margins, (0, 0, 120, 0))
+
+    def test_switching_models_keeps_advanced_draft_and_refreshes_cloud_controls(self):
+        self.enable()
+        self.bar.refresher.get()["models"]["txt2img"] = [("test", "Painter")]
+        self.ws.navigate("generate")
+        self.ws.panel("advanced")
+        inspector = self.ws.side
+        seed, avoid = self.widgets(tk.Entry)
+        seed.delete(0, "end")
+        seed.insert(0, "123")
+        avoid.insert(0, "fog")
+        refs = self.find("Reference images   +").master
+        picker = self.find("Painter   ▾")
+        for model_id in (MODEL, "test"):
+            label = next(n for n, key in self.bar._model_ids.items() if key == model_id)
+            with patch.object(tk.Menu, "tk_popup", autospec=True) as popup:
+                picker.invoke()
+            popup.call_args.args[0].invoke(label)
+            self.assertEqual(self.bar._model(), model_id)
+            self.assertIs(self.ws.side, inspector)
+            self.assertEqual((seed.get(), avoid.get()), ("123", "fog"))
+            guidance = next(w.master for w in self.widgets(tk.Label) if "Cloud models need" in w["text"])
+            self.assertEqual(bool(guidance.winfo_manager()), model_id == MODEL)
+            self.assertEqual(bool(refs.winfo_manager()), model_id == "test")
 
     def test_cloud_guidance_and_reset_for_incompatible_local_controls(self):
         self.enable()

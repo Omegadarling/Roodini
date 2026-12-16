@@ -776,6 +776,7 @@ class CanvasTests(unittest.TestCase):
 
     def test_advanced_values_survive_reference_and_model_links(self):
         ws = self.canvas
+        self.bar.refresher.get()["models"]["txt2img"] = [("test", "Painter"), ("basic", "Basic")]
         ws.navigate("generate")
         ws.panel("advanced")
         seed, avoid = self._widgets(ws.side.body, tk.Entry)
@@ -789,9 +790,15 @@ class CanvasTests(unittest.TestCase):
         seed, avoid = self._widgets(ws.side.body, tk.Entry)
         self.assertEqual((seed.get(), avoid.get()), ("74", "snow"))
         seed.insert("end", "1")
-        next(b for b in self._widgets(ws.side.body, tk.Button) if b["text"].endswith("▾")).invoke()
-        self.assertEqual(ws.side_key, "method")
+        inspector = ws.side
+        button = next(b for b in self._widgets(inspector.body, tk.Button) if b["text"].endswith("▾"))
+        with patch.object(tk.Menu, "tk_popup", autospec=True) as popup:
+            button.invoke()
+        popup.call_args.args[0].invoke("Basic")
+        self.assertIs(ws.side, inspector)
+        self.assertEqual((seed.get(), avoid.get()), ("741", "snow"))
         self.assertEqual(ws.settings["generate"]["seed"], 741)
+        self.assertEqual(button["text"], "Basic   ▾")
 
     def test_submit_uses_visible_advanced_values_after_hiding_gui(self):
         ws = self.canvas

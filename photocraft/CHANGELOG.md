@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.44.3
+
+- Choose a model, removal method, Grow amount, view action or computer directly from a native dropdown. Esc and outside clicks dismiss the menu. The current choice is marked.
+- Changing models in Advanced or References keeps the inspector and its draft fields open. Model details, exact pixel entry and computer configuration remain available as explicit menu items.
+
 ### 0.44.2
 
 - Use **Per mode for all** in Manage models to switch the installed models on the current engine in one click. Search and tool filters do not limit the switch.

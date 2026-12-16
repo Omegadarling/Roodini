@@ -151,20 +151,22 @@ def symbol_button(parent, text, command, **options):
     return b
 
 
-def popup(button, menu):
+def popup(button, menu, *, offset=None):
     """Keep native menu commands alive through Windows' deferred dispatch."""
     def dispose(_event=None):
         # A choice can replace the entire card. Let the root own the cleanup.
         menu._root().after_idle(lambda: menu.winfo_exists() and menu.destroy())
 
     try:
-        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        dx, dy = offset if offset is not None else (0, button.winfo_height())
+        menu.tk_popup(button.winfo_rootx() + dx, button.winfo_rooty() + dy)
     finally:
         if menu.winfo_exists():
-            menu.grab_release()
             if menu.winfo_ismapped():
-                menu.bind("<Unmap>", dispose)
+                # X11 posts asynchronously. Tk needs its grab to dismiss on an outside click.
+                menu.bind("<Unmap>", dispose, add="+")
             else:
+                menu.grab_release()
                 dispose()
 
 

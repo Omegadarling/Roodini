@@ -1,5 +1,11 @@
 # OpenFill for PhotoCraft development notes
 
+## 0.44.3 · Canvas dropdowns · 2026-12-16
+
+All Canvas down arrows open native menus. Use canvas_dropdown.show for model buttons and the drawn strip actions. The hit rectangle determines the anchor in compact and full layouts. Use the live menu inventory, including provider labels and Automatic. Check tool, job and model identity again on delayed dispatch. Keep the original document key for view commands. Grow presets only set the increment. The custom amount, model details and computer configuration still have explicit menu items.
+
+Opening or dismissing a menu must preserve the current inspector. Advanced refreshes its model label, cloud guidance and reference controls in place. Computer selection follows the existing shared or per-tool route. Expand uses the Edit computer. A model choice never submits a request. For Windows exercise the selected command after tk_popup returns, before idle cleanup. On X11 leave the native grab in place while the menu is mapped so a click outside dismisses it.
+
 ## 0.44.2 · All installed models in Per mode · 2026-12-16
 
 Use Per mode for all in the desktop and browser model managers. Derive the switch from installed, runnable model IDs with supportedModes in the complete current inventory before search, filters and scroll layout. Mixed goes to Per mode. Exclude downloads, assets and cloud entries. Visibility preferences remain shared by model ID across routed engines.

@@ -510,7 +510,15 @@ class Workspace:
         elif action == "refine":
             self._pick_tool = "mask"
             self.panel("refine")
-        elif action in ("method", "pixels", "view", "engine", "settings", "layout"):
+        elif action in ("method", "pixels", "view", "engine"):
+            from . import canvas_dropdown
+
+            # Anchor to the actual hit, including compact strips and the repair-count link.
+            for x, y, width, height, name, _ in strip.hits:
+                if name == action and x <= event.x < x + width and y <= event.y < y + height:
+                    canvas_dropdown.show(self, strip.cv, action, (x, y + height))
+                    break
+        elif action in ("settings", "layout"):
             self.panel(action)
         elif action == "cast":
             bar.remove_cast.set(not bar.remove_cast.get())
