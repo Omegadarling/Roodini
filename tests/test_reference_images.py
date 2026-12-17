@@ -49,7 +49,7 @@ class ReferenceImageTests(unittest.TestCase):
 
     def test_comfy_uploads_extra_references_in_order_and_keeps_target_cache_identity(self):
         req = request(self.qwen, (self.first, self.second))
-        self.backend.inpaint(req)
+        first = self.backend.inpaint(req)
         uploads = [item.args for item in self.client.upload_image.call_args_list]
         self.assertEqual(len(uploads), 4)
         self.assertEqual(uploads[2][1], workflow.probe_safe_png(self.first))
@@ -61,11 +61,11 @@ class ReferenceImageTests(unittest.TestCase):
             self.assertEqual(graph["encode"]["inputs"][f"images.image_{index}"], [node_id, 0])
             self.assertEqual(graph[node_id]["inputs"]["image"], f"openfill/{filename}")
         self.client.upload_image.reset_mock()
-        self.backend.inpaint(replace(req, reference_images=(self.second, self.first)))
+        second = self.backend.inpaint(replace(req, reference_images=(self.second, self.first)))
         reordered = [item.args for item in self.client.upload_image.call_args_list]
         self.assertEqual(reordered, [uploads[0], uploads[1], uploads[3], uploads[2]])
-        next_graph = self.backend._run.call_args.args[0]
-        self.assertNotEqual(graph["save"]["inputs"]["filename_prefix"], next_graph["save"]["inputs"]["filename_prefix"])
+        # The job id (the saved results' name on this computer) follows the references' order.
+        self.assertNotEqual(first.info["job"], second.info["job"])
 
     def test_backend_rejects_unsupported_and_malformed_references_before_upload(self):
         for spec, ref, message in (

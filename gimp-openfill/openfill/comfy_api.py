@@ -5,16 +5,19 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import socket
+import threading
 import time
 import uuid
 from collections.abc import Callable
-from http.client import IncompleteRead
+from http.client import IncompleteRead, RemoteDisconnected
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+from . import engine_files
 from .websocket import OP_BINARY, OP_TEXT, WebSocket, WebSocketError, ws_url
 
 ProgressCallback = Callable[[float, str], None]
@@ -24,6 +27,118 @@ ProgressCallback = Callable[[float, str], None]
 # about 2 s of SYN retries, so the health check first probes the port with this short timeout.
 LOOPBACK_PROBE_TIMEOUT = 0.5
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+# A /history poll while a job runs gets this long. One that gets no answer counts as "no entry yet" until the
+# server has been unreachable for ComfyClient.HISTORY_GRACE_S, so a short limit only makes a silence show sooner.
+POLL_TIMEOUT_S = 5.0
+# Cancel removes our prompt from the queue with this limit: a computer that does not answer must not hold the job.
+CANCEL_TIMEOUT_S = 3.0
+# ComfyUI stops one prompt by its id (POST /interrupt {"prompt_id": ...}) from this version on. Older or unknown
+# versions only get the queue delete: a bare /interrupt stops whatever runs, also another person's job.
+INTERRUPT_BY_ID = (0, 3, 57)
+
+# Who hears about the requests to each server: the PhotoCraft companion's engine_link.EngineLink. A watcher has
+# seen(ok, kind, started), told after every request, and given_up(), asked while a job waits for its result. Without
+# a watcher, which is how the GIMP plug-in runs, nothing here changes what a request does, and a watcher that fails
+# is ignored.
+_WATCHERS: dict[str, object] = {}
+_VERSIONS: dict[str, str] = {}  # base URL -> the ComfyUI version /system_stats reported
+_CANCELLED: dict[str, list[str]] = {}  # base URL -> the prompts this process cancelled there, newest last
+_REGISTRY_LOCK = threading.Lock()
+
+
+def watch(base_url: str, watcher: object | None) -> None:
+    """Tell ``watcher`` about every request to ``base_url`` (None stops it)."""
+    key = base_url.rstrip("/")
+    with _REGISTRY_LOCK:
+        if watcher is None:
+            _WATCHERS.pop(key, None)
+        else:
+            _WATCHERS[key] = watcher
+
+
+def _seen(base_url: str, ok: bool, kind: str = "", started: float | None = None) -> None:
+    watcher = _WATCHERS.get(base_url)
+    if watcher is None:
+        return
+    try:
+        watcher.seen(ok, kind, time.monotonic() if started is None else started)
+    except Exception:  # noqa: BLE001 - a watcher never changes what a request does
+        pass
+
+
+def _given_up(base_url: str) -> bool:
+    """Whether the watcher of ``base_url`` says the server has clearly stopped (never without a watcher)."""
+    watcher = _WATCHERS.get(base_url)
+    if watcher is None:
+        return False
+    try:
+        return bool(watcher.given_up())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def failure_kind(error: BaseException | None) -> str:
+    """How a request that got no HTTP answer failed: "refused" (nothing listens), "closed" (the connection was
+    dropped), "timeout", "unreachable" (no route or no such name) or "other". Told by the exception's class, so it
+    reads the same on Windows, macOS and Linux."""
+    for _ in range(4):  # a ComfyApiError wraps a URLError, which wraps the socket's own error
+        if isinstance(error, ComfyApiError):
+            error = error.__cause__
+        elif (isinstance(error, URLError) and not isinstance(error, HTTPError)
+              and isinstance(error.reason, BaseException)):
+            error = error.reason
+        else:
+            break
+    if isinstance(error, ConnectionRefusedError):
+        return "refused"
+    if isinstance(error, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, RemoteDisconnected,
+                          IncompleteRead)):
+        return "closed"
+    if isinstance(error, (socket.timeout, TimeoutError)) or getattr(error, "winerror", None) == 10060:
+        return "timeout"
+    if isinstance(error, socket.gaierror) or getattr(error, "errno", None) in (errno.EHOSTUNREACH, errno.ENETUNREACH) \
+            or getattr(error, "winerror", None) in (10051, 10065):
+        return "unreachable"
+    return "other"
+
+
+def note_version(base_url: str, text: object) -> None:
+    """Remember the ComfyUI version a server reported (``system_stats()["system"]["comfyui_version"]``)."""
+    if isinstance(text, str) and text.strip():
+        with _REGISTRY_LOCK:
+            _VERSIONS[base_url.rstrip("/")] = text.strip()
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    """(0, 44, 0) for "0.44.0" or "v0.44.0-12-gabc"; None for "", "nightly" and the like."""
+    head = text.strip().lstrip("vV").split("-")[0].split("+")[0]
+    parts = head.split(".")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def prompt_interrupt_supported(client: ComfyClient, lookup: bool = False) -> bool:
+    """Whether ``client``'s server can stop one prompt by its id. Unknown or odd versions say no. ``lookup`` may ask
+    /system_stats once (within ``CANCEL_TIMEOUT_S``) when the version is not known yet."""
+    with _REGISTRY_LOCK:
+        text = _VERSIONS.get(client.base_url)
+    if text is None and lookup:
+        try:
+            stats = client._json("GET", "/system_stats", timeout=CANCEL_TIMEOUT_S)
+            note_version(client.base_url, ((stats or {}).get("system") or {}).get("comfyui_version"))
+        except (ComfyApiError, AttributeError, TypeError, ValueError):
+            return False
+        with _REGISTRY_LOCK:
+            text = _VERSIONS.get(client.base_url)
+    version = _version(text) if text else None
+    return version is not None and version >= INTERRUPT_BY_ID
+
+
+def cancelled_here(base_url: str) -> tuple[str, ...]:
+    """The prompts this process cancelled on ``base_url`` (the last 20)."""
+    with _REGISTRY_LOCK:
+        return tuple(_CANCELLED.get(base_url.rstrip("/"), ()))
 
 
 class ComfyApiError(RuntimeError):
@@ -104,6 +219,7 @@ class ComfyClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.client_id = client_id or uuid.uuid4().hex
+        self.last_failure = ""  # how the last request without an HTTP answer failed (failure_kind)
 
     # low level -----------------------------------------------------------
 
@@ -119,10 +235,18 @@ class ComfyClient:
         if content_type:
             headers["Content-Type"] = content_type
         req = Request(self.base_url + path, data=body, headers=headers, method=method)
+        started = time.monotonic() if self.base_url in _WATCHERS else None  # no clock read without a watcher
         try:
             with urlopen(req, timeout=timeout or self.timeout) as resp:
-                return resp.read()
+                data = resp.read()
+            _seen(self.base_url, True, "", started)
+            return data
+        except IncompleteRead:
+            self.last_failure = "closed"
+            _seen(self.base_url, False, "closed", started)
+            raise
         except HTTPError as err:
+            _seen(self.base_url, True, "", started)  # the server answered, with an error of its own
             try:
                 raw = err.read()
             finally:
@@ -141,6 +265,8 @@ class ComfyClient:
                 f"{method} {path} -> HTTP {err.code}: {message}", err.code, payload.get("node_errors"), payload
             ) from err
         except (URLError, TimeoutError, ConnectionError, OSError) as err:
+            self.last_failure = failure_kind(err)
+            _seen(self.base_url, False, self.last_failure, started)
             raise ComfyApiError(f"{method} {path} failed: {err}") from err
 
     def _json(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
@@ -175,10 +301,13 @@ class ComfyClient:
             port = parts.port or (443 if parts.scheme == "https" else 80)
         except ValueError:
             return True
+        started = time.monotonic() if self.base_url in _WATCHERS else None
         try:
             with socket.create_connection((host, port), timeout=LOOPBACK_PROBE_TIMEOUT):
                 return True
         except OSError:
+            self.last_failure = "refused"  # nothing listens there (Windows reports a refusal only after ~2 s)
+            _seen(self.base_url, False, "refused", started)
             return False
 
     def system_stats(self) -> dict:
@@ -205,11 +334,18 @@ class ComfyClient:
         except (KeyError, TypeError, IndexError):
             return []
 
-    def upload_image(self, filename: str, data: bytes, subfolder: str = "openfill", overwrite: bool = True) -> str:
-        """POST multipart to ``/upload/image``; returns ``subfolder/filename``."""
+    def upload_image(self, filename: str, data: bytes, subfolder: str = "openfill", overwrite: bool = True,
+                     folder_type: str = "temp") -> str:
+        """POST multipart to ``/upload/image``; returns the name LoadImage takes: ``subfolder/filename``, followed
+        by `` [temp]`` or `` [output]`` when the server kept the file in that folder.
+
+        Uploads go to ComfyUI's temp folder, which ComfyUI empties each time it starts. A server that ignores the
+        type keeps them in its input folder, where the plain name finds them. The file is noted for the clean-up at
+        the end of the job (``engine_files``)."""
         boundary = "----OpenFill" + uuid.uuid4().hex
         filename, subfolder = _header_safe(filename), _header_safe(subfolder)
-        fields = {"type": "input", "subfolder": subfolder, "overwrite": "true" if overwrite else "false"}
+        folder_type = folder_type if folder_type in engine_files.KINDS else "temp"
+        fields = {"type": folder_type, "subfolder": subfolder, "overwrite": "true" if overwrite else "false"}
         body = bytearray()
         for key, value in fields.items():
             body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n').encode()
@@ -223,7 +359,10 @@ class ComfyClient:
         info = json.loads(raw.decode("utf-8"))
         name = info.get("name", filename)
         sub = info.get("subfolder", subfolder)
-        return f"{sub}/{name}" if sub else name
+        kind = info.get("type") if info.get("type") in ("temp", "output") else "input"
+        engine_files.note(self.base_url, kind, sub, name, data)
+        path = f"{sub}/{name}" if sub else name
+        return f"{path} [{kind}]" if kind != "input" else path
 
     def queue_prompt(self, graph: dict) -> str:
         """POST a workflow graph to /prompt; returns its prompt id."""
@@ -242,22 +381,24 @@ class ComfyClient:
 
     def _history_patiently(self, prompt_id: str, unreachable: dict[str, float]) -> dict | None:
         """:meth:`history`, but a server that is not reached (no HTTP answer at all) counts as
-        "no entry yet" until it has been unreachable for ``HISTORY_GRACE_S``."""
+        "no entry yet" until it has been unreachable for ``HISTORY_GRACE_S``, or until its watcher says it
+        has clearly stopped (refused or closed connections, see ``watch``). Each poll waits at most
+        ``POLL_TIMEOUT_S``."""
         try:
-            entry = self.history(prompt_id)
+            entry = self.history(prompt_id, timeout=min(self.timeout, POLL_TIMEOUT_S))
         except ComfyApiError as err:
             if err.status:
                 raise
             since = unreachable.setdefault("since", time.monotonic())
-            if time.monotonic() - since > self.HISTORY_GRACE_S:
+            if time.monotonic() - since > self.HISTORY_GRACE_S or _given_up(self.base_url):
                 raise
             return None
         unreachable.clear()
         return entry
 
-    def history(self, prompt_id: str) -> dict | None:
+    def history(self, prompt_id: str, timeout: float | None = None) -> dict | None:
         """The /history entry of ``prompt_id``, or None while it has none."""
-        info = self._json("GET", f"/history/{prompt_id}")
+        info = self._json("GET", f"/history/{prompt_id}", timeout=timeout)
         return info.get(prompt_id)
 
     def last_model_files(self) -> set[str]:
@@ -274,9 +415,9 @@ class ComfyClient:
                         names.add(value)
         return names
 
-    def queue(self) -> dict:
+    def queue(self, timeout: float | None = None) -> dict:
         """GET /queue (running and pending prompts)."""
-        return self._json("GET", "/queue")
+        return self._json("GET", "/queue", timeout=timeout)
 
     def interrupt(self) -> None:
         """POST /interrupt: stop the prompt that is running now."""
@@ -323,24 +464,75 @@ class ComfyClient:
         """Remove every pending prompt from the queue."""
         self._json("POST", "/queue", {"clear": True})
 
-    def cancel_prompt(self, prompt_id: str) -> None:
+    def cancel_prompt(self, prompt_id: str, timeout: float | None = None) -> None:
         """Delete only our pending prompt; a running job may finish on the server.
 
-        ComfyUI's interrupt endpoint targets whichever job is currently running.
+        ComfyUI's bare interrupt endpoint targets whichever job is currently running.
         A queue-read followed by interrupt has a race, so shared backends must
-        never use it for cancellation. The caller discards a late result.
+        never use it for cancellation (see :meth:`interrupt_prompt`). The caller
+        discards a late result. The prompt is remembered as cancelled here, so a
+        later run can say it waits for it (``cancelled_here``).
         """
         if prompt_id:
-            self._json("POST", "/queue", {"delete": [prompt_id]})
+            with _REGISTRY_LOCK:
+                ids = _CANCELLED.setdefault(self.base_url, [])
+                if prompt_id not in ids:
+                    ids.append(prompt_id)
+                    del ids[:-20]
+            self._json("POST", "/queue", {"delete": [prompt_id]}, **({"timeout": timeout} if timeout else {}))
 
-    def cancel_generation(self, prompt_id: str | None, *, shared_queue: bool) -> None:
-        """Cancel according to whether OpenFill manages the server's queue."""
+    def interrupt_prompt(self, prompt_id: str, timeout: float | None = None) -> None:
+        """Stop ``prompt_id`` if it is the one running, and nothing else: POST /interrupt with its id, which ComfyUI
+        honours from 0.3.57 on (``prompt_interrupt_supported``). Never a bare interrupt."""
+        if prompt_id:
+            self._json("POST", "/interrupt", {"prompt_id": prompt_id}, timeout=timeout)
+
+    def _queued_text(self, prompt_id: str) -> str:
+        """What our queued prompt waits for, from /queue: a run this process cancelled that still runs there, or the
+        jobs ahead of it. "" when that cannot be told (no answer, or our prompt is not waiting)."""
+        try:
+            info = self.queue(timeout=POLL_TIMEOUT_S)
+        except ComfyApiError:
+            return ""
+        running = [i for i in (info or {}).get("queue_running") or () if isinstance(i, (list, tuple)) and len(i) > 1]
+        pending = [i for i in (info or {}).get("queue_pending") or () if isinstance(i, (list, tuple)) and len(i) > 1]
+        ours = next((item for item in pending if item[1] == prompt_id), None)
+        if ours is None:
+            return ""
+        mine = set(cancelled_here(self.base_url))
+        if any(item[1] in mine for item in running):
+            return "Waiting for your cancelled run to finish…"
+        try:  # the pending list is the server's heap, not in order: what runs first has the lower number
+            ahead = len(running) + sum(1 for item in pending if item[1] != prompt_id and item[0] < ours[0])
+        except TypeError:
+            ahead = len(running) + len(pending) - 1
+        if ahead < 1:
+            return ""
+        return "1 job ahead of yours…" if ahead == 1 else f"{ahead} jobs ahead of yours…"
+
+    def cancel_generation(
+        self,
+        prompt_id: str | None,
+        *,
+        shared_queue: bool,
+        timeout: float | None = None,
+        stop_running: bool = False,
+    ) -> None:
+        """Cancel according to whether OpenFill manages the server's queue. On a shared server only our prompt is
+        deleted from the queue, each request within ``timeout``; ``stop_running`` also stops it if it is the one
+        running, where the server can stop one prompt by its id (``prompt_interrupt_supported``): never another
+        job."""
         if shared_queue:
             if prompt_id:
                 try:
-                    self.cancel_prompt(prompt_id)
+                    self.cancel_prompt(prompt_id, timeout=timeout)
                 except ComfyApiError:
                     pass
+                if stop_running and prompt_interrupt_supported(self):
+                    try:
+                        self.interrupt_prompt(prompt_id, timeout=timeout)
+                    except ComfyApiError:
+                        pass
             return
         for action in (self.interrupt, self.clear_queue):
             try:
@@ -372,9 +564,15 @@ class ComfyClient:
         it is not available. ``cancel()`` is polled every loop; when it
         returns True, a managed server is interrupted and its queue cleared.
         On a shared server only this pending prompt is removed and a running
-        job is left to finish. Either way :class:`ComfyApiError` ("cancelled") is raised. Raises
+        job is left to finish, unless the server can stop this one prompt by
+        its id (see ``prompt_interrupt_supported``). Either way its result is
+        discarded and :class:`ComfyApiError` ("cancelled") is raised. Raises
         :class:`ComfyApiError` on timeout and :class:`ComfyExecutionError`
         on failure.
+
+        With a watcher on the server (``watch``), every websocket message counts
+        as an answer, and while our prompt waits in the queue the progress line
+        says what it waits for (``_queued_text``).
         """
         ws: WebSocket | None = None
         try:
@@ -389,13 +587,15 @@ class ComfyClient:
         if progress:
             progress(0.0, queued_text)
         last_poll = 0.0
+        begun = last_queue = time.monotonic() if self.base_url in _WATCHERS else 0.0  # the queue line needs a watcher
+        moving = False  # our prompt has sent progress or a node event
         try:
             while True:
                 now = time.monotonic()
                 if now > deadline:
                     # Waiting behind someone else's render is not an inference
                     # timeout. Only extend while our exact prompt remains queued.
-                    pending = self.queue().get("queue_pending", []) if wait_for_queue else []
+                    pending = self.queue(timeout=POLL_TIMEOUT_S).get("queue_pending", []) if wait_for_queue else []
                     if any(len(item) > 1 and item[1] == prompt_id for item in pending):
                         deadline = now + max(60.0, activity_extension)
                         if progress:
@@ -403,8 +603,16 @@ class ComfyClient:
                     else:
                         raise ComfyApiError("timed out waiting for the backend")
                 if cancel and cancel():
-                    self.cancel_generation(prompt_id, shared_queue=shared_queue)
+                    self.cancel_generation(
+                        prompt_id, shared_queue=shared_queue, timeout=CANCEL_TIMEOUT_S, stop_running=True
+                    )
                     raise ComfyApiError("cancelled by the user")
+                if (progress and not moving and not unreachable and self.base_url in _WATCHERS
+                        and now - begun >= 3.0 and now - last_queue >= 3.0):
+                    last_queue = now
+                    text = self._queued_text(prompt_id)
+                    if text:
+                        progress(0.0, text)
                 if ws is not None:
                     try:
                         opcode, payload = ws.recv()
@@ -413,6 +621,8 @@ class ComfyClient:
                     except (WebSocketError, OSError):
                         ws = None
                         opcode, payload = None, b""
+                    if opcode is not None:
+                        _seen(self.base_url, True)  # the server is there
                     if opcode is not None and activity_extension > 0:
                         deadline = max(deadline, time.monotonic() + activity_extension)
                     if opcode == OP_BINARY and preview is not None:
@@ -425,6 +635,8 @@ class ComfyClient:
                         kind, data = msg.get("type"), msg.get("data") or {}
                         if data.get("prompt_id") not in (None, prompt_id) and kind != "status":
                             continue
+                        if kind in ("progress", "executing") and data.get("prompt_id") == prompt_id:
+                            moving = True
                         if kind == "progress":
                             value, maximum = data.get("value", 0), max(1, data.get("max", 1))
                             frac = (done_steps + value) / max(total_steps, maximum)
@@ -478,16 +690,21 @@ class ComfyClient:
         return entry
 
     def output_images(self, history_entry: dict, node_id: str | None = None) -> list[bytes]:
-        """Download every image produced by ``node_id`` (or all SaveImage nodes)."""
+        """Download the images ``node_id`` produced: its saved ("output") images, or when it saved none its previews
+        ("temp", PreviewImage); without a node, every saved image. Each download is noted for the clean-up at the end
+        of the job (``engine_files``)."""
         outputs = history_entry.get("outputs", {})
         images: list[bytes] = []
         for nid, out in outputs.items():
             if node_id is not None and nid != node_id:
                 continue
-            for img in out.get("images", []):
-                if img.get("type") != "output":
-                    continue
-                images.append(self.view(img["filename"], img.get("subfolder", ""), "output"))
+            found = [img for img in out.get("images", []) if img.get("type") in ("output", "temp")]
+            saved = [img for img in found if img.get("type") == "output"]
+            for img in saved if saved or node_id is None else found:
+                kind, subfolder = img["type"], img.get("subfolder", "")
+                data = self.view(img["filename"], subfolder, kind)
+                engine_files.note(self.base_url, kind, subfolder, img["filename"], data)
+                images.append(data)
         return images
 
 

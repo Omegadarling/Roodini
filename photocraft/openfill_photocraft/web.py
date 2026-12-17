@@ -25,7 +25,7 @@ from openfill.backend import describe_error
 from openfill.config import normalize_model_modes, normalize_panel_layout, row_visible, validate_fibo_settings
 from openfill.supervisor import read_json, write_json
 
-from . import __version__, generate, tips
+from . import __version__, generate, layer_scope, tips
 from .references import MAX_UPLOAD
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
@@ -59,8 +59,12 @@ EDITABLE = {
 }
 
 # The two checkboxes both panels show, under the names the native panel has always saved them by: Remove's
-# "With its shadow and reflection" and Select's "With its attached parts". Each is on until it is unticked.
-PANEL_OPTIONS = ("removeCast", "selectWhole")
+# "With its shadow and reflection" and Select's "With its attached parts". Each is on until it is unticked. The third
+# is the layer choice of Edit, Remove, Expand and Generate on a layer (layer_scope.OPTION): on is "This layer and what
+# is below it", off "Whole picture".
+PANEL_OPTIONS = ("removeCast", "selectWhole", layer_scope.OPTION)
+# The browser view's tools under the names layer_scope.view knows them by.
+SCOPE_MODES = {"edit": "fill", "fill": "fill", "remove": "remove", "expand": "expand", "generate": "generate"}
 OPTIONS_FILE = "panel-options.json"  # in the profile, beside selection-settings.json
 NATIVE_FILE = "bar.json"  # the native panel's own file, where they were first kept
 
@@ -129,7 +133,20 @@ class Api:
         ready = selecting or _comfy_set(app)
         pc = self.service.photocraft()
         area = area_label(getattr(self.service, "bridge", None), pc)
+        on_layer = self.option(layer_scope.OPTION)
+        scope = layer_scope.view(pc, SCOPE_MODES.get(mode, ""), on_layer).as_dict()
+        pc = {key: value for key, value in pc.items() if key != "layers"} if isinstance(pc, dict) else pc
+        from .engine_link import tool_state
+        from .engine_routes import mode_for
+
+        try:
+            computer = tool_state(self.service, mode_for(mode), {"comfy_ok": ready})
+            told = {"state": computer.state, "words": computer.words, "sentence": computer.sentence,
+                    "name": computer.name}
+        except (ValueError, AttributeError, TypeError):  # an unknown mode or an older service
+            told = None
         return {
+            "computer": told,
             "version": __version__,
             "job": self.service.state.snapshot(),
             "photocraft": dict(pc, selectionPercent=area) if area else pc,
@@ -146,6 +163,8 @@ class Api:
             ),
             "removeCast": self.option("removeCast"),
             "selectWhole": self.option("selectWhole"),
+            "layerAndBelow": on_layer,
+            "layerScope": scope,
             "activeModel": "" if selecting else app.active_model_id(),
             "comfyReady": ready,
             "comfyProblem": "" if ready else _comfy_problem(app),
@@ -261,6 +280,10 @@ class Api:
                 setattr(settings, k, v)
             raise
 
+    def pictures(self) -> dict[str, Any]:
+        """What OpenFill keeps in ComfyUI's folders on this computer, as the Computer card shows it."""
+        return self.service.old_pictures()
+
     def sources(self) -> dict[str, Any]:
         from openfill.sources import list_sources
 
@@ -367,6 +390,9 @@ class Api:
         if path == "/api/generate/size":
             from . import generate_size
             return generate_size.preview(svc, body)
+        if path == "/api/edit/drawn":  # the Edit card's line before a run that will come out soft
+            from . import sharpness
+            return sharpness.preview(svc, body)
         if path == "/api/removal-advice":
             available = body.get("available")
             if (
@@ -388,12 +414,15 @@ class Api:
         if path == "/api/cancel":
             svc.cancel()
             return {"ok": True}
+        if path == "/api/held":  # the answer to finished results waiting for the artist (Service.decide)
+            svc.decide(str(body.get("choice", "")))
+            return {"ok": True}
         if path == "/api/variation":
             svc.show_variation(int(body.get("index", 0)))
             return {"ok": True}
         if path == "/api/keep":
-            svc.keep(str(body.get("which", "selected")))
-            return {"ok": True}
+            note = svc.keep(str(body.get("which", "selected")))
+            return {"ok": True, "note": note if isinstance(note, str) else ""}
         if path == "/api/models/download":
             return {"tasks": app.queue_download(str(body["id"]))}
         if path == "/api/models/activate":
@@ -510,6 +539,8 @@ class Api:
         if path == "/api/logs":
             app.open_log_folder()
             return {"ok": True}
+        if path == "/api/pictures/delete":
+            return svc.delete_old_pictures()
         raise KeyError(path)
 
 
@@ -578,6 +609,8 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     self._json(200, tips.page())
                 elif path == "/api/sources":
                     self._json(200, api.sources())
+                elif path == "/api/pictures":
+                    self._json(200, api.pictures())
                 elif path == "/api/cloud":
                     self._json(200, api.cloud())
                 elif path == "/api/cloud/models":

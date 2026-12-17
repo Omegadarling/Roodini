@@ -12,7 +12,7 @@ from PIL import Image, ImageChops
 
 from openfill.supervisor import read_json, write_json
 
-from .bridge import PCImage
+from .bridge import PCImage, history_steps
 from .control import ControlError
 from .selection_advice import document_key, remember_area
 from .tips import NO_PICTURE
@@ -21,6 +21,8 @@ from .wevisone import DEFAULT_QUERY, NothingFound, WeVisOne
 STALE = "The document or selection changed. Use the updated preview and try again."
 # A pick that ends after the picture or the selection changed (``Selection.run``): no preview is open by then.
 PICK_STALE = "The picture or selection changed while OpenFill was looking, so nothing was selected. Try again."
+# A pick that ends after the picture itself changed (a stroke, a move, an Undo): a layer click or a selection does not.
+PICTURE_CHANGED = "The picture changed while OpenFill was looking, so nothing was selected. Pick again."
 # The merged copy a layered document is read through. The document watcher ignores tabs of this name (menu.SCRATCH_NAME).
 COPY_NAME = "OpenFill export"
 NO_COPY = "PhotoCraft did not bring up the copy the preview is read from. OpenFill tries again in a moment."
@@ -84,6 +86,8 @@ MASK_ONLY_EDITS = {
     "Color Range",
     "Transform Selection",
 }
+# Steps a pick goes in after: the selection's own, and the one a pick of OpenFill's menu entry leaves (menu.ENTRIES).
+PICK_STEPS = MASK_ONLY_EDITS | {"OpenFill"}
 
 
 def valid_grow_pixels(value):
@@ -166,15 +170,44 @@ def active(client, expected):
     return index, doc
 
 
+def _history(doc):
+    """The History ``document.inspect`` and ``ui.inspect`` report, or None from a host that reports none."""
+    history = doc.get("history") if isinstance(doc, dict) else None
+    return list(history) if isinstance(history, list) else None
+
+
+def pick_anchor(client, index, doc):
+    """What a pick (``Selection.run``) compares the picture with when the model is done: its tab, size, History,
+    revision and active layer as the pick found them."""
+    return {"index": index, "name": doc.get("name"), "size": (doc.get("width"), doc.get("height")),
+            "history": _history(doc), "revision": doc.get("revision"), "active": doc.get("activeLayer")}
+
+
+def carries_on(client, anchor, index, doc):
+    """Raise unless ``doc`` (the tab at ``index``) is the picture the pick looked at, the same as far as a pick goes:
+    another tab in front says PICK_STALE; a new step that is not a selection's, an Undo, or a revision moved with no
+    step and no layer clicked says PICTURE_CHANGED. A layer click, a new selection or a Deselect is no change. A host
+    that reports no History is judged by the revision and the active layer alone."""
+    if (index, doc.get("name")) != (anchor["index"], anchor["name"]):
+        raise ValueError(PICK_STALE)
+    if (doc.get("width"), doc.get("height")) != anchor["size"]:
+        raise ValueError(PICTURE_CHANGED)
+    now = _history(doc)
+    added = history_steps(anchor["history"], now) if anchor["history"] is not None and now is not None else []
+    if added is None or any(step not in PICK_STEPS for step in added):
+        raise ValueError(PICTURE_CHANGED)
+    if not added and doc.get("revision") != anchor["revision"] and doc.get("activeLayer") == anchor["active"]:
+        raise ValueError(PICTURE_CHANGED)
+
+
 def still(client, anchor):
-    """The tab in front and its document while they are as a pick found them (``pick_key``), else PICK_STALE."""
+    """The tab in front and its document while they are the picture a pick found (``carries_on``)."""
     view = client.call("ui.inspect")
     doc = view.get("document") or {}
     if not doc:
         raise ValueError(NO_PICTURE)
     index = (view.get("session") or {}).get("active")
-    if pick_key(index, doc) != anchor:
-        raise ValueError(PICK_STALE)
+    carries_on(client, anchor, index, doc)
     return index, doc
 
 
@@ -467,8 +500,9 @@ class Selection:
                     return f"{message} Could not save this amount for next time."
                 self.grow_pixels = pixels
             return message
-        # The artist may choose another layer while the model looks: the pick still goes in (``pick_key``).
-        anchor = pick_key(*active(client, key))
+        # The artist may choose another layer, or select something, while the model looks: the pick still goes in
+        # (``carries_on``). A real change to the picture, or another tab in front, drops it with the reason.
+        anchor = pick_anchor(client, *active(client, key))
         progress(0.05, "Finding the object with WeVisOne-VL…")
         described = params.get("query", "").strip()
         point = params.get("point") if action == "click" else None
@@ -504,11 +538,9 @@ class Selection:
         try:
             # Opening the scratch tab is deliberate. Do not redirect the result if the artist
             # has since changed the target, or switched away from our scratch tab.
-            if (
-                self.bridge.session().get("active") != scratch
-                or pick_key(index, client.run("document.inspect", document=index)) != anchor
-            ):
+            if self.bridge.session().get("active") != scratch:
                 raise ValueError(PICK_STALE)
+            carries_on(client, anchor, index, client.run("document.inspect", document=index))
             client.run("document.activate", document=index)
             index, doc = still(client, anchor)
             client.run(
@@ -516,7 +548,9 @@ class Selection:
             )
             # A stroke after the import must never acquire the model's old overlay.
             known_mask = mask if operation == "new" else None
-            if operation != "new" and self.matte_key == key and self.matte is not None:
+            # The kept matte describes the selection the pick started from: not one the artist drew meanwhile.
+            unchanged = _history(doc) == anchor["history"] and doc.get("revision") == anchor["revision"]
+            if operation != "new" and self.matte_key == key and self.matte is not None and unchanged:
                 combine = ImageChops.lighter if operation == "add" else ImageChops.subtract
                 known_mask = combine(self.matte, mask)
             if known_mask is not None:

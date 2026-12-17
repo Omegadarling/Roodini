@@ -487,12 +487,16 @@ class InlinePanelTests(unittest.TestCase):
         self.assertGreaterEqual(int(label_cell.cget("width")), self.bar.fonts.small.measure(label.cget("text")))
         self.assertEqual(int(label_cell.cget("width")) + 12 + int(self.bar.remove_scene_box.cget("width")), ui.CW)
 
-    def test_remove_defaults_to_texture_offline_and_preserves_pending_edit_controls(self):
+    def test_remove_offers_texture_offline_and_preserves_pending_edit_controls(self):
         bar = self.bar
         bar.prompt.set("An edit I am still writing")
         bar.refresher.get.return_value = {"error": "ComfyUI is offline", "comfy_ok": False}
         bar.tab_buttons["remove"].invoke()
         self.assertEqual(bar.model_box.values, ["Local background repair"])
+        # Automatic waits for its computer and never runs Local repair in the place of the methods there (round 2);
+        # Local background repair picked under Method runs without it.
+        self.assertTrue(bar.go.disabled)
+        bar._model_picked("Local background repair")
         self.assertFalse(bar.go.disabled)
         self.assertFalse(bar.prompt.winfo_manager())
         self.assertEqual(bar.model_label.get(), "Method")

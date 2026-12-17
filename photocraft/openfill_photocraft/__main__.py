@@ -310,8 +310,11 @@ def _start_editor_watch(client, watcher, *, background: bool) -> None:
         try:
             labels = menu.install(client)
             print("Filter > Plug-ins:", ", ".join(labels) or "(this PhotoCraft has no plug-ins)")
-        except ControlError as err:
-            print("menu entries not added:", err)
+        except ControlError as err:  # menu.MenuNotReady: refused for now, as while a PhotoCraft dialog is open
+            print("Filter > Plug-ins: not added yet:", err, "- trying again in the background")
+            # Never in the way of the first look or the shortcut thread: the watch starts as before.
+            threading.Thread(target=menu.keep_installing, args=(client, watcher.stopping), name="OpenFill menu",
+                             daemon=True).start()
 
     def setup():
         try:
@@ -354,15 +357,22 @@ def main(argv: list[str] | None = None) -> int:
     from openfill.config import Paths, Settings
 
     startup_settings = Settings.load(Paths.for_profile(profile).config)
-    if startup_settings.remote_fibo:
+
+    def first_connection() -> None:
+        # Still open the companion so the user can select an available
+        # source or retry Check. Never silently route to another computer.
         from openfill_photocraft.comfy_connection import ensure_connection
 
         try:
             ensure_connection(startup_settings.active_url, profile, source_id=startup_settings.fibo_source)
-        except Exception as err:
-            # Still open the companion so the user can select an available
-            # source or retry Check. Never silently route to another computer.
+        except Exception as err:  # noqa: BLE001 - the toolbars say what it found
             print("Selected FIBO source is unavailable:", err)
+
+    def connect_in_background() -> None:
+        """The selected computer's first connection, off the start-up path: PhotoCraft opens at once, and the bars
+        say "connecting…" until the attempt ends (comfy_connection.attempting)."""
+        if startup_settings.remote_fibo:
+            threading.Thread(target=first_connection, name="OpenFill first connection", daemon=True).start()
 
     token = profile / "control.token"
     read_root = read_root_for(exchange)
@@ -372,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             client.call("ui.inspect")
             print(f"Attached to the PhotoCraft on port {args.port}.")
+            connect_in_background()
         except ControlError:
             tell(
                 "OpenFill",
@@ -401,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         print("Starting PhotoCraft:", " ".join(command))
         process = launch(command, args.port, token, read_root, exchange, args.files, profile / "photocraft.log")
+        connect_in_background()
         for _ in range(240):
             if port_open(args.port) and token.is_file():
                 break
@@ -437,7 +449,9 @@ def main(argv: list[str] | None = None) -> int:
 
     watcher = menu.Watcher(client, picked)
     service.watcher = watcher
+    watcher.on_view = service.follow_results  # the results card follows Undo, Redo, Save As and a closed picture
     client.on_wait = watcher.set_waiting
+    watcher.result_groups = service.bridge.result_groups  # a layer chosen in OpenFill's folder counts as the folder
     api.on_show = picked
     bar = None
     if not args.no_bar:

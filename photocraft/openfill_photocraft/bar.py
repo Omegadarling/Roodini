@@ -24,13 +24,14 @@ from PIL import Image, ImageDraw
 from openfill.config import model_visible
 from openfill.remote_models import H3_IMAGE_ID
 
-from . import canvas_cloud, edit_plan, generate_size, ui
+from . import canvas_cloud, edit_plan, engine_link, generate_size, layer_scope, sharpness, ui
 from . import generate as gen
 from .cast import OPTION as CAST_OPTION
 from .edit_plan import AUTO_EDIT
 from .menu import Watcher
 from .modelinfo import choose_card_line, download_card_line, hardware_line, needed_by
 from .removal_advice import AUTO, SCENE_PLACEHOLDER, removal_scenes, selection_hint
+from .selection_advice import area_label
 from .service import REMOVE_SELECTION, TEXTURE_LABEL, TEXTURE_REMOVAL, Service
 from .tips import CONTROLS
 from .ui import ACCENT, BAD, BG, CW, DIM, LABEL_W, LINE, OK, PAD, PANEL, TEXT, WARN, W, photo
@@ -166,6 +167,8 @@ class Refresher:
         self._vendor: str | None = self.facts.get("gpu_vendor") or None  # nvidia, amd, intel, apple, none
         self._saved = ""
         self._preflight: dict[str, Any] | None = None  # what a ComfyUI download would be (Windows)
+        self._tried: set[str] = set()  # computers whose tunnel this toolbar opened once (_first_connection)
+        self._down: dict[str, bool] = {}  # whether each computer did not answer at its last look
         self.lock = threading.Lock()
         self.wake = threading.Event()
         threading.Thread(target=self._loop, name="openfill-bar-refresh", daemon=True).start()
@@ -222,20 +225,33 @@ class Refresher:
             return dict(self.facts)
 
     def _loop(self) -> None:
+        from . import comfy_connection
+
+        comfy_connection.on_attempt_end(lambda _url: self.wake.set())  # a connection attempt ended: look again at once
         while True:
             mode = self.mode
             app = self.service.app_for(mode)
             source = app.settings.fibo_source if app.settings.remote_fibo else ""
+            answered = self._look_around(app)
+            if answered is None:
+                self.wake.wait(1.0)  # its tunnel is being opened: no look says anything before that ends
+                self.wake.clear()
+                continue
             try:
-                facts = (
-                    self.look(app)
-                    if mode != "select"
-                    else {"comfy_ok": True, "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
-                )
+                if mode == "select":
+                    facts = {"comfy_ok": True, "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
+                elif answered:
+                    facts = self.look(app)
+                else:
+                    link = engine_link.for_app(app)
+                    why = link.sentence(engine_link.NOT_ANSWERING) if link is not None else "Not answering."
+                    facts = self._kept(mode, source, {"error": why, "comfy_ok": False, "comfy_problem": why,
+                                                      "remote": True})
             except Exception as err:  # noqa: BLE001 - shown on the panel
                 facts = {"error": str(err)}
                 if app.settings.remote_fibo:
                     facts.update(comfy_ok=False, comfy_problem=str(err), remote=True)
+                    facts = self._kept(mode, source, facts)
             if app is not self.service.app_for(mode) or source != (
                 app.settings.fibo_source if app.settings.remote_fibo else ""
             ):
@@ -244,9 +260,95 @@ class Refresher:
             with self.lock:
                 self.facts = facts
                 self.inventories[mode, source] = facts
-            self._save_cache(facts)
+            if not (facts.get("error") or facts.get("stale")):
+                self._save_cache(facts)  # only what was read from the computer just now
             self.wake.wait(4.0)
             self.wake.clear()
+
+    def _kept(self, mode: str, source: str, failure: dict[str, Any]) -> dict[str, Any]:
+        """The last good facts of this tool's computer, marked stale, with why they could not be read now: its models,
+        and the method picked among them, stay on the bars while the computer does not answer."""
+        with self.lock:
+            last = self.inventories.get((mode, source))
+            if last is None and self.facts.get("source", "") == source:
+                last = self.facts
+        if not last or not last.get("models"):
+            return failure
+        kept = {k: v for k, v in last.items() if k not in ("error", "comfy_problem", "cached")}
+        kept.update(failure, stale=True)
+        return kept
+
+    def _look_around(self, app) -> bool | None:
+        """Look at every computer the tools use, each once and at most four at a time. True when the current tool's
+        computer answered (always for OpenFill's own engine, which is never looked at here), False when it did not,
+        None while its tunnel is being opened. Periodic looks never start ssh: only the first connection does, once."""
+        from . import comfy_connection
+
+        current = engine_link.for_app(app)
+        if current is not None:
+            self._first_connection(app, current)
+            if comfy_connection.attempting(current.url):
+                return None
+        links = {} if current is None else {current.url: current}
+        for mode in ("generate", "select", "edit", "remove"):
+            try:
+                link = engine_link.for_app(self.service.app_for(mode))
+            except Exception:  # noqa: BLE001 - a tool without a computer of its own
+                continue
+            if link is not None and link.url not in links and self._may_probe(link):
+                links[link.url] = link
+        if len(links) == 1:
+            results = {url: link.probe() for url, link in links.items()}
+        elif links:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="openfill-probe") as pool:
+                futures = {url: pool.submit(link.probe) for url, link in links.items()}
+                results = {url: future.result() for url, future in futures.items()}
+        else:
+            results = {}
+        if current is None:
+            return True
+        answered = results.get(current.url, False)
+        if answered and self._down.get(current.url):
+            try:
+                app.refresh_remote_models(force=True)  # it is back: read its models now, not when the cache expires
+            except Exception:  # noqa: BLE001 - the look below says what is wrong
+                pass
+        self._down[current.url] = not answered
+        return answered
+
+    @staticmethod
+    def _may_probe(link) -> bool:
+        """A computer behind a tunnel is looked at once its tunnel was opened (or tried): before that, nothing
+        listens there."""
+        from . import comfy_connection
+
+        if not link.tunnelled:
+            return True
+        opened = comfy_connection.tunnel_alive(link.url) or comfy_connection.outcome(link.url) is not None
+        return opened and not comfy_connection.attempting(link.url)
+
+    def _first_connection(self, app, link) -> None:
+        """Open the current tool's tunnel once, if nothing has tried yet: a routed computer's own first connection, or
+        the shared one's when the start-up connection did not run (for example after its settings were reloaded)."""
+        from . import comfy_connection
+
+        first = getattr(app, "first_connection", None)
+        if callable(first):
+            try:
+                first()
+            except Exception:  # noqa: BLE001 - its outcome is kept for the bars
+                pass
+            return
+        if (not link.tunnelled or link.url in self._tried or comfy_connection.attempting(link.url)
+                or comfy_connection.outcome(link.url) is not None):
+            return
+        self._tried.add(link.url)
+        try:
+            comfy_connection.ensure_connection(app.settings.url, app.paths.base.parent, source_id=app.settings.fibo_source)
+        except Exception:  # noqa: BLE001 - its outcome is kept for the bars
+            pass
 
     def look(self, app=None) -> dict[str, Any]:
         from openfill import catalog as cat
@@ -511,6 +613,12 @@ class Bar:
         self.remove_cast.set(self.api.option("removeCast", self.prefs.get("removeCast", True)))
         self.remove_cast.var.trace_add("write", lambda *_a: self._option_changed("removeCast", self.remove_cast.get()))
         self.remove_line = ui.small(m, selection_hint(self.remove_cast.get()), wrap=CW)
+        # "This layer and what is below it" (on, the default) or "Whole picture": one choice for every tool, shared
+        # with the browser view (web.PANEL_OPTIONS) and kept between sessions.
+        self.layer_and_below = tk.BooleanVar(
+            m, self.api.option(layer_scope.OPTION, self.prefs.get(layer_scope.OPTION, True)))
+        self.layer_and_below.trace_add(
+            "write", lambda *_a: self._option_changed(layer_scope.OPTION, bool(self.layer_and_below.get())))
 
         from .expand_view import ExpandView
 
@@ -1076,6 +1184,23 @@ class Bar:
             saved = self.api.option(name, box.get())
             if saved != box.get():
                 box.set(saved)
+        scope = getattr(self, "layer_and_below", None)
+        if scope is not None and self.api.option(layer_scope.OPTION, bool(scope.get())) != bool(scope.get()):
+            scope.set(self.api.option(layer_scope.OPTION, bool(scope.get())))
+
+    def scope_params(self, mode: str, margins=None) -> dict | None:
+        """The layer choice a job is sent (``layer_scope.View.params``) for ``mode``, as the card shows it now; None,
+        with the reason said, when the chosen layer is hidden. + More goes on with its first run's layer anyway."""
+        choice = getattr(self, "layer_and_below", None)
+        on_layer = bool(choice.get()) if choice is not None else True
+        view = layer_scope.view(self.watcher.snapshot(), mode, on_layer, margins)
+        if view.blocked and not getattr(self.service, "layers", None):
+            bars = getattr(self, "canvas_bars", None)
+            if bars is not None:
+                bars.notice(view.blocked)
+            self._say(view.blocked, BAD)
+            return None
+        return view.params
 
     def _fetch_thumbnail(self, key: tuple) -> None:
         """The image for the Expand editor, read once per document size (off the UI thread)."""
@@ -1113,6 +1238,16 @@ class Bar:
         """The Generate card's line for an area longer than the model draws ("" for any other area)."""
         app, model, inventory = self._size_inputs(prompt)
         return generate_size.crop_note(app, model, width, height, **inventory)
+
+    def layer_size(self, prompt, width, height):
+        """What Generate draws for a layer of ``width`` x ``height`` (generate_size.layer), or None."""
+        app, model, inventory = self._size_inputs(prompt)
+        return generate_size.layer(app, model, width, height, **inventory)
+
+    def edit_drawn(self, pc, prompt=""):
+        """The Edit card's line before a run that will come out soft, and its tooltip (sharpness.line_for)."""
+        return sharpness.line_for(self.service.app_for("fill"), pc, self._model(), area_label(self.service.bridge, pc),
+                                  self.refresher.get().get("active") or "", prompt)
 
     def _size_inputs(self, prompt):
         """The engine, the model and the shown inventory that Generate's sizes are worked out from."""
@@ -1209,7 +1344,14 @@ class Bar:
             threading.Thread(target=self._safe, args=(activate,), daemon=True).start()
 
     def generate(self, *, canvas: bool = False) -> None:
-        if self.service.busy() or self.go.disabled:
+        if self.service.busy():
+            return
+        if self.go.disabled:
+            if self.needs_computer() and not self.computer().live:
+                # PhotoCraft's own Remove entry has no button to explain itself: say why nothing starts.
+                bars = getattr(self, "canvas_bars", None)
+                if bars is not None:
+                    bars.notice(self.computer().sentence)
             return
         kind, prompt = self.tab.get(), self.prompt.get().strip()
         if kind == "select":
@@ -1257,6 +1399,10 @@ class Bar:
                         removal = self._advice["method"]
                         body.update(adviceKey=self._advice["key"], adviceSource=self._advice["source"])
                     body.update(removal=removal, cast=self.remove_cast.get())
+                scope = self.scope_params(kind)
+                if scope is None:
+                    return
+                body.update(scope)
                 self.service.start("fill", body)
             elif kind == "expand":
                 left, top, right, bottom = self.expand_view.margins()
@@ -1264,6 +1410,10 @@ class Bar:
                     self._say("Drag the frame's edges outward, or pick a ratio.", BAD)
                     return
                 body.update(prompt=prompt, negative="", left=left, top=top, right=right, bottom=bottom)
+                scope = self.scope_params("expand", (left, top, right, bottom))
+                if scope is None:
+                    return
+                body.update(scope)
                 self.expand_view.begin_job()
                 try:
                     self.service.start("expand", body)
@@ -1277,6 +1427,11 @@ class Bar:
                 body.update(prompt=prompt, negative="")
                 if not self._document_open():
                     body.update(self.creation_params(prompt))
+                else:  # a new layer in the picture in front
+                    scope = self.scope_params("generate")
+                    if scope is None:
+                        return
+                    body.update(scope)
                 if self.service.reference_rows(gen.KIND):
                     body["useReferences"] = True
                 current_facts = self.refresher.get()
@@ -1317,6 +1472,25 @@ class Bar:
         self._remember(text)
         self._save_prefs()
         return True
+
+    def clear_prompts(self) -> list[str]:
+        """Prompt history's Clear history: forget the prompts saved on this computer, so Up and Down recall none.
+        Returns them, for Undo (``restore_prompts``)."""
+        old = [text for text in self.prefs.get("prompts", []) if isinstance(text, str)]
+        self.prefs["prompts"] = []
+        self._recall_at = -1
+        self._save_prefs()
+        return old
+
+    def restore_prompts(self, old: list[str]) -> None:
+        """Undo Clear history: the cleared prompts come back after any run since, without repeats, 30 at most."""
+        merged: list[str] = []
+        for text in [*self.prefs.get("prompts", []), *old]:
+            if isinstance(text, str) and text and text not in merged:
+                merged.append(text)
+        self.prefs["prompts"] = merged[:30]
+        self._recall_at = -1
+        self._save_prefs()
 
     def _recall(self, step: int) -> str:
         """Up and Down in the prompt go through the earlier prompts. Unsent text goes to the top of History first."""
@@ -1462,7 +1636,15 @@ class Bar:
         if tab == "fill" and canvas_cloud.task(self) == "outpaint" and choices:
             # The shared engine always uses its automatic band planner for Expand.
             choices, wanted = {AUTO: AUTO_EDIT}, AUTO
-        current = canvas_cloud.extend(self, choices, wanted)
+        computer = self.computer()
+        # While the computer does not answer (or its models are not read yet) the picked model or method stays: the
+        # list is not known, so nothing falls back to Local or to the first model. So does a method the artist picked
+        # that this computer does not have at all (hidden ones still fall back, as they always did).
+        keep = not computer.live
+        if tab == "remove" and self.remove_scene != AUTO and wanted:
+            keep = keep or wanted not in removal_choices(
+                facts, existing_server=self.service.app_for(tab).settings.remote_fibo)
+        current = canvas_cloud.extend(self, choices, wanted, keep=keep)
         self._model_ids = choices
         names = list(choices)
         if self.model_box.values != names:
@@ -1470,7 +1652,9 @@ class Bar:
             self.model_box.set_values(names)
         if self.model_choice.get() != current:
             self.model_choice.set(current)
-        if current == canvas_cloud.UNAVAILABLE:
+        if current and current not in choices and keep:
+            shown = current  # kept while the list is unknown, or not on this computer
+        elif current == canvas_cloud.UNAVAILABLE:
             shown = current
         elif names and not current:
             shown = "Choose model…"
@@ -1502,6 +1686,9 @@ class Bar:
             if self.remove_scene == AUTO:
                 if self.gui_hidden or self.canvas_waiting:
                     self._advice = {}
+                elif computer.remote and not computer.live:
+                    # Automatic waits for its computer: it never runs Local repair in the place of the methods there.
+                    self._advice = {"status": "offline", "tip": computer.sentence}
                 elif (
                     self.service.app_for(tab).settings.remote_fibo
                     and facts.get("comfy_ok", True)
@@ -1544,7 +1731,9 @@ class Bar:
             self.reference_status.pack_forget()
         manual_edit = canvas_cloud.manual(self._model()) and canvas_cloud.task(self) == "edit"
         blocked_refs = (tab == gen.KIND or manual_edit or bool(limit)) and (count > limit or self.references.adding)
-        self.go.set(disabled=busy or waiting_for_advice or self.model_choice.get() not in choices or blocked_refs)
+        waiting = self.needs_computer() and not computer.live  # the computer must answer first
+        self.go.set(disabled=busy or waiting_for_advice or self.model_choice.get() not in choices or blocked_refs
+                    or waiting)
 
     def _context_base(self) -> tuple[str, str, str]:
         """(text, colour, icon) for the line under the modes."""
@@ -1622,23 +1811,29 @@ class Bar:
         finally:
             self.root.after(250, self._tick)
 
-    def _engine_status(self, facts: dict[str, Any]) -> str:
-        if self.tab.get() == "select":
-            return "Select"
-        if canvas_cloud.manual(self._model()):
-            pass  # A cloud request does not require a working local engine.
-        elif self.tab.get() == "remove" and self._model() == TEXTURE_REMOVAL:
-            return "Ready"
-        engine = self.service.engine
-        if not facts:
-            return "Checking..."
-        if not facts.get("comfy_ok"):
-            return "Not set up"
-        if engine == "starting":
-            return "Starting the AI engine..."
-        if engine in ("", "ready"):
-            return "Ready"
-        return "AI engine: " + engine[:60]
+    def computer(self, mode: str | None = None) -> engine_link.Computer:
+        """The computer of a tool (the current one by default), as every bar and card tells it: the same words for
+        each tool on one computer, whatever its method. A cloud model picked by hand names its provider instead."""
+        from .engine_routes import mode_for
+
+        tab = self.tab.get()
+        current = mode_for(tab) if tab in ("generate", "select", "fill", "remove", "expand", "txt2img") else "edit"
+        mode = mode or current
+        model = self._model()
+        cloud = canvas_cloud.provider_name(model) if mode != "select" and canvas_cloud.manual(model) else ""
+        facts = self.refresher.get() if mode == current else None
+        return engine_link.tool_state(self.service, mode, facts, cloud=cloud)
+
+    def needs_computer(self) -> bool:
+        """Whether the current tool's run uses its computer: not a cloud model, Select's guidance or Local repair.
+        Automatic Remove waits for a remote computer, whatever method its last advice showed; on OpenFill's own
+        engine it may still pick Local repair."""
+        tab, model = self.tab.get(), self._model()
+        if tab == "select" or canvas_cloud.manual(model):
+            return False
+        if tab == "remove" and self.remove_scene == AUTO:
+            return self.computer().remote
+        return not (tab == "remove" and model == TEXTURE_REMOVAL)
 
     def _update(self) -> None:
         facts = self.refresher.get()

@@ -117,5 +117,6 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "current job"):
             service.configure_engines(False, dict.fromkeys(self.choices, SHARED))
         service.cancel()
-        service._job_app._active_backend.cancel.assert_called_once_with()
+        service._stopping.join(2)  # the computer is told off the toolbar's thread, and only this job's prompt stops
+        service._job_app._active_backend.cancel.assert_called_once_with(stop_running=True)
         self.app._active_backend.cancel.assert_not_called()

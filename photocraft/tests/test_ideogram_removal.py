@@ -198,6 +198,7 @@ class DiscoveryTests(unittest.TestCase):
             "VAELoader",
             "LoadImage",
             "SaveImage",
+            "PreviewImage",
             "RepeatLatentBatch",
             "RepeatImageBatch",
         }

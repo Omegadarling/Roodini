@@ -72,6 +72,8 @@ class Editor:
         self.expanded_in_inspect = True  # an older document.inspect that does not
         # Open and closed kept in the history state the picture is in, so taking steps back brings it back too.
         self.views_in_history = False
+        self.cap = None  # PhotoCraft's limit of History states (performance.historyStates): the oldest goes
+        self.multi_select = True  # layer.select {"layers": [...]} and layer.delete of every selected layer
         doc = self._new_doc("photo.pcraft", SIZE, layers, path="C:/art/photo.pcraft")
         doc["active"] = active
         self._step(doc, "Open")
@@ -122,6 +124,9 @@ class Editor:
         doc["states"].append((copy.deepcopy(doc["layers"]), doc["active"], doc["width"], doc["height"],
                               dict(doc["open"])))
         doc["revision"] += 1
+        doc["redo"] = []  # a new step ends what Redo could bring back
+        if self.cap is not None and len(doc["history"]) > self.cap:
+            del doc["history"][0], doc["states"][0]
 
     def _restore(self, doc, state):
         layers, doc["active"], doc["width"], doc["height"], *views = copy.deepcopy(state)
@@ -202,8 +207,15 @@ class Editor:
                 rows = self._view(doc, doc["layers"])
             return {"layers": rows, "activeLayer": doc["active"]}
         if command == "layer.select":
-            self.find(doc, p["layer"])
-            doc["active"] = p["layer"]
+            if "layers" in p:
+                if not self.multi_select:
+                    raise ControlError("engine.execute: layer.select: unknown parameter `layers`")
+                for layer_id in p["layers"]:
+                    self.find(doc, layer_id)
+                doc["selected"], doc["active"] = list(p["layers"]), p["layers"][-1]
+            else:
+                self.find(doc, p["layer"])
+                doc["selected"], doc["active"] = [p["layer"]], p["layer"]
             doc["revision"] += 1
             return {}
         if command == "layer.setExpanded":
@@ -246,10 +258,23 @@ class Editor:
             self._step(doc, "New Group")
             return {"layer": new["id"]}
         if command == "layer.moveTo":
-            assert p["position"] == "into"
             moved = self._remove(doc, p["layer"])
-            self.row(p["target"], doc)["children"].insert(0, moved)
+            if p["position"] == "into":
+                self.row(p["target"], doc)["children"].insert(0, moved)
+            else:
+                assert p["position"] == "above", p
+                siblings, k, _ = self.find(doc, p["target"])
+                siblings.insert(k, moved)
             self._step(doc, "Layer Order")
+            return {}
+        if command == "layer.delete" and "layer" not in p:  # every selected layer, one step
+            assert self.multi_select
+            for layer_id in doc.get("selected") or [doc["active"]]:
+                self._remove(doc, layer_id)
+            doc["selected"] = []
+            if doc["active"] not in {row["id"] for row, _, _ in self.rows(doc["layers"])}:
+                doc["active"] = doc["layers"][0]["id"]
+            self._step(doc, "Delete Layers")
             return {}
         if command == "layer.delete":
             self._remove(doc, p["layer"])
@@ -295,12 +320,30 @@ class Editor:
         self.row(layer_id)["visible"] = on
         self._step(self.artist, "Layer Visibility")
 
-    def undo(self):
-        doc = self.artist
-        doc["history"].pop()
-        doc["states"].pop()
+    def undo(self, doc=None):
+        doc = doc or self.artist
+        label, state = doc["history"].pop(), doc["states"].pop()
+        redo = doc.setdefault("redo", [])
+        redo.append((label, state))
         self._restore(doc, doc["states"][-1])
         doc["revision"] += 1
+
+    def redo(self, doc=None):
+        doc = doc or self.artist
+        label, state = doc["redo"].pop()
+        doc["history"].append(label)
+        doc["states"].append(state)
+        self._restore(doc, state)
+        doc["revision"] += 1
+
+    def save_as(self, name, path, doc=None):
+        """File > Save As: the tab stays where it is, with another name and file."""
+        doc = doc or self.artist
+        doc["name"], doc["path"] = name, path
+
+    def close(self, doc):
+        """The artist closes a picture: the tabs after it move one place up."""
+        self.run("file.close", document=self.docs.index(doc))
 
     def commands(self, name):
         return [params for command, params in self.log if command == name]
@@ -598,7 +641,7 @@ class ToolsOnAFolderTests(Rig):
         base = list(pc.artist["history"])
         self.job(svc, "expand", {"prompt": "", "model": "active", "left": 8, "variations": 2, "seed": 7})
         self.assert_on_top(pc, svc.layers[0].group, "Generative Expand")
-        self.assertEqual(pc.artist["history"], [*base, "OpenFill"])  # the crop and the layers made one step
+        self.assertEqual(pc.artist["history"], [*base, "OpenFill result"])  # the crop and the layers made one step
         svc.keep("selected")
         self.assertEqual(pc.root_names()[1:], ["Logos", "Background"])
         self.assert_artist_untouched(pc)
@@ -634,14 +677,17 @@ class ToolsOnAFolderTests(Rig):
         self.assertFalse(pc.row(old)["visible"])
 
     def test_discard_takes_back_only_the_job(self):
+        # Round 2: Discard is one History step that one Undo takes back, all results at once.
         svc, pc = self.service()
         base = list(pc.artist["history"])
         self.job(svc, "fill", EDIT)
         svc.keep("none")
-        self.assertEqual(pc.artist["history"], base)
+        self.assertEqual(pc.artist["history"], [*base, "Duplicate Layer", "Delete Layers"])
         self.assertEqual(pc.root_names(), ["Logos", "Background"])
         self.assertTrue(pc.artist["open"][1])
         self.assert_artist_untouched(pc)
+        pc.undo()
+        self.assertEqual(pc.root_names(), ["Generative Fill", "Logos", "Background"])
 
     def test_keep_and_discard_where_taking_steps_back_also_closes_the_folder_again(self):
         # Should PhotoCraft keep open and closed in the history state itself, Keep's step back finds the folder closed
@@ -656,7 +702,8 @@ class ToolsOnAFolderTests(Rig):
                 self.assertTrue(pc.artist["open"][1])
                 chosen = svc.layers[0]
                 svc.keep(which)
-                self.assertEqual(pc.artist["history"], [*base, "Duplicate Layer"] if which == "selected" else base)
+                self.assertEqual(pc.artist["history"], [*base, "Duplicate Layer"] + ([] if which == "selected"
+                                                                                     else ["Delete Layers"]))
                 self.assertEqual(pc.root_names(), ["Generative Fill", "Logos", "Background"][which == "none":])
                 if which == "selected":
                     self.assert_on_top(pc, chosen.id)

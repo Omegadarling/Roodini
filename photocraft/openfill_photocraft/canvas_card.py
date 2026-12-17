@@ -67,7 +67,8 @@ class Card:
         self.window = w = tk.Toplevel(ws.bar.root, bg=LINE)
         w.withdraw()
         title = name.removeprefix("panel:")
-        title = {"engine": "Computer", "fill": "Edit", "refine": "Refine selection"}.get(title, title.title())
+        title = {"engine": "Computer", "fill": "Edit", "refine": "Refine selection", "held": "Results"}.get(
+            title, title.title())
         w.title("OpenFill · " + title)
         if isinstance(getattr(self.bar, "mac_menu", None), tk.Menu):
             w.configure(menu=self.bar.mac_menu)

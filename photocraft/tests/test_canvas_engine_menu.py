@@ -50,11 +50,11 @@ class EngineMenuTests(unittest.TestCase):
             self.service.select_source.assert_not_called()
             self.service.select_source.return_value = {"name": "Laptop", "ok": True, "detail": "ok"}
             thread.call_args.kwargs["target"]()
-        self.service.select_source.assert_called_once_with("b")
+        self.service.select_source.assert_called_once_with("b", wait=ce.CHECK_WAIT)
         self.service.configure_engines.assert_not_called()
         self.ws.bar.refresher.wake.set.assert_called_once()
         self.ws.panel.assert_not_called()
-        self.ws.notice.assert_called_once_with("Computer connected.")
+        self.ws.notice.assert_called_once_with("Connected to Laptop.")
 
     def test_expand_routes_edit_only_and_preserves_later_assignments(self):
         self.data["enabled"] = True
@@ -98,7 +98,7 @@ class EngineMenuTests(unittest.TestCase):
             self.populate()
             self.commands["Check connection"]()
             thread.call_args.kwargs["target"]()
-        self.service.check_backend.assert_called_once_with("edit")
+        self.service.check_backend.assert_called_once_with("edit", wait=ce.CHECK_WAIT)
         self.service.select_source.assert_not_called()
         self.assertNotIn("secret", self.ws.notice.call_args.args[0])
         self.ws.panel.assert_not_called()

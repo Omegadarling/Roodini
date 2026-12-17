@@ -35,6 +35,25 @@ from .backend import (
 )
 
 OUTPUT_NODE = "save"
+# Every graph ends in a preview: ComfyUI keeps its result in its temp folder, which it empties each time it starts, so
+# a result OpenFill has fetched leaves no lasting copy on the AI computer. A job of the companion on an engine on this
+# computer saves its results in output/openfill instead (saved_results), where the job's own clean-up deletes them
+# (engine_files deletes only inside OpenFill's folders). The builders' filename_prefix names only those saved results.
+OUTPUT_CLASS = "PreviewImage"
+
+
+def _output(g: Graph, images: list) -> None:
+    """Add the graph's output node. A preview takes only the images: an input it does not declare would still be part
+    of ComfyUI's cache key."""
+    g.add(OUTPUT_NODE, OUTPUT_CLASS, images=images)
+
+
+def saved_results(graph: dict, filename_prefix: str) -> dict:
+    """``graph`` with its output node saving the results in ComfyUI's output folder as ``filename_prefix`` (a name
+    under openfill/), for a job whose clean-up deletes them there afterwards."""
+    images = graph[OUTPUT_NODE]["inputs"]["images"]
+    return {**graph, OUTPUT_NODE: {"class_type": "SaveImage",
+                                   "inputs": {"images": images, "filename_prefix": filename_prefix}}}
 
 
 @dataclass(frozen=True)
@@ -538,7 +557,7 @@ def build_inpaint(
     if not tiles or layout:
         out = _single_pass(g, req, caps, model, positive, negative, vae, seed)
         if not tiles and not refine_tiles:
-            g.add(OUTPUT_NODE, "SaveImage", images=out, filename_prefix=filename_prefix)
+            _output(g, out)
             return g.to_dict()
     full_mask = _full_mask(g, req)
     dest = g.out("load_image", 0)
@@ -624,7 +643,7 @@ def build_inpaint(
             True,
             batch,
         )
-    g.add(OUTPUT_NODE, "SaveImage", images=dest, filename_prefix=filename_prefix)
+    _output(g, dest)
     return g.to_dict()
 
 
@@ -707,7 +726,7 @@ def _finish(g: Graph, req: InpaintRequest, out: list, mask: list, caps: Capabili
         out = g.out("color_match")
     if req.needs_scaling:
         out = _scale_image(g, "out_scale", out, req.width, req.height)
-    g.add(OUTPUT_NODE, "SaveImage", images=out, filename_prefix=filename_prefix)
+    _output(g, out)
     return g.to_dict()
 
 
@@ -1882,11 +1901,11 @@ def build_removal(
         out = g.out("remove")
         if req.needs_scaling:
             out = _scale_image(g, "out_scale", out, req.width, req.height)
-        g.add(OUTPUT_NODE, "SaveImage", images=out, filename_prefix=filename_prefix)
+        _output(g, out)
         return g.to_dict()
     if _tiles(req):
         out = _removal_tiles(g, req, image_ref, mask_ref, seed)
-        g.add(OUTPUT_NODE, "SaveImage", images=out, filename_prefix=filename_prefix)
+        _output(g, out)
         return g.to_dict()
     image, mask = _load_inputs(g, req, image_ref, mask_ref, caps)
     g.add("inpaint_model", "INPAINT_LoadInpaintModel", model_name=req.model.inpaint_model)
@@ -1905,7 +1924,7 @@ def build_removal(
     refine_tiles = _refine_tiles(req)
     if refine_model is not None and refine_tiles:
         out = _removal_refine(g, req, caps, out, refine_model, refine_tiles, seed)
-    g.add(OUTPUT_NODE, "SaveImage", images=out, filename_prefix=filename_prefix)
+    _output(g, out)
     return g.to_dict()
 
 
@@ -2043,7 +2062,7 @@ def build_lama_rmbg(
     result = g.out("remove")
     if req.needs_scaling:
         result = _scale_image(g, "restore", result, req.width, req.height)
-    g.add(OUTPUT_NODE, "SaveImage", images=result, filename_prefix=filename_prefix)
+    _output(g, result)
     return g.to_dict()
 
 
@@ -2282,7 +2301,7 @@ def _txt2img_loaders(g: Graph, req: Txt2ImgRequest, name: str, clip_type: str, *
 
 def _txt2img_finish(g: Graph, samples: list, filename_prefix: str) -> dict:
     g.add("decode", "VAEDecode", samples=samples, vae=g.out("vae"))
-    g.add(OUTPUT_NODE, "SaveImage", images=g.out("decode"), filename_prefix=filename_prefix)
+    _output(g, g.out("decode"))
     return g.to_dict()
 
 
@@ -2616,7 +2635,7 @@ def build_txt2img(
         denoise=1.0,
     )
     g.add("decode", "VAEDecode", samples=g.out("sampler"), vae=vae)
-    g.add(OUTPUT_NODE, "SaveImage", images=g.out("decode"), filename_prefix=filename_prefix)
+    _output(g, g.out("decode"))
     return g.to_dict()
 
 

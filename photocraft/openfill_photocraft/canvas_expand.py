@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 from openfill import ui_expand as geometry
 
-from . import canvas_cloud, canvas_dropdown, ui
+from . import canvas_cloud, canvas_dropdown, sharpness, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
 from .selection_advice import picture_key
@@ -23,6 +23,8 @@ ZERO = (0, 0, 0, 0)
 REMEMBERED = 12
 # A press on a handle that moves less than this many screen pixels before its release changes no field.
 SLOP = 3
+# How long the margins rest (ms) before the card works out what the new area will be drawn at (``_plan``).
+PLAN_DELAY = 250
 
 
 def _parse(strings):
@@ -74,6 +76,20 @@ def _thumbnail(service, key, deliver):
     threading.Thread(target=job, daemon=True, name="OpenFill expand preview").start()
 
 
+def _plan(model, size, margins, deliver):
+    """What an Expand of a picture of ``size`` by ``margins`` draws the new area at with ``model``
+    (sharpness.expand_scale), worked out off the UI thread: four deep sides take about half a second. ``deliver`` gets
+    the share, or None."""
+    def job():
+        try:
+            share = sharpness.expand_scale(size, margins, model)
+        except Exception:  # noqa: BLE001 - the card works without the line
+            share = None
+        deliver(share)
+
+    threading.Thread(target=job, daemon=True, name="OpenFill expand plan").start()
+
+
 def thumb_size(size):
     factor = min(1, 720 / size[0], 320 / size[1])
     return tuple(max(1, round(n * factor)) for n in size)
@@ -94,6 +110,8 @@ class _Expand:
         self.picture = self.shown = None
         self.view = self.thumbnail = self.photo = self.checkers = None
         self.closed = self.resetting = self.loading = self.dragged = False
+        # The new area's plan (``_plan_later``): what it was asked for (picture, size, margins, model) and its timer.
+        self.plan_key = self.plan_timer = None
         self.values = [tk.StringVar(card.body, "0") for _ in EDGES]
         compact = self.ws.width < 800
         area = cw.frame(card.body, padx=11, pady=7)
@@ -116,6 +134,17 @@ class _Expand:
         c.bind("<ButtonRelease-1>", self.release)
         c.bind("<Motion>", self.hover)
         ui.tip(c, "Drag an edge or corner to add space in 8 px steps. Type a value for exact placement.")
+        # Before a run whose new area will be drawn soft, in the cards' amber. Packed only then, so the card keeps its
+        # height otherwise.
+        self.soft_row = cw.frame(area, pady=(0, 2))
+        self.soft = cw.label(self.soft_row, "", color=canvas_cloud.PAID, small=True)
+        self.soft.configure(justify="left", wraplength=self.area[0])
+        ui.tip(self.soft, sharpness.ENLARGED)
+        self.soft_row.pack_forget()
+        # Which layers the Expand reads and where the new area goes (canvas_tools.scope_row), under the preview.
+        from .canvas_tools import scope_row
+
+        self.scope = scope_row(area, self.bar, self.ws, c)
         row = cw.frame(area, pady=(0, 4))
         prompt_row = row
         # The first example that fits the box whole: the compact card's box takes the short one.
@@ -158,6 +187,12 @@ class _Expand:
     def close(self):
         self.closed = True
         self.thumbnail = self.photo = self.checkers = None
+        if self.plan_timer is not None:
+            try:
+                self.canvas.after_cancel(self.plan_timer)
+            except tk.TclError:
+                pass
+            self.plan_timer = None
 
     def margins(self):
         return _parse([v.get() for v in self.values])
@@ -257,7 +292,12 @@ class _Expand:
                 ready, why = False, cw.blocked(self.bar.service) or "Choose a model first."
         elif self.model_row.winfo_manager():
             self.model_row.pack_forget()
+        margins = self.margins() if self.size else None
+        chosen = self.scope(pc, "expand", margins if margins and any(margins) else None)
+        if ready and chosen.blocked:
+            ready, why = False, chosen.blocked
         cw.enable(self.go, ready, why, self.ws.notice)
+        self._plan_later()  # the model may have changed: another computer, a cloud pick, a model hidden
 
     def load(self):
         if self.loading or not self.size or self.bar.service.busy() or self.bar.service.layers:
@@ -292,6 +332,52 @@ class _Expand:
             text = f"{x} × {y}   →   {w} × {h} px"
         self.size_label.configure(text=text)
         self.draw()
+        self._plan_later()
+
+    def _outpaint_model(self):
+        """The model the Expand runs with where its new area is planned here (sharpness.outpaint_model: a shared
+        engine, which runs Expand as an Automatic edit of empty canvas), or None: on the managed engine, with a cloud
+        model picked, and without FIBO or FLUX 3 shown."""
+        picked = getattr(self.bar, "_model", None)
+        try:
+            if callable(picked) and canvas_cloud.manual(picked()):
+                return None
+            return sharpness.outpaint_model(self.bar.service.app_for("fill"))
+        except Exception:  # noqa: BLE001 - no line rather than no card
+            return None
+
+    def _plan_later(self):
+        """Work out what the new area will be drawn at once the margins rest (PLAN_DELAY), for this picture, its
+        size, the margins and the model; an answer for anything else is dropped (``_planned``)."""
+        margins = self.margins() if self.size else None
+        key = self.picture, self.size, margins, self._outpaint_model()
+        if key == self.plan_key:
+            return
+        self.plan_key = key
+        if self.plan_timer is not None:
+            self.canvas.after_cancel(self.plan_timer)
+            self.plan_timer = None
+        if key[3] is None or margins is None or not any(margins) or any(0 < n < 8 for n in margins):
+            self._soft_line("")
+            return
+        self.plan_timer = self.canvas.after(PLAN_DELAY, lambda: self._plan_now(key))
+
+    def _plan_now(self, key):
+        self.plan_timer = None
+        if not self.closed and key == self.plan_key:
+            _plan(key[3], key[1], key[2], lambda share: self.bar.call_soon(self._planned, key, share))
+
+    def _planned(self, key, share):
+        if not self.closed and key == self.plan_key:
+            self._soft_line(sharpness.expand_line(share))
+
+    def _soft_line(self, text):
+        if self.soft.cget("text") != text:
+            self.soft.configure(text=text)
+        if text and not self.soft_row.winfo_manager():
+            self.soft_row.pack(fill="x", after=self.canvas)
+        elif not text and self.soft_row.winfo_manager():
+            self.soft_row.pack_forget()
 
     def draw(self):
         c = self.canvas

@@ -217,9 +217,14 @@ class PickerTests(unittest.TestCase):
         svc.bridge.history = Mock(side_effect=lambda _: list(self.editor.doc["history"]))
         svc.bridge._revision = Mock(side_effect=lambda _: self.editor.doc["revision"])
         svc.bridge.rewind = Mock()
+        svc.bridge.presence = Mock(return_value="here")
+        svc.bridge.tidy = Mock()
         svc._log_choice = Mock()
-        original = svc.image
+        original, layers = svc.image, list(svc.layers)
         svc.show_variation(1)
+        self.assertEqual(svc._job_base, ["Open"])  # the boundary is kept across the switch
         svc.keep("none")
-        svc.bridge.rewind.assert_called_once_with(original, 1)
+        # Round 2: Discard is one History step that Undo takes back, also unchanged since the job.
+        svc.bridge.tidy.assert_called_once_with(original, layers)
+        svc.bridge.rewind.assert_not_called()
         self.assertEqual(svc.layers, [])

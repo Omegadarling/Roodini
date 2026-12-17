@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
+from types import SimpleNamespace
 
 from openfill.config import (
     FIBO_CONTEXT_MODES,
@@ -14,15 +16,28 @@ from openfill.config import (
     validate_generation_settings,
 )
 
-from . import canvas_cloud, ui
+from . import canvas_cloud, engine_link, ui
 from . import canvas_widgets as cw
 from .canvas_model_list import ModelList, model_label
+from .canvas_pictures import Pictures
+from .engine_link import connecting
 from .engine_routes import MODES, mode_for
 from .modelinfo import download_card_line, model_detail
 from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
 from .tips import CONTROLS
 
 WARNING = "#ffbd86"
+CHECK_WAIT = 10.0  # a check waits this long for a canvas read to end before it says OpenFill is busy
+GENERIC = "Could not connect. Check the computer and try again."
+BUSY_TEXT = "OpenFill is busy with the picture. Try again in a moment. Still using {name}."
+# What the reconnect card says a stopped job left behind, by tool.
+JOB_LINES = {
+    "remove": "Remove stopped. Nothing was changed, and your selection is still there.",
+    "select": "Select stopped. Nothing was changed, and your selection is still there.",
+    "fill": "Edit stopped. Nothing was changed, and your prompt is still there.",
+    "expand": "Expand stopped. Nothing was changed, and your prompt is still there.",
+    "generate": "Generate stopped. Nothing was changed, and your prompt is still there.",
+}
 AUTOMATIC = "Let Automatic use paid services"
 FILTERS = {"All tools": None, "Generate": "txt2img", "Edit": "fill", "Remove": "remove", "Expand": "expand"}
 ROLES = {"openrouter": "Advise or render", "anthropic": "Advise"}
@@ -68,12 +83,43 @@ def _pick(parent, label, choices, select, **pack):
     return button
 
 
-def unavailable(bar):
-    """Avoid treating an empty startup inventory, Select or a local setup issue as a dropped host."""
-    if bar.tab.get() == "select" or canvas_cloud.manual(bar._model()):
-        return False
-    facts = bar.refresher.get()
-    return bool(facts.get("remote") and (facts.get("error") or facts.get("comfy_ok") is False))
+def computer_of(bar, mode=None):
+    """The computer of the current tool (or of ``mode``), as the bars tell it (engine_link.Computer)."""
+    tab = bar.tab.get()
+    current = mode_for(tab) if tab in ("generate", "select", "fill", "remove", "expand", "txt2img") else "edit"
+    mode = mode or current
+    model = bar._model()
+    cloud = canvas_cloud.provider_name(model) if mode != "select" and canvas_cloud.manual(model) else ""
+    facts = bar.refresher.get() if mode == current else None
+    return engine_link.tool_state(bar.service, mode, facts if isinstance(facts, dict) else None, cloud=cloud)
+
+
+def unavailable(bar, computer=None):
+    """Whether the current tool's computer does not answer, Select included, so the reconnect card applies. A cloud
+    model picked by hand needs no computer, and OpenFill's own engine is set up under Computer settings instead."""
+    computer = computer or computer_of(bar)
+    return computer.remote and computer.state == engine_link.NOT_ANSWERING
+
+
+def _address(service, key):
+    """The ComfyUI address of a computer menu entry, for its mark, or ""."""
+    try:
+        if key == "shared":
+            settings = service.app.settings
+            url = settings.url if settings.remote_fibo is True else ""
+        else:
+            url = getattr(service.routes.sources.get(key), "url", None)
+            if url is None and isinstance(key, str) and key.startswith(("http://", "https://")):
+                url = key
+        return url if isinstance(url, str) else ""
+    except Exception:  # noqa: BLE001 - a mark is never worth a broken menu
+        return ""
+
+
+def _marked(service, font, name, key, width):
+    """A computer's name for a list, with what is known of it: "Studio · on", "Laptop · no answer"."""
+    mark = engine_link.mark(_address(service, key))
+    return _short_label(name, font, width - (font.measure(mark) if mark else 0)) + mark
 
 
 def _computers(service, data):
@@ -93,37 +139,70 @@ def _connect(card, status, *, source=None, retry=False):
     """Run health checks off Tk. Checking never resubmits a pending operation."""
     bar = card.bar
     mode = mode_for(card.ws.mode)
+    already = connecting(bar.service)
+    if already:
+        status.configure(text=f"Already connecting to {already}…", fg=cw.DIM)
+        return
     if bar.service.busy():
         status.configure(text="Finish the current operation first.", fg=WARNING)
         return
     status.configure(text="Connecting…", fg=cw.DIM)
 
-    def finish(ok, message):
+    def finish(found):
         if not status.winfo_exists():
             return
-        if ok and retry:
+        if found.ok and retry:
             card.close()
+            card.ws.notice(f"Connected to {found.name}.")
         else:
-            summary = ui.ellipsize(" ".join(message.split()), bar.fonts.small, 880)
-            status.configure(text=summary, fg=cw.MINT if ok else WARNING)
+            # OpenFill's own engine keeps telling its setup in its own words; a computer gets OpenFill's sentence.
+            text = (f"Connected to {found.name}." if found.ok and found.remote
+                    else found.detail if found.answered and not found.remote and found.detail else found.text)
+            status.configure(text=ui.ellipsize(" ".join(text.split()), bar.fonts.small, 880),
+                             fg=cw.MINT if found.ok else WARNING)
+            if found.detail:
+                ui.tip(status, found.detail)  # the computer's own words, only on hover
 
     _check_computer(bar, mode, source, finish)
 
 
 def _check_computer(bar, mode, source, finish):
-    """Run the same non-blocking check for the toolbar menu and the settings card."""
+    """Run the same non-blocking check for the toolbar menu and the cards. ``finish`` gets what came of it: ``ok``,
+    the computer's ``name``, ``text`` to show (never a server's own error, which can hold private addresses),
+    ``detail`` (the check's own words, for a tooltip) and ``answered`` (the check ran: a switch happened)."""
+    from .service import Busy
+
+    service = bar.service
+    before = computer_of(bar, mode).name
+
     def run():
+        ok, name, text, detail, answered, remote = False, before, GENERIC, "", False, False
         try:
             if source is not None:
-                result = bar.service.select_source(source)
-                ok, message = result["ok"], result["name"] + " · " + result["detail"]
+                result = service.select_source(source, wait=CHECK_WAIT)
+                ok, name, detail = bool(result["ok"]), str(result["name"]), str(result.get("detail") or "")
+                app = service.app
             else:
-                check = bar.service.check_backend(mode)
-                ok, message = check.ok, check.detail
+                check = service.check_backend(mode, wait=CHECK_WAIT)
+                ok, detail = bool(check.ok), str(getattr(check, "detail", "") or "")
+                app = service.app_for(mode)
+            answered = True
+            link = engine_link.for_app(app)
+            remote = link is not None
+            if link is not None:
+                name = name if source is not None else link.label  # a switch names the computer it switched to
+                state = link.state()
+                text = (engine_link.MODELS_UNREAD.format(name=name) if state == engine_link.READY
+                        else link.sentence(engine_link.NOT_ANSWERING))
+        except Busy:
+            text = BUSY_TEXT.format(name=before)
+        except RuntimeError as err:
+            text = str(err) if str(err).startswith("Wait for") else GENERIC  # the service's own guards, as they are
         except Exception:  # noqa: BLE001 - do not surface server exceptions containing private URLs
-            ok, message = False, "Could not connect. Check the computer and try again."
+            text = GENERIC
         bar.refresher.wake.set()
-        bar.call_soon(finish, ok, message)
+        bar.call_soon(finish, SimpleNamespace(ok=ok, name=name, text=text, detail=detail, answered=answered,
+                                              remote=remote))
 
     threading.Thread(target=run, name="OpenFill connection check", daemon=True).start()
 
@@ -137,6 +216,8 @@ def engine_menu(ws, menu, choose):
     scope = f"{mode.title()} computer" if routed else "Shared computer"
     model = bar._model() if mode != "select" else None
     cloud = f" · {canvas_cloud.provider_name(model)} stays selected" if canvas_cloud.manual(model) else ""
+    if unavailable(bar, computer_of(bar, mode)):
+        menu.add_command(label="Reconnect…", command=choose(lambda: ws.panel("reconnect")))
     menu.add_command(label=scope + cloud, state="disabled")
     if routed:
         choices, current = _routes(data, mode), data["routes"][mode]
@@ -145,9 +226,15 @@ def engine_menu(ws, menu, choose):
         current = data["sharedId"] if "sharedId" in data else service.app.settings.fibo_source
 
     def check(source=None):
-        def finish(ok, _detail):
+        def finish(found):
             # Keep server URLs and backend error details out of the floating notice.
-            ws.notice("Computer connected." if ok else "Could not connect. Check Computer settings.")
+            if found.ok:
+                ws.notice(f"Connected to {found.name}.")
+            elif found.answered and source is not None:
+                ws.notice(f"Now set to {found.name}, but it is not answering.")
+            else:
+                ws.notice(found.text if found.remote or not found.answered
+                          else "Could not connect. Check Computer settings.")
 
         _check_computer(bar, mode, source, finish)
 
@@ -172,7 +259,7 @@ def engine_menu(ws, menu, choose):
     if choices:
         menu.engine_choice = tk.StringVar(menu, current)
         for name, key in choices:
-            menu.add_radiobutton(label=_short_label(name, bar.fonts.body, 340), value=key,
+            menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, 340), value=key,
                                  variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
     else:
         menu.add_command(label=data["shared"], state="disabled")
@@ -330,11 +417,13 @@ def engine(card):
     selector = cw.frame(body)
     area = cw.frame(selector)
 
-    cancel_form = None
+    cancel_form = pictures = None
 
     def escape(event):
         if cancel_form:
             return cancel_form(event)
+        if pictures is not None and pictures.escape():  # in Delete them's question Esc means Keep them
+            return "break"
         card.close()
         return "break"
 
@@ -361,12 +450,18 @@ def engine(card):
 
     card.open_server_form = add
     add_button = cw.button(cw.frame(selector, pady=(0, 6)), "Add server", add, expand=True, fill="x")
-    status = _hint(selector, "Changes to computer assignments save immediately.")
+    # While the tool's computer is not ready, the card starts by saying so (its cause, or that it connects).
+    now = computer_of(card.bar, mode_for(card.ws.mode))
+    waiting = now.remote and now.state != engine_link.READY
+    status = _hint(selector, now.sentence if waiting else "Changes to computer assignments save immediately.")
+    if waiting:
+        status.configure(fg=WARNING if now.state == engine_link.NOT_ANSWERING else cw.DIM)
     actions = cw.frame(selector, pady=(9, 0))
     cw.button(actions, "View logs", service.app.open_log_folder, tone="flat")
     check = cw.button(actions, "Check", lambda: _connect(card, status), tone="go", side="right", fill="x", expand=True)
     _return_invokes(add_button)
     _return_invokes(check)
+    pictures = Pictures(card, selector)  # what OpenFill keeps in ComfyUI's folders, and Delete them
     last = None
 
     def refresh():
@@ -374,6 +469,7 @@ def engine(card):
         if not selector.winfo_manager():
             return
         data = service.routes.describe()
+        pictures.refresh(data)
         target = mode_for(card.ws.mode).title() if data["enabled"] else ""
         key = data, _managed(card), target
         if last == key:
@@ -668,32 +764,111 @@ def local_engine(card):
     return refresh
 
 
+def _job_line(service, tool):
+    """What the job that just ended left behind, when it stopped because of its computer or was stopped: "" otherwise,
+    and "" once JOB_LINE_S have passed (a card opened later is about the computer alone)."""
+    try:
+        st = service.state.snapshot()
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(st, dict) or not (st.get("engineLost") or st.get("state") == "cancelled"):
+        return ""
+    finished = st.get("finished")
+    if not isinstance(finished, (int, float)) or time.time() - finished > JOB_LINE_S:
+        return ""
+    return JOB_LINES.get(tool, "")
+
+
+JOB_LINE_S = 15.0
+
+
 def reconnect(card):
-    body = _body(card, "Engine unavailable")
-    bar, mode = card.bar, mode_for(card.ws.mode)
+    """A computer that does not answer: why, what a job left behind, and the ways on. Kept up to date while open:
+    it closes by itself once the computer answers (canvas_bar.Workspace._surfaces)."""
+    bar, ws = card.bar, card.ws
+    mode = mode_for(ws.mode)
     service = bar.service
-    app = service.app_for(mode)
-    name = app.source_label() if app.settings.remote_fibo else "The local engine"
-    cw.label(cw.frame(body, pady=4), ui.ellipsize(name, bar.fonts.bold, 198) + " stopped responding.", bold=True)
-    status = _hint(body, "Your prompt and selection are still here.")
+    computer = computer_of(bar, mode)
+    card.computer_key = computer.key
+    body = _body(card, "Reconnect")
+    font = bar.fonts.bold
+    title = cw.label(cw.frame(body, pady=4), ui.ellipsize(computer.name, font, 240) + " is not answering", bold=True)
+    line = _job_line(service, ws.mode)
+    if line:
+        _hint(body, line)
+    cause = _hint(body, computer.sentence)
+    status = _hint(body, "")
     data = service.routes.describe()
+    trying: dict = {}
+
+    def attempt(source=None):
+        """Try again, or another computer: one check at a time, never a job."""
+        already = connecting(service)
+        if already:
+            status.configure(text=f"Already connecting to {already}…", fg=cw.DIM)
+            return
+        if service.busy():
+            status.configure(text="Finish the current operation first.", fg=WARNING)
+            return
+        other = source is not None
+        trying.update(at=time.monotonic())
+
+        def finish(found):
+            trying.clear()
+            if not status.winfo_exists():
+                return
+            if found.ok:
+                card.close()
+                ws.notice(f"Connected to {found.name}.")
+                return
+            if found.answered:
+                text = f"{found.name} is not answering either." if other else f"{found.name} is still not answering."
+            else:
+                text = found.text
+            status.configure(text=ui.ellipsize(text, bar.fonts.small, 352), fg=WARNING)
+
+        _check_computer(bar, mode, source, finish)
+        refresh()
 
     def switch(key):
         if data["enabled"]:
             if _assign(card, status, True, mode, key):
-                _connect(card, status, retry=True)
+                attempt()
         else:
-            _connect(card, status, source=key, retry=True)
+            attempt(key)
 
     computers = _routes(data, mode) if data["enabled"] else _computers(service, data)
     if computers:
-        _pick(cw.frame(body, pady=(12, 0)), "Choose another computer", computers, switch, fill="x", expand=True)
-    cw.button(cw.frame(body, pady=(6, 12)), "Computer settings", lambda: card.ws.panel("engine"),
+        width = 340
+        marked = [(_marked(service, bar.fonts.body, name, key, width), key) for name, key in computers]
+        _pick(cw.frame(body, pady=(12, 0)), "Choose another computer", marked, switch, fill="x", expand=True)
+    previous = getattr(service, "previous_source", None)
+    if (not data["enabled"] and isinstance(previous, tuple) and len(previous) == 2
+            and previous[0] != getattr(service.app.settings, "fibo_source", None)):
+        cw.button(cw.frame(body, pady=(6, 0)), "Back to " + ui.ellipsize(str(previous[1]), bar.fonts.body, 260),
+                  lambda: attempt(previous[0]), fill="x", expand=True)
+    cw.button(cw.frame(body, pady=(6, 12)), "Computer settings", lambda: ws.panel("engine"),
               fill="x", expand=True)
     actions = cw.frame(body)
     cw.button(actions, "View logs", service.app.open_log_folder, tone="flat")
-    cw.button(actions, "Try again", lambda: _connect(card, status, retry=True), side="right", tone="go",
-              expand=True, fill="x")
+    cw.button(actions, "Try again", lambda: attempt(), side="right", tone="go", expand=True, fill="x")
+    shown = {}
+
+    def refresh():
+        now = computer_of(bar, mode)
+        if now.key != computer.key:
+            return  # another tool's computer: the Workspace drops this card
+        words = (ui.ellipsize(now.name, font, 240) + " is not answering", now.sentence)
+        if shown.get("words") != words:
+            shown["words"] = words
+            title.configure(text=words[0])
+            cause.configure(text=now.sentence)
+        if trying:
+            seconds = int(time.monotonic() - trying["at"])
+            name = connecting(service) or now.name
+            status.configure(text=f"Connecting to {name}… {seconds} s", fg=cw.DIM)
+
+    return refresh
 
 
 def cloud(card):

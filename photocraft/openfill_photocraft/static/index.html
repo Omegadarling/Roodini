@@ -115,6 +115,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .thumbs button span{display:block;width:100%;padding:2px;border-radius:4px;border:2px solid transparent}
 .thumbs button.on{color:var(--text)}.thumbs button.on span{border-color:var(--accent)}
 .thumbs img{display:block;width:100%;height:72px;object-fit:cover;border-radius:2px;background:var(--line)}
+.thumbs button span{position:relative}
+.thumbs .drawn{position:absolute;right:5px;bottom:5px;padding:0 4px;border-radius:3px;background:var(--bg);color:var(--text);font-size:11px;line-height:15px;font-weight:600}
 .variation-actions{display:flex;gap:8px}
 .variation-actions .btn{height:36px;flex:1}
 .list{border:1px solid var(--line);border-radius:4px;display:flex;flex-direction:column}
@@ -126,6 +128,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .divider{height:1px;background:var(--line)}
 .note{font-size:12px;line-height:16px}
 .note.bad{color:var(--bad)}.note.ok{color:var(--ok)}.note.dim{color:var(--dim)}
+.note.warn{color:var(--warn)}.note.text{color:var(--text)}.btn.warn{color:var(--warn);border-color:var(--warn)}
 .spacer{flex:1}
 .foot{padding:0 16px 16px}
 .panel-section{border:1px solid var(--line);border-radius:5px;overflow:hidden}
@@ -174,6 +177,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     <div class="seg" id="modes" role="group" aria-label="Mode"><button data-mode="generate" data-tip="mode.generate">Generate</button><button data-mode="select" data-tip="mode.select">Select</button><button data-mode="fill" class="on" data-tip="mode.fill">Edit</button><button data-mode="remove" data-tip="mode.remove">Remove</button></div>
     <div class="seg s12" id="edit-tools" role="group" aria-label="Edit tool" hidden><button data-tool="fill" data-tip="tool.fill">Fill</button><button data-tool="expand" data-tip="tool.expand">Expand</button><button data-tool="txt2img" data-tip="tool.txt2img">Create</button></div>
     <div class="context" id="context" data-tip="context"><span id="ctx-icon"></span><span id="ctx-text">Connecting to PhotoCraft...</span></div>
+    <div class="context" id="scope-row" hidden><select id="scope" data-tip="scope"><option value="layer" id="scope-layer">This layer and what is below it</option><option value="picture">Whole picture</option></select> <span id="scope-line"></span></div>
+    <div class="context" id="drawn" hidden style="color:var(--warn)"></div>
     <div id="select-box" class="stack" hidden>
       <div class="small">WeVisOne-VL · Click an object, drag a box around it, or describe it.</div>
       <div id="select-surface" data-tip="select.canvas" style="position:relative;display:grid;place-items:center;min-height:100px;background:#18191b;border-radius:5px">
@@ -369,6 +374,11 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div class="stack"><div class="label">Engine</div><div style="display:flex;gap:8px"><button class="btn" id="check" data-tip="engine.check">Check</button><button class="btn" id="stop" data-tip="engine.stop">Stop engine</button><button class="btn" id="logs" data-tip="engine.logs">Logs</button></div><div class="note dim" id="check-out" hidden></div></div>
     </div>
       <button class="btn" id="save-engine" data-tip="engine.save">Save engine settings</button>
+      <div class="stack" id="pictures" style="gap:8px">
+        <div class="divider"></div>
+        <div class="stack" id="pictures-lines" style="gap:4px" data-tip="engine.pictures" role="status"></div>
+        <div style="display:flex;gap:8px"><button class="btn" id="pictures-delete" data-tip="engine.deletePictures" hidden>Delete them</button><button class="btn" id="pictures-keep" hidden>Keep them</button><button class="btn warn" id="pictures-confirm" hidden>Delete for good</button></div>
+      </div>
     </div>
   </section>
   <section class="panel-section" data-panel="generation">
@@ -408,6 +418,14 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div class="head"><span class="t" id="jtitle"></span><span class="r" id="jmodel"></span></div>
       <div class="bar" id="jbarbox"><i id="jbar"></i></div>
       <div id="jtext"></div>
+      <div class="stack" id="held" hidden style="padding-top:4px">
+        <div class="small" id="held-where"></div>
+        <div class="variation-actions">
+          <button class="btn" data-held="discard">Discard</button>
+          <button class="btn" data-held="new">Open as new picture</button>
+          <button class="primary" data-held="add">Add result</button>
+        </div>
+      </div>
       <img id="preview" alt="Live preview" hidden>
       <div class="stack" id="pick" hidden style="padding-top:4px">
         <div class="label">Results</div>
@@ -644,6 +662,22 @@ for(const [name,id] of Object.entries(OPTION_BOXES))$(id).onchange=async()=>{
   try{await post("/api/options",{[name]:$(id).checked})}catch(e){say(e.message,"bad")}
   finally{optionSaves--;optionsSavedAt=stateSequence}
 };
+// Which layers a run reads and where its result goes (layer_scope.py, through /api/state's layerScope). One choice
+// for every tool, shared with the Canvas cards (PANEL_OPTIONS layerAndBelow). + More goes on with its first run's layer.
+let scopeView=null;
+function scopeShown(){const on=["fill","remove","expand"].includes(mode)||(mode==="generate"&&!!doc);
+  return !!(scopeView&&scopeView.show&&on&&!pendingVariations)}
+function scopeRow(s){scopeView=s.layerScope||null;const shown=scopeShown();$("scope-row").hidden=!shown;if(!shown)return;
+  $("scope-layer").textContent=scopeView.menu||"This layer and what is below it";
+  if(!optionSaves&&$("scope").value!==scopeView.scope)$("scope").value=scopeView.scope;
+  $("scope").title=scopeView.tip||"";$("scope").disabled=busy;
+  $("scope-line").textContent=scopeView.line||"";$("scope-line").style.color=scopeView.warn?C.warn:C.dim;
+  if(scopeView.blocked)$("go").disabled=true}
+function scopeParams(kind){if(!["fill","expand","generate"].includes(kind)||!scopeShown())return {};
+  if(scopeView.blocked)throw new Error(scopeView.blocked);return scopeView.params||{}}
+$("scope").onchange=async()=>{optionSaves++;
+  try{await post("/api/options",{layerAndBelow:$("scope").value==="layer"});lastSeq=-1}catch(e){say(e.message,"bad")}
+  finally{optionSaves--;optionsSavedAt=stateSequence}};
 $("vars").onclick=e=>{const b=e.target.closest("button");if(b){segPick($("vars"),b);variations=+b.textContent}};
 $("targets").onclick=e=>{const b=e.target.closest("button");if(b){segPick($("targets"),b);target=b.dataset.target;sizeRow()}};
 
@@ -710,8 +744,12 @@ function updateSize(submit = false) {
   return sizePreview;
 }
 $("size-ratio").onchange = $("size-mp").oninput = $("prompt").oninput = () => updateSize();
+// Enter confirms the size and looks it up at once, then goes to the prompt, as on the Canvas card. It never starts a
+// job: a value that is not a size stays in the field, and the line under it says why.
 $("size-mp").onkeydown = e => {
-  if (e.key === "Enter") { e.preventDefault(); $("go").click(); }
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  if (updateSize(true).load) $("prompt").focus();
 };
 async function startCreation(prompt, model) {
   const kind = mode, generate = kind === "generate";
@@ -820,7 +858,7 @@ function setMode(m){if(remoteFibo&&["expand","txt2img"].includes(m))m="fill";con
   if(m!=="remove")quickRemove="";
   const label=m==="remove"?"Method":"Model";$("model").closest(".row").querySelector("label").textContent=label;$("model").setAttribute("aria-label",label);
   $("remove-scene-row").hidden=m!=="remove";$("remove-text").hidden=m!=="remove";$("remove-cast-row").hidden=m!=="remove";$("expand-box").hidden=m!=="expand";sizeRow();$("prompt").hidden=m==="remove"||selecting;
-  tipSelects();$("advanced").hidden=remoteFibo||m!=="fill";$("prompt").placeholder=remoteFibo&&m!=="generate"?"Qwen and FIBO: describe the change. SDXL and MOSS AnyPaint: describe what should appear in the selection. Select All to edit the whole image.":PH[m]||"";$("go").textContent=GO[m];fillSelect();context();if(m==="expand")presets();if(selecting)selectPreview()}
+  tipSelects();$("advanced").hidden=remoteFibo||m!=="fill";$("prompt").placeholder=remoteFibo&&m!=="generate"?"Qwen and FIBO: describe the change. SDXL and MOSS AnyPaint: describe what should appear in the selection. Select All to edit the whole image.":PH[m]||"";$("go").textContent=GO[m];fillSelect();drawReferences();context();if(m==="expand")presets();if(selecting)selectPreview()}
 // Create's size row; Generate shows it (without "Result as") only while no image is open, when a new image is made.
 function sizeRow() {
   $("create-box").hidden = !(mode === "txt2img" || (mode === "generate" && !doc));
@@ -860,6 +898,7 @@ function toggleSection(id, open) {
   if (open) collapsed.delete(id); else collapsed.add(id);
   saveLayout({order: layout.order, collapsed: [...collapsed]});
   if (open && id === "models") loadModels();
+  if (open && id === "engine") loadPictures();
 }
 function openSection(id) {
   if (layout.collapsed.includes(id)) toggleSection(id, true);
@@ -931,6 +970,17 @@ function referenceBlocked() {
   if (state.pending || !state.ready) return true;
   const limit = referenceLimit();
   return (mode === "generate" || limit > 0 || $("model").value.startsWith("cloud:")) && state.rows.length > limit;
+}
+// Edit references and a model that cannot use them: Run says that it goes without them, and only a click on it does.
+// Enter in the prompt says what to do instead.
+const RUN_WITHOUT = "Run without references";
+function skipsReferences() {
+  const state = referenceLists.fill, model = $("model").value;
+  return mode === "fill" && state.ready && !state.pending && state.rows.length > 0 && referenceLimit() === 0
+    && !!model && model !== "__manage" && !model.startsWith("cloud:");
+}
+function skipWho() {
+  return ($("model").value === "openfill-auto-edit" ? "Automatic" : "This model") + " can't use your references.";
 }
 function referenceNote(message) {
   const note = $("reference-note");
@@ -1006,10 +1056,13 @@ function drawReferences() {
   if (state.pending) help = "Updating references…";
   else if (!state.ready) help = "Checking references…";
   const incompatible = count > limit && !attaching;
-  const warning = incompatible ? (generating || limit || $("model").value.startsWith("cloud:")
+  const skipping = skipsReferences();
+  const warning = !incompatible ? "" : generating || limit || $("model").value.startsWith("cloud:")
     ? "Change models or remove references before running."
-    : "This edit will ignore the attached images.") : "";
+    : skipping ? skipWho() + " Choose one that can under Model, or press " + RUN_WITHOUT + "."
+    : "This edit will ignore the attached images.";
   referenceNote(state.message || warning);
+  if (skipping || $("go").textContent === RUN_WITHOUT) $("go").textContent = skipping ? RUN_WITHOUT : GO[mode];
   $("reference-count").textContent = count || limit ? " · " + count + (limit ? " of " + limit : "") + (incompatible ? " · Check model" : "") : "";
   $("reference-help").textContent = help;
   $("reference-dropzone").hidden = !limit;
@@ -1112,7 +1165,9 @@ for (const type of ["dragover", "drop"]) {
   });
 }
 
-$("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("go").click()}};
+$("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();
+  if(skipsReferences()){say(skipWho()+" Press "+RUN_WITHOUT+", or choose a model that can.","bad");return}
+  $("go").click()}};
 $("strength").oninput=()=>$("str-v").textContent=(+$("strength").value).toFixed(2);
 $("model").onchange=async()=>{const v=$("model").value;
   if(v==="__manage"){delete $("model").dataset.key;fillSelect();openSection("models");return}
@@ -1152,6 +1207,7 @@ async function start(kind,body){
     const independentRemoval = kind === "generate" || [body.model, body.removal].some(id=>String(id).startsWith("cloud:")) || (body.remove && (remoteFibo || body.removal === TEXTURE_REMOVAL));
     const submitted = independentRemoval ? [] : [...generationDirty].map(id => [id, $(id).value, $(id).checked]);
     if (!independentRemoval) body.generation_settings = generationValues();
+    Object.assign(body, scopeParams(kind));
     await post("/api/"+kind, body);
     for (const [id, value, checked] of submitted) {
       if ($(id).value === value && $(id).checked === checked) generationDirty.delete(id);
@@ -1180,8 +1236,18 @@ $("go").onclick=()=>{if(mode==="select"){submitSelection("describe");return}if(b
   }
 };
 $("cancel").onclick=()=>post("/api/cancel");
+// Finished results waiting for the artist's word (Service.decide): only the answers the question offers.
+function heldLabel(choice,reason,count){if(reason==="blocked"&&choice==="add")return "Try again";if(reason==="blocked"&&choice==="new")return "New picture";
+  if(choice==="add")return count===1?"Add result":"Add results";return choice==="new"?"Open as new picture":"Discard"}
+function showHeld(j){const on=j.state==="running"&&!!j.held;$("held").hidden=!on;if(!on)return;
+  const offered=j.heldChoices||[];$("held-where").textContent=j.heldName?`In ${j.heldName}`:"";
+  document.querySelectorAll("[data-held]").forEach(b=>{b.hidden=!offered.includes(b.dataset.held);b.textContent=heldLabel(b.dataset.held,j.held,j.heldCount||1)})}
+document.querySelectorAll("[data-held]").forEach(button=>button.onclick=async()=>{
+  try { await post("/api/held", {choice:button.dataset.held}); }
+  catch (error) { say(error.message, "bad"); }
+});
 document.querySelectorAll("[data-keep]").forEach(button=>button.onclick=async()=>{
-  try { await post("/api/keep", {which:button.dataset.keep}); }
+  try { const r=await post("/api/keep", {which:button.dataset.keep}); if(r&&r.note)say(r.note,"dim"); }
   catch (error) { say(error.message, "bad"); }
 });
 
@@ -1253,6 +1319,7 @@ function fillSelect(){const s=$("model");let opts;
 
 function setupCard(s){const c=$("setup");let html="";const dl=models.find(r=>(r.statusText||"").startsWith("Downloading"))||models.find(r=>r.statusText==="Waiting");
   if(($("model").value||"").startsWith("cloud:")||mode==="select"||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL))html="";
+  else if(!s.comfyReady&&s.remoteFibo&&s.computer&&s.computer.state==="not answering")html=`<div class="head">${svg("warn",C.warn)}<span class="t">${esc(s.computer.name)} is not answering</span></div><div class="small">${esc(s.computer.sentence)}</div>`;
   else if(!s.comfyReady&&s.remoteFibo)html=`<div class="head">${svg("warn",C.warn)}<span class="t">${esc(s.backendName)} is unavailable</span></div><div class="small">${esc(s.comfyProblem||"Start ComfyUI on the selected computer, then press Check.")}</div>`;
   else if(!s.comfyReady)html=`<div class="head">${svg("warn",C.warn)}<span class="t">AI engine not found</span></div><div class="small">OpenFill runs on ComfyUI. Choose its folder (the one with main.py), or install it.</div><div style="display:flex;gap:8px"><button class="btn accent flex" id="setup-folder" data-tip="setup.folder">Choose folder</button><button class="btn flex" id="setup-help" data-tip="setup.help">How to install</button></div>`;
   else if(dl){const pct=dl.statusText.startsWith("Downloading")?parseInt(dl.statusText.split(" ").pop()):0;html=`<div class="head">${svg("download",C.accent)}<span class="t">Downloading ${esc(short(dl.name))}</span><span class="r">${pct}%</span></div><div class="bar"><i style="width:${pct}%"></i></div><div class="small">You can keep working.</div>`}
@@ -1285,9 +1352,11 @@ function showVariations(job) {
     const button = document.createElement("button");
     button.type = "button";
     const label = (job.variationLabels || [])[i] || "";  // the method that made it (removals)
+    const drawn = (job.variationFigures || [])[i] || "";  // the share of the picture's resolution, where it shows
     button.title = names[i];
-    button.setAttribute("aria-label", "Variation " + (i+1) + (label ? ", " + label : ""));
-    button.innerHTML = `<span><img alt=""></span><small></small>`;
+    button.setAttribute("aria-label", "Variation " + (i+1) + (label ? ", " + label : "") + (drawn ? ", drawn at " + drawn : ""));
+    button.innerHTML = `<span><img alt="">${drawn ? '<b class="drawn"></b>' : ""}</span><small></small>`;
+    if (drawn) button.querySelector(".drawn").textContent = drawn;
     button.lastChild.textContent = label ? `${i+1} · ${label}` : `${i+1}`;
     button.onclick = async()=>{
       try { await post("/api/variation", {index:i}); }
@@ -1306,6 +1375,29 @@ function showVariations(job) {
   });
   $("variation-actions").querySelectorAll("button").forEach(button=>button.disabled=busy);
   $("pick").hidden = names.length === 0;
+}
+// The Edit line before a run that will come out soft. The server words it as the Edit card does (sharpness.preview),
+// so the rule is in one place; a reply for an earlier model, picture or selection is dropped.
+let drawnLine = null;
+function updateDrawn() {
+  const model = $("model").value;
+  const prompt = model === AUTO_EDIT ? $("prompt").value.trim() : "";  // Automatic's order of edits follows the words
+  const wanted = mode === "fill" && !busy && doc && sel && model && model !== "__manage" && !model.startsWith("cloud:");
+  const key = wanted ? JSON.stringify([model, prompt, pc.documentKey, pc.selectionKey, pc.selectionPercent || ""]) : "";
+  if (drawnLine?.key === key) return;
+  clearTimeout(drawnLine?.timer);
+  const line = drawnLine = {key};
+  if (!key) return showDrawn("", "");
+  line.timer = setTimeout(async () => {
+    let reply = {line: "", tip: ""};
+    try { reply = await post("/api/edit/drawn", {model, prompt}); } catch (_e) { /* no line rather than an error */ }
+    if (line === drawnLine) showDrawn(reply.line, reply.tip);
+  }, 300);
+}
+function showDrawn(text, tip) {
+  $("drawn").textContent = text || "";
+  $("drawn").title = tip || "";
+  $("drawn").hidden = !text;
 }
 const engineModes=["generate","select","edit","remove"];
 let routing=null,routingBusy=false,stateSequence=0,lastState=0;
@@ -1389,15 +1481,16 @@ async function saveRoutes(kind){
     const saved=await post("/api/backend/routing",{enabled,routes});
     syncRoutes(saved,false);settingsNote("");
   }catch(e){settingsNote(e.message,"bad")}
-  finally{routingBusy=false;await tick();await loadModels()}
+  finally{routingBusy=false;await tick();await loadModels();loadPictures()}
 }
 $("multi-engine").onchange=()=>saveRoutes();
 for(const kind of engineModes)$("engine-"+kind).onchange=()=>saveRoutes(kind);
 $("fibo-source").onchange=async()=>{
   const source=$("fibo-source").value;$("fibo-source").disabled=true;settingsNote("Connecting…","dim");
   try{const r=await post("/api/backend/source",{source});settingsNote(r.detail,r.ok?"ok":"bad")}
-  catch(e){settingsNote(e.message,"bad")}finally{await tick();await loadModels()}
+  catch(e){settingsNote(e.message,"bad")}finally{await tick();await loadModels();loadPictures()}
 };
+let reviewSeq=null;  // the last results-card ending told (job.reviewNote): each is said once
 async function tick(){
   const requested=mode,seq=++stateSequence;
   let s;try{s=await get("/api/state?mode="+requested)}catch(e){$("status").textContent="OpenFill stopped";return}
@@ -1426,13 +1519,16 @@ async function tick(){
   pc=s.photocraft||{};doc=pc.document||null;sel=pc.selection||null;comfy=s.comfyReady;sizeRow();
   if(s.activeModel!==activeId){activeId=s.activeModel||"";fillSelect()}
   const ready=($('model').value||'').startsWith('cloud:')||comfy||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL);
-  const st=mode==="select"?["Select","dim"]:ready?["Ready","ok"]:["Not set up","warn"];$("status").textContent=st[0];$("dot").style.background=C[st[1]];
+  // The tool's computer in the same words as the toolbars; Local repair no longer makes it "Ready".
+  const cmp=s.computer,cloudPick=($('model').value||'').startsWith('cloud:');
+  const st=cloudPick?["Cloud service","ok"]:cmp?[`${cmp.name} · ${cmp.words}`,cmp.state==="ready"?"ok":(cmp.state==="connecting"||cmp.state==="starting")?"dim":"warn"]:mode==="select"?["Select","dim"]:ready?["Ready","ok"]:["Not set up","warn"];$("status").textContent=st[0];$("status").title=cmp&&!cloudPick?cmp.sentence:"";$("dot").style.background=C[st[1]];
   context();if(mode==="expand"){presets();expSize()}setupCard(s);
   const j=s.job, running=j.state==="running";busy=s.busy||running;
-  $("cancel").disabled=!!j.committing;$("cancel").textContent=j.committing?"Adding result...":"Cancel";
-  $("go").disabled=busy||$("model").value===""||autoWaiting()||referenceBlocked();
-  $("go").hidden=running;$("cancel").hidden=!running;
-  showVariations(j);
+  $("cancel").disabled=!!j.committing||!!j.ready;$("cancel").textContent=j.committing?"Adding result...":"Cancel";
+  $("go").disabled=busy||$("model").value===""||autoWaiting()||referenceBlocked();scopeRow(s);
+  $("go").hidden=running;$("cancel").hidden=!running||!!j.held;showHeld(j);
+  showVariations(j);updateDrawn();
+  const ended=j.reviewNote||{};if(reviewSeq!==null&&ended.seq!==reviewSeq&&ended.text)say(ended.text,"dim");reviewSeq=ended.seq??0;
   if(mode==="select")selectPreview();
   if(mode==="remove"&&selectedScene==="auto"){if(busy||pendingVariations)advice=null;fillSelect();refreshAdvice()}
   if(quickRemove && (busy || pendingVariations || quickRemove !== pc.selectionKey || advice?.status === "unavailable")) quickRemove = "";
@@ -1440,7 +1536,7 @@ async function tick(){
   $("job").hidden=j.state==="idle"&&$("pick").hidden;
   if(j.state!=="idle"){$("jtitle").textContent=j.title||j.kind;$("jmodel").textContent=short(j.model||"");
     $("jbar").style.width=(j.fraction*100).toFixed(1)+"%";$("jbarbox").classList.toggle("done",j.state==="done");
-    const t=$("jtext");if(j.state==="running"){t.className="run";t.textContent=`${j.text} · ${fmt(j.elapsed)}`}
+    const t=$("jtext");if(j.state==="running"){t.className="run";t.textContent=j.held?j.text:`${j.text} · ${fmt(j.elapsed)}`}
     else if(j.state==="done"){t.className="ok";t.textContent=j.kind==="select"?j.message:j.removalSummary||`Done in ${fmt(j.elapsed)}.`}
     else{t.className=j.state==="cancelled"?"dimmed":"bad";t.textContent=j.message}
     if(j.state!=="running")$("preview").hidden=true;
@@ -1580,7 +1676,7 @@ function syncFiboOptions(){const full=$("s-fibo_context_mode").value==="full",am
 $("s-fibo_edit_mode").onchange=syncFiboOptions;$("s-fibo_context_mode").onchange=syncFiboOptions;$("s-fibo_context_percent").oninput=syncFiboOptions;$("s-fibo_boundary_match").onchange=syncFiboOptions;$("s-fibo_boundary_strength").oninput=syncFiboOptions;
 async function loadSettings(){const s=await get("/api/settings");for(const[k,v]of Object.entries(s)){const el=$("s-"+k);if(!el||generationDirty.has(el.id))continue;if(el.type==="checkbox")el.checked=!!v;else el.value=String(v)}syncAutoFeather();syncFiboOptions()}
 function settingsNote(t,kind,id="check-out"){const n=$(id);n.hidden=!t;n.textContent=t;n.className="note "+(kind||"dim")}
-$("check").onclick=async()=>{settingsNote("Checking the engine for this mode…","dim");try{const r=await post("/api/backend/check",{mode});settingsNote(r.detail+(r.device?` · ${r.device}`:""),r.ok?"ok":"bad")}catch(e){settingsNote(e.message,"bad")}};
+$("check").onclick=async()=>{settingsNote("Checking the engine for this mode…","dim");try{const r=await post("/api/backend/check",{mode});settingsNote(r.detail+(r.device?` · ${r.device}`:""),r.ok?"ok":"bad")}catch(e){settingsNote(e.message,"bad")}loadPictures()};
 $("stop").onclick=async()=>{const r=await post("/api/backend/stop");settingsNote(r.message,"dim")};
 $("logs").onclick=()=>post("/api/logs");
 $("save-engine").onclick=async()=>{
@@ -1589,6 +1685,51 @@ $("save-engine").onclick=async()=>{
   try { await post("/api/settings",body); settingsNote("Engine settings saved.","ok"); }
   catch(e) { settingsNote(e.message,"bad"); }
 };
+
+// What OpenFill keeps in ComfyUI's folders on this computer, in the Computer card's words (engine_pictures.py).
+// Delete them turns into Keep them and Delete for good; Esc and Enter mean Keep them.
+const pictures={report:null,phase:"checking",result:null,asked:0,shownAt:0};
+function drawPictures(){
+  const p=pictures,words=TIPS.pictures||{},lines=[];
+  if(p.result&&(p.phase==="checking"||p.phase==="shown"))lines.push(p.result);
+  if(p.phase==="checking")lines.push([words.checking,"dim"]);
+  else if(p.phase==="shown")lines.push(...(p.report?.lines||[]));
+  else if(p.phase==="confirm")lines.push([p.report?.confirm,"text"]);
+  else lines.push([words.deleting,"dim"]);
+  $("pictures-lines").replaceChildren(...lines.filter(line=>line&&line[0]).map(([text,tone])=>{
+    const row=document.createElement("div");row.className="note "+(tone||"dim");row.textContent=text;return row}));
+  const asking=p.phase==="confirm"||p.phase==="deleting",remove=$("pictures-delete");
+  remove.hidden=!(p.phase==="shown"&&p.report?.deletable);
+  remove.disabled=busy;remove.title=busy?(words.busy||""):(TIPS.controls["engine.deletePictures"]||"");
+  $("pictures-keep").hidden=$("pictures-confirm").hidden=!asking;
+  $("pictures-keep").disabled=$("pictures-confirm").disabled=p.phase==="deleting";
+}
+async function loadPictures(){
+  const asked=++pictures.asked;
+  pictures.phase="checking";drawPictures();
+  let report=null;try{report=await get("/api/pictures")}catch(e){report=null}
+  if(asked!==pictures.asked)return;
+  pictures.report=Array.isArray(report?.lines)?report:{lines:[[(TIPS.pictures||{}).checkFailed,"warn"]],deletable:false};
+  pictures.phase="shown";drawPictures();
+}
+$("pictures-delete").onclick=()=>{
+  if(pictures.phase!=="shown"||!pictures.report?.deletable||busy)return;
+  pictures.result=null;pictures.phase="confirm";pictures.shownAt=Date.now();drawPictures();$("pictures-keep").focus();
+};
+$("pictures-keep").onclick=()=>{if(pictures.phase==="confirm"){pictures.phase="shown";drawPictures()}};
+$("pictures-confirm").onclick=async()=>{
+  if(pictures.phase!=="confirm"||Date.now()-pictures.shownAt<500)return;  // a double click on Delete them
+  const asked=++pictures.asked;pictures.phase="deleting";drawPictures();
+  let result;
+  try{const r=await post("/api/pictures/delete");result=[r.line,r.tone==="warn"?"warn":"ok"]}
+  catch(e){result=[e.message||(TIPS.pictures||{}).deleteFailed,"warn"]}
+  if(asked!==pictures.asked)return;
+  pictures.result=result;await loadPictures();
+};
+$("pictures").addEventListener("keydown",e=>{
+  if((e.key==="Escape"||e.key==="Enter")&&pictures.phase==="confirm"){e.preventDefault();e.stopPropagation();$("pictures-keep").onclick()}
+});
+setInterval(()=>{if(!$("pictures-delete").hidden&&$("pictures-delete").disabled!==busy)drawPictures()},700);
 
 // A key lives in a one-use masked dialog, never in the page settings or its saved preferences.
 // The model picker is local by default. Only a direct choice may arm a paid model.
@@ -1875,7 +2016,8 @@ document.addEventListener("keydown", event => {
 });
 window.addEventListener("hashchange", () => { setInterfaceVisible(true); openTab(); });
 setMode("fill");
-get("/api/layout").then(saved=>{if(!layoutRevision){layout=saved;drawLayout()}}).catch(()=>{}).finally(openTab);
+get("/api/layout").then(saved=>{if(!layoutRevision){layout=saved;drawLayout()}}).catch(()=>{}).finally(()=>{
+  openTab();if(!layout.collapsed.includes("engine"))loadPictures()});
 loadSettings().catch(()=>{});
 loadModels().catch(()=>{});
 loadReferences();

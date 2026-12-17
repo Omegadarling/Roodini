@@ -10,7 +10,7 @@ Point = tuple[int, int]
 Bounds = tuple[int, int, int, int]  # left, top, right, bottom
 Sizes = Mapping[str, Point]
 # Place the large, hard-to-fit bars first. The compact selection label can move around them.
-WORKFLOWS = ("generate", "select", "fill", "expand", "results", "progress")
+WORKFLOWS = ("generate", "select", "fill", "expand", "results", "progress", "held")
 PANELS = ("method", "pixels", "view", "engine", "models", "cloud", "settings", "reconnect",
           "advanced", "references", "history", "layout", "compare", "refine", "notice", "generation", "local_engine")
 NAMES = (*WORKFLOWS, "remove", "operations", "engine", "document", "tools", "selection")

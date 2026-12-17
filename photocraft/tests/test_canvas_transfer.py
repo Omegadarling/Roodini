@@ -34,7 +34,7 @@ class TransferTests(unittest.TestCase):
         svc.bridge, svc.client = bridge, bridge.client
         svc.app = svc._job_app = Mock()
         svc._revision_now = Mock(return_value=2)
-        svc._same_document = Mock(return_value=True)
+        svc._what_changed = Mock(return_value="")
         svc._one_step = Mock()
         bridge.before_open = svc._begin_commit
         bridge.session = lambda: {"active": 0}

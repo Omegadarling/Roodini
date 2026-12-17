@@ -486,7 +486,7 @@ class CanvasTests(unittest.TestCase):
         ws.navigate("fill")
         ws.drafts["fill"].set("a new skyline")
         field = ws.main.field
-        for name, x in (("operations", 64), ("engine", 187)):
+        for name, x in (("operations", 64), ("engine", 211)):  # the two-line Computer bar's close button (round 2)
             strip = ws.strips[name]
             strip._down(event(x, 23))
             strip._up(event(x, 23))

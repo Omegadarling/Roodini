@@ -147,9 +147,30 @@ def crop_note(app, model, width, height, *, prompt="", references=0, rows=None):
             f"{shape + ':1' if wide else '1:' + shape} picture and crops it to fit.")
 
 
+def layer(app, model, width, height, *, prompt="", references=0, rows=None):
+    """What Generate draws for a layer of ``width`` x ``height`` (the canvas or the selection), as App.text_to_image
+    asks for it: {"width", "height", "share", "model"}, ``share`` being how much of the layer's resolution the picture
+    has (a smaller one is enlarged to fit; for a long area cropped to fit, along its length). None for a cloud model,
+    whose size is the provider's, and while the model or its size rule is not known yet."""
+    if min(width, height) < 1 or str(model).startswith("cloud:"):
+        return None
+    try:
+        spec, name = _engine_model(app, model, prompt, references, rows)
+        # Only an editor that crops a long area to fit is given the larger picture that covers it (crops_long_boxes).
+        size = workflow.txt2img_size(spec, width, height,
+                                     crop=bool(getattr(getattr(app, "io", None), "crops_long_boxes", False)))
+        if size is None:
+            work = geometry.working_size(width, height, app.profile_for(spec))
+            size = work.width, work.height
+    except ValueError:
+        return None
+    return {"width": size[0], "height": size[1], "share": min(1.0, size[0] / width, size[1] / height), "model": name}
+
+
 def caption(plan, *, compact=False):
-    size = f"{plan['width']} × {plan['height']}  ·  {plan['megapixels']:.2f} MP"
-    return size if compact else f"{size}  ·  {plan['step']} px steps"
+    """The size line for a new picture: its pixels and megapixels. The model's step ("16 px steps") is left out, as
+    it told the artist nothing to act on; ``compact`` cards once left it out too."""
+    return f"{plan['width']} × {plan['height']}  ·  {plan['megapixels']:.2f} MP"
 
 
 def preview(service, body):

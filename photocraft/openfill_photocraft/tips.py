@@ -366,11 +366,14 @@ TOGGLE_KEYS = "Control+Option+O" if sys.platform == "darwin" else "Ctrl+Alt+O"
 
 CONTROLS = {
     # header and sections
-    "status": "The AI engine: Ready, starting, or what is missing. Details are under Engine.",
+    "status": "The computer that runs this tool: ready, connecting or not answering. Click it for the other computers.",
     "collapse": f"Hide the Canvas controls. Click Joey or press {TOGGLE_KEYS} to restore them.",
     "pill": f"Click Joey or press {TOGGLE_KEYS} to show OpenFill. Drag to move Joey.",
     "section": "Show or hide this section.",
     "grip": "Drag to reorder the sections, or focus it and use the Up and Down arrows.",
+    "scope": "Whole picture: OpenFill works on everything you see and puts the result on top. This layer and what is "
+             "below it: OpenFill works on the layer you chose in PhotoCraft and the layers under it, and puts the "
+             "result directly above that layer.",
     # the setup card
     "setup.download": "Download ComfyUI into the folder shown and set it up. You can keep using PhotoCraft meanwhile.",
     "setup.folder": "Point OpenFill at a ComfyUI you already have: the folder with main.py.",
@@ -479,6 +482,10 @@ CONTROLS = {
     "engine.stop": "Stop ComfyUI now to free graphics memory. It starts again on the next run.",
     "engine.logs": "Open the folder with openfill.log and comfyui.log.",
     "engine.save": "Save the folder, start-up and idle settings above.",
+    "engine.pictures": "Copies of your pictures, masks and results that earlier runs left in ComfyUI's input, output "
+                       "and temp folders on this computer. Your PhotoCraft files are not touched.",
+    "engine.deletePictures": "Delete these copies for good. Pictures a running job still needs stay.",
+    "history.clear": "Forget the prompts saved on this computer. Undo brings them back until you close this card.",
     # generation
     "gen.steps": "Steps: more add detail and take longer. 20 to 30 is typical.",
     "gen.cfg": "Prompt strictness: how closely the result follows the prompt. 5 to 8 is typical; higher can look harsh.",
@@ -530,7 +537,13 @@ NO_SELECTION = "Select something first."
 
 
 def page(rows: Any = ()) -> dict[str, Any]:
-    """Everything the browser view shows as tooltips."""
+    """Everything the browser view shows as tooltips, and the Engine section's words about old pictures."""
+    from . import engine_pictures as ep
+
+    computer = ep.here_label()
     return {"controls": CONTROLS, "models": model_tips(rows), "manage": MANAGE,
             "auto": scene_tip(AUTO), "manual": scene_tip(SCENE_PLACEHOLDER),
-            "generateNone": [gen.NO_MODELS_TITLE, gen.NO_MODELS]}
+            "generateNone": [gen.NO_MODELS_TITLE, gen.NO_MODELS],
+            "pictures": {"checking": ep.CHECKING.format(computer=computer), "deleting": ep.DELETING, "busy": ep.BUSY,
+                         "checkFailed": ep.CHECK_FAILED.format(computer=computer),
+                         "deleteFailed": ep.DELETE_FAILED.format(computer=computer)}}

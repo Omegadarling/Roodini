@@ -163,9 +163,21 @@ class CommitReadsBackOnce(results.Rig):
                         self.assertEqual(pc.artist["active"], staged[0].id)  # the result shown is selected
 
     def test_reads_that_keep_failing_still_never_copy_the_results_twice(self):
-        pc, _staged, copies = self.finish({1, 2, 3, 4, 5, 6})
+        # Round 2 keep work: the commit says so (the service asks to try again) and a later try only takes the ids.
+        pc = FlakyRead(self.profile / "exchange", [results.pixel(3, "Background")], {1, 2, 3, 4, 5, 6})
+        bridge = PhotoCraftBridge(pc, self.profile / "exchange", self.profile)
+        image = bridge.track(bridge.active_image())
+        staged = results.App(bridge)._stage(image, 2, "Generative Fill")
+        for _ in range(6):
+            try:
+                bridge.finish(image)
+                break
+            except ControlError:
+                continue
+        copies = [p for command, p in pc.log if command == "layer.copyToDocument" and p["document"] == 0]
         self.assertEqual(len(copies), 1, pc.root_names())
         self.assertEqual(pc.root_names(), ["Generative Fill", "Background"])
+        self.assertNotIn(None, [layer.id for layer in staged])
 
     def test_a_failed_copy_is_still_tried_again(self):
         pc = results.Editor(self.profile / "exchange", [results.pixel(3, "Background")])

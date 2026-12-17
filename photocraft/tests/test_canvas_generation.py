@@ -27,7 +27,7 @@ class GenerationTargets(unittest.TestCase):
         svc.bridge.history.return_value = ["Open"]
         svc.layers = []
         svc._revision_now = Mock(return_value=5)
-        svc._same_document = Mock(return_value=True)
+        svc._what_changed = Mock(return_value="")
         svc._one_step = Mock()
 
     def generate(self, request):

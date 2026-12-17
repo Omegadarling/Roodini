@@ -130,6 +130,7 @@ class BridgeLifetimeTests(unittest.TestCase):
 
     def test_discard_distinguishes_a_completed_round_from_an_unfinished_round(self):
         image = self.bridge.track(PCImage(self.bridge, "Canvas", 0))
+        self.bridge.client.reset_mock()  # track reads the picture's layers once (round 2); discard reads nothing
         previous, held, pending = result("First", 0), result("Second"), result("Third")
         image.layers = [previous, held, pending]
         image.pending, image.pending_group = [pending], "Fill"

@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import hardware, job_inputs, png, workflow
+from .. import engine_files, hardware, job_inputs, png, workflow
 from ..backend import (
     Backend,
     BackendUnavailable,
@@ -31,7 +31,7 @@ from ..backend import (
     WorkflowRejected,
     validate_edit_references,
 )
-from ..comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError
+from ..comfy_api import CANCEL_TIMEOUT_S, ComfyApiError, ComfyClient, ComfyExecutionError, prompt_interrupt_supported
 from ..geometry import estimate_timeout, seed_or_random
 
 # While the server keeps sending progress, previews or node events, the
@@ -118,8 +118,27 @@ class ComfyBackend(Backend):
     def progress(self) -> Progress:
         return self._progress
 
-    def cancel(self) -> None:
-        self.client.cancel_generation(self._prompt_id, shared_queue=self.shared_queue)
+    def cancel(self, *, stop_running: bool = False) -> None:
+        """Cancel our prompt. Without ``stop_running`` it follows the queue's owner (``cancel_generation``): only our
+        pending prompt on a shared server, the running job and the queue on a server OpenFill manages.
+        ``stop_running`` (the companion's Cancel) deletes our queued prompt and also stops it if it is the one running,
+        where the server can stop one prompt by its id, and gives each request ``CANCEL_TIMEOUT_S``. Never another
+        job: no bare interrupt, no queue clear."""
+        if not stop_running:
+            self.client.cancel_generation(self._prompt_id, shared_queue=self.shared_queue)
+            return
+        if not self._prompt_id:
+            return
+        prompt_id = self._prompt_id
+        try:
+            self.client.cancel_prompt(prompt_id, timeout=CANCEL_TIMEOUT_S)
+        except ComfyApiError:
+            pass
+        try:
+            if prompt_interrupt_supported(self.client, lookup=True):
+                self.client.interrupt_prompt(prompt_id, timeout=CANCEL_TIMEOUT_S)
+        except ComfyApiError:
+            pass
 
     # ------------------------------------------------------------------
 
@@ -149,8 +168,9 @@ class ComfyBackend(Backend):
             image_data = workflow.probe_safe_png(request.image_png)
             mask_data = workflow.probe_safe_png(request.mask_png)
             # Named after the content: the same crop and mask (a re-run with another seed or prompt)
-            # get the same file names, so ComfyUI reuses its cached outputs of the nodes that only
-            # depend on them (image and mask preparation, VAE encode) instead of running them again.
+            # get the same file names, now in ComfyUI's temp folder, so ComfyUI reuses its cached outputs
+            # of the nodes that only depend on them (image and mask preparation, VAE encode) instead of
+            # running them again.
             job = _content_id(image_data, mask_data)
             image_ref = job_inputs.upload(self.client, f"sb-{job}-image.png", image_data)
             mask_ref = job_inputs.upload(self.client, f"sb-{job}-mask.png", mask_data)
@@ -174,6 +194,7 @@ class ComfyBackend(Backend):
             graph = workflow.build_fill(
                 request, image_ref, mask_ref, seed, caps, filename_prefix=prefix, reference_refs=tuple(reference_refs)
             )
+            graph = self._keep_here(graph, prefix)
         except ValueError as err:
             raise WorkflowRejected(str(err)) from err
         pixels = int(getattr(request, "work_pixels", 0) or request.work_width * request.work_height)
@@ -194,6 +215,7 @@ class ComfyBackend(Backend):
             graph = workflow.build_fill(
                 request, image_ref, mask_ref, seed, caps, filename_prefix=prefix, reference_refs=tuple(reference_refs)
             )
+            graph = self._keep_here(graph, prefix)
             images = self._run(
                 graph, request.sampling.steps, request.sampling.batch, pixels, progress, preview, cancel, request.model
             )
@@ -222,8 +244,9 @@ class ComfyBackend(Backend):
             refs = _upload_references(self.client, references, cancel)
             if refs and cancel and cancel():
                 raise GenerationCancelled("cancelled before submitting Generate")
-            graph = workflow.build_txt2img(
-                request, seed, filename_prefix=f"openfill/txt2img-{job}", reference_refs=refs
+            prefix = f"openfill/txt2img-{job}"
+            graph = self._keep_here(
+                workflow.build_txt2img(request, seed, filename_prefix=prefix, reference_refs=refs), prefix
             )
         except ComfyApiError as err:
             raise BackendUnavailable(f"upload failed: {err}") from err
@@ -257,6 +280,40 @@ class ComfyBackend(Backend):
         timeout = self.request_timeout or self._estimate(steps, batch, pixels, model)
         started = time.monotonic()
         self._first_step = 0.0
+        replayed = False
+        while True:
+            entry, queued = self._queue_and_wait(graph, steps, batch, timeout, started, progress, preview, cancel,
+                                                 model)
+            finished = time.monotonic()
+            self._report(progress, 0.99, "Downloading result...")
+            try:
+                images = self.client.output_images(entry, workflow.OUTPUT_NODE)
+                break
+            except ComfyApiError as err:
+                # Not found: ComfyUI handed back its cached result of the same graph (the same edit with a fixed seed),
+                # whose file the clean-up of an earlier job deleted. Clear its cache and run the graph once more.
+                if err.status == 404 and not replayed and self._clear_cache(progress, stale=True):
+                    replayed = True
+                    continue
+                if self._connection_lost(err):
+                    raise BackendUnavailable(CONNECTION_LOST) from err
+                raise BackendUnavailable(f"could not download the result: {err}") from err
+        if self.log:
+            first = self._first_step or finished
+            self.log.info(
+                "timing: queue->first step %.3f s, sampling %.3f s, download %d bytes in %.3f s",
+                first - queued,
+                finished - first,
+                sum(len(i) for i in images),
+                time.monotonic() - finished,
+            )
+        if not images:
+            raise WorkflowRejected("the workflow finished without producing an image")
+        return images
+
+    def _queue_and_wait(self, graph, steps, batch, timeout, started, progress, preview, cancel, model):
+        """Queue ``graph`` and wait for its history entry: (entry, when it was queued). A loader out of address space
+        clears the server's cache and queues it once more (``_clear_cache``)."""
         for attempt in (1, 2):
             deadline = time.monotonic() + timeout
             self._report(progress, 0.02, "Submitting workflow...")
@@ -302,37 +359,26 @@ class ComfyBackend(Backend):
                 raise BackendUnavailable(text) from err
             finally:
                 self._progress = Progress(1.0, "done", False)
-        finished = time.monotonic()
-        self._report(progress, 0.99, "Downloading result...")
-        try:
-            images = self.client.output_images(entry, workflow.OUTPUT_NODE)
-        except ComfyApiError as err:
-            if self._connection_lost(err):
-                raise BackendUnavailable(CONNECTION_LOST) from err
-            raise BackendUnavailable(f"could not download the result: {err}") from err
-        if self.log:
-            first = self._first_step or finished
-            self.log.info(
-                "timing: queue->first step %.3f s, sampling %.3f s, download %d bytes in %.3f s",
-                first - queued,
-                finished - first,
-                sum(len(i) for i in images),
-                time.monotonic() - finished,
-            )
-        if not images:
-            raise WorkflowRejected("the workflow finished without producing an image")
-        return images
+        return entry, queued
 
-    def _clear_cache(self, progress: ProgressCallback | None) -> bool:
-        """After the server's image loader ran out of address space (``is_loader_exhausted``): clear
-        its cache, which keeps its models loaded. True when the workflow is worth one more try."""
+    def _keep_here(self, graph: dict, prefix: str) -> dict:
+        """A job of the companion on an engine on this computer saves its results in ComfyUI's output/openfill, where
+        the job's clean-up deletes them (engine_files). Elsewhere they stay previews in ComfyUI's temp folder."""
+        here = engine_files.here(getattr(self.client, "base_url", None))
+        return workflow.saved_results(graph, prefix) if here else graph
+
+    def _clear_cache(self, progress: ProgressCallback | None, stale: bool = False) -> bool:
+        """Clear the server's cache, which keeps its models loaded: after its image loader ran out of address space
+        (``is_loader_exhausted``), or (``stale``) when it handed back a cached result whose file is gone. True when
+        the workflow is worth one more try."""
         self._report(progress, 0.02, "Clearing the engine's picture cache...")
         try:
             self.client.clear_cache()
         except ComfyApiError:
             return False
         if self.log:
-            self.log.info("the server's image loader had no address space left: cache cleared, trying once more")
+            self.log.info("the server's cached result had no file left: cache cleared, running once more" if stale
+                          else "the server's image loader had no address space left: cache cleared, trying once more")
         return True
 
     def _estimate(self, steps: int, batch: int, pixels: int, model: ModelSpec | None) -> float:

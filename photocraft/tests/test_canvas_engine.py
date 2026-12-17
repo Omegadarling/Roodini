@@ -360,7 +360,7 @@ class EngineCardTests(unittest.TestCase):
                 refresh()
                 self.find("Check " + target.title()).invoke()
                 thread.call_args.kwargs["target"]()
-                self.service.check_backend.assert_called_with(target)
+                self.service.check_backend.assert_called_with(target, wait=ce.CHECK_WAIT)
                 self.measure()
         self.service.routes.describe.return_value = self.data
         refresh()
@@ -417,7 +417,7 @@ class EngineCardTests(unittest.TestCase):
         with patch.object(ce.threading, "Thread") as thread:
             self.find("Try again").invoke()
             thread.call_args.kwargs["target"]()
-        self.service.check_backend.assert_called_once_with("edit")
+        self.service.check_backend.assert_called_once_with("edit", wait=ce.CHECK_WAIT)
         self.card.close.assert_called_once()
         self.service.start.assert_not_called()
         self.bar.generate.assert_not_called()

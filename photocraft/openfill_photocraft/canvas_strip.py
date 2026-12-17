@@ -20,16 +20,20 @@ from .tips import CONTROLS, NO_SELECTION, TOGGLE_KEYS
 SLACK = 8
 SETTLE = 0.5
 SIZES = {
-    "operations": (560, 54), "engine": (210, 48), "remove": (622, 116),
+    "operations": (560, 54), "engine": (234, 48), "remove": (622, 116),
     "selection": (192, 36), "document": (246, 40), "tools": (190, 40),
 }
 # The compact Remove bar has two rows. Before a run that may be paid it gets a third for the line the full bar shows
 # beside its shadow switch: who may get the picture.
 COMPACT_REMOVE, COMPACT_PAID = (401, 102), (401, 126)
+# For a picture of several layers the Remove bar gets one more row, the layer choice (layer_scope): this much taller,
+# full and compact.
+SCOPE_ROW = (40, 38)
 BG, LINE, FACE, HOVER = "#152127", "#49575f", "#2b3942", "#384952"
 TEXT, DIM, MINT, DARK = "#f3f7f9", "#c1cdd3", "#8af1dd", "#102b2b"
 DISABLED = "#8b9aa1"
 PAID = "#ffbd86"  # a line before a run that may be paid, on the toolbars and the cards (canvas_cloud.PAID)
+WARN = "#ffbd73"  # a computer that does not answer, or no engine yet
 # Icons are in the same 24-unit coordinate system as the rest of the companion.
 for _name, _path in {
     "create": "M4 6H12 M4 18H20 V12 M4 6V18 M4 16L9 11L13 15L15 13L20 18 M18 2V10 M14 6H22",
@@ -72,6 +76,12 @@ class Display:
     reason: str = ""  # why the tools cannot act now, or ""
     remove_reason: str = ""  # why Remove is switched off, or ""
     paid: bool = False  # ``count`` is the line before a removal that may be paid
+    engine_state: str = ""  # engine_link's state of the tool's computer; ``status`` holds its words
+    engine_tip: str = ""  # the Computer bar's tooltip
+    scope: str = ""  # the layer choice's button ("Photo and below", "Whole picture"); "" when there is no choice
+    scope_tip: str = ""
+    scope_line: str = ""  # what the result covers and what stays on top, or why the chosen layer cannot be used
+    scope_warn: bool = False  # the line in the cards' amber
 
 
 def moved(start, current):
@@ -114,7 +124,7 @@ class Strip:
         self.dragged = False
         self.images = []
         f = owner.bar.fonts
-        self.normal, self.bold = f.body, f.bold
+        self.normal, self.bold, self.tiny = f.body, f.bold, f.tiny
         self.brand = tkfont.Font(root=w, family=f.family, size=-16, weight="bold")
         self._attached = 0
         self.point = None
@@ -291,16 +301,27 @@ class Strip:
             self._button((219, 8, 37, 38), "layout", LAYOUT_TIP, icon="canvas-full")
 
     def _paint_engine(self, state):
-        # Select skips periodic model discovery. Its mode label is neither
-        # a connection warning nor evidence that the encoder is installed.
-        color = {"Ready": MINT, "Cloud": MINT, "Select": DIM}.get(state.status, "#ffbd73")
-        detail = "Select · Open to check the connection" if state.status == "Select" else state.status
-        self._image(13, 20, ui.dot(color, BG, 8))
-        self._button((23, 6, 106, 36), "engine", state.source + " · " + detail,
-                     text=state.source, arrow=True)
-        self.cv.create_line(132, 10, 132, 38, fill=LINE)
-        self._button((136, 6, 34, 36), "settings", "Engine, toolbar layout and models", icon="canvas-sliders")
-        self._button((170, 6, 34, 36), "fold", f"Hide OpenFill controls ({TOGGLE_KEYS})", icon="close")
+        # The tool's computer on two lines: its name, and what it is doing now in words, so the dot's colour is never
+        # the only sign. A ring while it connects or starts, mint when it answers, orange when it does not.
+        kind = state.engine_state
+        waiting = kind in ("connecting", "starting")
+        color = MINT if kind in ("ready", "cloud") else DIM if waiting else WARN
+        if waiting:
+            self._image(12, 20, ui.rrect(9, 9, 4.5, BG, BG, DIM))
+        else:
+            self._image(13, 20, ui.dot(color, BG, 8))
+        x, y, w, h = 23, 6, 130, 36
+        self._spot((x, y, w, h), "engine", state.engine_tip or state.source)
+        if self.hover == "engine":
+            self._image(x, y, ui.rrect(w, h, 8, HOVER, BG))
+        fill = HOVER if self.hover == "engine" else BG
+        self._label(x + 10, y + 11, ui.ellipsize(state.source, self.normal, w - 42), TEXT)
+        self._label(x + 10, y + 26, ui.ellipsize(state.status, self.tiny, w - 42), color if not waiting else DIM,
+                    self.tiny)
+        self._image(x + w - 23, y + h // 2 - 7, ui.icon("chevron", DIM, 14, fill))
+        self.cv.create_line(156, 10, 156, 38, fill=LINE)
+        self._button((160, 6, 34, 36), "settings", "Engine, toolbar layout and models", icon="canvas-sliders")
+        self._button((194, 6, 34, 36), "fold", f"Hide OpenFill controls ({TOGGLE_KEYS})", icon="close")
 
     def _paint_document(self, state):
         self._image(14, 11, ui.icon("image", DIM, 18, BG))
@@ -366,6 +387,21 @@ class Strip:
         text = ui.ellipsize(state.count, self.normal, 289)
         self._label(601 - self.normal.measure(text), 90, text, PAID if state.paid else DIM)
         self._spot((306, 71, 299, 36), "method", state.explanation, not state.busy, why)
+        if state.scope:
+            self._scope_row(state, 112, 17, 605)
+
+    def _scope_row(self, state, top, left, right):
+        """The layer choice under the Remove bar's rows (``Display.scope``): its menu button and its line, the whole
+        line as the tip where it is cut."""
+        self.cv.create_line(left, top, right, top, fill=LINE)
+        width = min(190, max(120, self.normal.measure(state.scope) + 44))
+        self._button((left - 2, top + 5, width, 30), "scope", state.scope_tip, text=state.scope, arrow=True,
+                     tone="field", enabled=not state.busy, reason=state.reason or state.scope_tip)
+        x = left + width + 8
+        text = ui.ellipsize(state.scope_line, self.normal, right - x)
+        self._label(x, top + 20, text, PAID if state.scope_warn else DIM)
+        if state.scope_line:
+            self.hits.append((x, top + 5, right - x, 30, None, state.scope_line))
 
     def _small_remove(self, state):
         why, unselected = state.reason, state.reason or NO_SELECTION
@@ -384,7 +420,10 @@ class Strip:
                      tone="active" if state.cast else "", enabled=not state.busy, reason=why)
         self._button((245, 55, 146, 37), "go", state.explanation, icon="canvas-wand",
                      text="Remove", tone="go", enabled=state.can_remove, reason=state.remove_reason)
-        if self.height >= COMPACT_PAID[1]:
+        base = self.height - (SCOPE_ROW[1] if state.scope else 0)
+        if state.scope:
+            self._scope_row(state, base, 12, 389)
+        if base >= COMPACT_PAID[1]:
             # The third row (canvas_bar: a removal that may be paid) holds the full bar's line: who may get the
             # picture, or what Remove waits for. Like that line, it opens the method menu and explains on hover.
             self._label(12, 110, ui.ellipsize(state.count, self.normal, 377), PAID if state.paid else DIM)

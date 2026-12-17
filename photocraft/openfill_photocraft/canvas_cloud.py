@@ -151,12 +151,17 @@ def _choices(bar, tool):
     return bar._cloud_choices
 
 
-def extend(bar, choices, wanted):
-    """Merge cloud rows *after* choosing a local default. Never default to a paid request."""
+def extend(bar, choices, wanted, *, keep=False):
+    """Merge cloud rows *after* choosing a local default. Never default to a paid request. ``keep``: the list is not
+    known now (the computer does not answer) or lacks the artist's pick, so the current choice stays as it is, or the
+    wanted one while there is none; never a fallback to the first."""
     tool = task(bar)
     current = bar.model_choice.get()
     if current not in choices:
-        current = wanted if wanted in choices else next(iter(choices), "")
+        if keep:
+            current = current or wanted or ""
+        else:
+            current = wanted if wanted in choices else next(iter(choices), "")
     pick = bar._cloud_picks.get(tool)
     if pick:
         current = UNAVAILABLE

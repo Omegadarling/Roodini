@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import socket
 from dataclasses import asdict, dataclass
@@ -23,6 +24,13 @@ class Source:
 
 
 SOURCES = (Source("local", "Local ComfyUI", "http://127.0.0.1:8188"),)
+
+
+def this_computer() -> str:
+    """This computer's host name as a source id would spell it (lowercase, without a domain), or "" where it cannot
+    be told."""
+    name = os.environ.get("COMPUTERNAME") or socket.gethostname() or ""
+    return name.split(".")[0].strip().lower()
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z")
 _ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\Z")
 

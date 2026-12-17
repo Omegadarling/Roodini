@@ -244,14 +244,18 @@ class ManualCloudTests(unittest.TestCase):
         self.dispatched("edit")
         self.svc.app._active_backend.cancel.assert_not_called()
 
-    def test_stale_document_discards_paid_result(self):
+    def test_stale_document_never_drops_the_paid_result(self):
+        # Round 2 keep work: a paid result whose picture changed is held and the artist asked; Add puts it in.
         def drift(*args):
             self.bridge._revision.return_value = 43
             return self.picture(*args)
 
         self.render.side_effect = drift
-        self.job(expected="error")
+        self.svc._what_changed = Mock(return_value="changed")
+        self.svc._ask = Mock(return_value="add")
+        self.job()
         self.dispatched("edit")
+        self.assertEqual(self.svc._ask.call_args.args[0], "changed")
 
     def test_cloud_disabled_mid_request_discards_result(self):
         def disable(*args):

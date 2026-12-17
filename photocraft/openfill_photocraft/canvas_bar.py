@@ -13,16 +13,17 @@ from collections import deque
 
 from openfill.config import model_visible
 
-from . import canvas_actions, canvas_cloud, canvas_layout, removal_plan, ui
+from . import canvas_actions, canvas_cloud, canvas_layout, engine_link, layer_scope, removal_plan, ui
 from . import canvas_widgets as cw
 from .bridge import CONVERTED
 from .canvas_card import Card, ModelsCard
-from .canvas_strip import COMPACT_PAID, COMPACT_REMOVE, SETTLE, SIZES, SLACK, Display, Strip
+from .canvas_strip import COMPACT_PAID, COMPACT_REMOVE, SCOPE_ROW, SETTLE, SIZES, SLACK, Display, Strip
 from .cloud_settings import PROVIDERS
+from .engine_routes import mode_for
 from .removal_advice import AUTO
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
-from .service import selection_share
+from .service import DISCARDED, HELD_FIRST, selection_share
 from .tips import NO_SELECTION
 
 CANCELLED = "Cancelled. Nothing was changed."
@@ -32,6 +33,7 @@ PROVIDER_NAMES = frozenset(name for name, _key in PROVIDERS.values())
 QUEUE_LIMIT = 10
 # Clicks made this soon after OpenFill's own command may still carry the document as it was before it.
 SETTLING_KEYS = 1.0
+TOOL_MODES = ("generate", "select", "fill", "remove", "expand")
 
 
 def work_area(rect):
@@ -83,10 +85,14 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
         label = f"{bounds[2]} × {bounds[3]} · {area or 'Measure'}"
     tip = bar._advice.get("tip", "") if method == AUTO else method
     can_remove = bool(have_selection and not busy and not bar.go.disabled)
+    computer = bar.computer(mode_for(mode) if mode in TOOL_MODES else None)
+    waits = _waits(bar, computer, method) if mode == "remove" else None
     if not bounds:
         count = "Make a selection"
     elif busy:
         count = "Working…" if not service.layers else "Review results"
+    elif not can_remove and waits:
+        count, tip = waits  # Remove waits for its computer, or the method is not on it
     elif not can_remove:
         count = "Checking selection…" if bar._advice.get("status") in ("sampling", "loading") else "Check method"
     elif method == AUTO and bar._advice.get("method") == removal_plan.AUTO_REMOVAL:
@@ -97,15 +103,14 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
     else:
         n = bar.variation_count(mode)
         count = f"{n} variation" + ("s" if n != 1 else "")
-    app = service.app_for(mode)
-    source = app.source_label() if app.settings.remote_fibo else "Local"
-    status = bar._engine_status(facts)
+    # The Computer bar: the tool's computer, the same words in every tool on it (a cloud model names its provider).
+    source, status = computer.name, computer.words
+    engine_tip = computer.sentence + (" Click to reconnect or choose another computer."
+                                      if computer.state == engine_link.NOT_ANSWERING else "")
     # Before a removal that may cost money, the line under Remove says who gets the picture.
     paid = canvas_cloud.paid_line(bar, "remove", pc) if mode == "remove" else ""
     short = canvas_cloud.paid_line(bar, "remove", pc, short=True) if paid else ""
     if mode != "select" and canvas_cloud.manual(bar._model()):
-        source = canvas_cloud.provider_name(bar._model())
-        status = "Cloud"
         if mode == "remove":
             tip = method + "\n" + paid
             if can_remove:
@@ -115,13 +120,23 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
         count = short
     if bar._note:
         tip = count = bar._note[0]
+    # The layer choice (layer_scope): its row under the bar, and a hidden chosen layer stops Remove with its reason.
+    scope = None
+    if mode == "remove" and not service.layers:
+        scope = layer_scope.view(pc, "remove", layer_scope.on_layer(bar))
+    if scope is not None and scope.blocked and can_remove:
+        can_remove = False
     reason = cw.blocked(service, pc, pending)
     if can_remove:
         why_not = ""
     elif reason or not bounds:
         why_not = reason or NO_SELECTION
+    elif scope is not None and scope.blocked:
+        why_not = scope.blocked
     elif bar._note:
         why_not = bar._note[0]
+    elif waits:
+        why_not = waits[1]
     elif bar._advice.get("status") in ("sampling", "loading"):
         why_not = "Checking the selection…"
     else:
@@ -129,7 +144,31 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
     return Display((pc.get("document") or {}).get("name", ""), label, source,
                    status, method or "Choose method", tip or count, count, pixels,
                    bar.remove_cast.get(), editable, can_remove, have_selection, busy, mode, locked,
-                   reason=reason, remove_reason=why_not, paid=bool(short) and count == short)
+                   reason=reason, remove_reason=why_not, paid=bool(short) and count == short,
+                   engine_state=computer.state, engine_tip=engine_tip,
+                   scope=scope.button if scope is not None and scope.show else "",
+                   scope_tip=scope.tip if scope is not None else "", scope_line=scope.line if scope is not None else "",
+                   scope_warn=bool(scope is not None and scope.warn))
+
+
+def _waits(bar, computer, method):
+    """(count line, tooltip) while Remove waits for its computer or its method is not there, else None."""
+    name = computer.name
+    if bar.needs_computer() and not computer.live:
+        if computer.state == engine_link.CONNECTING:
+            return f"Connecting to {name}…", f"OpenFill is connecting to {name}. Remove works as soon as it answers."
+        if computer.state == engine_link.NOT_INSTALLED:
+            return "No AI engine yet · simple repair only", (
+                computer.sentence + " Local background repair works without it: pick it under Method.")
+        if computer.state == engine_link.READY:
+            return f"Reading the models on {name}…", computer.sentence
+        return f"{name} is not answering", (f"{name} is not answering, so Remove waits. Local background repair works "
+                                            "without it: pick it under Method.")
+    if (computer.live and computer.remote and method and method != AUTO and method not in bar._model_ids
+            and not canvas_cloud.manual(bar._model())):
+        return (f"Not on {name} · choose a method",
+                f"{name} has no {method}. Pick another method, or switch back to a computer that has it.")
+    return None
 
 
 def builder(name):
@@ -150,6 +189,7 @@ def builder(name):
         "reconnect": canvas_engine.reconnect, "settings": canvas_tools.settings, "layout": canvas_tools.layout,
         "method": canvas_tools.method, "pixels": canvas_tools.pixels, "view": canvas_tools.view,
         "results": canvas_results.results, "progress": canvas_results.progress, "compare": canvas_results.compare,
+        "held": canvas_results.held,
     }[name]
 
 
@@ -213,6 +253,9 @@ class Workspace:
         self._refiner = None
         self._told = []  # the job's notes about its result already shown as a notice (_surfaces)
         self.syncing = self.failed = False
+        # The outages, (computer, episode), whose reconnect card has opened: one card per outage, however many jobs,
+        # side cards or tool visits come between (engine_link.EngineLink.episode).
+        self.reconnect_seen = set()
         self.remember = bar.prefs.get("canvasRemember", True)
         self.width = self.height = 0
         self.last_layout = None
@@ -240,6 +283,8 @@ class Workspace:
         # Cancelled notice.
         self._run = None
         self._paid = []
+        # The last Edit went without the references its model could not use ("Run without references"): + More too.
+        self.skipped_references = False
 
     def open(self):
         """Resume this workspace, including any job or review already in progress."""
@@ -342,8 +387,11 @@ class Workspace:
         return self._refiner is None or self._refiner.can_leave(discard=discard)
 
     def navigate(self, mode):
-        if self.pending or self.bar.service.busy() or self.bar.service.layers:
-            self.notice(cw.blocked(self.bar.service, pending=self.pending))
+        service = self.bar.service
+        # Only a connection check running (no job): the tools stay free, and the check goes on by itself.
+        checking = engine_link.connecting(service)
+        if self.pending or (service.busy() and not checking) or service.layers:
+            self.notice(cw.blocked(service, pending=self.pending))
             return False
         if not self._mask_ready() or not self._apply_advanced():
             return False
@@ -380,7 +428,8 @@ class Workspace:
 
     def _job_view(self, state):
         if state["state"] == "running" and not self.growing:
-            return "progress"
+            # Finished results waiting for the artist's word, or for a PhotoCraft dialog to close (Service._ask).
+            return "held" if state.get("held") else "progress"
         if self.bar.service.layers and state.get("variations"):
             return "results"
         return None
@@ -395,6 +444,7 @@ class Workspace:
             job = self._job_view(self.bar.service.state.snapshot())
             if job:
                 self.notice("Keep or discard the current results before opening this panel." if job == "results"
+                            else HELD_FIRST if job == "held"
                             else "Wait for the current operation to finish before opening this panel.")
                 return
         if not self._mask_ready(discard=name is None) or (name and not self._apply_advanced()):
@@ -442,6 +492,9 @@ class Workspace:
             return
         kind, size, picture = run
         doc = pc.get("document") or {}
+        if st.get("message") == DISCARDED:  # finished results the artist let go on their card
+            self.notice(DISCARDED)
+            return
         if self.bar.service.layers:
             text = "Cancelled. Your earlier results are still here."
         elif kind == "expand" and _picture(doc) != picture:
@@ -472,9 +525,27 @@ class Workspace:
         self._told = notes  # the next run starts without them
         if fresh:
             self.notice(fresh[-1])
+        # Why the results card ended by itself (Service._end_review: undone, deleted, picture closed), once. A workspace
+        # that opens later starts at the current note and says nothing old.
+        ended = st.get("reviewNote") or {}
+        if getattr(self, "_review_note_seq", None) is None:
+            self._review_note_seq = ended.get("seq", 0)
+        elif ended.get("seq", 0) != self._review_note_seq:
+            self._review_note_seq = ended.get("seq", 0)
+            if ended.get("text"):
+                self.notice(ended["text"])
+        computer = self.bar.computer(mode_for(self.mode) if self.mode in TOOL_MODES else None)
+        down = canvas_engine.unavailable(self.bar, computer)
+        outage = (computer.key, computer.episode)
+        # A pick made in the Refine card's preview: the card stays open and says under the preview what went wrong.
+        own_pick = bool(self._refiner and self._refiner.picking and st.get("kind") == "select")
         if st["state"] == "error" and self.last_error != (st.get("finished"), st.get("message")):
             self.last_error = st.get("finished"), st.get("message")
-            self.notice(st.get("message") or "The operation failed.")
+            # A job its computer stopped: the reconnect card says so, when it opens now, instead of a 7 s notice.
+            card = down and (outage not in self.reconnect_seen or self.side_key == "reconnect") and (
+                not self.side or self.side_key == "reconnect")
+            if not (st.get("engineLost") and card) and not own_pick:
+                self.notice(st.get("message") or "The operation failed.")
         elif st["state"] != "error":
             self.last_error = None
         if (st["state"] == "done" and st.get("kind") == "generate" and st.get("message")
@@ -484,17 +555,36 @@ class Workspace:
         self._cancelled(st, pc)
         task = self._job_view(st)
         job = task is not None
+        idle = not (job or service.layers or self.pending or service.busy())
+        if idle and self.bar.tab.get() != self._tab():
+            # Expand runs through Edit on a shared computer and as a tool of its own on this computer's engine. After
+            # the Edit computer changed (the toolbar's menu, the Computer card, the browser page) Expand follows it.
+            try:
+                self.bar.select_tab(self._tab())
+            except Exception:  # noqa: BLE001 - the next refresh tries again
+                traceback.print_exc()
         if not job and self.mode != "remove":
             task = self.mode
-        keep_mask = self._refiner and (self._refiner.dirty or self._refiner.saving)
+        keep_mask = self._refiner and (self._refiner.dirty or self._refiner.saving or self._refiner.picking)
         if self.side and not keep_mask and job != (self.side_key == "compare"):
             self._drop("side")
-        failed = canvas_engine.unavailable(self.bar)
-        if failed and not self.failed and not job and not self.side:
+        reconnecting = bool(self.side and self.side_key == "reconnect")
+        if reconnecting and getattr(self.side, "computer_key", computer.key) != computer.key:
+            self._drop("side")  # it was about another tool's computer
+        elif reconnecting and computer.state == engine_link.READY:
+            if getattr(self.side, "saw_outage", False):  # a card opened by hand on a working computer stays
+                self._drop("side")
+                self.notice(f"{computer.name} is answering again.")
+        elif reconnecting and down:
+            self.reconnect_seen.add(outage)
+            self.side.saw_outage = True
+        elif down and outage not in self.reconnect_seen and not job and not self.side and not self.pending:
+            # Once per outage, as soon as nothing is in its way: also after a job or a side card that was open.
             self.panel("reconnect")
-        elif self.failed and not failed and self.side and self.side_key == "reconnect":
-            self._drop("side")
-        self.failed = failed
+            if self.side and self.side_key == "reconnect":
+                self.reconnect_seen.add(outage)
+                self.side.saw_outage = True
+        self.failed = down
         if self.toast and time.monotonic() >= self.toast_until:
             self._drop("toast")
         # Results and the editing tools switch layouts at different widths.
@@ -515,6 +605,12 @@ class Workspace:
                 # Before a removal that may be paid, a third row says so (Strip._small_remove).
                 paid = not self.main and canvas_cloud.paid_line(self.bar, "remove", pc, short=True)
                 sizes["remove"] = COMPACT_PAID if paid else COMPACT_REMOVE
+        if "remove" in sizes and not self.main:
+            # The layer choice is a row of its own under the Remove bar, for a picture of several layers.
+            scope = layer_scope.view(pc, "remove", layer_scope.on_layer(self.bar))
+            if scope.show and not service.layers:
+                width, height = sizes["remove"]
+                sizes["remove"] = (width, height + (SCOPE_ROW[1] if self.compact else SCOPE_ROW[0]))
         if self.main:
             sizes.pop("remove", None)
         for card in (self.main, self.side):
@@ -643,6 +739,13 @@ class Workspace:
             self.pins.pop(name, None)
         self._save()
 
+    def _scope(self, on):
+        """The Remove bar's layer menu (canvas_dropdown._scope): the choice every tool shares, kept for next time."""
+        choice = getattr(self.bar, "layer_and_below", None)
+        if choice is not None:
+            choice.set(bool(on))
+        self._save()
+
     def _save(self):
         self.last_layout = None
         self.bar.prefs["canvasPins"] = dict(self.pins) if self.remember else {}
@@ -753,8 +856,8 @@ class Workspace:
         """Cancel the running job whenever its Cancel button would, not while it stops or adds its result."""
         service = self.bar.service
         st = service.state.snapshot()
-        if st["state"] != "running" or st.get("committing") or self.growing:
-            return False
+        if st["state"] != "running" or st.get("committing") or st.get("ready") or self.growing:
+            return False  # finished results are never thrown away by Esc: only Discard on their card
         with service.state.lock:
             if getattr(service.state, "cancel_requested", False):
                 return False
@@ -795,7 +898,7 @@ class Workspace:
         elif action == "refine":
             self._pick_tool = "mask"
             self.panel("refine")
-        elif action in ("method", "pixels", "view", "engine"):
+        elif action in ("method", "pixels", "view", "engine", "scope"):
             from . import canvas_dropdown
 
             # Anchor to the actual hit, including compact strips and the repair-count link.
@@ -835,8 +938,15 @@ class Workspace:
         else:
             self._editor(action, key)
 
-    def submit(self, margins=None):
+    def submit(self, margins=None, *, skip_references=False):
         from .canvas_submit import submit
 
         if self._mask_ready() and self._apply_advanced():
-            submit(self, margins)
+            submit(self, margins, skip_references=skip_references)
+
+    def add_repair(self, method):
+        """+ More after an Automatic removal: one repair with the method picked from its menu."""
+        from .canvas_submit import add_repair
+
+        if self._mask_ready():
+            add_repair(self, method)

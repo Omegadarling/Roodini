@@ -54,6 +54,9 @@ def render(service, image, app, params, seed, variations, model, request):
     chosen = Image.new("L", full.size, 255)
     chosen.paste(0, (lft, top, lft + visible.width, top + visible.height))
     draft._snapshot = (service.bridge._revision(image), full, chosen)
+    # The frame is the job's own: a layer click or a new selection in the picture never brings the real canvas back
+    # over it (PCImage.pinned), and the canvas grows only once however often the commit is tried (commit_frame).
+    draft.pinned, draft.framed = True, False
     service._check_document()
     if manual:
         layers = cloud_jobs.fill(service, app, draft, params, seed, variations, frame=(full, chosen))
@@ -64,19 +67,30 @@ def render(service, image, app, params, seed, variations, model, request):
     return draft
 
 
+class FrameNotFinished(RuntimeError):
+    """The canvas grew, but PhotoCraft did not take the expanded results (``commit_frame``); its cause says why."""
+
+
 def commit_frame(bridge, image, draft, margins):
-    """Only called beyond the normal revision, cancellation and commit checks."""
+    """Only called beyond the normal revision, cancellation and commit checks. Safe to call again after a refusal: the
+    canvas grows once (``draft.framed``), and the results stay pending until they are in."""
+    from .bridge import PictureGone, PicturesAlike
+
     lft, top = margins[:2]
-    if image.pending:
-        raise RuntimeError("Review the pending layers before expanding.")
-    bridge.resize_canvas(image, draft.get_width(), draft.get_height(), lft, top)
-    image.layers.extend(draft.pending)
-    image.pending, image.pending_group = draft.pending, draft.pending_group
+    if not getattr(draft, "framed", False):
+        if image.pending:
+            raise RuntimeError("Review the pending layers before expanding.")
+        bridge.resize_canvas(image, draft.get_width(), draft.get_height(), lft, top)
+        draft.framed = True
+        image.layers.extend(draft.pending)
+        image.pending, image.pending_group = draft.pending, draft.pending_group
     try:
         bridge.finish(image)
+    except (PictureGone, PicturesAlike):
+        raise
     except Exception as err:
         # The user may already have edited the new canvas. Never blindly undo their work.
-        raise RuntimeError(
+        raise FrameNotFinished(
             "The canvas grew, but PhotoCraft could not finish adding the result. "
             "Check the layers and History before trying again. Undo the resize if needed."
         ) from err

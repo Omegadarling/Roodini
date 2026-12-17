@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.46.0
+
+- In a picture with several layers, Edit, Remove, Expand and Generate work on the layer you chose and the layers under it, and put the result directly above it. Text, logos and other layers above stay on top and uncovered. Choose Whole picture to work as before. A clipped layer's result is clipped too.
+- Discard is one step in PhotoCraft's History, so Ctrl+Z brings the results back. Undo after results arrive closes the card, and Redo brings it back. OpenFill no longer mixes up two open pictures with the same name.
+- Finished results are never thrown away without your word. Cancel and Esc keep them, OpenFill waits while a PhotoCraft dialog is open, asks before adding results to a picture that changed, and offers Open as new picture when the picture was closed or resized.
+- The engine strip says whether each computer is connecting, ready or not answering. A computer that stops answering during a job opens a card that says so and connects again by itself; Stop waiting ends the wait. Cancel stops only your own job on a shared computer.
+- Edit, Expand and Generate say before a run when the result will come out soft, and soft results show their figure, such as Qwen · 58%. Deep Expands are drawn in more parts, so they stay sharp.
+- OpenFill cleans up after itself. What it sends goes to ComfyUI's temporary folder, and results you discard are deleted from a ComfyUI on this computer. The Computer card shows what earlier versions left behind on this computer and can delete it. Clear history forgets saved prompts, with Undo.
+- When the model cannot use your references, Run reads Run without references, and Enter does not run without them. + More after an Automatic removal lets you pick the method for one more repair.
+- A failed Select pick stays on the Refine card, Expand follows the Edit computer, and OpenFill's PhotoCraft menu appears even after PhotoCraft's first-start dialog.
+
 ### 0.45.0
 
 - Keep keeps the result you can see, including one you showed with PhotoCraft's eye icon. With more than one result showing, Keep deletes nothing and asks you to hide the others. The button names the result, such as Keep only 2.

@@ -289,8 +289,8 @@ class Backend(ABC):
         """Current progress of the running job, if any."""
 
     @abstractmethod
-    def cancel(self) -> None:
-        """Interrupt the running job."""
+    def cancel(self, *, stop_running: bool = False) -> None:
+        """Interrupt the running job. ``stop_running``: also stop it on the server, where that touches no other job."""
 
 
 SETTINGS_MENU = "Filters > OpenFill > Generative Fill Settings"

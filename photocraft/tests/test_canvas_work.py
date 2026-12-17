@@ -75,7 +75,9 @@ class ExpansionTests(unittest.TestCase):
         bridge.track = Mock()
         bridge.history = Mock(return_value=["Open"])
         bridge.discard = Mock()
-        bridge.collapse = Mock()
+        # Like PhotoCraft's: the job's steps become one.
+        bridge.collapse = Mock(side_effect=lambda _image, since, name: setattr(
+            bridge.history, "return_value", [*bridge.history.return_value[:since], name]))
         bridge.finish = Mock(side_effect=self.finish)
         self.request = canvas_work.CanvasRequest(margins=(0, 0, 64, 0), document=key_for(0, self.doc))
         self.params = {"_canvas_request": self.request, "prompt": "more beach", "model": AUTO_EDIT,
@@ -87,6 +89,7 @@ class ExpansionTests(unittest.TestCase):
         self.assertIs(image, self.image)
         self.bridge.history.return_value = ["Open", "Canvas", "Layers"]
         self.doc["revision"] += 2
+        image.steps += 1  # the real commit counts its copy (PhotoCraftBridge.commit)
 
     def unchanged(self):
         self.svc.client.run.assert_not_called()
@@ -150,12 +153,13 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual(self.svc.state.state, "error")
         self.unchanged()
 
-    def test_revision_change_during_render(self):
+    def test_revision_change_during_render_never_drops_the_frame(self):
+        # Round 2 keep work: the frame is the job's own (pinned); what the picture says is compared once, at the end.
         self.engine.after_fill.side_effect = lambda: self.doc.update(revision=10)
         self.svc._job("fill", self.params)
         self.assertTrue(self.engine.seen)
-        self.assertEqual(self.svc.state.state, "error")
-        self.unchanged()
+        self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
+        self.bridge.finish.assert_called_once()
 
     def test_model_failure_before_resize(self):
         self.engine.after_fill.side_effect = RuntimeError("Synthetic engine failure")
@@ -177,6 +181,7 @@ class ExpansionTests(unittest.TestCase):
         self.svc._job("fill", self.params)
         self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
         self.bridge.has_image = Mock(return_value=True)
+        self.bridge.presence = Mock(return_value="here")
         self.bridge.keep_one = Mock()
         self.svc._log_choice = Mock()
         self.svc.layers[0].id, self.svc.layers[1].id = 20, 21
@@ -192,6 +197,7 @@ class ExpansionTests(unittest.TestCase):
         self.svc._job("fill", self.params)
         self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
         self.bridge.has_image = Mock(return_value=True)
+        self.bridge.presence = Mock(return_value="here")
         self.bridge.rewind = Mock()
         self.svc._log_choice = Mock()
         self.svc._keep("none")
@@ -212,6 +218,7 @@ class ExpansionTests(unittest.TestCase):
         self.assertFalse(self.svc._collapsed)
         self.assertEqual(self.svc._choice_kind, "expand")
         self.bridge.has_image = Mock(return_value=True)
+        self.bridge.presence = Mock(return_value="here")
         self.bridge.rewind = Mock()
         self.bridge.keep_one = Mock()
         self.svc._log_choice = Mock()
@@ -224,7 +231,10 @@ class ExpansionTests(unittest.TestCase):
     def test_failed_transfer_reports_resize_and_never_blindly_undoes(self):
         self.bridge.finish.side_effect = RuntimeError("Synthetic transfer failure")
         self.bridge.rewind = Mock()
+        # Round 2 keep work: the artist is asked (Try again or Discard); Discard says the canvas grew.
+        self.svc._ask = Mock(return_value="discard")
         self.svc._job("fill", self.params)
+        self.assertEqual(self.svc._ask.call_args.args[3], ("add", "discard"))
         self.assertEqual(self.svc.state.state, "error")
         self.assertIn("canvas grew", self.svc.state.message.lower())
         self.assertIn("history", self.svc.state.message.lower())

@@ -39,7 +39,9 @@ class InpaintGraphTests(unittest.TestCase):
         self.assertEqual(graph["sampler"]["inputs"]["seed"], 123)
         self.assertEqual(graph["sampler"]["inputs"]["latent_image"], ["encode", 2])
         self.assertEqual(graph["load_image"]["inputs"]["image"], "sb/i.png")
-        self.assertEqual(graph[w.OUTPUT_NODE]["class_type"], "SaveImage")
+        # A preview lands in ComfyUI's temp folder, which ComfyUI empties when it starts.
+        self.assertEqual(graph[w.OUTPUT_NODE]["class_type"], "PreviewImage")
+        self.assertEqual(w.saved_results(graph, "openfill/x")[w.OUTPUT_NODE]["class_type"], "SaveImage")
         # scaled in and back out
         self.assertEqual(graph["image_scale"]["inputs"]["width"], 768)
         self.assertEqual(graph["out_scale"]["inputs"]["width"], 600)

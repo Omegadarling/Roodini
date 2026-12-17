@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import layer_scope
 from .control import ControlClient, ControlError
 from .selection_advice import document_key, selection_key, tab_file
 
@@ -142,9 +143,20 @@ def manifest(action: str, label: str) -> dict[str, Any]:
     }
 
 
+class MenuNotReady(ControlError):
+    """PhotoCraft has plug-ins but refused to add OpenFill's entry for now, as while one of its dialogs is open."""
+
+
+# What a PhotoCraft without plug-ins answers to plugin.install. Any other refusal is tried again (keep_installing).
+NO_PLUGINS = ("unknown command", "unknown method")
+# Seconds between the tries after a refusal at start; the last one from then on.
+RETRY_DELAYS = (2, 3, 5, 10)
+
+
 def install(client: ControlClient) -> list[str]:
     """Add OpenFill's entries to Filter > Plug-ins (plug-ins last as long as the PhotoCraft
-    process). The labels installed; empty when this PhotoCraft has no plug-ins."""
+    process). The labels installed; empty when this PhotoCraft has no plug-ins. MenuNotReady
+    when PhotoCraft refused for another reason, as while a dialog is open."""
     for action in OLD_ACTIONS:
         try:
             client.run("plugin.remove", id=PLUGIN_PREFIX + action)
@@ -156,9 +168,33 @@ def install(client: ControlClient) -> list[str]:
         try:
             client.run("plugin.install", data=data, replace=True)
             done.append(label)
-        except ControlError:
-            break
+        except ControlError as err:
+            if any(words in str(err).casefold() for words in NO_PLUGINS):
+                break  # this PhotoCraft has no plug-ins
+            raise MenuNotReady(str(err)) from err
     return done
+
+
+def keep_installing(client: ControlClient, stop: threading.Event, say: Callable[..., None] = print,
+                    delays: tuple[float, ...] = RETRY_DELAYS) -> list[str]:
+    """Add the entries in the background after PhotoCraft refused them at start (a dialog was open, say). Tries again
+    after each of ``delays`` and then every last one, until it works or ``stop`` is set (PhotoCraft closed, OpenFill
+    stops). Says why it waits only when the reason changes, and when it worked."""
+    told, tries = None, 1
+    while True:
+        if stop.wait(delays[min(tries - 1, len(delays) - 1)]):
+            return []
+        tries += 1
+        try:
+            labels = install(client)
+        except ControlError as err:  # MenuNotReady too
+            if str(err) != told:
+                told = str(err)
+                say("Filter > Plug-ins: not added yet:", told)
+            continue
+        shown = ", ".join(labels) or "(this PhotoCraft has no plug-ins)"
+        say("Filter > Plug-ins:", f"{shown} (added on try {tries})")
+        return labels
 
 
 # Watching -----------------------------------------------------------------------------
@@ -189,6 +225,8 @@ class DocInfo:
     active_layer: int | None = None
     # The tab's file, "" for a picture never saved. With the tab's place it tells two open pictures of one name apart.
     path: str = ""
+    # The chosen layer and the layers around it (``layer_scope.summary``); None without a layer tree.
+    layers: dict | None = None
 
     def snapshot(self) -> dict[str, Any]:
         if not self.connected:
@@ -207,6 +245,7 @@ class DocInfo:
             "selectionKey": selection_key(
                 self.index, self.name, self.revision, self.width, self.height, self.selection, self.active_layer
             ),
+            "layers": self.layers,
         }
 
 
@@ -223,12 +262,22 @@ class Watcher:
     # How far the steps OpenFill's entries leave, and their deletion, moved each document's revision (own_revisions).
     _own: dict[tuple[int, str], int] = field(default_factory=dict)
     _stop: threading.Event = field(default_factory=threading.Event)
+    # Told every look's ui.inspect reply (Service.follow_results): the results card follows Undo, Save As and closing.
+    on_view: Callable[[dict], None] | None = None
+    # The folders OpenFill made for results in a picture, by its name (PhotoCraftBridge.result_groups): a layer chosen
+    # inside one counts as that folder (layer_scope.resolve).
+    result_groups: Callable[[str], frozenset] = lambda _name: frozenset()
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="openfill-watch", daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
+
+    @property
+    def stopping(self) -> threading.Event:
+        """Set once the watch ends (stop): work in the background tied to PhotoCraft waits on it (keep_installing)."""
+        return self._stop
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
@@ -244,16 +293,25 @@ class Watcher:
     def _follow(self, docs) -> None:
         """Keep each document's pick count with it when its tab moves (a tab before it closed): a count whose
         (index, name) is no longer open goes to the one open document of that name that has none; a closed
-        document's count is dropped."""
+        document's count is dropped. A tab renamed in place (Save As) keeps its count when no open tab has the old
+        name and the tab in that place, which has no count, is at the revision last seen there."""
         with self.lock:
             if not self._own:
                 return
-            open_now = {(int(d["index"]), str(d.get("name"))) for d in docs if d.get("index") is not None}
+            revisions = {(int(d["index"]), str(d.get("name"))): d.get("revision") for d in docs
+                         if d.get("index") is not None}
+            open_now = set(revisions)
             for key in [key for key in self._own if key not in open_now]:
                 count = self._own.pop(key)
                 moved = [other for other in open_now if other[1] == key[1] and other not in self._own]
+                renamed = not moved
+                if renamed:
+                    moved = [other for other in open_now if other[0] == key[0] and other not in self._own
+                             and key in self._seen and revisions[other] == self._seen[key]]
                 if len(moved) == 1:
                     self._own[moved[0]] = count
+                    if renamed:
+                        self._seen[moved[0]] = self._seen.pop(key)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -270,6 +328,11 @@ class Watcher:
         session = ui.get("session") or {}
         docs = session.get("documents") or []
         self._follow(docs)
+        if self.on_view is not None:
+            try:
+                self.on_view(ui)
+            except Exception:  # noqa: BLE001 - never stop watching
+                pass
         active = next((d for d in docs if d.get("index") == session.get("active")), None)
         if active is None:
             with self.lock:
@@ -328,11 +391,19 @@ class Watcher:
                 revision=int(d.get("revision", revision)),
                 active_layer=d.get("activeLayer"),
                 path=path,
+                layers=self._layers(d, key[1]),
             )
         self._seen[key] = int(d.get("revision") or revision) if picked else revision
         if picked:
             self.on_pick(picked)
         return picked
+
+    def _layers(self, doc: dict, name: str) -> dict | None:
+        """``layer_scope.summary`` of the document read in this look; None when it lists no layers."""
+        try:
+            return layer_scope.summary(doc.get("layers"), doc.get("activeLayer"), self.result_groups(name))
+        except Exception:  # noqa: BLE001 - an odd tree: the cards then offer no choice, and jobs work as before
+            return None
 
     def set_waiting(self, waiting: bool) -> None:
         with self.lock:

@@ -30,6 +30,7 @@ class CanvasSeedTests(unittest.TestCase):
         bar.settings_view.generation_options.return_value = {}
         self.service = bar.service
         self.service.busy.return_value = False
+        self.service.reference_rows.return_value = []  # no references attached
         self.service.layers = []
         self.service._choice_kind = "fill"
         ws.drafts = {"fill": Mock()}

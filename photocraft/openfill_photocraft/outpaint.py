@@ -114,6 +114,10 @@ RATIO = 2.0
 BESIDE = (384, 1024)
 # A part may be worked on at this much of the picture's resolution before the band is painted in more parts.
 MIN_SCALE = 0.9
+# A band too deep for any split to reach that is painted in the fewest parts that come within this of the sharpest
+# split (a difference this small does not show, and every part is another run). It once went to one enlarged piece
+# there: 1,200 px beside a 3000 x 2000 picture was painted at 0.90, 1,208 px at 0.46 (the best split gave 0.88).
+NEAR = 0.02
 # The same three for a wide result's draft: more of the picture, at a scale the redraw makes up for.
 DRAFT_RATIO = 4.0
 DRAFT_BESIDE = (512, 1536)
@@ -130,7 +134,7 @@ SPARE_NOTE = (
 EMPTY = 0.5
 BLANK = 6
 LAP = 256  # how much of the part painted before it a later part is shown (pixels along the band)
-SHORTEST = 256  # no part is shorter than this along the band; a band too deep for that is painted in one, enlarged
+SHORTEST = 256  # no part is shorter than this along the band; a band shorter than two of them is one part
 CONTINUE = (
     "a seamless continuation of the picture: the same scene, style, lighting and perspective carried on into this area"
 )
@@ -301,6 +305,23 @@ def find(visible: Image.Image, selection: Image.Image | None) -> Found | None:
     return Found((width, height), kept, tuple(bands), fill, outside - area)
 
 
+def framed(size: tuple[int, int], margins: tuple[int, int, int, int]) -> Found | None:
+    """What ``find`` makes of an Expand frame (canvas_work.render: a picture of ``size`` with ``margins``, left, top,
+    right and bottom, of nothing at all around it and all of that selected), worked out without its pixels, so a card
+    can plan while the margins are typed. A margin thinner than LEAST is no band; None where no band is left."""
+    width, height = size
+    left, top, right, bottom = margins
+    full = (width + left + right, height + top + bottom)
+    regions = (("top", (left, 0, left + width, top)), ("bottom", (left, top + height, left + width, full[1])),
+               ("left", (0, 0, left, full[1])), ("right", (left + width, 0, full[0], full[1])))
+    bands = tuple(Band(side, box) for side, box in regions if min(box[2] - box[0], box[3] - box[1]) >= LEAST)
+    outside = full[0] * full[1] - width * height
+    area = sum(band.depth * band.length for band in bands)
+    if not bands or area < MOSTLY * outside:
+        return None
+    return Found(full, (left, top, left + width, top + height), bands, None, outside - area)
+
+
 def _reach(depth: int) -> int:
     return max(REACH[0], min(REACH[1], round(depth / 8)))
 
@@ -326,16 +347,37 @@ def _band_parts(found: Found, band: Band, megapixel: float, draft: bool, sized) 
     deep = min(across, band.depth + reach + beside)  # the crop's size across the band
     start, end = (top, bottom) if band.upright else (left, right)
     length = end - start
+    scales: dict[tuple[int, int], float] = {}   # FIBO's working size takes milliseconds to find: each crop once
 
     def scale(over: int, along: int) -> float:
         """For a crop ``over`` pixels across the band and ``along`` pixels along it."""
-        return _scale(over, along, megapixel, sized) if band.upright else _scale(along, over, megapixel, sized)
+        if (over, along) not in scales:
+            scales[over, along] = (_scale(over, along, megapixel, sized) if band.upright
+                                   else _scale(along, over, megapixel, sized))
+        return scales[over, along]
 
+    def coarsest(n: int) -> float:
+        """The scale of the coarsest of ``n`` parts, each as long as it is built below: the first is shown nothing of
+        a part before it, and the last may be shorter."""
+        step = math.ceil(length / n)
+        spans = set()
+        for index in range(n):
+            first, last = start + index * step, min(end, start + (index + 1) * step)
+            spans.add(last - (max(start, first - LAP) if index else first))
+        return min(scale(deep, along) for along in spans)
+
+    whole = scale(deep, length)
     count = 1
-    if scale(deep, length) < least:
-        count = next(
-            (n for n in range(2, length // SHORTEST + 1) if scale(deep, math.ceil(length / n) + LAP) >= least), 1
-        )
+    if whole < least:
+        splits = range(2, length // SHORTEST + 1)
+        # The fewest parts whose part shown the end of the one before it is sharp enough...
+        count = next((n for n in splits if scale(deep, math.ceil(length / n) + LAP) >= least), 0)
+        if not count:
+            # ...and where no split is, the fewest within NEAR of the sharpest split. One piece only where no split
+            # is sharper than it.
+            tried = [(coarsest(n), n) for n in splits]
+            best = max((value for value, _n in tried), default=0.0)
+            count = next((n for value, n in tried if value > whole and value >= best - NEAR), 1)
     if count == 1:
         # One part: with room to spare the model is shown more of the picture, up to its own megapixels and three
         # times as much as a band gets at the least (more only costs time), where that is still sharp enough.
@@ -366,7 +408,8 @@ def plan(found: Found, megapixel: float, draft: bool = False, sized=None) -> lis
     """The parts to paint, in order, for a model that draws at ``megapixel`` megapixels (``sized``: its working size
     for a crop, where it has its own; see ``working``). A band is one part where its crop (the band and the picture
     beside it) is drawn at ``MIN_SCALE`` of the picture's resolution or better; a longer band is painted in parts
-    along its length, each shown the end of the part before it. ``draft``: the parts of a wide result's first pass,
+    along its length, each shown the end of the part before it. A band too deep for any split to reach ``MIN_SCALE``
+    gets the fewest parts within ``NEAR`` of the sharpest split. ``draft``: the parts of a wide result's first pass,
     with more of the picture in each and a coarser scale allowed."""
     return [part for band in found.bands for part in _band_parts(found, band, megapixel, draft, sized)]
 

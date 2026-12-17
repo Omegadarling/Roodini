@@ -189,12 +189,23 @@ class PlanTests(unittest.TestCase):
             self.assertGreaterEqual(part.context[3] - 240, 2 * 240)
             self.assertTrue(self.holds(part))
 
-    def test_a_band_too_deep_for_parts_is_painted_in_one_and_says_how_coarsely(self):
+    def test_a_band_too_deep_for_ninety_percent_is_painted_in_the_parts_that_keep_the_most_detail(self):
+        # 1,600 px beside a 2,400 px picture: no split reaches MIN_SCALE. It was painted in one piece at 0.44; now in
+        # the fewest parts within NEAR of the sharpest split.
         size, kept = (4000, 2000), (0, 0, 2400, 2000)
-        _found, parts = self.parts(size, kept, chosen(size, (2400, 0, 4000, 2000)))
-        (part,) = parts
-        self.assertLess(part.scale, outpaint.MIN_SCALE)
-        self.assertTrue(self.holds(part))
+        found, parts = self.parts(size, kept, chosen(size, (2400, 0, 4000, 2000)))
+        self.assertGreater(len(parts), 1)
+        low = min(part.scale for part in parts)
+        self.assertTrue(0.8 <= low < outpaint.MIN_SCALE, low)
+        (band,) = found.bands
+        across = band.depth + outpaint._reach(band.depth) + outpaint.BESIDE[1]
+        sharpest = max(outpaint._scale(across, -(-band.length // n) + outpaint.LAP, outpaint.ONE_MEGAPIXEL, None)
+                       for n in range(2, band.length // outpaint.SHORTEST + 1))
+        self.assertGreaterEqual(low, sharpest - outpaint.NEAR)
+        for before, part in itertools.pairwise(parts):
+            self.assertEqual(part.box[1], before.box[3])   # no gap and no part painted twice
+        self.assertEqual((parts[0].box[1], parts[-1].box[3]), (0, 2000))
+        self.assertTrue(all(self.holds(part) for part in parts))
 
     def test_bands_on_two_sides_are_planned_one_after_the_other(self):
         size, kept = (2756, 1864), (0, 200, 2496, 1864)
@@ -698,12 +709,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(image.layers, layers)  # neither the parts nor the draft are results
 
     def test_a_band_painted_coarsely_is_said_to_be(self):
-        size, kept = (4000, 2000), (0, 0, 2400, 2000)
+        # 4,096 px beside a 1,000 px picture is still drawn at 57% in its best parts: the note says so, and what helps.
+        size, kept = (5096, 1000), (0, 0, 1000, 1000)
         app = FakeApp()
-        svc, _image, layers = self.outpaint(app, 1, canvas=(grown(size, kept), chosen(size, (2400, 0, 4000, 2000))))
+        svc, _image, layers = self.outpaint(app, 1, canvas=(grown(size, kept), chosen(size, (1000, 0, 5096, 1000))))
         self.assertEqual(len(layers), 1)
-        self.assertIn("The new area is deep, so it was painted at", svc.state.notices[0])
-        self.assertIn("growing the canvas in smaller steps keeps it sharp", svc.state.notices[0])
+        self.assertIn("The new area is deep, so it was drawn at 57%. Add the space in two smaller steps for more "
+                      "detail.", svc.state.notices[0])
+        # 1,600 px beside a 2,400 px picture comes out at 86% in parts: its figure needs no note.
+        size, kept = (4000, 2000), (0, 0, 2400, 2000)
+        canvas = grown(size, kept), chosen(size, (2400, 0, 4000, 2000))
+        svc, _image, layers = self.outpaint(FakeApp(), 1, canvas=canvas)
+        self.assertNotIn("The new area is deep", svc.state.notices[0])
 
     def test_a_result_that_fails_leaves_the_ones_already_whole(self):
         app = FakeApp(fail={2})  # the first result's two passes are whole; the second result's fill fails

@@ -47,7 +47,8 @@ from openfill_photocraft.tips import NO_PICTURE  # noqa: E402
 
 SHORT = "May use fal.ai (paid) · sends the whole picture"
 LONG = "This may use fal.ai (paid) and send the whole picture."
-SKIPPED = "This model skips your references. Choose a reference-capable model to use them."
+# Round 2: the references Automatic cannot use have a line of their own, under Run, which says it goes without them.
+SKIPPED = "Automatic can't use your references."
 
 
 def widgets(parent, kind=None):
@@ -434,12 +435,11 @@ class EditCardPaidLine(PaidRig):
         self.service.references.add_files([picture])
         self.bar._update()
         self.sync()
-        text = self.paid_status()
-        self.assertEqual(" ".join(text.split()), f"{LONG} {SKIPPED}")  # the paid line first, then the issue
-        self.assertEqual(text.split("\n")[0], LONG)  # on a line of its own
-        room = max(280, min(670, self.ws.width - 74))
-        self.assertTrue(all(self.bar.fonts.small.measure(line) <= room for line in text.split("\n")), text)
-        run = self.run_button("Run edit")
+        self.assertEqual(self.paid_status(), LONG)  # still said, on its own row
+        lines = [w.cget("text") for w in widgets(self.ws.main.body, tk.Label) if w.winfo_manager()
+                 and w.master.winfo_manager()]
+        self.assertIn(SKIPPED, lines)  # and the references have a line of theirs
+        run = self.run_button("Run without references")
         self.assertEqual(str(run["state"]), "normal")  # the run still goes, and may still go to fal.ai
         self.service.start.assert_not_called()
 

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A first Edit is checked against its document like a removal and added results: a change made while it ran stops
-its result, and so does another tab brought to the front. Keep, Undo, Discard, Cancel and added results still work,
-and Automatic Edit's room does not count as a change (``Service._same_document``, ``Service._check_document``)."""
+"""A job's finished results are compared with its picture once, when they are ready (round 2, keep work: never throw
+finished work away). A layer click, a new selection or another tab in front is no change: the results go in. A real
+change (a stroke, a move, an Undo) holds them and asks; only Discard drops them. Keep, Undo, Discard, Cancel and added
+results still work, and Automatic Edit's room does not count as a change (``Service._what_changed``)."""
 
+import contextlib
 import itertools
 import sys
 import threading
@@ -18,7 +20,7 @@ from openfill_photocraft import removal_table  # noqa: E402
 from openfill_photocraft.bridge import BridgeError, PCImage, PCLayer  # noqa: E402
 from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
 from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from openfill_photocraft.service import DOCUMENT_CHANGED, JobState, Service  # noqa: E402
+from openfill_photocraft.service import DISCARDED, QUESTIONS, JobState, Service  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 from openfill.geometry import Rect  # noqa: E402
@@ -58,6 +60,8 @@ class Document:
         self.revision = 2
         self.layers = [{"id": 1, "name": "Background", "visible": True, "step": 0}]
         self.cap = cap   # PhotoCraft's limit of history states (performance.historyStates, 50 by default)
+        self.width, self.height = SIZE
+        self.active = 1   # the active layer
 
     def step(self, label):
         self.history.append(label)
@@ -78,6 +82,7 @@ class FakeBridge:
         self.picture = Image.new("RGBA", SIZE, (120, 130, 140, 255))
         self.selection = selection()
         self.reading = None   # what the artist does whenever the history is read
+        self.looking = None   # what the artist does whenever the job compares the picture (picture_state)
 
     def document(self, image):
         for doc in self.documents:   # where it was, else by its name (PhotoCraftBridge._find)
@@ -106,6 +111,17 @@ class FakeBridge:
     def _revision(self, image):
         return self.document(image).revision
 
+    def picture_state(self, image):
+        """PhotoCraftBridge.picture_state: read without bringing the picture forward."""
+        if self.looking is not None:
+            self.looking()
+        try:
+            doc = self.document(image)
+        except BridgeError:
+            return {"where": "gone"}
+        return {"where": "here", "width": doc.width, "height": doc.height, "revision": doc.revision,
+                "history": list(doc.history), "active": doc.active}
+
     def history(self, image):
         doc = self.document(image)
         self.active = doc.index
@@ -128,6 +144,7 @@ class FakeBridge:
                 layer.id = next(self.ids)
                 doc.layers.append({"id": layer.id, "name": layer.name, "visible": layer.visible, "step": len(doc.history)})
             doc.step(image.pending_group or image.pending[0].name)
+            image.steps += 1   # counted, as PhotoCraftBridge.commit does
         image.pending, image.pending_group, image.widened = [], "", None
 
     def discard(self, image):
@@ -153,6 +170,16 @@ class FakeBridge:
         doc.layers.append({"id": chosen.id, "name": name, "visible": True, "step": len(doc.history)})
         doc.step(name)
 
+    def tidy(self, image, layers, keep=None, name=""):
+        """PhotoCraftBridge.tidy: the results but ``keep`` go in one step."""
+        doc = self.document(image)
+        gone = {layer.id for layer in layers if layer is not keep}
+        doc.layers = [row for row in doc.layers if row["id"] not in gone]
+        doc.step("Delete Layers")
+        if keep is not None and name:
+            keep.name = name
+        return 1
+
     def show_variation(self, image, layers, index):
         doc = self.document(image)
         for i, layer in enumerate(layers):
@@ -162,6 +189,19 @@ class FakeBridge:
 
     def _flat_layers(self, image):
         return [dict(row) for row in self.document(image).layers]
+
+    def new_image_from_pngs(self, images, base_name, temp_dir, size=None):
+        """A new tab from the first picture; the others as hidden layers (PhotoCraftBridge.new_image_from_pngs)."""
+        doc = Document(len(self.documents), f"{base_name}.png")
+        doc.layers = [{"id": next(self.ids), "name": base_name, "visible": True, "step": 0}
+                      for _ in images]
+        self.documents.append(doc)
+        self.active = doc.index
+        self.opened = [*getattr(self, "opened", []), (base_name, len(images))]
+        image = PCImage(self, doc.name, doc.index)
+        if getattr(self, "on_canvas_image", None):
+            self.on_canvas_image(images, image, tuple(row["id"] for row in doc.layers))
+        return image
 
     # What the artist does in PhotoCraft --------------------------------------------------------
 
@@ -181,6 +221,27 @@ class FakeBridge:
 
     def switch_tab(self):
         self.active = 1
+
+    def click_layer(self):
+        """A click on another layer: the active layer changes and the revision may move; no History step."""
+        doc = self.front()
+        doc.active, doc.revision = doc.active + 1, doc.revision + 1
+
+    def deselect(self):
+        self.front().step("Deselect")
+        self.selection = None
+
+    def resize(self):
+        doc = self.front()
+        doc.step("Image Size")
+        doc.width, doc.height = doc.width * 2, doc.height * 2
+
+    def close_picture(self):
+        doc = self.front()
+        self.documents = [d for d in self.documents if d is not doc]
+        for index, other in enumerate(self.documents):
+            other.index = index
+        self.active = 0
 
     def undo(self):
         doc = self.front()
@@ -285,6 +346,7 @@ class FakeApp:
     def generative_expand(self, image, prompt, negative, left, top, right, bottom, variations, seed, model):
         self.artist()
         self.bridge.document(image).step("Canvas Size")   # an expand grows the canvas itself before its layers come
+        image.steps += 1   # counted, as PhotoCraftBridge.resize_canvas does
         return self.staged(image, variations, "Generative Expand")
 
 
@@ -298,69 +360,141 @@ def service(during=None, bridge=None, **app):
     svc._operation_lock = threading.Lock()
     svc.layers, svc.image, svc._choice_kind = [], None, ""
     svc._job_base, svc._expected_history, svc._expected_revision, svc._collapsed = [], [], None, False
+    svc.ASK_TIMEOUT = 10   # a question no test answers ends the job instead of hanging the run
     return svc
 
 
-class ChangedDuringTheEditTests(unittest.TestCase):
-    """What the artist does in PhotoCraft while a first Edit generates stops its result, with the removal's message."""
+def held(svc, kind, params, *, patches=()):
+    """Run the job in a thread until its finished results are held for the artist's word (Service._ask); returns the
+    thread. Tests never reach the question in their own thread."""
+    def run():
+        with contextlib.ExitStack() as stack:
+            for item in patches:
+                stack.enter_context(item)
+            svc._job(kind, dict(params))
 
-    CHANGES = ("move_layer", "draw_selection", "undo_and_paint_again", "switch_tab")
+    thread = threading.Thread(target=run, daemon=True)
+    svc._thread = thread
+    thread.start()
+    pause = threading.Event()   # not time.sleep: some tests patch it
+    for _ in range(500):
+        if svc.state.held or not thread.is_alive():
+            break
+        pause.wait(0.01)
+    return thread
+
+
+def answer(svc, thread, choice):
+    svc.decide(choice)
+    thread.join(10)
+    assert not thread.is_alive()
+
+
+class ChangedDuringTheEditTests(unittest.TestCase):
+    """What the artist does in PhotoCraft while a first Edit generates: no change, or a question; never a lost result.
+
+    Round 2 keep work: a layer click, a new selection, a Deselect and another tab in front used to stop the result;
+    now they go in. A move, a stroke or an Undo holds the finished results and asks."""
+
+    HARMLESS = ("draw_selection", "switch_tab", "click_layer", "deselect")
+    CHANGES = ("move_layer", "undo_and_paint_again")
 
     def run_edit(self, change, params, when=1):
         bridge = FakeBridge()
         svc = service(lambda: getattr(bridge, change)(), bridge, when=when)
         before = [list(doc.history) for doc in bridge.documents], [list(doc.layers) for doc in bridge.documents]
-        svc._job("fill", params)
         return svc, bridge, before
 
-    def assert_stopped(self, svc, bridge, layers):
-        self.assertEqual(svc.state.state, "error")
-        self.assertIn(DOCUMENT_CHANGED, svc.state.message)
-        self.assertEqual((svc.layers, svc.image, svc.state.variations), ([], None, []))
-        self.assertTrue(svc.app.images)
-        self.assertTrue(all(image.pending == [] for image in svc.app.images))   # dropped, not staged
-        self.assertFalse(svc.state.committing)
-        for doc, rows in zip(bridge.documents, layers, strict=True):
-            self.assertEqual(doc.layers, rows)   # no result reached any document
-        self.assertEqual(svc._expected_history, [])
+    def test_a_click_a_selection_or_another_tab_lets_the_results_in_as_their_own_step(self):
+        for params in (EDIT, AUTOMATIC):
+            for change in self.HARMLESS:
+                with self.subTest(model=params["model"], change=change):
+                    svc, bridge, (histories, _layers) = self.run_edit(change, params)
+                    svc._job("fill", dict(params))
+                    self.assertEqual(svc.state.state, "done", svc.state.message)
+                    doc = bridge.documents[0]
+                    self.assertEqual(len(doc.layers), 1 + len(svc.layers))
+                    # The artist's own step stays theirs: never folded into OpenFill's.
+                    self.assertEqual(doc.history[:-1], histories[0] + ([] if change in ("switch_tab", "click_layer")
+                                                                       else ["Lasso" if change == "draw_selection"
+                                                                             else "Deselect"]))
+                    self.assertEqual(svc.app.generations, 3 if params is AUTOMATIC else 1)
 
-    def test_each_change_stops_the_result_and_leaves_nothing_staged(self):
+    def test_a_real_change_holds_the_results_and_asks(self):
         for params in (EDIT, AUTOMATIC):
             for change in self.CHANGES:
                 with self.subTest(model=params["model"], change=change):
                     svc, bridge, (_histories, layers) = self.run_edit(change, params)
-                    self.assert_stopped(svc, bridge, layers)
+                    thread = held(svc, "fill", params)
+                    self.assertTrue(thread.is_alive())
+                    st = svc.state.snapshot()
+                    self.assertEqual((st["held"], st["heldChoices"]), ("changed", ["add", "discard"]))
+                    count = 2 if params is EDIT else 3
+                    self.assertEqual(st["text"], QUESTIONS["changed"](count))
+                    self.assertTrue(st["ready"])
+                    self.assertEqual(bridge.documents[0].layers, layers[0])   # nothing went in while it asks
+                    self.assertTrue(svc.busy())   # every tool stays locked
+                    answer(svc, thread, "add")
+                    self.assertEqual(svc.state.state, "done", svc.state.message)
+                    self.assertEqual(len(bridge.documents[0].layers), 1 + count)
 
-    def test_a_change_during_any_of_automatic_edits_three_steps_stops_it(self):
-        # Each step reads the document first, which brings its tab back to the front: a switch during the first step
-        # is seen before the second starts, and the steps after a change do not run for nothing.
+    def test_discard_on_the_question_drops_them_and_says_so(self):
+        svc, bridge, (_histories, layers) = self.run_edit("move_layer", EDIT)
+        thread = held(svc, "fill", EDIT)
+        answer(svc, thread, "discard")
+        self.assertEqual((svc.state.state, svc.state.message), ("cancelled", DISCARDED))
+        self.assertEqual(bridge.documents[0].layers, layers[0])
+        self.assertEqual((svc.layers, svc.state.held, svc.state.ready), ([], "", False))
+
+    def test_cancel_and_esc_do_nothing_once_the_results_are_finished(self):
+        svc, _bridge, _before = self.run_edit("move_layer", EDIT)
+        thread = held(svc, "fill", EDIT)
+        svc.cancel()
+        self.assertFalse(svc.state.cancel_requested)
+        self.assertTrue(thread.is_alive())
+        with self.assertRaisesRegex(RuntimeError, "Nothing is waiting"):
+            svc.decide("new")   # not offered for a change
+        answer(svc, thread, "add")
+        self.assertEqual(svc.state.state, "done", svc.state.message)
+
+    def test_every_model_of_automatic_edit_runs_after_a_change(self):
+        # Decision 4: the remaining models keep running, so the whole set is ready when the artist decides.
         for when in (1, 2, 3):
-            for change in self.CHANGES:
-                with self.subTest(when=when, change=change):
-                    svc, bridge, (_histories, layers) = self.run_edit(change, AUTOMATIC, when)
-                    self.assert_stopped(svc, bridge, layers)
-                    self.assertEqual(svc.app.generations, when)
-                    if change == "switch_tab":
-                        self.assertEqual(bridge.active, 1)   # the artist's tab stays in front
+            with self.subTest(when=when):
+                svc, _bridge, _before = self.run_edit("move_layer", AUTOMATIC, when)
+                thread = held(svc, "fill", AUTOMATIC)
+                self.assertEqual((svc.app.generations, svc.state.held), (3, "changed"))
+                answer(svc, thread, "add")
+                self.assertEqual(len(svc.layers), 3)
 
     def test_the_undo_and_the_second_stroke_leave_the_same_labels_only_the_revision_tells(self):
         svc, bridge, (histories, _layers) = self.run_edit("undo_and_paint_again", EDIT)
+        thread = held(svc, "fill", EDIT)
         self.assertEqual(bridge.documents[0].history, histories[0])
-        self.assertEqual(svc.state.state, "error")
+        self.assertEqual(svc.state.held, "changed")
+        answer(svc, thread, "discard")
 
-    def test_another_tab_in_front_is_left_in_front(self):
-        svc, bridge, _before = self.run_edit("switch_tab", EDIT)
-        self.assertEqual(svc.state.state, "error")
-        self.assertEqual(bridge.active, 1)   # the check did not bring the job's document back over the artist's tab
+    def test_a_closed_picture_offers_only_discard_when_no_copy_was_kept(self):
+        svc, _bridge, _before = self.run_edit("close_picture", EDIT)
+        thread = held(svc, "fill", EDIT)
+        self.assertEqual((svc.state.held, svc.state.held_choices), ("closed", ("discard",)))
+        answer(svc, thread, "discard")
+        self.assertEqual(svc.state.message, DISCARDED)
 
-    def test_a_cancel_pressed_while_the_document_is_checked_is_honoured(self):
+    def test_a_cancel_pressed_while_the_finished_job_looks_is_ignored(self):
         svc = service()
-        # Cancel pressed while the finished job reads the document's history, before the result goes in.
-        svc.bridge.reading = lambda: svc.app.generations and not svc.state.cancel_requested and svc.cancel()
+        svc.bridge.looking = lambda: svc.app.generations and svc.cancel()
+        svc._job("fill", EDIT)
+        self.assertEqual(svc.state.state, "done", svc.state.message)
+        self.assertEqual(len(svc.layers), 2)
+
+    def test_a_cancel_pressed_before_the_results_are_finished_is_honoured(self):
+        svc = service()
+        svc.app.during = svc.cancel
         before = list(svc.bridge.documents[0].history)
         svc._job("fill", EDIT)
-        self.assertEqual((svc.state.state, svc.state.message), ("cancelled", "Cancelled - the image was left unchanged."))
-        self.assertEqual(svc.state.notices, [])   # not told the result is going in
+        self.assertEqual((svc.state.state, svc.state.message),
+                         ("cancelled", "Cancelled - the image was left unchanged."))
         self.assertEqual((svc.bridge.documents[0].history, svc.layers), (before, []))
 
     def test_an_unchanged_document_takes_the_result_in_one_step(self):
@@ -376,6 +510,16 @@ class ChangedDuringTheEditTests(unittest.TestCase):
                 self.assertEqual(len(svc.layers), 2 if params is EDIT else 3)
                 self.assertLessEqual({layer.id for layer in svc.layers}, {row["id"] for row in doc.layers})
 
+    def test_after_a_selection_step_keep_and_discard_work_by_layer(self):
+        bridge = FakeBridge()
+        svc = service(bridge.draw_selection, bridge)
+        svc._job("fill", EDIT)
+        self.assertEqual(svc.state.state, "done", svc.state.message)
+        self.assertEqual(svc._expected_history, [])   # the artist's Lasso is never rewound by Keep or Discard
+        svc.keep("none")
+        self.assertEqual(bridge.documents[0].history, ["Open", "Brush Tool", "Lasso", "Generative Fill",
+                                                       "Delete Layers"])
+
     def test_automatic_edits_own_room_is_not_a_change(self):
         svc = service()
         svc._job("fill", AUTOMATIC)
@@ -383,26 +527,26 @@ class ChangedDuringTheEditTests(unittest.TestCase):
         self.assertEqual(svc.app.roomy, [True, True, True])   # each model saw the selection with the room it was given
         self.assertEqual(svc.bridge.documents[0].history, ["Open", "Brush Tool", "Generative Fill"])
 
-    def test_a_removal_and_text_to_image_on_a_layer_are_checked_too(self):
+    def test_a_removal_is_held_and_text_to_image_on_a_layer_goes_on_top(self):
         layer = {"prompt": "A red kite", "model": "active", "target": "layer", "variations": 1, "seed": 7}
-        for kind, params in (("fill", REMOVAL), ("txt2img", layer)):
-            for change in ("move_layer", "draw_selection", "undo_and_paint_again"):
-                with self.subTest(kind=kind, change=change):
-                    bridge = FakeBridge()
-                    svc = service(lambda change=change, bridge=bridge: getattr(bridge, change)(), bridge)
-                    svc._job(kind, params)
-                    self.assertEqual(svc.state.state, "error")
-                    self.assertIn(DOCUMENT_CHANGED, svc.state.message)
-                    self.assertEqual(len(bridge.documents[0].layers), 1)
-            with self.subTest(kind=kind, change=None):
-                svc = service()
-                svc._job(kind, params)
+        for change in self.CHANGES:
+            with self.subTest(kind="fill", change=change):
+                bridge = FakeBridge()
+                svc = service(lambda change=change, bridge=bridge: getattr(bridge, change)(), bridge)
+                thread = held(svc, "fill", REMOVAL)
+                self.assertEqual(svc.state.held, "changed")
+                self.assertEqual(len(bridge.documents[0].layers), 1)
+                answer(svc, thread, "add")
+                self.assertEqual(len(bridge.documents[0].layers), 2)
+            with self.subTest(kind="txt2img", change=change):
+                bridge = FakeBridge()
+                svc = service(lambda change=change, bridge=bridge: getattr(bridge, change)(), bridge)
+                svc._job("txt2img", dict(layer))   # it takes nothing from the picture: no question
                 self.assertEqual(svc.state.state, "done", svc.state.message)
-                self.assertEqual(len(svc.bridge.documents[0].layers), 2)
+                self.assertEqual(len(bridge.documents[0].layers), 2)
 
     def test_a_removal_and_added_results_still_go_into_their_document_after_a_tab_switch(self):
-        # As in 0.27.0: only a first Edit is held to its tab. The result lands in the job's own document, found by its
-        # tab and name, and that document comes to the front with it.
+        # The result lands in the job's own document, found by its tab and name, and that document comes to the front.
         bridge = FakeBridge()
         svc = service(bridge.switch_tab, bridge)
         svc._job("fill", REMOVAL)
@@ -415,18 +559,13 @@ class ChangedDuringTheEditTests(unittest.TestCase):
         self.assertEqual(svc.state.state, "done", svc.state.message)
         self.assertEqual((len(svc.layers), len(svc.bridge.documents[0].layers)), (4, 5))
 
-    def test_a_change_during_automatic_remove_stops_the_methods_after_it(self):
+    def test_a_change_during_automatic_remove_lets_every_method_run_then_asks(self):
         bridge = FakeBridge()
         svc = service(bridge.move_layer, bridge, installed=(FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID))
-        with patch.object(removal_table, "SIZES", TABLE):
-            svc._job("fill", dict(REMOVAL, removal=AUTO_REMOVAL))
-        self.assertEqual(svc.state.state, "error")
-        self.assertIn(DOCUMENT_CHANGED, svc.state.message)
-        self.assertEqual(svc.app.generations, 1)   # FLUX 3 ran; Qwen was not asked for a repair that could not go in
-        self.assertEqual(len(bridge.documents[0].layers), 1)
-        svc = service(installed=(FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID))
-        with patch.object(removal_table, "SIZES", TABLE):
-            svc._job("fill", dict(REMOVAL, removal=AUTO_REMOVAL))
+        thread = held(svc, "fill", dict(REMOVAL, removal=AUTO_REMOVAL), patches=[patch.object(removal_table, "SIZES",
+                                                                                               TABLE)])
+        self.assertEqual((svc.app.generations, svc.state.held), (2, "changed"))   # FLUX 3 and Qwen both ran
+        answer(svc, thread, "add")
         self.assertEqual(svc.state.state, "done", svc.state.message)
         self.assertEqual([layer.label for layer in svc.layers], ["FLUX 3", "Qwen"])
 
@@ -435,11 +574,11 @@ class ChangedDuringTheEditTests(unittest.TestCase):
         base = list(svc.bridge.documents[0].history)
         svc._job("expand", {"prompt": "", "model": "active", "left": 40, "variations": 1, "seed": 7})
         self.assertEqual(svc.state.state, "done", svc.state.message)
-        self.assertEqual(svc.bridge.documents[0].history, [*base, "OpenFill"])   # its two steps made one
+        self.assertEqual(svc.bridge.documents[0].history, [*base, "OpenFill result"])   # its two steps made one
 
 
 class GenerateTests(unittest.TestCase):
-    """Generate makes a new layer in the open image, checked against the document like an Edit, or a new image."""
+    """Generate makes a new layer in the open image, or a new image. It takes nothing from the picture but its size."""
 
     def test_an_open_image_gets_one_new_layer_in_one_step(self):
         svc = service()
@@ -452,16 +591,26 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(svc.app.pictures[0][1], "generate")
         self.assertEqual(svc.layers, [])  # no picker: the layer simply goes in
 
-    def test_a_change_while_it_generates_stops_it_and_adds_nothing(self):
+    def test_a_change_while_it_generates_puts_the_layer_on_top_without_a_question(self):
         for change in ("move_layer", "draw_selection", "undo_and_paint_again"):
             with self.subTest(change=change):
                 bridge = FakeBridge()
                 svc = service(lambda change=change, bridge=bridge: getattr(bridge, change)(), bridge)
                 svc._job("generate", GENERATE)
-                self.assertEqual(svc.state.state, "error")
-                self.assertIn(DOCUMENT_CHANGED, svc.state.message)
-                self.assertEqual(len(bridge.documents[0].layers), 1)
-                self.assertTrue(all(image.pending == [] for image in svc.app.images))
+                self.assertEqual(svc.state.state, "done", svc.state.message)
+                self.assertEqual(len(bridge.documents[0].layers), 2)
+
+    def test_a_closed_or_resized_picture_gets_its_result_as_a_new_picture(self):
+        for change, words in (("close_picture", "Your picture was closed, so the result opened as a new picture."),
+                              ("resize", "Your picture changed size, so the result opened as a new picture.")):
+            with self.subTest(change=change):
+                bridge = FakeBridge()
+                svc = service(lambda change=change, bridge=bridge: getattr(bridge, change)(), bridge)
+                svc._job("generate", GENERATE)
+                self.assertEqual(svc.state.state, "done", svc.state.message)
+                self.assertEqual(bridge.opened, [("Generate", 1)])
+                self.assertEqual(svc.state.message, words)
+                self.assertIn(words, svc.state.notices)
 
     def test_with_no_image_open_it_makes_a_new_one(self):
         svc = service()
@@ -503,11 +652,13 @@ class ChoicesAfterAFirstEditTests(unittest.TestCase):
         svc.bridge.undo()
         self.assertEqual((doc.history, [row["id"] for row in doc.layers]), (self.base, [1]))
 
-    def test_discard_takes_the_job_back_without_a_step(self):
+    def test_discard_is_one_step_that_undo_takes_back(self):
+        # Round 2: Discard is one History step, every time, so one Undo brings all results back.
         svc = self.edited()
         svc.keep("none")
         doc = svc.bridge.documents[0]
-        self.assertEqual((doc.history, [row["id"] for row in doc.layers]), (self.base, [1]))
+        self.assertEqual((doc.history, [row["id"] for row in doc.layers]),
+                         ([*self.base, "Generative Fill", "Delete Layers"], [1]))
         self.assertEqual(svc.layers, [])
 
     def test_the_artists_undo_of_the_job_is_left_alone_by_discard(self):
@@ -542,14 +693,28 @@ class ChoicesAfterAFirstEditTests(unittest.TestCase):
         self.assertEqual(doc.history, [*self.base, "Generative Fill"])
         self.assertEqual(len(doc.layers), 2)
 
-    def test_a_change_while_more_results_generate_stops_them_and_keeps_the_earlier_ones(self):
+    def test_a_change_while_more_results_generate_asks_and_keeps_the_earlier_ones(self):
         svc = self.edited()
         first = list(svc.layers)
         svc.app.meanwhile(svc.bridge.move_layer)
-        svc._job("fill", EDIT)
-        self.assertEqual(svc.state.state, "error")
-        self.assertIn(DOCUMENT_CHANGED, svc.state.message)
+        thread = held(svc, "fill", EDIT)
+        self.assertEqual(svc.state.held, "changed")
+        answer(svc, thread, "discard")
+        self.assertEqual((svc.state.state, svc.state.message), ("cancelled", DISCARDED))
         self.assertEqual((svc.layers, svc.state.variations), (first, [layer.name for layer in first]))
+
+    def test_more_results_added_after_a_change_go_in_and_keep_works_by_layer(self):
+        svc = self.edited()
+        svc.app.meanwhile(svc.bridge.move_layer)
+        thread = held(svc, "fill", EDIT)
+        answer(svc, thread, "add")
+        self.assertEqual(svc.state.state, "done", svc.state.message)
+        self.assertEqual(len(svc.layers), 4)
+        self.assertEqual(svc._expected_history, [])   # the artist's Move stays theirs: Keep and Discard go by layer
+        svc.keep("none")
+        doc = svc.bridge.documents[0]
+        self.assertEqual(doc.history[-1], "Delete Layers")
+        self.assertIn("Move", doc.history)
 
 
 class PickOfOpenFillsEntryTests(unittest.TestCase):
@@ -582,7 +747,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
                 self.assertEqual(svc.state.state, "done", svc.state.message)
                 self.assertEqual(len(svc.layers), 3)
 
-    def test_a_pick_and_a_change_still_stop_the_result(self):
+    def test_a_pick_and_a_change_still_ask(self):
         for change in ChangedDuringTheEditTests.CHANGES:
             with self.subTest(change=change):
                 svc, bridge = self.watched()
@@ -592,13 +757,11 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
                     getattr(bridge, change)()
 
                 svc.app.meanwhile(both)
-                with patch("openfill_photocraft.service.time.sleep") as slept:
-                    svc._job("fill", EDIT)
-                self.assertEqual(svc.state.state, "error")
-                self.assertIn(DOCUMENT_CHANGED, svc.state.message)
+                slept = patch("openfill_photocraft.service.time.sleep")
+                thread = held(svc, "fill", EDIT, patches=[slept])
+                self.assertEqual(svc.state.held, "changed")
                 self.assertEqual(len(bridge.documents[0].layers), 1)
-                if change != "switch_tab":
-                    slept.assert_called()   # it waited for the watcher once before calling it a change
+                answer(svc, thread, "discard")
 
     def test_a_pick_the_watcher_has_not_taken_out_yet_is_waited_for(self):
         svc, bridge = self.watched()
@@ -612,8 +775,10 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
         bridge = FakeBridge()
         watcher = FakeWatcher()   # counts, but the service was not given it
         svc = service(lambda: bridge.pick_openfill(watcher), bridge)
-        svc._job("fill", EDIT)
-        self.assertEqual(svc.state.state, "error")
+        thread = held(svc, "fill", EDIT)
+        self.assertEqual(svc.state.held, "changed")   # only the revision tells, and no watcher says it was a pick
+        answer(svc, thread, "add")
+        self.assertEqual(svc.state.state, "done", svc.state.message)
 
     def test_keep_and_more_results_after_a_pick(self):
         svc, bridge = self.watched()
@@ -655,7 +820,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
     def test_a_pick_at_the_history_cap_is_not_a_change(self):
         # At PhotoCraft's limit of history states the pick's step drops the oldest state, and taking the step out does
         # not bring it back: the history is the job's with its oldest state gone, and the revision net of picks holds.
-        for change, expected in ((None, "done"), ("move_layer", "error")):
+        for change, expected in ((None, ""), ("move_layer", "changed"), ("deselect", "")):
             with self.subTest(change=change):
                 bridge = FakeBridge()
                 bridge.documents[0] = doc = Document(0, "photo.png", cap=4)
@@ -670,9 +835,12 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
                         getattr(bridge, change)()
 
                 svc.app.meanwhile(pick_and_maybe_change)
-                with patch("openfill_photocraft.service.time.sleep"):
-                    svc._job("fill", EDIT)
-                self.assertEqual(svc.state.state, expected, svc.state.message)
+                thread = held(svc, "fill", EDIT, patches=[patch("openfill_photocraft.service.time.sleep")])
+                self.assertEqual(svc.state.held, expected)
+                if expected:
+                    answer(svc, thread, "add")
+                thread.join(10)
+                self.assertEqual(svc.state.state, "done", svc.state.message)
 
 
 class WatcherCountsItsOwnStepsTests(unittest.TestCase):

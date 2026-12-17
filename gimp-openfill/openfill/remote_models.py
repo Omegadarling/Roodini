@@ -758,7 +758,12 @@ class RemoteModels:
         self.lock = threading.RLock()
 
     def refresh(self, force: bool = False) -> list[ModelEntry]:
-        with self.lock:
+        """The computer's editing models, read again at most every 10 s. A look that is not forced never waits behind
+        one already running once something is known: it returns what is known now, so a slow or silent computer
+        never holds up its caller. Forced looks (jobs, explicit checks) wait, and so does the very first one."""
+        if not self.lock.acquire(blocking=force or not self.checked):
+            return list(self.entries)
+        try:
             if not force and time.monotonic() - self.checked < 10:
                 return list(self.entries)
             try:
@@ -774,3 +779,5 @@ class RemoteModels:
                 self.error = f"Cannot use editing models on {self.source_label} at {self.url}: {err}"
             self.checked = time.monotonic()
             return list(self.entries)
+        finally:
+            self.lock.release()

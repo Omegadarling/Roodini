@@ -14,8 +14,19 @@ import uuid
 from PIL import Image
 
 from . import canvas_widgets as cw
-from . import ui
+from . import engine_link, sharpness, ui
 from .bar import rounded
+from .tips import WAIT_EDITOR, WAIT_JOB
+
+MORE_CHECK = "Review the method and selection before adding more results."
+
+
+def _automatic_removal(card):
+    """Whether these are the repairs of an Automatic removal. Automatic cannot run again over them, so + More offers one
+    repair with a method the artist picks (canvas_dropdown.more_methods), and Automatic stays the Remove method."""
+    from .removal_advice import AUTO
+
+    return getattr(getattr(card, "ws", None), "mode", "") == "remove" and getattr(card.bar, "remove_scene", "") == AUTO
 
 
 def _busy(button, disabled):
@@ -26,6 +37,15 @@ def _busy(button, disabled):
 
 def _show_preview(card):
     card.ws.panel("compare")
+
+
+def _quiet_computer(service):
+    """The link of the running job's computer while it does not answer, else None. A cloud job and Local repair use
+    no computer."""
+    if getattr(service, "_cloud_active", False) is True or getattr(service.state, "local_removal", False) is True:
+        return None
+    link = engine_link.for_app(getattr(service, "_job_app", None))
+    return link if link is not None and link.state() == engine_link.NOT_ANSWERING else None
 
 
 def progress(card):
@@ -68,11 +88,24 @@ def progress(card):
             message = "Stopping…"
         if st.get("committing") and not transfer:
             message = "Adding result to PhotoCraft…"
+        # The job's computer has gone quiet: say so, and how long OpenFill has waited. The job keeps waiting for a
+        # result that may still come (a time-out is not a stop) until its own limit, or until Stop waiting.
+        quiet = None if stopping or st.get("committing") else _quiet_computer(service)
+        if quiet is not None:
+            minutes_quiet, seconds_quiet = divmod(int(quiet.quiet()), 60)
+            message = f"{quiet.label} is not answering"
         title.configure(text=ui.ellipsize(message, card.bar.fonts.bold, width - 87))
         ui.tip(title, "\n".join([message, *st.get("notices", [])]))
         detail = st.get("model") or ""
         if candidates > 1 and not (stopping or transfer or st.get("committing")):
             detail = f"Automatic · comparing {candidates} candidates" + (f"  |  {detail}" if detail else "")
+        if quiet is not None:
+            unchanged = "Nothing has changed in PhotoCraft." if st.get("kind") == "generate" else (
+                "Your picture is unchanged.")
+            detail = f"Waiting · {minutes_quiet}:{seconds_quiet:02d}. {unchanged}"
+        label = "■   Stop waiting" if quiet is not None else "■   Cancel"
+        if cancel.cget("text") != label:
+            cancel.configure(text=label)
         if detail != model["text"]:
             model.configure(text=detail)
             if detail:
@@ -99,7 +132,81 @@ def progress(card):
             text="Preview first result" if repair else "Preview" if ready or transfer else "Waiting for preview"
         )
         _busy(preview, not ready)
-        _busy(cancel, stopping or st.get("committing"))
+        # Finished results are never thrown away by Cancel: only Discard on their card does that.
+        _busy(cancel, stopping or st.get("committing") or st.get("ready"))
+    refresh()
+    return refresh
+
+
+# The waiting card's buttons (Service.decide): Discard, New picture, Add; labels for one result and for several.
+HELD_BUTTONS = {
+    "discard": ("Discard", "Discard"),
+    "new": ("Open as new picture", "Open as new picture"),
+    "add": ("Add result", "Add results"),
+}
+
+
+def held_label(choice, reason, count):
+    """A waiting card button's words: Try again and New picture on the card that says PhotoCraft did not take them."""
+    if reason == "blocked" and choice == "add":
+        return "Try again"
+    if reason == "blocked" and choice == "new":
+        return "New picture"
+    one, many = HELD_BUTTONS[choice]
+    return one if count == 1 else many
+
+
+def held(card):
+    """Finished results held for the artist's word (``Service._ask``), or waiting while a PhotoCraft dialog is open:
+    the question, the picture's name, and only the answers it offers. Esc and Cancel do nothing here."""
+    service = card.bar.service
+    width = max(290, min(562, card.ws.width - 62))
+    head = cw.frame(card.body, padx=12, pady=(12, 4))
+    cw.label(head, "⠿", color=cw.DIM)
+    question = cw.label(head, "", bold=True)
+    question.configure(wraplength=width - 40, justify="left")
+    where = cw.label(card.body, "", color=cw.DIM, side="top")
+    where.configure(wraplength=width - 4, justify="left")
+    actions = cw.frame(card.body, padx=10, pady=(6, 9))
+    buttons = {}
+
+    def answer(choice):
+        try:
+            service.decide(choice)
+        except RuntimeError as err:
+            card.ws.notice(str(err))
+
+    order = ("discard", "add", "new")  # Discard on the left; Add (or Try again) at the right end, New picture beside it
+    for choice in order:
+        tone = "go" if choice == "add" else "" if choice == "new" else "flat"
+        buttons[choice] = cw.button(actions, HELD_BUTTONS[choice][0], lambda c=choice: answer(c), tone=tone,
+                                    side="left" if choice == "discard" else "right")
+    shown = {}
+
+    def refresh():
+        st = service.state.snapshot()
+        reason, count = st.get("held") or "", int(st.get("heldCount") or 1)
+        offered = tuple(st.get("heldChoices") or ())
+        if question["text"] != (st.get("text") or ""):
+            question.configure(text=st.get("text") or "")
+        name = st.get("heldName") or ""
+        line = f"In {name}" if name else ""
+        if where["text"] != line:
+            where.configure(text=line)
+            if line:
+                where.pack(before=actions, padx=16, pady=(0, 4), fill="x")
+            else:
+                where.pack_forget()
+        layout = (reason, count, offered)
+        if shown.get("layout") == layout:
+            return
+        shown["layout"] = layout
+        for button in buttons.values():
+            button.pack_forget()
+        for choice in order:
+            buttons[choice].configure(text=held_label(choice, reason, count))
+            if choice in offered:
+                buttons[choice].pack(side="left" if choice == "discard" else "right", padx=3)
     refresh()
     return refresh
 
@@ -274,6 +381,16 @@ def _thumb(parent, layer, index, width, chosen, command):
         cv.create_text(width / 2, 45, text="Preview\nunavailable", font=ui.fonts(cv).small, fill=cw.DIM)
     cv.create_rectangle(7, 7, 28, 27, fill=cw.MINT if chosen else cw.BG, width=0)
     cv.create_text(18, 17, text=str(index + 1), font=ui.fonts(cv).bold, fill=cw.DARK if chosen else cw.TEXT)
+    label = getattr(layer, "label", "")
+    shown = sharpness.figure(getattr(layer, "drawn", None))
+    if shown:
+        # How much of the picture's resolution it was drawn at, in the corner over the picture, on the card's own
+        # dark colour so it reads on a bright thumbnail too.
+        figure = cv.create_text(width - 8, 75, text=shown, anchor="se", font=ui.fonts(cv).small, fill=cw.TEXT,
+                                tags="drawn")
+        left, top, right, bottom = cv.bbox(figure)
+        cv.tag_lower(cv.create_rectangle(left - 3, top - 1, right + 3, bottom + 1, fill=cw.BG, width=0, tags="drawn"),
+                     figure)
     cv.create_rectangle(1, 1, width - 1, 82, width=2, outline=cw.MINT if chosen else cw.BG, tags="ring")
     cv.bind("<Button-1>", lambda _: command(index))
     cv.bind("<Return>", lambda _: command(index))
@@ -281,7 +398,8 @@ def _thumb(parent, layer, index, width, chosen, command):
     if not chosen:
         cv.bind("<FocusIn>", lambda _: cv.itemconfigure("ring", outline=cw.TEXT))
         cv.bind("<FocusOut>", lambda _: cv.itemconfigure("ring", outline=cw.BG))
-    ui.tip(cv, getattr(layer, "label", "") or f"Show result {index + 1}")
+    ui.tip(cv, sharpness.THUMB_TIP.format(label or f"Result {index + 1}", shown) if shown
+           else label or f"Show result {index + 1}")
 
 
 class _Results:
@@ -351,7 +469,8 @@ class _Results:
             return b
 
         add("Discard", lambda: self.act("none"), "Discard all results from this batch.")
-        self.more = add("+ More", lambda: self.act("more"), self._more_tip)
+        self.more = add("+ More ▾" if _automatic_removal(self.card) else "+ More", lambda: self.act("more"),
+                        self._more_tip)
         add("Keep all", lambda: self.act("all"), "Keep every result. Only the selected one stays visible.")
         caption = {"fill": "Keep edit", "remove": "Keep repair"}.get(self.card.ws.mode, "Keep")
         # With several results the button names the one it keeps (refresh): "Keep only 2".
@@ -363,6 +482,8 @@ class _Results:
         It exists for Edit and Remove only, which send the whole picture (canvas_cloud.paid_line)."""
         from . import canvas_cloud
 
+        if _automatic_removal(self.card):
+            return "Add one repair with a method you choose."
         text = "Make more results with the same settings."
         model = getattr(self.card.bar, "_model", lambda: "")()
         if canvas_cloud.manual(model):
@@ -444,11 +565,21 @@ class _Results:
         if not self._ready() or not self.save():
             return
         if action == "more":
+            ws = self.card.ws
+            if _automatic_removal(self.card):
+                from . import canvas_dropdown
+
+                if self.can_append():
+                    canvas_dropdown.more_methods(ws, self.more)
+                else:
+                    ws.notice(MORE_CHECK)
+                return
             if self.can_append() and not self.card.bar.go.disabled:
-                self.card.ws.submit()
-                self.card.ws.sync()
+                # As the batch went: without the references its model cannot use when Run said so.
+                ws.submit(skip_references=getattr(ws, "skipped_references", False))
+                ws.sync()
             else:
-                self.card.ws.notice("Review the method and selection before adding more results.")
+                ws.notice(MORE_CHECK)
             return
         if action == self.current[1]:
             return
@@ -537,15 +668,54 @@ class _Results:
                 gap = (start + limit - end) * (width + 2)
                 nxt = cw.symbol_button(self.strip, "›", lambda: self.turn(1), enabled=end < n, padx=(gap, 0))
                 ui.tip(nxt, "Next results")
-            self.position.configure(text=f"{i + 1} of {n}")
             self.keep_button.configure(text=f"Keep only {i + 1}" if n > 1 else self.keep_text)
             # Hold and Compare move to their own line on the smallest cards.
             width = 220 if self.small else min(254, self.card.ws.width - 420)
-            self.title.configure(text=self.method or f"Result {i + 1}", wraplength=width, justify="left")
-            ui.tip(self.title, "\n".join([self.method, *st.get("notices", [])]))
+            # A result drawn well below the picture's resolution says by how much ("Qwen · 58%"). Ratings keep the
+            # plain method (self.method).
+            drawn = getattr(layers[i], "drawn", None)
+            shown = sharpness.figure(drawn)
+            self.title.configure(text=sharpness.caption(self.method or f"Result {i + 1}", drawn), wraplength=width,
+                                 justify="left")
+            ui.tip(self.title, "\n".join([self.method, *([sharpness.DRAWN.format(shown)] if shown else []),
+                                          *st.get("notices", [])]))
+        # Where the results are when another picture is in front: "2 of 3 · in Lake.pcraft". Keep, Discard and the
+        # thumbnails still work there, on that picture.
+        where = st.get("reviewWhere") or ""
+        position = f"{i + 1} of {n}" + (f" · in {where}" if where else "")
+        if self.position.cget("text") != position:
+            self.position.configure(text=position)
         disabled = not self._ready()
         for b in self.actions:
-            _busy(b, disabled or (b is self.more and (not self.can_append() or self.card.bar.go.disabled)))
+            if b is not self.more:
+                _busy(b, disabled)
+        self._more_state(disabled, st.get("moreBlocked") or "")
+
+    def _more_state(self, disabled, blocked=""):
+        """+ More: the same settings again, or after an Automatic removal a menu of methods with a reason when off."""
+        bar = self.card.bar
+        if _automatic_removal(self.card):
+            from . import canvas_dropdown
+
+            text = "+ More ▾"
+            if self.service.busy():
+                why = WAIT_JOB
+            elif disabled:
+                why = WAIT_EDITOR  # a switch to another result is still under way
+            elif not canvas_dropdown.repair_methods(bar, self.service.layers):
+                why = canvas_dropdown.NO_OTHER_METHOD
+            else:
+                why = "" if self.can_append() else MORE_CHECK
+            on = not why
+        else:
+            text, why = "+ More", ""
+            on = not (disabled or not self.can_append() or bar.go.disabled)
+        if blocked and not self.service.busy():
+            # The picture changed after these results, or another picture is in front: say why on a dark + More.
+            on, why = False, blocked
+        if self.more.cget("text") != text:
+            self.more.configure(text=text)
+        cw.enable(self.more, on, why, getattr(self.card.ws, "notice", None))
 
 
 def results(card):

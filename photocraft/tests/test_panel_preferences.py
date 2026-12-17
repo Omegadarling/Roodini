@@ -166,7 +166,8 @@ class SharedOptionTests(unittest.TestCase):
 
     def test_a_change_in_one_panel_holds_in_the_other_and_after_a_restart(self):
         api = Api(self.service)
-        self.assertEqual(api.post("/api/options", {"removeCast": False}), {"removeCast": False, "selectWhole": True})
+        self.assertEqual(api.post("/api/options", {"removeCast": False}),
+                         {"removeCast": False, "selectWhole": True, "layerAndBelow": True})
         self.assertEqual(self.shown(api), (False, True))
         self.assertIs(api.option("removeCast"), False)  # what the native panel reads
         api.set_options({"selectWhole": False})
@@ -206,7 +207,8 @@ class SharedOptionTests(unittest.TestCase):
     def test_a_choice_that_cannot_be_written_still_holds_for_both_panels_until_the_companion_closes(self):
         (self.profile / OPTIONS_FILE).mkdir()  # the rename onto a folder fails
         api = Api(self.service)
-        self.assertEqual(api.set_options({"removeCast": False}), {"removeCast": False, "selectWhole": True})
+        self.assertEqual(api.set_options({"removeCast": False}),
+                         {"removeCast": False, "selectWhole": True, "layerAndBelow": True})
         self.assertEqual(self.shown(api), (False, True))
 
     def test_a_service_without_a_profile_keeps_them_for_the_session(self):

@@ -21,6 +21,14 @@ VIEWS = ("Overlay", "Matte", "Split")
 ui.ICONS.setdefault("canvas-point", [("path", "M3 3L21 11L13 13L11 21Z")])
 # A mask draft belongs to one picture at one canvas size (picture_key). Another one in front starts over.
 OTHER_PICTURE = "PhotoCraft shows another picture or canvas size now. Press Refresh to start again."
+# A pick made in the Refine card's preview: the card stays open while the model looks, and says what went wrong.
+FINDING = "Finding the object…"
+FINDING_WAIT = "Wait until the object is found."
+# The selection a mask tool showed went away in PhotoCraft (Deselect), with nothing changed in the card.
+GONE = "Nothing is selected any more. Select something in PhotoCraft, or pick an object in this preview."
+PICK_OBJECT = "Pick an object"
+NO_SELECTION_YET = "Make a selection first. Click an object in the preview to select it."
+MASK_TOOLS = ("paint", "erase", "add", "subtract", "mask", "overlay")
 
 
 def _document(bar):
@@ -93,7 +101,10 @@ def _submit(card, action, key, target=None):
         if panel and not panel.can_leave():
             return
         bar.service.start("select", params)
-        ws.panel(None)
+        if panel is not None and panel.card is card and action in ("click", "box"):
+            panel.begin_pick()  # the card stays, and says under its preview what went wrong
+        else:
+            ws.panel(None)
         ws.sync()
 
     ws._selecting = params
@@ -355,6 +366,10 @@ class _Refiner:
         # ``checked`` is the last document key looked at, ``waiting`` a tool chosen during that look.
         self.picture = self.bounds = self.checked = self.waiting = None
         self.outdated = self.following = False
+        # ``picking``: the select job of a pick made here runs (begin_pick); the card waits for it, and ``note`` keeps
+        # its error under the preview until the next click. ``leaving``: the pick worked and the card closes.
+        self.picking = self.leaving = False
+        self.note = ""
         self.strokes = []
         cw.header(card, "Refine mask")
         area = cw.frame(card.body, padx=10, pady=(2, 10))
@@ -418,6 +433,8 @@ class _Refiner:
         self.draw()
 
     def choose(self, tool):
+        if self.picking:
+            return  # the pick made here is still being looked for
         if self.loading or self.saving:
             if self.following:
                 self.waiting = tool  # chosen during a quiet look at the picture: taken as soon as it ends
@@ -431,19 +448,20 @@ class _Refiner:
             return
         pc = self.bar.watcher.snapshot()
         key = pc.get("documentKey")
-        if tool in ("mask", "overlay"):
-            if not pc.get("selection") and self.dirty:
+        if tool in MASK_TOOLS and not pc.get("selection"):
+            # Every mask tool needs PhotoCraft's selection: reading the picture for one without it never works.
+            if self.dirty:
                 # The pick tool would hide the kept strokes and then refuse a pick because of them. The draft stays
                 # on show and waits for a selection, as the hint says.
                 self.ws.notice(self._changed(pc))
                 return
-            if not pc.get("selection"):
-                self.ws.notice("Make a selection first. Click an object in the preview to select it.")
-                tool = "click"
-            else:
-                self.mode = "Overlay" if tool == "overlay" else "Matte"
-                tool = "paint"
+            self.ws.notice(NO_SELECTION_YET)
+            tool = "click"
+        elif tool in ("mask", "overlay"):
+            self.mode = "Overlay" if tool == "overlay" else "Matte"
+            tool = "paint"
         picking = tool in ("click", "box")
+        self.note = ""  # the last pick's outcome goes with its dot
         self.tool, self.target, self.origin = tool, None, None
         if picking:
             self.mode = "Overlay"
@@ -513,6 +531,31 @@ class _Refiner:
 
         _run(self.card, lambda: _preview(service, key, show_mask, read=False), ready)
 
+    def begin_pick(self):
+        """The select job of the dot or box made here has started (_submit): wait for it with the card open."""
+        self.picking, self.note = True, ""
+        self.draw()
+
+    def _pick_ended(self):
+        """While the pick made here runs, nothing. Once it ended: it worked, and the card closes as it did before; it
+        failed, and its message stays under the preview with the dot or box until the next click; it was cancelled,
+        and the dot or box stays (the toolbars' notice says so)."""
+        st = self.bar.service.state.snapshot()
+        if st.get("state") == "running":
+            return
+        self.picking = False
+        if st.get("kind") == "select" and st.get("state") == "done":
+            self.leaving = True
+            self.card.close()
+            return
+        if st.get("kind") == "select" and st.get("state") == "error":
+            self.note = st.get("message") or "The operation failed."
+        self.draw()
+
+    def _gone(self, pc):
+        """Whether a mask tool lost its selection: the picture is in front, PhotoCraft has no selection now."""
+        return self.tool not in ("click", "box") and bool(pc.get("documentKey")) and not pc.get("selection")
+
     def message(self, text):
         self.preview.delete("all")
         self.preview.create_text(141, 86, text=text, width=254, fill=cw.DIM,
@@ -522,6 +565,11 @@ class _Refiner:
         self.hint.configure(text="")
 
     def refresh(self):
+        if self.leaving:
+            return
+        if self.picking:
+            self._pick_ended()
+            return
         if self.loading or self.saving or self.picture is None:
             return
         pc = self.bar.watcher.snapshot()
@@ -535,6 +583,13 @@ class _Refiner:
             self.message(OTHER_PICTURE)
             return
         if self.source is None:
+            return
+        if key != self.key and self._gone(pc):
+            # Deselect in PhotoCraft: a mask tool has nothing to show, and a quiet look could only say so. Nothing is
+            # read while the artist works there. A selection made again is looked at as usual.
+            if not self.outdated or key != self.checked:
+                self.outdated, self.checked = True, key
+                self._controls()
             return
         if key == self.key:
             if self.outdated:  # back to what the preview shows: the first layer clicked again, say
@@ -562,11 +617,12 @@ class _Refiner:
         self.preview.create_image(x, y, image=self.photo, anchor="nw")
         if self.target:
             coords = [round((x if i % 2 == 0 else y) + p * thumb.size[i % 2]) for i, p in enumerate(self.target)]
+            colour = ui.WARN if self.note else cw.MINT  # where a pick found nothing, or went wrong
             if len(coords) == 2:
                 a, b = coords
-                self.preview.create_oval(a - 5, b - 5, a + 5, b + 5, fill=cw.MINT, outline=cw.DARK)
+                self.preview.create_oval(a - 5, b - 5, a + 5, b + 5, fill=colour, outline=cw.DARK)
             else:
-                self.preview.create_rectangle(*coords, outline=cw.MINT, width=2)
+                self.preview.create_rectangle(*coords, outline=colour, width=2)
         self._controls()
 
     def _readable(self, pc):
@@ -595,15 +651,27 @@ class _Refiner:
                 "paint": "Brush into the mask in this preview.", "erase": "Erase from the mask in this preview."}
         picking = self.tool in ("click", "box")
         pc = self.bar.watcher.snapshot()
+        # Deselect with nothing changed here: the preview offers a pick instead of a Refresh that cannot read a mask.
+        gone = self.outdated and not self.dirty and self._gone(pc)
         if self.saving:
             text = "Applying mask…"
+        elif self.picking:
+            text = FINDING
+        elif self.note:
+            text = self.note
+        elif gone:
+            text = GONE
         elif self.outdated:
             text = self._changed(pc)
         else:
             text = hint.get(self.tool, "Click to correct the mask.")
         wait = ("Wait for the mask to finish applying." if self.saving else
                 "Wait for the preview to load." if self.loading else "")
-        if self.outdated:
+        if self.picking:
+            label, enabled, why = "Select object", False, FINDING_WAIT
+        elif gone:
+            label, enabled, why = PICK_OBJECT, not self.saving and not self.loading, wait
+        elif self.outdated:
             label, enabled = "Refresh", not self.saving and not self.loading and self._readable(pc)
             why = wait or text
         else:
@@ -613,13 +681,17 @@ class _Refiner:
             why = wait or first.get(self.tool, "Change the mask in the preview first.")
         if self.hint.cget("text") != text:
             self.hint.configure(text=text)
+        colour = ui.WARN if self.note and text == self.note else cw.DIM
+        if self.hint.cget("fg") != colour:
+            self.hint.configure(fg=colour)
         if self.apply.cget("text") != label:
             self.apply.configure(text=label)
         cw.enable(self.apply, bool(enabled), why, self.ws.notice)
 
     def point(self, event, clamp=False):
-        # Painting goes on during a quiet look at the picture (``follow``): the strokes are kept either way.
-        if self.source is None or (self.loading and not self.following) or self.saving:
+        # Painting goes on during a quiet look at the picture (``follow``): the strokes are kept either way. While the
+        # pick made here is looked for, its dot or box stays as it is.
+        if self.source is None or (self.loading and not self.following) or self.saving or self.picking:
             return None
         w, h = self.source.size
         x, y = (event.x - (282 - w) // 2) / w, (event.y - (172 - h) // 2) / h
@@ -632,6 +704,7 @@ class _Refiner:
         self.origin = point = self.point(event)
         if point is None:
             return
+        self.note = ""  # a new dot or box: the last pick's outcome goes
         if self.tool in ("click", "box"):
             self.target = point if self.tool == "click" else None
         else:
@@ -663,6 +736,14 @@ class _Refiner:
     def escape(self, _event):
         if self.saving:
             return "break"
+        if self.picking:
+            # Esc stops the pick, as Cancel does; the card and its dot or box stay.
+            cancel = getattr(self.ws, "cancel_job", None)
+            if callable(cancel):
+                cancel()
+            else:
+                self.bar.service.cancel()
+            return "break"
         if self.origin or self.target or self.strokes:
             self.undo()
         elif self.dirty:
@@ -673,24 +754,26 @@ class _Refiner:
         return "break"
 
     def undo(self):
-        if self.saving:
+        if self.saving or self.picking:
             return
         self.origin = self.target = None
+        self.note = ""
         if self.strokes:
             self.strokes.pop()
         self.draw()
 
     def reset(self):
-        if self.saving:
+        if self.saving or self.picking:
             return
         self.origin = self.target = None
+        self.note = ""
         self.strokes.clear()
         self.grow.set(0)
         self.feather.set(0)
         self.draw()
 
     def submit(self):
-        if self.saving or self.loading:
+        if self.saving or self.loading or self.picking:
             return
         if self.source is None:
             self.choose(self.tool)
@@ -702,6 +785,9 @@ class _Refiner:
             pc = self.bar.watcher.snapshot()
             if self._readable(pc):
                 self.read(pc["documentKey"])  # Refresh: the same picture again, the draft stays on top
+            elif self._gone(pc) and not self.dirty:
+                # Pick an object: the pick tool. After a Deselect alone the picture read before is used again.
+                self.choose("click")
         elif self.tool in ("click", "box"):
             if self.target:
                 _submit(self.card, self.tool, self.key, self.target)

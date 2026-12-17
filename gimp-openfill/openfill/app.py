@@ -143,7 +143,9 @@ class App:
             from .remote_models import RemoteModels
 
             self.remote_models = RemoteModels(self.settings.url, source_label=self.source_label())
-            self.catalog = self.remote_models.refresh()
+            # No look at the remote computer here: one that does not answer must never hold up the editor's start.
+            # The first look happens on whoever asks first (the toolbars' own thread); every reader refreshes first.
+            self.catalog = []
             return
         try:
             self.catalog = cat.load_merged(plugin_dir=self.plugin_dir, base=self.paths.base)
@@ -577,6 +579,8 @@ class App:
         return rows
 
     def set_active(self, model_id: str) -> cat.ModelEntry:
+        if self.settings.remote_fibo and not self.catalog:
+            self.refresh_remote_models()  # nothing read from the computer yet (App() no longer looks at it)
         entry = cat.by_id(self.catalog, model_id)
         if self.settings.remote_fibo and "fill" not in entry.capabilities:
             raise ModelMissing("Choose removal models in the Remove panel.")
@@ -1326,6 +1330,12 @@ class App:
         except BaseException as err:
             runner.fail(err)
             raise
+        drawn_at = getattr(self.io, "drawn_at", None)
+        if drawn_at is not None:
+            # An editor that shows it on each result (PhotoCraft's bridge; GIMP's io has none) is told how much of the
+            # picture's resolution the results were drawn at: the tiles' scale where they draw the detail, all of it
+            # with a refine pass at full resolution.
+            drawn_at(layers, 1.0 if plan.refine_tiles else min(1.0, plan.tile_scale if plan.tiles else ws.scale))
         if boundary_strength:
             self._match_fibo_boundary(image, layers, ctx, image_rgba, mask_raw, boundary_strength)
         if (flux3_removal and self.option("seam_correction")) or (getattr(self, "job_options", None) or {}).get("edge_match"):
@@ -1682,6 +1692,9 @@ class App:
             )
         finally:
             image.undo_group_end()
+        drawn_at = getattr(self.io, "drawn_at", None)
+        if drawn_at is not None:  # as generative_fill: the detail windows draw the new area at its own pixels
+            drawn_at(layers, 1.0 if detail else min(1.0, ws.scale))
         if self.settings.seam_correction and not model.prompt_free:
             # Where the old image's pixels are, in context coordinates (the crop is not part of it).
             old_rect = (

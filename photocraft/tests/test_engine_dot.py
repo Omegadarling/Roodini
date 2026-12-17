@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Select mode label is not a probe of the engine."""
+"""The Computer bar says its computer's state in words on a second line; the dot is never the only sign. Select looks at
+its computer too (round 2 #14 reverses 0.43.1's neutral Select dot on purpose)."""
 
 import sys
 import unittest
@@ -16,12 +17,34 @@ finally:
 
 
 class EngineDotTests(unittest.TestCase):
-    def test_select_is_neutral_and_explains_the_manual_check(self):
-        for status, expected in (("Select", canvas_strip.DIM), ("Ready", canvas_strip.MINT),
-                                 ("Not set up", "#ffbd73")):
-            with self.subTest(status=status), patch.object(canvas_strip.ui, "dot") as dot:
-                strip = Mock()
-                canvas_strip.Strip._paint_engine(strip, SimpleNamespace(status=status, source="Studio"))
-                self.assertEqual(dot.call_args.args[0], expected)
-                tooltip = strip._button.call_args_list[0].args[2]
-                self.assertIn("check the connection" if status == "Select" else status, tooltip)
+    def paint(self, state, words):
+        strip = Mock(hover=None)
+        display = SimpleNamespace(status=words, source="Studio", engine_state=state, engine_tip="Studio tip.")
+        with patch.object(canvas_strip.ui, "dot") as dot, patch.object(canvas_strip.ui, "rrect") as ring, \
+                patch.object(canvas_strip.ui, "icon"), \
+                patch.object(canvas_strip.ui, "ellipsize", side_effect=lambda text, *_: text):
+            canvas_strip.Strip._paint_engine(strip, display)
+        return strip, dot, ring
+
+    def test_each_state_draws_its_word_and_colour(self):
+        for state, words, colour in (("ready", "ready", canvas_strip.MINT),
+                                     ("cloud", "cloud service", canvas_strip.MINT),
+                                     ("not answering", "not answering", canvas_strip.WARN),
+                                     ("not installed", "not installed", canvas_strip.WARN)):
+            with self.subTest(state=state):
+                strip, dot, _ring = self.paint(state, words)
+                self.assertEqual(dot.call_args.args[0], colour)
+                labels = {c.args[2]: c.args[3] for c in strip._label.call_args_list}
+                self.assertEqual(labels, {"Studio": canvas_strip.TEXT, words: colour})
+                self.assertEqual(strip._spot.call_args_list[0].args[2], "Studio tip.")  # the tooltip is the sentence
+
+    def test_connecting_and_starting_draw_a_ring(self):
+        for state, words in (("connecting", "connecting…"), ("starting", "starting…")):
+            with self.subTest(state=state):
+                strip, dot, ring = self.paint(state, words)
+                dot.assert_not_called()
+                self.assertEqual(ring.call_args_list[0].args[:4], (9, 9, 4.5, canvas_strip.BG))
+                self.assertIn(words, [c.args[2] for c in strip._label.call_args_list])
+
+    def test_the_strip_has_room_for_two_lines(self):
+        self.assertEqual(canvas_strip.SIZES["engine"], (234, 48))

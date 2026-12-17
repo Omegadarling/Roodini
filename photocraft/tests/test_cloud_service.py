@@ -83,7 +83,7 @@ class CloudServiceTests(unittest.TestCase):
         self.svc._job(kind, request.copy())
         self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
         self.assertFalse(self.svc.state.committing)
-        self.assertIsNone(self.svc._guard)
+        self.assertFalse(self.svc.state.ready)  # finished results are let go once the job ends
 
     def committed(self):
         self.bridge.finish.assert_called_once_with(self.image)
@@ -236,18 +236,26 @@ class CloudServiceTests(unittest.TestCase):
         self.bridge.new_image_from_pngs.assert_called_once()
         self.app.text_to_image.assert_not_called()
 
-    def test_document_change_during_render_prevents_commit(self):
+    def test_a_document_change_during_a_paid_render_asks_instead_of_dropping_the_result(self):
+        # Round 2 keep work: a paid result is never dropped because the picture changed; the artist is asked.
         def render(*args):
             self.bridge._revision.return_value += 1
             return self.clean
 
         self.render.side_effect = render
-        self.svc._job("fill", EDIT.copy())
-        self.assertEqual(self.svc.state.state, "error")
+        self.svc._what_changed = Mock(return_value="changed")
+        self.svc._ask = Mock(return_value="add")
+        self.job("fill", EDIT)
         self.render.assert_called_once()
-        self.bridge.finish.assert_not_called()
-        self.bridge.discard.assert_called_once_with(self.image)
+        self.svc._ask.assert_called_once()
+        self.assertEqual(self.svc._ask.call_args.args[0], "changed")
+        self.bridge.finish.assert_called_once_with(self.image)
         self.svc._edit_auto.assert_not_called()
+        self.bridge.finish.reset_mock()
+        self.svc._ask = Mock(return_value="discard")
+        self.svc._job("fill", EDIT.copy())
+        self.assertEqual(self.svc.state.state, "cancelled")
+        self.bridge.finish.assert_not_called()
 
     def test_disabled_cloud_preserves_local_automatic_edit(self):
         self.svc.configure_cloud({"enabled": False})

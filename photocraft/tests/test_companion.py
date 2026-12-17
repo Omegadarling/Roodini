@@ -255,7 +255,10 @@ class FakePhotoCraft:
             del doc["snapshots"][params["snapshot"]]
             return {}
         if command == "document.inspect":
+            # As PhotoCraft does: ``document`` reads that tab without bringing it forward.
+            doc = self.docs[params["document"]] if "document" in params else doc
             return {
+                "name": doc["name"],
                 "width": doc["size"][0],
                 "height": doc["size"][1],
                 "hasSelection": bool(doc["selection"]),
@@ -330,12 +333,24 @@ class FakePhotoCraft:
                 g["children"] = [c for c in g.get("children", []) if c is not row] if "children" in g else None
                 if g["children"] is None:
                     del g["children"]
-            group["children"].insert(0, row)
+            if params.get("position") == "above":  # out of its folder, just above the target
+                doc["layers"].insert(doc["layers"].index(group), row)
+            else:
+                group["children"].insert(0, row)
+        elif command == "layer.select" and "layers" in params:  # exactly these selected: not a History step
+            doc["selected"] = list(params["layers"])
+            return {}
         elif command == "layer.delete":
-            doc["layers"] = [r for r in doc["layers"] if r["id"] != params["layer"]]
+            # Without a layer: every selected layer, one step ("Delete Layers"), as PhotoCraft does it.
+            doomed = {params["layer"]} if "layer" in params else set(doc.pop("selected", []))
+            doc["layers"] = [r for r in doc["layers"] if r["id"] not in doomed]
             for group in doc["layers"]:
                 if "children" in group:
-                    group["children"] = [c for c in group["children"] if c["id"] != params["layer"]]
+                    group["children"] = [c for c in group["children"] if c["id"] not in doomed]
+            if "layer" not in params:
+                doc["history"].append("Delete Layers")
+                doc["revision"] += 1
+                return None
         elif command == "image.crop":
             doc["size"] = (params["width"], params["height"])
         self._edit(doc, command)
@@ -464,16 +479,21 @@ class BridgeTests(unittest.TestCase):
         self.pc.run("history.deleteState", state=1)
         service, _layers = self._fill_service(grow=0, feather=0.0)
         service.show_variation(1)
+        before = list(self.target["history"])
         service.keep("none")
-        self.assertEqual(self.target["history"], ["Open"])  # Discard leaves no step
+        # Round 2: Discard is one History step that one Undo takes back, all results at once.
+        self.assertEqual(self.target["history"], [*before, "Delete Layers"])
         self.assertEqual([r["name"] for r in self.target["layers"]], ["Background"])
+        self.pc.run("history.deleteState", state=1)
 
         # something else changed after the result: nothing is taken back, the hidden ones go
         service, _layers = self._fill_service(grow=0, feather=0.0)
         self.pc.run("layer.setProps", layer=2, name="Renamed")
         service.keep("selected")
         self.assertEqual(self.target["history"][:3], ["Open", "Duplicate Layer", "Layer Properties"])
-        self.assertEqual(len(self.target["layers"][0]["children"]), 1)
+        # Round 2 (bridge.tidy): the kept result leaves OpenFill's folder, which goes with the hidden ones.
+        self.assertNotIn("children", self.target["layers"][0])
+        self.assertEqual([r["name"] for r in self.target["layers"][1:]], ["Renamed"])
 
     def _fill_service(self, grow=4, feather=6.0):
         """A finished 3-variation fill (grow and feather: the masks use select.modify.*) and a
@@ -590,7 +610,7 @@ class BridgeTests(unittest.TestCase):
         service, _layers = self._fill_service()
         self.pc.deselects = 1000
         service.keep("none")
-        self.assertEqual(self.target["history"], ["Open"])
+        self.assertEqual(self.target["history"], ["Open", "Duplicate Layer", "Delete Layers"])  # one step (round 2)
 
     def test_an_expand_is_one_step_and_keep_leaves_it_one(self):
         from types import SimpleNamespace

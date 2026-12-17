@@ -5,12 +5,13 @@
 import tkinter as tk
 from tkinter import filedialog
 
-from . import canvas_cloud, canvas_dropdown, generate_size, ui
+from . import canvas_cloud, canvas_dropdown, generate_size, layer_scope, sharpness, ui
 from . import canvas_widgets as cw
+from .canvas_submit import skip_text
 from .edit_plan import AUTO_EDIT
 from .removal_advice import AUTO
 from .selection import MAX_GROW_PIXELS
-from .tips import NO_PICTURE, WAIT_JOB
+from .tips import CONTROLS, NO_PICTURE, WAIT_JOB
 
 
 def _choice(parent, getter, items, apply):
@@ -23,6 +24,56 @@ def _choice(parent, getter, items, apply):
 
     b = cw.button(parent, getter() + "   ▾", popup)
     return b
+
+
+layer_choice = layer_scope.on_layer
+
+
+def scope_row(pad, bar, ws, after):
+    """The layer choice under a card's main row (``layer_scope``): a menu button, "Photo and below" or "Whole
+    picture", and the line that says what the result covers and what stays on top. Shown only for a picture of several
+    layers (or a hidden chosen layer). ``refresh(pc, mode, margins, shown)`` updates it and returns its ``View``."""
+    row = cw.frame(pad, pady=(5, 0))
+    current = {"view": layer_scope.View()}
+
+    def items():
+        menu = current["view"].menu or layer_scope.LAYER_ITEM.format(name="the chosen layer")
+        return [(menu, True), (layer_scope.PICTURE_ITEM, False)]
+
+    def apply(on):
+        if bar.service.busy():
+            ws.notice(WAIT_JOB)
+            return
+        choice = getattr(bar, "layer_and_below", None)
+        if choice is not None:
+            choice.set(bool(on))
+        ws.sync()
+
+    button = _choice(row, lambda: layer_scope.PICTURE_ITEM, items, apply)
+    ui.tip(button, lambda _event: current["view"].tip)
+    line = cw.label(row, "", color=cw.DIM, small=True, padx=(8, 3))
+    line.configure(justify="left")
+    row.pack_forget()
+
+    def refresh(pc, mode, margins=None, shown=True):
+        view = layer_scope.view(pc, mode, layer_choice(bar), margins)
+        current["view"] = view
+        if not (shown and view.show):
+            if row.winfo_manager():
+                row.pack_forget()
+            return view
+        _text(button, view.button + "   ▾")
+        room = max(200, min(560, ws.width - 74) - button.winfo_reqwidth() - 12)
+        _text(line, _wrap_label(view.line, bar.fonts.small, room) if view.line else "")
+        tone = canvas_cloud.PAID if view.warn else cw.DIM
+        if line.cget("fg") != tone:
+            line.configure(fg=tone)
+        cw.enable(button, not bar.service.busy(), WAIT_JOB, ws.notice)
+        if not row.winfo_manager():
+            row.pack(fill="x", pady=(5, 0), after=after)
+        return view
+
+    return refresh
 
 
 def _text(widget, value):
@@ -148,6 +199,7 @@ def prompt(card):
         ui.tip(mp, "Target megapixels. The preview shows what the model can draw.")
         unit = cw.label(sizing, "MP", color=cw.DIM)
         dimensions = cw.label(sizing, "", color=cw.MINT, small=True, padx=(7 if compact else 14, 3))
+        dimensions.configure(justify="left")  # a layer's figure wraps on the narrowest cards
         # Only for an area longer than the model draws: the picture is cropped to fill it.
         crop_row = cw.frame(pad)
         crop = cw.label(crop_row, "", color=cw.DIM, small=True, padx=(7 if compact else 14, 3))
@@ -175,12 +227,34 @@ def prompt(card):
     refresh_count = _variation_buttons(row, bar, compact)
     settings_button = cw.button(row, "", lambda: ws.panel("advanced"), icon="canvas-sliders")
     ui.tip(settings_button, "Advanced settings")
-    run = cw.button(row, "Generate" if generate else "Run edit", ws.submit,
+    # Edit references and a model that cannot use them: Run says that it goes without them, and only a press of it
+    # does. Enter in the prompt says what to do instead (canvas_submit.submit).
+    skip = {"on": False, "shown": None}
+    # On a compact card "Run without references" is too wide for the row of the counts: Run then has a line of its
+    # own. It belongs to the card's frame for that, and is packed in its row (made before Run, so it stays under it).
+    run_line = None
+    if compact and not generate:
+        run_line = cw.frame(pad, pady=(5, 0))
+        run_line.pack_forget()
+    run = cw.button(pad, "Generate" if generate else "Run edit", lambda: ws.submit(skip_references=skip["on"]),
                     icon="canvas-create" if generate else "canvas-wand", tone="go", side="right",
-                    fill="x", expand=True)
+                    fill="x", expand=True, in_=row)
+    run_row, skip_row = row, None
+    if not generate:
+        skip_row = cw.frame(pad, pady=(5, 0))
+        skip_line = cw.label(skip_row, "", color=cw.DIM, small=True)
+        skip_line.configure(justify="left")
+        pick = cw.button(skip_row, "Choose a model that can",
+                         lambda: canvas_dropdown.show(ws, pick, "reference_models"), tone="flat", side="right")
+        ui.tip(pick, "Edit models that can use every attached reference")
+        skip_row.pack_forget()
+    scope = scope_row(pad, bar, ws, run_row)
     status_row = cw.frame(pad)
     status = cw.label(status_row, "", color=cw.DIM, small=True, pady=(5, 0))
     status.configure(justify="left")  # a wrapped paid line
+    # The soft line's tooltip says what each result is drawn at. ui.tip keeps no empty text, so it reads this instead.
+    status_tip = [""]
+    ui.tip(status, lambda _event: status_tip[0])
 
     def refresh():
         nonlocal model_key
@@ -195,6 +269,10 @@ def prompt(card):
         refresh_count()
         issue = ""
         size = None  # the picture Generate asks for, which decides where Automatic may send it
+        # A run that will come out soft. It takes the paid line's place (a paid route's size is the provider's, so the
+        # two never meet), before any issue, and it never stops the run.
+        soft, soft_tip = "", ""
+        layer_line, shown = "", ""   # a Generate layer's size line, and what it is drawn at where that shows
         if generate:
             layer = bool(doc and ws.target != "image")
             _text(title, ("Selection layer" if pc.get("selection") else "New layer") if layer else "New image")
@@ -207,7 +285,14 @@ def prompt(card):
                     widget.pack_forget()
                 w, h = pc["selection"][2:4] if pc.get("selection") else (doc["width"], doc["height"])
                 size = w, h
-                _text(dimensions, f"{w} × {h} px  ·  Matches " + ("selection" if pc.get("selection") else "canvas"))
+                # What the model draws for the layer, which is then enlarged to fit it: shown when it is noticeably
+                # below the layer's own pixels, and said in the status row when the layer will look soft.
+                drawn = bar.layer_size(var.get().strip(), w, h)
+                share = drawn["share"] if drawn else None
+                shown = sharpness.figure(share)
+                layer_line = f"{w} × {h} px  ·  Matches " + ("selection" if pc.get("selection") else "canvas")
+                soft = sharpness.generate_line(share)
+                soft_tip = sharpness.generate_tip(drawn) if soft else ""
                 note = bar.crop_note(var.get().strip(), w, h)
             else:
                 if not ratio.winfo_manager():
@@ -232,8 +317,11 @@ def prompt(card):
             issue = ("Select an area in PhotoCraft first. Select All edits the whole image." if doc
                      else NO_PICTURE)
         elif images and not limit:
-            issue = ("Choose a model that takes references or clear the list to generate." if generate
-                     else "This model skips your references. Choose a reference-capable model to use them.")
+            if generate:
+                issue = "Choose a model that takes references or clear the list to generate."
+            elif bar.references.adding:
+                issue = "Loading reference images…"
+            # Otherwise an Edit: the line under Run says the model cannot use them, and Run that it goes without them.
         elif images > limit:
             noun = "reference" if limit == 1 else "references"
             issue = f"This model takes {limit} {noun}. Remove extras or change models."
@@ -247,6 +335,8 @@ def prompt(card):
             issue = "Reset Advanced settings to use this cloud model."
         elif bar.model_choice.get() == canvas_cloud.UNAVAILABLE:
             issue = "Select a model or check Cloud setup in Manage models."
+        elif not cloud and bar.needs_computer() and not (computer := bar.computer()).live:
+            issue = computer.sentence  # connecting, or why the computer does not answer: never "waiting for models"
         elif bar._model_ids and not bar.model_choice.get():
             issue = "Choose a model to continue. Charges may apply to cloud models."
         elif not bar._model_ids:
@@ -254,15 +344,31 @@ def prompt(card):
                      if bar.model_box.get() == "No models shown"
                      else "Waiting for models. Check the engine or choose another computer.")
         busy = bar.service.busy()
+        # Edit, and Generate on a layer: which layers the run reads and where its result goes. + More goes on with its
+        # first run's layer, so the choice is not shown then.
+        on_layer = not generate or bool(doc and ws.target != "image")
+        more = bool(getattr(bar.service, "layers", None))
+        chosen = scope(pc, ws.mode, shown=on_layer and not more)
+        blocked = chosen.blocked if on_layer and not more else ""  # said in the row's own line
         off = bool(((generate or cloud) and issue) or bar.go.disabled or busy or (
-            not generate and not pc.get("selection")))
+            not generate and not pc.get("selection")) or blocked)
         # Before a run that may cost money: who, and whether the picture is sent. Never asks the network. Whenever
-        # Run is on, also beside an issue that does not stop the run (references the model skips), and first.
+        # Run is on, also beside an issue that does not stop the run, and first. References an Edit's model cannot use
+        # have a line of their own, under Run.
         paid = "" if off else canvas_cloud.paid_line(bar, ws.mode, pc, prompt=var.get(), size=size,
                                                       values=ws.settings[ws.mode], references=bool(images))
-        message = " ".join(text for text in (paid, issue) if text)
-        _text(status, _status_text(paid, issue, bar.fonts.small, max(280, min(670, ws.width - 74))))
-        tone = canvas_cloud.PAID if paid else cw.DIM
+        if not generate and not off and not paid:
+            soft, soft_tip = bar.edit_drawn(pc, var.get())
+        if layer_line:  # the figure is this computer's model's: a paid provider draws at a size of its own
+            line = layer_line + (f"  ·  drawn at {shown}" if shown and not paid else "")
+            room = max(280, min(670, ws.width - 74)) - 17  # the status row's room, less this label's padding
+            _text(dimensions, line if bar.fonts.small.measure(line) <= room
+                  else _wrap_label(line.replace("  ·  drawn", "\nDrawn"), bar.fonts.small, room))
+        caution = paid or ("" if off else soft)  # in the cards' amber, wrapped by its sentences where it is long
+        message = " ".join(text for text in (caution, issue) if text)
+        _text(status, _status_text(caution, issue, bar.fonts.small, max(280, min(670, ws.width - 74))))
+        status_tip[0] = soft_tip if soft and caution == soft else ""
+        tone = canvas_cloud.PAID if caution else cw.DIM
         if status.cget("fg") != tone:
             status.configure(fg=tone)
         # Empty packed frames otherwise retain the height of the last message.
@@ -270,7 +376,29 @@ def prompt(card):
             status_row.pack(fill="x")
         elif not message and status_row.winfo_manager():
             status_row.pack_forget()
-        cw.enable(run, not off, (WAIT_JOB if busy else issue) or "Choose a model first.", ws.notice)
+        cw.enable(run, not off, (WAIT_JOB if busy else issue or blocked) or "Choose a model first.", ws.notice)
+        if skip_row is not None:
+            skip["on"] = bool(images and not limit and not cloud and not bar.references.adding and pc.get("selection")
+                              and bar.model_choice.get() in bar._model_ids)
+            _text(run, "  Run without references" if skip["on"] else "  Run edit")
+            room = max(280, min(670, ws.width - 74)) - pick.winfo_reqwidth() - 12
+            shown = (skip_text(bar), max(120, room)) if skip["on"] else None
+            if shown != skip["shown"]:
+                was, skip["shown"] = skip["shown"], shown
+                if shown:
+                    skip_line.configure(text=f"{shown[0]} can't use your references.", wraplength=shown[1])
+                    if was is None:
+                        above = run_row
+                        if run_line is not None:
+                            run_line.pack(fill="x", pady=(5, 0), after=run_row)
+                            run.pack_configure(in_=run_line)
+                            above = run_line
+                        skip_row.pack(fill="x", pady=(5, 0), after=above)
+                else:
+                    skip_row.pack_forget()
+                    if run_line is not None:
+                        run.pack_configure(in_=run_row)
+                        run_line.pack_forget()
         if callable(recent):
             recent()
 
@@ -419,27 +547,54 @@ def use_prompt(bar, var, value):
 
 
 def history(card):
-    cw.header(card, "Prompt history")
+    head = cw.header(card, "Prompt history")
     body = cw.frame(card.body, padx=9, pady=8)
-    past = card.bar.prefs.get("prompts", [])
-    if not past:
+    bar = card.bar
+    if not bar.prefs.get("prompts", []):
         cw.label(body, "Prompts will appear here after your first run.", color=cw.DIM, pady=10)
         return None
     entries = []
-    for text in past:
-        def recall(value=text):
-            ws = card.ws
-            kept = use_prompt(card.bar, ws.drafts[ws.mode], value)
-            card.close()
-            if kept:
-                ws.notice(KEPT_PROMPT)
-
-        b = cw.button(body, " ", recall, tone="flat", side="top", fill="x")
-        b.configure(anchor="w", justify="left")
-        ui.tip(b, text)
-        entries.append((b, text))
-
+    cleared = []  # what Clear history took, for Undo while this card is open
     last_width = None
+
+    def show_entries():
+        nonlocal last_width
+        for text in bar.prefs.get("prompts", []):
+            def recall(value=text):
+                ws = card.ws
+                kept = use_prompt(bar, ws.drafts[ws.mode], value)
+                card.close()
+                if kept:
+                    ws.notice(KEPT_PROMPT)
+
+            b = cw.button(body, " ", recall, tone="flat", side="top", fill="x")
+            b.configure(anchor="w", justify="left")
+            ui.tip(b, text)
+            entries.append((b, text))
+        last_width = None
+
+    def clear():
+        cleared[:] = bar.clear_prompts()
+        for button, _text in entries:
+            button.destroy()
+        entries.clear()
+        clear_button.pack_forget()
+        row = cw.frame(body, pady=4)
+        cw.label(row, "History cleared.", color=cw.DIM)
+        cw.button(row, "Undo", lambda: undo(row), tone="flat", side="right")
+
+    def undo(row):
+        bar.restore_prompts(cleared)
+        cleared.clear()
+        row.destroy()
+        show_entries()
+        clear_button.pack(side="right", padx=3)
+        refresh()
+
+    # In the header row, so a full history still fits the card.
+    clear_button = cw.button(head, "Clear history", clear, tone="flat", side="right")
+    ui.tip(clear_button, CONTROLS["history.clear"])
+    show_entries()
 
     def refresh():
         nonlocal last_width

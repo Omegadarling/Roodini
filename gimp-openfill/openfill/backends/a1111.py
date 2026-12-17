@@ -118,8 +118,9 @@ class A1111Backend(Backend):
         """Last progress polled from ``/sdapi/v1/progress``."""
         return self._progress
 
-    def cancel(self) -> None:
-        """Ask the WebUI to interrupt; errors are ignored."""
+    def cancel(self, *, stop_running: bool = False) -> None:
+        """Ask the WebUI to interrupt; errors are ignored. It runs one job at a time, so ``stop_running`` changes
+        nothing."""
         try:
             self._call("POST", "/sdapi/v1/interrupt", {})
         except Exception:

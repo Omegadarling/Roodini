@@ -89,7 +89,7 @@ class JobTests(unittest.TestCase):
         svc.bridge.history.return_value = ["Open"]
         svc._job_app = svc.app
         svc._revision_now = Mock(return_value=3)
-        svc._same_document = Mock(return_value=True)
+        svc._what_changed = Mock(return_value="")
         svc._one_step = Mock()
         svc._job("generate", BODY)
         return svc
@@ -122,7 +122,7 @@ class JobTests(unittest.TestCase):
         svc = self.run_job(image)
         self.assertEqual(svc.state.state, "done", svc.state.message)
         self.assertIs(svc.app.text_to_image.call_args.args[0], image)
-        svc._same_document.assert_called_once_with(image, ["Open"], 3, False)
+        svc._what_changed.assert_called_once_with(image, None)   # compared once, when the result was ready
         svc.bridge.finish.assert_called_once_with(image)
         svc._one_step.assert_called_once_with(image, ["Open"])
 

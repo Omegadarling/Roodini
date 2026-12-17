@@ -35,7 +35,15 @@ from openfill_photocraft import canvas_tools, ui  # noqa: E402
 from openfill_photocraft.bar import Bar  # noqa: E402
 from openfill_photocraft.bridge import PhotoCraftBridge  # noqa: E402
 from openfill_photocraft.menu import DocInfo  # noqa: E402
-from openfill_photocraft.selection import PICK_STALE, STALE, Selection, key_for, pick_key  # noqa: E402
+from openfill_photocraft.selection import (  # noqa: E402
+    OPERATIONS,
+    PICK_STALE,
+    PICTURE_CHANGED,
+    STALE,
+    Selection,
+    key_for,
+    pick_key,
+)
 from openfill_photocraft.selection_advice import picture_key  # noqa: E402
 from openfill_photocraft.service import Service  # noqa: E402
 
@@ -563,16 +571,34 @@ class PickTests(unittest.TestCase):
                                           operation="new")
         bridge._close.assert_called_once_with(1)
 
-    def test_a_stroke_or_a_new_selection_while_the_model_looks_stops_it_and_says_so(self):
-        for change in ({"revision": 4}, {"hasSelection": True, "selectionBounds": [1, 1, 4, 4]}, {"name": "B.png"}):
+    def test_a_stroke_or_another_tab_while_the_model_looks_stops_it_and_says_so(self):
+        # Round 2 keep work: a stroke (a step that is not a selection's, or a revision moved with the same active layer)
+        # says the picture changed; another tab in front says so as before. Nothing is opened or loaded.
+        for change, words in (({"revision": 4, "history": ["Open", "Brush Tool"]}, PICTURE_CHANGED),
+                              ({"revision": 4}, PICTURE_CHANGED), ({"name": "B.png"}, PICK_STALE),
+                              ({"width": 40}, PICTURE_CHANGED)):
             with self.subTest(change=change):
                 doc = {"name": "Photo.png", "revision": 3, "width": 20, "height": 10, "activeLayer": 1,
-                       "hasSelection": False}
+                       "hasSelection": False, "history": ["Open"]}
                 selector, bridge = self.selector(doc)
-                with self.assertRaisesRegex(ValueError, "^" + re.escape(PICK_STALE) + "$"):
+                with self.assertRaisesRegex(ValueError, "^" + re.escape(words) + "$"):
                     self.run_pick(selector, lambda change=change, doc=doc: doc.update(change))
                 bridge._open.assert_not_called()
                 bridge.client.run.assert_not_called()
+
+    def test_a_new_selection_or_a_deselect_while_the_model_looks_keeps_the_pick(self):
+        for change, operation in (({"revision": 4, "history": ["Open", "Lasso"], "hasSelection": True,
+                                    "selectionBounds": [1, 1, 4, 4]}, "new"),
+                                  ({"revision": 4, "history": ["Open", "Deselect"], "hasSelection": False}, "new")):
+            with self.subTest(change=change):
+                doc = {"name": "Photo.png", "revision": 3, "width": 20, "height": 10, "activeLayer": 1,
+                       "hasSelection": True, "selectionBounds": [2, 2, 5, 5], "history": ["Open"]}
+                selector, bridge = self.selector(doc)
+                message, commit = self.run_pick(selector, lambda change=change, doc=doc: doc.update(change))
+                self.assertEqual(message, "Object selected." if operation == "new" else message)
+                commit.assert_called_once()
+                bridge.client.run.assert_any_call("select.loadSelection", channel="transparency", document=1,
+                                                  layer=90, operation=OPERATIONS["replace"])
 
     def test_the_pick_key_leaves_out_only_the_active_layer(self):
         doc = {"name": "Photo.png", "revision": 3, "width": 20, "height": 10, "activeLayer": 1,

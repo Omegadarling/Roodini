@@ -73,14 +73,20 @@ def kinds(g):
 
 
 class EveryServerModelTests(unittest.TestCase):
-    def test_no_graph_brings_a_picture_and_each_saves_at_the_output_node(self):
+    def test_no_graph_brings_a_picture_and_each_ends_in_a_preview_at_the_output_node(self):
         for name, model in SERVER_MODELS.items():
             with self.subTest(model=name):
                 g = graph(model, batch=2)
                 self.assertFalse(PICTURE_NODES & set(kinds(g)))
-                self.assertEqual(g[workflow.OUTPUT_NODE]["class_type"], "SaveImage")
-                self.assertEqual(g[workflow.OUTPUT_NODE]["inputs"]["filename_prefix"], "openfill/test")
-                self.assertEqual(g[workflow.OUTPUT_NODE]["inputs"]["images"], ["decode", 0])
+                # A preview lands in ComfyUI's temp folder, which ComfyUI empties when it starts.
+                self.assertEqual(
+                    g[workflow.OUTPUT_NODE], {"class_type": "PreviewImage", "inputs": {"images": ["decode", 0]}}
+                )
+                saved = workflow.saved_results(g, "openfill/test")[workflow.OUTPUT_NODE]
+                self.assertEqual(
+                    saved,
+                    {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "openfill/test"}},
+                )
 
     def test_the_server_spelling_of_each_file_reaches_its_loader(self):
         for name, model in SERVER_MODELS.items():

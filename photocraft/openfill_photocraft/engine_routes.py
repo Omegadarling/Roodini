@@ -131,14 +131,20 @@ class RoutedApp(App):
     def source_label(self):
         return self.source.label
 
-    def refresh_remote_models(self, force=False):
+    def first_connection(self):
+        """Open this computer's tunnel once, the first time anything looks at it (its Check opens it again). The
+        attempt runs outside the source lock, so nothing else waits up to 16 s behind it."""
         with self._source_lock:
-            if self.source.ssh_alias and not self._attempted_tunnel:
-                self._attempted_tunnel = True
-                try:
-                    self.server.ensure_running()
-                except Exception as err:
-                    self.log.info("Engine %s: %s", self.source.label, err)
+            if not self.source.ssh_alias or self._attempted_tunnel:
+                return
+            self._attempted_tunnel = True
+        try:
+            self.server.ensure_running()
+        except Exception as err:
+            self.log.info("Engine %s: %s", self.source.label, err)
+
+    def refresh_remote_models(self, force=False):
+        self.first_connection()
         super().refresh_remote_models(force=force)
 
     def check_backend(self):
