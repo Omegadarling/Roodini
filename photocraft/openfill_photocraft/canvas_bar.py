@@ -13,7 +13,18 @@ from collections import deque
 
 from openfill.config import model_visible
 
-from . import canvas_actions, canvas_cloud, canvas_layout, engine_link, layer_scope, removal_plan, ui
+from . import (
+    canvas_actions,
+    canvas_cloud,
+    canvas_layout,
+    canvas_say,
+    engine_link,
+    layer_scope,
+    outcome,
+    removal_plan,
+    ui,
+    uncover,
+)
 from . import canvas_widgets as cw
 from .bridge import CONVERTED
 from .canvas_card import Card, ModelsCard
@@ -26,7 +37,10 @@ from .selection_advice import area_label
 from .service import DISCARDED, HELD_FIRST, selection_share
 from .tips import NO_SELECTION
 
-CANCELLED = "Cancelled. Nothing was changed."
+CANCELLED = outcome.CANCELLED
+# A toast lives this long at least, and longer for a long sentence (seconds per word); the pointer on it holds it,
+# and it stays HOLD seconds more after the pointer leaves.
+TOAST_SECONDS, TOAST_PER_WORD, HOLD = 7.0, 0.4, 2.0
 # What a job's model says while a request to a paid provider is out ("Rendering with OpenAI...", cloud_jobs._Session).
 PROVIDER_NAMES = frozenset(name for name, _key in PROVIDERS.values())
 # Quick PhotoCraft commands clicked while one runs wait their turn, up to this many.
@@ -74,6 +88,9 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
     busy = bool(pending or service.busy() or service.layers or pc.get("waiting"))
     held = bool(((pending or service.busy()) and not quick) or service.layers or pc.get("waiting"))
     editable = bool(pc.get("documentKey") and pc.get("connected") and not held)
+    # Fit, zoom, the eye and screen mode change only the view: they stay on while results wait (not during a job).
+    viewable = bool(pc.get("documentKey") and pc.get("connected")
+                    and not ((pending and not quick) or service.busy() or pc.get("waiting")))
     have_selection = bool(editable and pc.get("selection"))
     method = AUTO if bar.remove_scene == AUTO else bar.model_choice.get()
     share = selection_share(pc)
@@ -148,7 +165,8 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
                    engine_state=computer.state, engine_tip=engine_tip,
                    scope=scope.button if scope is not None and scope.show else "",
                    scope_tip=scope.tip if scope is not None else "", scope_line=scope.line if scope is not None else "",
-                   scope_warn=bool(scope is not None and scope.warn))
+                   scope_warn=bool(scope is not None and scope.warn),
+                   viewable=viewable, outline_hidden=uncover.outline_hidden(service))
 
 
 def _waits(bar, computer, method):
@@ -189,7 +207,7 @@ def builder(name):
         "reconnect": canvas_engine.reconnect, "settings": canvas_tools.settings, "layout": canvas_tools.layout,
         "method": canvas_tools.method, "pixels": canvas_tools.pixels, "view": canvas_tools.view,
         "results": canvas_results.results, "progress": canvas_results.progress, "compare": canvas_results.compare,
-        "held": canvas_results.held,
+        "held": canvas_results.held, "said": canvas_say.dock,
     }[name]
 
 
@@ -250,6 +268,13 @@ class Workspace:
         self.settings = {name: {} for name in self.drafts}
         self.target = "auto"
         self.main = self.side = self.toast = self.side_key = self.last_error = None
+        # What the last job left to say on its tool's card (canvas_say.after, or tell()), until it is closed or a run
+        # starts; the Remove bar's docked panel that shows it there; the finished job it was read from.
+        self.told = self.said = None
+        self._done_key = None
+        self._was_running = False
+        self.toast_until = 0.0
+        self.toast_held = False
         self._refiner = None
         self._told = []  # the job's notes about its result already shown as a notice (_surfaces)
         self.syncing = self.failed = False
@@ -285,6 +310,10 @@ class Workspace:
         self._paid = []
         # The last Edit went without the references its model could not use ("Run without references"): + More too.
         self.skipped_references = False
+        # The waiting batch's changed spot as fractions of PhotoCraft's window, decided once per batch
+        # ((variationSet, fractions)), and the batch whose card the artist moved themselves.
+        self._spot = None
+        self._spot_pinned = None
 
     def open(self):
         """Resume this workspace, including any job or review already in progress."""
@@ -311,7 +340,7 @@ class Workspace:
             self.last_layout = None
             self._queue.clear()
             self._settled(everything=True)
-            for slot in ("side", "toast", "main"):
+            for slot in ("side", "toast", "said", "main"):
                 self._drop(slot)
             for strip in self.strips.values():
                 strip.hide()
@@ -465,16 +494,83 @@ class Workspace:
         self.last_layout = None
         self.sync()
 
-    def notice(self, text):
+    def notice(self, text, *, tone="warn"):
+        """A short notice beside the card in use: amber, or mint for good news (``tone`` "ok"). It lives at least
+        TOAST_SECONDS, longer for a long one, and never goes while the pointer rests on it."""
         self._drop("toast")
+        self.toast_held = False
         if text and self.active:
             def message(card):
                 row = cw.frame(card.body, padx=9, pady=6)
-                cw.label(row, str(text), color=cw.MINT).configure(wraplength=max(160, min(460, self.width - 105)))
+                color = cw.MINT if tone == "ok" else cw.WARN
+                cw.label(row, str(text), color=color).configure(wraplength=max(160, min(460, self.width - 105)))
                 cw.button(row, "", card.close, icon="close", tone="flat")
             self.toast = Card(self, "panel:notice", message)
-            self.toast_until = time.monotonic() + 7
+            words = len(str(text).split())
+            self.toast_until = time.monotonic() + max(TOAST_SECONDS, TOAST_PER_WORD * words)
+            toast = self.toast
+
+            def enter(_event):
+                if self.toast is toast:
+                    self.toast_held = True
+
+            def leave(_event):
+                if self.toast is toast:
+                    self.toast_held = False
+                    self.toast_until = max(self.toast_until, time.monotonic() + HOLD)
+
+            toast.window.bind("<Enter>", enter, add="+")
+            toast.window.bind("<Leave>", leave, add="+")
         self.sync()
+
+    def _good_news(self, text):
+        """A notice in mint. A stand-in ``notice`` (tests, older callers) takes the text alone."""
+        if getattr(self.notice, "__func__", None) is Workspace.notice:
+            self.notice(text, tone="ok")
+        else:
+            self.notice(text)
+
+    # the line a job leaves on its tool's card (canvas_say) -------------------------------------------------------
+
+    def tell(self, text, *, level="info", detail="", actions=(), tool=None):
+        """Put ``text`` on the line of a tool's card (the one in use by default), as a finished job does. It stays
+        until it is closed or a run starts."""
+        st = self.bar.service.state.snapshot()
+        self.told = canvas_say.told(text, level=level, detail=detail, actions=actions, tool=tool or self.mode,
+                                    serial=st.get("serial", 0), document=st.get("document", ""))
+        self.last_layout = None
+        self.sync()
+
+    def dismiss(self):
+        """The line's ×: it goes, on every card."""
+        self.told = None
+        self._drop("said")
+        self.last_layout = None
+        self.sync()
+
+    def told_here(self):
+        """The line for the tool in use, or None: a line stays with its tool, and comes back when it is opened."""
+        told = self.told
+        return told if told is not None and told.get("tool") == self.mode else None
+
+    def _follow_job(self, st, own_pick=False):
+        """A run that starts clears the line; a run that ends leaves what it has to say (canvas_say.after)."""
+        running = st["state"] == "running"
+        if running:
+            if not self._was_running:
+                self.told = None
+            self._was_running = True
+            return
+        self._was_running = False
+        key = st.get("serial", 0), st.get("finished"), st["state"], st.get("message")
+        if key == self._done_key:
+            return
+        self._done_key = key
+        if st["state"] == "idle":
+            return  # nothing ran since OpenFill started
+        if own_pick and st.get("kind") == "select":
+            return  # the Refine card says under its preview what went wrong
+        self.told = canvas_say.after(st, self.mode)
 
     def _cancelled(self, st, pc):
         """Say what a stopped run left behind: the service's own words never reach the toolbars. Cancel does not take
@@ -539,19 +635,13 @@ class Workspace:
         outage = (computer.key, computer.episode)
         # A pick made in the Refine card's preview: the card stays open and says under the preview what went wrong.
         own_pick = bool(self._refiner and self._refiner.picking and st.get("kind") == "select")
-        if st["state"] == "error" and self.last_error != (st.get("finished"), st.get("message")):
+        # A failure, and Generate's or Select's closing words, stay on the tool's card as its line (canvas_say), not
+        # as a toast that goes: the reconnect card still opens for a computer that stopped answering.
+        if st["state"] == "error":
             self.last_error = st.get("finished"), st.get("message")
-            # A job its computer stopped: the reconnect card says so, when it opens now, instead of a 7 s notice.
-            card = down and (outage not in self.reconnect_seen or self.side_key == "reconnect") and (
-                not self.side or self.side_key == "reconnect")
-            if not (st.get("engineLost") and card) and not own_pick:
-                self.notice(st.get("message") or "The operation failed.")
-        elif st["state"] != "error":
+        else:
             self.last_error = None
-        if (st["state"] == "done" and st.get("kind") == "generate" and st.get("message")
-                and st["message"] in st.get("notices", ()) and st.get("variationSet") != getattr(self, "_batch", None)):
-            self._batch = st["variationSet"]
-            self.notice(st["message"])
+        self._follow_job(st, own_pick)
         self._cancelled(st, pc)
         task = self._job_view(st)
         job = task is not None
@@ -574,7 +664,7 @@ class Workspace:
         elif reconnecting and computer.state == engine_link.READY:
             if getattr(self.side, "saw_outage", False):  # a card opened by hand on a working computer stays
                 self._drop("side")
-                self.notice(f"{computer.name} is answering again.")
+                self._good_news(f"{computer.name} is answering again.")
         elif reconnecting and down:
             self.reconnect_seen.add(outage)
             self.side.saw_outage = True
@@ -585,10 +675,10 @@ class Workspace:
                 self.reconnect_seen.add(outage)
                 self.side.saw_outage = True
         self.failed = down
-        if self.toast and time.monotonic() >= self.toast_until:
+        if self.toast and not self.toast_held and time.monotonic() >= self.toast_until:
             self._drop("toast")
         # Results and the editing tools switch layouts at different widths.
-        thresholds = (560, 900) if task == "results" else (800,)
+        thresholds = (560, 900, 1800) if task == "results" else (800,)
         version = task, tuple(self.width < w for w in thresholds)
         if self.main and self.main_version != version:
             if self.main.name == task and hasattr(self.main, "field"):
@@ -599,6 +689,10 @@ class Workspace:
             self.main = Card(self, task, builder(task))
         self.main_version = version
         sizes = visible_sizes(pc)
+        if job and st.get("kind") != "select":
+            # The size label would sit near the changed spot: gone while a job runs and its results wait (a Select
+            # job changes the selection itself, so it stays), back when the card closes.
+            sizes.pop("selection", None)
         if self.compact:
             sizes["operations"] = (264, 54)
             if "remove" in sizes:
@@ -613,15 +707,57 @@ class Workspace:
                 sizes["remove"] = (width, height + (SCOPE_ROW[1] if self.compact else SCOPE_ROW[0]))
         if self.main:
             sizes.pop("remove", None)
-        for card in (self.main, self.side):
+        # The Remove bar's line, in a panel docked just above it, so the bar stays usable.
+        if self.mode == "remove" and not self.main and self.told_here() is not None and "remove" in sizes:
+            if self.said is None:
+                self.said = Card(self, "panel:said", builder("said"))
+                self.last_layout = None
+        elif self.said is not None:
+            self._drop("said")
+        for card in (self.main, self.side, self.said):
             if card and not card.closed and card.refresh:
                 card.refresh()
         if self.main:
             sizes[self.main.name] = self.main.measure()
         return sizes, job
 
+    def _spot_box(self, pc, rect):
+        """The waiting results' changed spot on screen, or None. Its place in PhotoCraft's window is decided once per
+        batch, at the first layout with the results, so zooming or panning never moves the card under the pointer;
+        moving or resizing the window does. Known only where PhotoCraft's window is: tied (``rect``), or filling the
+        screen."""
+        service = self.bar.service
+        st = service.state.snapshot()
+        spot, batch = st.get("spot"), st.get("variationSet")
+        if not service.layers or not spot or not st.get("variations"):
+            self._spot = None
+            return None
+        if self._spot is None or self._spot[0] != batch:
+            view = pc.get("view")
+            image = getattr(service, "image", None)
+            mine = (isinstance(view, dict) and image is not None
+                    and list(view.get("document") or []) == [getattr(image, "index", None),
+                                                               getattr(image, "name", None)])
+            self._spot = batch, canvas_layout.spot_fractions(view, spot) if mine else None
+        fractions = self._spot[1]
+        if fractions is None:
+            return None
+        if rect is None:
+            view = pc.get("view") or {}
+            try:
+                scale = float(view.get("ppp") or 1) if sys.platform.startswith("linux") else 1.0
+                width, height = (float(n) * scale for n in view.get("window") or ())
+                screen = self.bar.root.winfo_screenwidth(), self.bar.root.winfo_screenheight()
+            except (TypeError, ValueError, tk.TclError):
+                return None
+            if abs(width - screen[0]) > 0.08 * screen[0] or abs(height - screen[1]) > 0.08 * screen[1]:
+                return None
+            rect = 0, 0, screen[0], screen[1]
+        return canvas_layout.spot_on_screen(fractions, rect)
+
     def _layout(self, pc):
         bar = self.bar
+        rect = None
         if bar.tied:
             rect = bar.tether.rect()
             if rect is None:
@@ -630,7 +766,7 @@ class Workspace:
         else:
             bounds = 0, 0, bar.root.winfo_screenwidth(), bar.root.winfo_screenheight()
         if any(s.press for s in self.strips.values()) or any(
-                s and (s.press or s.tap) for s in (self.main, self.side, self.toast)):
+                s and (s.press or s.tap) for s in (self.main, self.side, self.toast, self.said)):
             return True
         self.bounds = bounds
         self.width, self.height = bounds[2] - bounds[0], bounds[3] - bounds[1]
@@ -638,18 +774,25 @@ class Workspace:
             return False
         self.compact = bool(bar.prefs.get("canvasCompact")) or self.width < 1160 or self.height < 675
         sizes, job = self._surfaces(pc)
-        for card in (self.main, self.side, self.toast):
+        for card in (self.main, self.side, self.toast, self.said):
             if card and card.settling():
                 card.settle(0)  # controls a refresh has just built ignore presses too
-        extras = [card for card in (self.side, self.toast) if card]
+        extras = [card for card in (self.said, self.side, self.toast) if card]
         popups = {card.name: card.measure() for card in extras}
-        key = bounds, tuple(sizes.items()), tuple(popups.items()), bar.tether.hwnd, tuple(sorted(self._linger))
+        spot = self._spot_box(pc, rect)
+        batch = self.bar.service.state.snapshot().get("variationSet") if spot is not None else None
+        key = (bounds, tuple(sizes.items()), tuple(popups.items()), bar.tether.hwnd, tuple(sorted(self._linger)),
+               spot, self._spot_pinned == batch)
         state = describe(bar, pc, self.pixels, self.pending, self.mode, job, quick=self._quick or self.growing)
         self.document_key = pc.get("documentKey") or ""
         self.selection_key = pc.get("selectionKey")
         if key != self.last_layout:
-            points = canvas_layout.positions(bounds, sizes, self.pins,
-                                             insets=None if bar.tied else (20, 32, 20, 64))
+            insets = None if bar.tied else (20, 32, 20, 64)
+            points = canvas_layout.positions(bounds, sizes, self.pins, insets=insets, spot=spot,
+                                             yield_pins=self._spot_pinned != batch)
+            if spot is not None and not canvas_layout.fits(bounds, sizes, points):
+                spot = None  # no room off the spot (a small window): the usual places
+                points = canvas_layout.positions(bounds, sizes, self.pins, insets=insets)
             if not canvas_layout.fits(bounds, sizes, points):
                 return False
             for name, strip in self.strips.items():
@@ -678,7 +821,7 @@ class Workspace:
                 if new:
                     strip.window.deiconify()
             for card in extras:
-                point = canvas_layout.floating(bounds, card.size, card.name, self.pins, sizes, points)
+                point = canvas_layout.floating(bounds, card.size, card.name, self.pins, sizes, points, spot=spot)
                 card.show(point)
                 card.window.lift()
                 points[card.name], sizes[card.name] = point, card.size
@@ -696,7 +839,7 @@ class Workspace:
         self._settled(everything=True)
         for strip in self.strips.values():
             strip.hide()
-        for card in (self.main, self.side, self.toast):
+        for card in (self.main, self.side, self.toast, self.said):
             if card:
                 card.cancel_drag()
                 card.point = None
@@ -728,6 +871,10 @@ class Workspace:
     def pin(self, strip):
         size = strip.size if isinstance(strip, Card) else (strip.width, strip.height)
         self.pins[strip.name] = canvas_layout.pin(self.bounds, size, strip.point)
+        service = self.bar.service
+        if strip.name in canvas_layout.WORKFLOWS and service.layers:
+            # Moved by the artist while results wait: their place wins over the changed spot for this batch.
+            self._spot_pinned = service.state.snapshot().get("variationSet")
         self._save()
 
     def reset(self, name, *, all_bars=False):

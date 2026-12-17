@@ -13,8 +13,8 @@ import uuid
 
 from PIL import Image
 
+from . import canvas_say, engine_link, sharpness, spot, ui
 from . import canvas_widgets as cw
-from . import engine_link, sharpness, ui
 from .bar import rounded
 from .tips import WAIT_EDITOR, WAIT_JOB
 
@@ -98,7 +98,7 @@ def progress(card):
         ui.tip(title, "\n".join([message, *st.get("notices", [])]))
         detail = st.get("model") or ""
         if candidates > 1 and not (stopping or transfer or st.get("committing")):
-            detail = f"Automatic · comparing {candidates} candidates" + (f"  |  {detail}" if detail else "")
+            detail = f"Automatic · {candidates} results to compare" + (f"  |  {detail}" if detail else "")
         if quiet is not None:
             unchanged = "Nothing has changed in PhotoCraft." if st.get("kind") == "generate" else (
                 "Your picture is unchanged.")
@@ -211,35 +211,63 @@ def held(card):
     return refresh
 
 
-def _capture(service, key, original, size):
-    """Read through the bridge's scratch copy. Do not toggle a live layer for a preview."""
-    with service._operation_lock:
-        state = service.state.snapshot()
-        if service.busy() or (state["variationSet"], state["shown"]) != key:
-            raise RuntimeError("The result changed. Reopen Compare.")
-        target = service.image
-        active = service.bridge.active_image()
-        if not active or not target or (active.index, active.name) != (target.index, target.name):
-            raise RuntimeError("Return to the document with your results.")
-        if original:
-            ids = tuple(layer.id for layer in service.layers)
-            if not ids or None in ids:
-                raise RuntimeError("The original is unavailable.")
-            active.excluded_layers = ids
-        frame, _ = service.bridge._read_snapshot(active)
-    frame.thumbnail(size, Image.Resampling.LANCZOS)
-    return frame
+# Compare and Hold show the changed area from memory (spot.Review): no tab opens in PhotoCraft.
+NO_ORIGINAL = "OpenFill has no copy of the original for these results."
+LOADING = "Loading…"
+COMPARE_TIP = "See the changed area before and after, side by side."
+HOLD_TIP = "Hold to see the changed area as it was before."
+
+
+def _review_of(service):
+    """The waiting batch's spot.Review, or None (a Mock service or a batch whose original was not kept)."""
+    review = getattr(service, "review", None)
+    return review if isinstance(review, spot.Review) else None
+
+
+def _layer_area(layers):
+    """Without a review: the area all ``layers`` changed (one box for the batch) and the canvas it lies in."""
+    origins = [o for o in (spot._origin(layer) for layer in layers) if o]
+    if not origins:
+        return None, None
+    canvas = (max(o[2] for o in origins), max(o[3] for o in origins))
+    area = spot.union(spot.changed_box(layer, canvas) for layer in layers) or spot.union(origins)
+    return area, (0, 0, *canvas)
+
+
+def _view(service, layers, frame):
+    """(box, picture size) the pictures of this batch show in a frame of ``frame``, or (None, None)."""
+    review = _review_of(service)
+    if review is not None:
+        box = spot.view_box(review.spot, frame, review.area)
+    else:
+        area, limit = _layer_area(layers)
+        if area is None:
+            return None, None
+        box = spot.view_box(area, frame, limit)
+    return box, spot.fit(box, frame)
+
+
+def _picture(service, layer, box, size):
+    """The result ``layer`` (None: the original) over ``box`` at ``size``; None when it cannot be shown."""
+    review = _review_of(service)
+    if review is not None:
+        return review.picture(layer, box, size)
+    return spot.layer_picture(layer, box, size) if layer is not None else None
 
 
 def compare(card):
-    """Live progress preview, a held original, or the current result beside its source."""
+    """Live progress preview, a held original, or the current result beside its source, both from memory."""
     ws, service = card.ws, card.bar.service
     running = service.state.snapshot()["state"] == "running"
     held = not running and getattr(ws, "_hold_original", False)
     split = not running and not held
     cw.header(card, "Live preview" if running else "Original" if held else "Compare")
-    width = max(240, min(564 if split else 428, ws.width - 74))
-    height = max(120, min(285, ws.height - 230))
+    if running:
+        width = max(240, min(564, ws.width - 74))
+        height = max(120, min(285, ws.height - 230))
+    else:
+        width = max(240, min(max(564, min(1400, ws.width // 3)), ws.width - 74))
+        height = max(120, min(640, round(0.42 * ws.height), ws.height - 330))
     size = (width // 2 - 6 if split else width, height)
     surface = tk.Canvas(card.body, width=width, height=height, bg=cw.FIELD, bd=0, highlightthickness=0)
     surface.pack(padx=12, pady=8)
@@ -248,46 +276,69 @@ def compare(card):
     previous = None
     working = False
     closed = False
+    kept = {}  # the last pictures made: "original", "result", "caption", "holding", "full", "n"
 
     def cleanup():
         nonlocal closed
         closed = True
 
-    def paint(images, caption):
+    def paint(slots, caption):
+        """``slots``: per column a picture, or the words to show in its place."""
         surface.delete("all")
         frames.clear()
         columns = 2 if split else 1
         for i in range(columns):
             x = width * (2 * i + 1) / (2 * columns)
-            if i < len(images):
-                frames.append(ui.photo(images[i]))
+            item = slots[i] if i < len(slots) else None
+            if isinstance(item, Image.Image):
+                frames.append(ui.photo(item))
                 surface.create_image(x, height / 2, image=frames[-1])
-            elif working or i == 0:
-                message = ("Loading result…" if i else "Loading original…") if working else caption
-                surface.create_text(x if working else width / 2, height / 2,
-                                    width=(size[0] if working else width) - 12, justify="center",
-                                    text=message, fill=cw.DIM, font=card.bar.fonts.small)
+            elif item:
+                surface.create_text(x, height / 2, width=width / columns - 12, justify="center",
+                                    text=item, fill=cw.DIM, font=card.bar.fonts.small)
         status.configure(text=ui.ellipsize(caption, card.bar.fonts.small, width - 8))
         ui.tip(status, caption)
 
-    def rendered(key, images, caption, complete=True):
-        nonlocal working
-        if complete:
-            working = False
-        if not closed and previous == key and surface.winfo_exists():
-            paint(images, caption)
+    def show():
+        """Paint the kept pictures; while Hold is pressed with Compare open, the right one is the original too."""
+        holding = bool(getattr(ws, "_hold_original", False)) and split
+        kept["holding"] = holding
+        original, result, n = kept.get("original"), kept.get("result"), kept.get("n", 1)
+        left = original if original is not None else NO_ORIGINAL
+        if not split:
+            paint([left], "Release to return to your result")
+        elif holding and original is not None:
+            paint([original, original], f"Original  /  Original · release to see Result {n}")
+        else:
+            caption = f"Original  /  Result {n}" + (" · shown at full size" if kept.get("full") else "")
+            paint([left, result if result is not None else ""], caption)
 
-    def fetch(key):
+    def rendered(key, pictures):
+        nonlocal working
+        working = False
+        if not closed and previous == key and surface.winfo_exists():
+            if pictures is None:
+                paint([NO_ORIGINAL], "")
+                return
+            kept.update(pictures)
+            show()
+
+    def fetch(key, layers):
+        pictures = None
         try:
-            images = [_capture(service, key, True, size)]
-            if split and not closed:
-                card.bar.call_soon(rendered, key, tuple(images), f"Loading result {key[1] + 1}…", False)
-                images.append(_capture(service, key, False, size))
-            caption = f"Original  /  Result {key[1] + 1}" if split else "Release to return to your result"
-        except Exception as exc:  # noqa: BLE001 - surface a failed editor export, never modify the source
-            images, caption = [], str(exc)
+            i = key[1]
+            layer = layers[i] if 0 <= i < len(layers) else None
+            box, out = _view(service, layers, size)
+            if box is not None:
+                original = _picture(service, None, box, out)
+                result = _picture(service, layer, box, out) if split and layer is not None else None
+                review = _review_of(service)
+                pictures = {"original": original, "result": result, "n": i + 1,
+                            "full": bool(review is not None and review.full_size(box, out))}
+        except Exception:  # noqa: BLE001 - a picture that cannot be made shows the words instead
+            pictures = None
         if not closed:
-            card.bar.call_soon(rendered, key, images, caption)
+            card.bar.call_soon(rendered, key, pictures)
 
     def refresh():
         nonlocal previous, working
@@ -307,13 +358,17 @@ def compare(card):
                     frame.thumbnail(size)
                     paint([frame.convert("RGB")], st["text"])
             except (OSError, ValueError):
-                paint([], "Waiting for a preview…")
+                paint(["Waiting for a preview…"], "Waiting for a preview…")
         else:
-            key = st["variationSet"], st["shown"]
-            if previous != key and not working and not service.busy():
+            key = st["variationSet"], st["shown"], id(_review_of(service))
+            if previous != key and not working:
                 previous, working = key, True
-                paint([], "Reading a temporary copy…")
-                threading.Thread(target=fetch, args=(key,), daemon=True, name="OpenFill comparison").start()
+                paint([LOADING, LOADING if split else None], LOADING)
+                threading.Thread(target=fetch, args=(key, tuple(service.layers)), daemon=True,
+                                 name="OpenFill comparison").start()
+            elif not working and kept and kept.get("holding") != (bool(getattr(ws, "_hold_original", False))
+                                                                  and split):
+                show()  # Hold pressed or let go with Compare open: the right picture flips at once
 
     card.cleanup = cleanup
     refresh()
@@ -365,20 +420,17 @@ def _review(card, st):
     return group
 
 
-def _thumb(parent, layer, index, width, chosen, command):
-    from PIL import ImageOps
-
-    cv = tk.Canvas(parent, width=width, height=83, bg=cw.BG, bd=0, highlightthickness=0,
+def _thumb(parent, layer, index, width, chosen, command, picture=None, height=83):
+    """One result's thumbnail: ``picture`` (the changed area with this result, spot.Review) centred in its frame, with
+    bars where its shape differs; its number, ring and keys."""
+    cv = tk.Canvas(parent, width=width, height=height, bg=cw.BG, bd=0, highlightthickness=0,
                    takefocus=1, cursor="hand2")
     cv.pack(side="left", padx=1)
-    try:
-        size = layer.origin.width, layer.origin.height
-        src = Image.frombuffer("RGBA", size, layer.rgba, "raw", "RGBA", 0, 1)
-        im = ImageOps.fit(src, (width - 10, 73), method=Image.Resampling.LANCZOS)
-        cv.thumbnail = ui.photo(rounded(im.convert("RGB"), 5, cw.BG))
-        cv.create_image(5, 5, anchor="nw", image=cv.thumbnail)
-    except (AttributeError, ValueError, OSError, TypeError):
-        cv.create_text(width / 2, 45, text="Preview\nunavailable", font=ui.fonts(cv).small, fill=cw.DIM)
+    if isinstance(picture, Image.Image):
+        cv.thumbnail = ui.photo(rounded(picture.convert("RGB"), 5, cw.BG))
+        cv.create_image(width / 2, height / 2, image=cv.thumbnail)
+    else:
+        cv.create_text(width / 2, height / 2 + 3, text="Preview\nunavailable", font=ui.fonts(cv).small, fill=cw.DIM)
     cv.create_rectangle(7, 7, 28, 27, fill=cw.MINT if chosen else cw.BG, width=0)
     cv.create_text(18, 17, text=str(index + 1), font=ui.fonts(cv).bold, fill=cw.DARK if chosen else cw.TEXT)
     label = getattr(layer, "label", "")
@@ -386,12 +438,12 @@ def _thumb(parent, layer, index, width, chosen, command):
     if shown:
         # How much of the picture's resolution it was drawn at, in the corner over the picture, on the card's own
         # dark colour so it reads on a bright thumbnail too.
-        figure = cv.create_text(width - 8, 75, text=shown, anchor="se", font=ui.fonts(cv).small, fill=cw.TEXT,
-                                tags="drawn")
+        figure = cv.create_text(width - 8, height - 8, text=shown, anchor="se", font=ui.fonts(cv).small,
+                                fill=cw.TEXT, tags="drawn")
         left, top, right, bottom = cv.bbox(figure)
         cv.tag_lower(cv.create_rectangle(left - 3, top - 1, right + 3, bottom + 1, fill=cw.BG, width=0, tags="drawn"),
                      figure)
-    cv.create_rectangle(1, 1, width - 1, 82, width=2, outline=cw.MINT if chosen else cw.BG, tags="ring")
+    cv.create_rectangle(1, 1, width - 1, height - 1, width=2, outline=cw.MINT if chosen else cw.BG, tags="ring")
     cv.bind("<Button-1>", lambda _: command(index))
     cv.bind("<Return>", lambda _: command(index))
     cv.bind("<space>", lambda _: command(index))
@@ -411,8 +463,15 @@ class _Results:
         self.method = ""
         self.narrow = card.ws.width < 900
         self.small = card.ws.width < 560
+        self.wide = card.ws.width >= 1800  # larger thumbnails on large screens
+        self.in_compare = False  # Hold was pressed with Compare open: its right picture flips instead
+        self._pictures, self._pictures_set = {}, None  # thumbnails made for this batch, by (review, layer, box, size)
         self.note = tk.StringVar(master=card.body)
         self.stars = []
+        # The line under the results (canvas_say.Line): a Keep, Discard or switch that failed while the card stays,
+        # else the batch's notes, the most important first. ``notes``: every note of this batch, across + More runs.
+        self.problem = ""
+        self.notes, self.notes_batch, self.notes_closed = [], None, False
         self._build()
         self.note.trace_add("write", self.changed)
         card.cleanup = self.cleanup
@@ -434,9 +493,9 @@ class _Results:
         hold.bind("<KeyPress-space>", self.hold)
         hold.bind("<KeyRelease-space>", self.release)
         hold.bind("<Unmap>", self.release)
-        ui.tip(hold, "Hold to see the document without this batch of results in a temporary preview.")
+        ui.tip(hold, HOLD_TIP)
         compare_button = cw.button(top, "Compare", lambda: _show_preview(self.card), tone="flat")
-        ui.tip(compare_button, "View the original and current result side by side.")
+        ui.tip(compare_button, COMPARE_TIP)
         line = cw.frame(body, padx=11, pady=(0, 9))
         side = "top" if self.narrow else "left"
         self.strip = cw.frame(line, side=side, fill=None, padx=2)
@@ -476,6 +535,10 @@ class _Results:
         # With several results the button names the one it keeps (refresh): "Keep only 2".
         self.keep_text = "Keep" if self.small else caption
         self.keep_button = add(self.keep_text, lambda: self.act("selected"), "Keep only this result.", "go")
+        width = 300 if self.small else min(620, max(300, self.card.ws.width - 140))
+        self.line = canvas_say.Line(body, self.card.ws, local={"again": lambda: self.act("more")}, panels=False,
+                                    pack={"fill": "x", "padx": 12, "pady": (0, 8)}, wrap=width,
+                                    on_close=self.close_line)
 
     def _more_tip(self, _event=None):
         """+ More runs the current controls again: with a cloud model picked by hand, that is another paid request.
@@ -500,21 +563,30 @@ class _Results:
     def hold(self, _event):
         ws = self.card.ws
         if self._ready() and not getattr(ws, "_hold_original", False):
-            self.restore_compare = bool(getattr(ws, "side", None) and ws.side_key == "compare")
-            if self.restore_compare:
-                ws.panel(None)
+            # With Compare open its right picture turns to the original at once; else a card shows the original.
+            self.in_compare = bool(getattr(ws, "side", None) and getattr(ws, "side_key", None) == "compare")
             ws._hold_original = True
-            _show_preview(self.card)
+            if self.in_compare:
+                self._refresh_side()
+            else:
+                _show_preview(self.card)
         return "break"
 
     def release(self, _event):
-        if getattr(self.card.ws, "_hold_original", False):
-            self.card.ws._hold_original = False
+        ws = self.card.ws
+        if getattr(ws, "_hold_original", False):
+            ws._hold_original = False
             if not self.closed:
-                self.card.ws.panel(None)
-                if self.restore_compare:
-                    _show_preview(self.card)
+                if self.in_compare:
+                    self._refresh_side()
+                else:
+                    ws.panel(None)
         return "break"
+
+    def _refresh_side(self):
+        refresh = getattr(getattr(self.card.ws, "side", None), "refresh", None)
+        if callable(refresh):
+            refresh()
 
     def cleanup(self):
         self.closed = True
@@ -584,19 +656,25 @@ class _Results:
         if action == self.current[1]:
             return
         self.pending = True
+        self.problem = ""  # a new try: the last one's problem goes
         self.refresh()
         batch = self.current
 
         def done(error, note=""):
             self.pending = False
+            ws = self.card.ws
             if note:
                 # The result a Keep kept when it was not the one this card showed, or that it is hidden. The Keep
-                # usually closes this card first, so the note goes to the workspace either way.
-                self.card.ws.notice(note)
+                # usually closes this card first, so the note goes on the tool's card line, where it stays.
+                tell = getattr(ws, "tell", None)
+                tell(note) if callable(tell) else ws.notice(note)
             if not self.closed:
                 if error:
-                    self.card.ws.notice(error)
-                self.card.ws.sync()
+                    self.problem = error  # on the card's own line, while the card stays
+                    self.refresh_line()
+                ws.sync()
+            elif error:
+                ws.notice(error)
 
         def run():
             note = ""
@@ -650,19 +728,24 @@ class _Results:
             self.loading = False
             self._stars()
         self.page = max(0, min((n - 1) // limit, self.page))
-        thumb_key = (key, n, self.page)
+        spot_key = tuple(st.get("spot") or ()) or None
+        thumb_key = (key, n, self.page, spot_key, id(_review_of(self.service)), self.wide)
         if self.thumbs_key != thumb_key:
             self.thumbs_key = thumb_key
             for child in self.strip.winfo_children():
                 child.destroy()
             start = self.page * limit
             end = min(start + limit, n)
-            width = 100 if n > limit else 115
+            if self.wide:
+                width, height = (140 if n > limit else 156), 108
+            else:
+                width, height = (100 if n > limit else 115), 83
+            pictures = self._thumbnails(layers, st["variationSet"], (width - 10, height - 10), range(start, end))
             if n > limit:
                 prev = cw.symbol_button(self.strip, "‹", lambda: self.turn(-1), enabled=self.page > 0, padx=0)
                 ui.tip(prev, "Previous results")
             for j in range(start, end):
-                _thumb(self.strip, layers[j], j, width, j == i, self.act)
+                _thumb(self.strip, layers[j], j, width, j == i, self.act, pictures.get(j), height)
             if n > limit:
                 # Reserve empty thumbnail slots so paging never moves Keep or the arrows.
                 gap = (start + limit - end) * (width + 2)
@@ -677,8 +760,7 @@ class _Results:
             shown = sharpness.figure(drawn)
             self.title.configure(text=sharpness.caption(self.method or f"Result {i + 1}", drawn), wraplength=width,
                                  justify="left")
-            ui.tip(self.title, "\n".join([self.method, *([sharpness.DRAWN.format(shown)] if shown else []),
-                                          *st.get("notices", [])]))
+            ui.tip(self.title, "\n".join([self.method, *([sharpness.DRAWN.format(shown)] if shown else [])]))
         # Where the results are when another picture is in front: "2 of 3 · in Lake.pcraft". Keep, Discard and the
         # thumbnails still work there, on that picture.
         where = st.get("reviewWhere") or ""
@@ -690,6 +772,72 @@ class _Results:
             if b is not self.more:
                 _busy(b, disabled)
         self._more_state(disabled, st.get("moreBlocked") or "")
+        self._gather(st)
+        self.refresh_line(st)
+
+    def _gather(self, st):
+        """The batch's notes, across its + More runs, without repeats: each run starts its own (Service._start)."""
+        batch = st.get("variationSet")
+        if batch != self.notes_batch:
+            self.notes_batch, self.notes, self.notes_closed = batch, [], False
+        notes = st.get("notes") or [{"text": text, "level": "info"} for text in st.get("notices", ())]
+        for text, level in canvas_say.ordered(notes):
+            if all(text != seen for seen, _level in self.notes):
+                self.notes.append((text, level))
+                self.notes_closed = False
+
+    def refresh_line(self, st=None):
+        """A local problem first, then a failed + More (the tool's line), then the batch's notes."""
+        if self.closed:
+            return
+        ws = self.card.ws
+        failed = canvas_say.here(ws)
+        if self.problem:
+            item = canvas_say.told(self.problem, level="fail")
+        elif failed is not None and failed.get("level") == "fail":
+            item = failed
+        elif self.notes and not self.notes_closed:
+            notes = canvas_say.ordered(self.notes)
+            item = canvas_say.told(notes[0][0], level=notes[0][1], more=notes[1:])
+        else:
+            item = None
+        self.line.show(item)
+
+    def close_line(self):
+        if self.problem:
+            self.problem = ""
+        else:
+            self.notes_closed = True
+            dismiss = getattr(self.card.ws, "dismiss", None)
+            if callable(dismiss) and getattr(self.card.ws, "told", None) is not None:
+                dismiss()
+        self.refresh_line()
+        sync = getattr(self.card.ws, "sync", None)
+        if callable(sync):
+            sync()
+
+    def _thumbnails(self, layers, batch, frame, wanted):
+        """The pictures of results ``wanted``: one box for the whole batch (every thumbnail shows the same area, the
+        changed spot), each the original with that result on top. Kept for the batch, so paging is quick."""
+        if self._pictures_set != batch:
+            self._pictures, self._pictures_set = {}, batch
+        try:
+            box, size = _view(self.service, layers, frame)
+        except Exception:  # noqa: BLE001 - the thumbnails then say "Preview unavailable"
+            box = size = None
+        out = {}
+        if box is None:
+            return out
+        review = _review_of(self.service)
+        for j in wanted:
+            key = (id(review), id(layers[j]), box, size)
+            if key not in self._pictures:
+                try:
+                    self._pictures[key] = _picture(self.service, layers[j], box, size)
+                except Exception:  # noqa: BLE001
+                    self._pictures[key] = None
+            out[j] = self._pictures[key]
+        return out
 
     def _more_state(self, disabled, blocked=""):
         """+ More: the same settings again, or after an Automatic removal a menu of methods with a reason when off."""

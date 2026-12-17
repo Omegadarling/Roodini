@@ -192,7 +192,7 @@ class TransferTests(unittest.TestCase):
                 model = card.body.winfo_children()[1]
                 root.update_idletasks()
                 self.assertIn(name, model["text"])
-                self.assertIn("Automatic · comparing 3 candidates", model["text"])
+                self.assertIn("Automatic · 3 results to compare", model["text"])
                 self.assertIn(name, ui.tip_of(model))
                 self.assertLessEqual(card.body.winfo_reqwidth(), width - 14)
                 state.stage_word = "Part"

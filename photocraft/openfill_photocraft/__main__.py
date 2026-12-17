@@ -450,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
     watcher = menu.Watcher(client, picked)
     service.watcher = watcher
     watcher.on_view = service.follow_results  # the results card follows Undo, Redo, Save As and a closed picture
+    watcher.on_ui = service.uncover.watch  # the artist's own outline, tool and selection win over OpenFill's hiding
     client.on_wait = watcher.set_waiting
     watcher.result_groups = service.bridge.result_groups  # a layer chosen in OpenFill's folder counts as the folder
     api.on_show = picked
@@ -494,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        service.restore_view()  # closing while results wait puts the selection outline back
         watcher.stop()
         server.shutdown()
         try:

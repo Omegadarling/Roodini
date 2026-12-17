@@ -16,7 +16,8 @@ from . import canvas_widgets as cw
 from .bar import rounded
 
 _LIMIT = 5
-_EDGE = 32
+_EDGE = 32  # older prompts: small squares
+_TILE = (80, 48)  # the pictures of the batch just made: 48 px high in their own shape, no side cut off
 _lock = threading.Lock()
 # A plain click only ever shows a picture, never changes the prompt. A thumbnail that cannot show its picture says so.
 NOT_HERE = "OpenFill can't show this picture from here. Find it in PhotoCraft, or Shift-click it to use its prompt."
@@ -27,6 +28,7 @@ class _Recent:
     rgb: bytes
     prompt: str
     size: tuple[int, int]
+    tile: tuple[int, int] = (_EDGE, _EDGE)  # the size of ``rgb``: the picture's own shape, at most _TILE
 
 
 def _tile(image, prompt, size):
@@ -36,8 +38,16 @@ def _tile(image, prompt, size):
         type(n) is int and n > 0 for n in size
     ):
         size = image.size
-    thumb = ImageOps.fit(image, (_EDGE, _EDGE), method=Image.Resampling.LANCZOS)
-    return _Recent(thumb.convert("RGB").tobytes(), prompt, tuple(size))
+    thumb = ImageOps.contain(image, _TILE, method=Image.Resampling.LANCZOS)
+    return _Recent(thumb.convert("RGB").tobytes(), prompt, tuple(size), thumb.size)
+
+
+def _picture(recent, large):
+    """The button's picture: the batch just made in its own shape, an older prompt as a small square."""
+    image = Image.frombytes("RGB", recent.tile, recent.rgb)
+    if large:
+        return image
+    return ImageOps.fit(image, (_EDGE, _EDGE), method=Image.Resampling.LANCZOS)
 
 
 def _thumbnail(source, prompt, size):
@@ -76,6 +86,7 @@ def record(service, png_bytes_list, prompt, size=None):
         if items:
             previous = vars(service).get("_canvas_recents", ())
             service._canvas_recents = (tuple(items) + previous)[:_LIMIT]
+            service._canvas_recent_new = len(items)  # the first ones are the batch just made
     return bool(items) and seen == len(items) and isinstance(png_bytes_list, (list, tuple)) and seen == len(png_bytes_list)
 
 
@@ -143,6 +154,7 @@ def populate(card, row, prompt_var):
         with _lock:
             items = vars(service).get("_canvas_recents", ())
             batch = vars(service).get("_canvas_batch")
+            newest = vars(service).get("_canvas_recent_new", 0)
         showing = getattr(card, "showing_picture", None)
         if batch and not showing:
             # A successful switch has already verified the new layer in PhotoCraft.
@@ -168,7 +180,7 @@ def populate(card, row, prompt_var):
             if items:
                 label = cw.label(holder, "", color=cw.DIM, small=True, padx=(4, 3))
             for i, recent in enumerate(items):
-                image = Image.frombytes("RGB", (_EDGE, _EDGE), recent.rgb)
+                image = _picture(recent, i < newest)
                 button = cw.button(holder, "", lambda n=i: choose(n), tone="flat", padx=1)
                 button.no_drag = True
                 button.symbol = ui.photo(rounded(image, 5, cw.BG))

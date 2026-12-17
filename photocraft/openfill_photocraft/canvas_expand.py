@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 from openfill import ui_expand as geometry
 
-from . import canvas_cloud, canvas_dropdown, sharpness, ui
+from . import canvas_cloud, canvas_dropdown, canvas_say, sharpness, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
 from .selection_advice import picture_key
@@ -121,6 +121,9 @@ class _Expand:
         cw.button(row, "", lambda: self.ws.panel("advanced"), icon="canvas-sliders", side="right")
         cw.button(row, "Edit", lambda: self.ws.open_tool("fill"), icon="back", tone="flat", side="right")
         cw.button(row, "Reset", lambda: self.set_values(ZERO), tone="flat", side="right")
+        # What the last Expand left to say (canvas_say), under the title row until closed or the next run.
+        self.said = canvas_say.Line(area, self.ws, local={"again": self.submit},
+                                    pack={"fill": "x", "pady": (2, 4), "after": row})
         if compact:
             row = cw.frame(area)
         self.size_label = cw.label(row, "", color=cw.MINT, padx=6)
@@ -233,6 +236,7 @@ class _Expand:
         return self.thumbnail is None or self.shown != self.key
 
     def refresh(self):
+        self.said.show(canvas_say.here(self.ws))
         pc = self.bar.watcher.snapshot()
         key = pc.get("documentKey")
         doc = pc.get("document") or {}

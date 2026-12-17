@@ -638,7 +638,7 @@ class BrowserPageTests(unittest.TestCase):
         self.node(r"""
 Object.defineProperty(El.prototype, "classList", {get(){return {toggle(){}}}});
 Object.defineProperty(El.prototype, "lastChild", {get(){return this._last || (this._last = new El())}});
-let pendingVariations=false, variationSet=null, busy=false, mode="fill", doc={name:"a"}, sel=[0,0,9,9];
+let pendingVariations=false, variationSet=null, spotKey="", busy=false, mode="fill", doc={name:"a"}, sel=[0,0,9,9];
 let pc={documentKey:"d", selectionKey:"s"}; const H={}, posts=[], AUTO_EDIT="openfill-auto-edit";
 function fetch(){return Promise.resolve({status:204})}
 function post(path, body){

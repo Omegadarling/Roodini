@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import struct
 import threading
@@ -227,6 +228,9 @@ class DocInfo:
     path: str = ""
     # The chosen layer and the layers around it (``layer_scope.summary``); None without a layer tree.
     layers: dict | None = None
+    # How the picture in front sits in PhotoCraft's window (``view_of``); None when that cannot be told. Not part of
+    # the document or selection keys: zooming never makes a click stale.
+    view: dict | None = None
 
     def snapshot(self) -> dict[str, Any]:
         if not self.connected:
@@ -246,7 +250,53 @@ class DocInfo:
                 self.index, self.name, self.revision, self.width, self.height, self.selection, self.active_layer
             ),
             "layers": self.layers,
+            "view": self.view,
         }
+
+
+def _number(value) -> float | None:
+    return float(value) if type(value) in (int, float) and math.isfinite(value) else None
+
+
+def view_of(ui: dict, active: dict | None, docs: list) -> dict | None:
+    """Where the picture in front sits in PhotoCraft's window, from a ``ui.inspect`` reply: its zoom and centre
+    (``views``, the entry of the picture's size, or the one at its tab's place when sizes collide), the canvas
+    rectangle (``rects['canvas.0']``, window points) and the window (points, pixels per point). None when any of it is
+    missing, while a fit or fill is pending, for a rotated or mirrored view, or when pictures are not shown as tabs:
+    the results card then keeps its usual place. These names come from an older PhotoCraft and are read defensively."""
+    try:
+        if not isinstance(ui, dict) or not isinstance(active, dict):
+            return None
+        view, views = ui.get("view") or {}, ui.get("views")
+        rect = (ui.get("rects") or {}).get("canvas.0") if isinstance(ui.get("rects"), dict) else None
+        window = ui.get("window") or {}
+        if not isinstance(views, list) or not views or not isinstance(rect, (list, tuple)) or len(rect) != 4:
+            return None
+        if view.get("arrange") != "tabs" or view.get("flip_horizontal") is not False:
+            return None
+        size = [int(active.get("width") or 0), int(active.get("height") or 0)]
+        same = [v for v in views if isinstance(v, dict) and list(v.get("doc_size") or []) == size]
+        if len(same) > 1:
+            place = next((i for i, d in enumerate(docs) if d is active), None)
+            same = [views[place]] if place is not None and len(views) == len(docs) and views[place] in same else []
+        if len(same) != 1:
+            return None
+        v = same[0]
+        if v.get("fit_pending") or v.get("fill_pending") or (_number(v.get("rotation")) or 0.0) != 0.0:
+            return None
+        zoom, center = _number(v.get("zoom")), v.get("center")
+        width, height, ppp = (_number(window.get(k)) for k in ("width", "height", "pixelsPerPoint"))
+        canvas = [_number(n) for n in rect]
+        if (not zoom or zoom <= 0 or not isinstance(center, (list, tuple)) or len(center) != 2
+                or None in canvas or not width or not height or not ppp or ppp <= 0):
+            return None
+        cx, cy = _number(center[0]), _number(center[1])
+        if cx is None or cy is None:
+            return None
+        return {"document": [active.get("index"), active.get("name")], "zoom": zoom, "center": [cx, cy],
+                "canvas": canvas, "window": [width, height], "ppp": ppp}
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 @dataclass
@@ -267,6 +317,8 @@ class Watcher:
     # The folders OpenFill made for results in a picture, by its name (PhotoCraftBridge.result_groups): a layer chosen
     # inside one counts as that folder (layer_scope.resolve).
     result_groups: Callable[[str], frozenset] = lambda _name: frozenset()
+    # Told every look's reply but those of OpenFill's own short-lived tabs (uncover.Uncover.watch).
+    on_ui: Callable[[dict], None] | None = None
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="openfill-watch", daemon=True).start()
@@ -340,10 +392,16 @@ class Watcher:
             return None
         if SCRATCH_NAME.fullmatch(str(active.get("name") or "")):
             return None  # OpenFill's own short-lived document: keep showing the user's
+        if self.on_ui is not None:
+            try:
+                self.on_ui(ui)
+            except Exception:  # noqa: BLE001 - never stop watching
+                pass
         key = (int(active["index"]), str(active.get("name")))
         revision = int(active.get("revision") or 0)
         doc = ui.get("document") or {}
         path = tab_file(ui)  # another file of the same name in this tab is another picture
+        view = view_of(ui, active, docs)
         if (
             self.info.connected
             and self._seen.get(key) == revision
@@ -356,6 +414,9 @@ class Watcher:
                 )
             )
         ):
+            if view != self.info.view:
+                with self.lock:  # a zoom or pan alone: the view follows, nothing else is read again
+                    self.info.view = view
             return None
         d = ui.get("document") or self.client.run("document.inspect") or {}
         history = list(d.get("history") or [])
@@ -392,6 +453,7 @@ class Watcher:
                 active_layer=d.get("activeLayer"),
                 path=path,
                 layers=self._layers(d, key[1]),
+                view=view,
             )
         self._seen[key] = int(d.get("revision") or revision) if picked else revision
         if picked:

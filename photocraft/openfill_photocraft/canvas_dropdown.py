@@ -177,8 +177,10 @@ def show(ws, button, action="method", offset=None):
     def ready():
         if not ws.active or bar.gui_hidden or mode != ws.mode or not button.winfo_exists():
             return False
-        if ws.pending or bar.service.busy() or bar.service.layers:
-            name = "" if ws.pending or bar.service.layers else engine_link.connecting(bar.service)
+        # The Fit menu only changes the view: it works while results wait.
+        waiting = bool(bar.service.layers) and action != "view"
+        if ws.pending or bar.service.busy() or waiting:
+            name = "" if ws.pending or waiting else engine_link.connecting(bar.service)
             ws.notice(f"Connecting to {name}. One moment." if name
                       else "Finish the current operation or review its results first.")
             return False

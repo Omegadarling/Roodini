@@ -584,7 +584,8 @@ class PickKeepsTheCardOnTheCanvas(CanvasFixture):
         self.assertIsNone(self.ws.toast)  # not on the next look either
         self.state.update(state="error", kind="fill", message="The engine stopped.", finished=6.0)
         self.sync()
-        self.assertEqual(self.toast(), ["The engine stopped."])  # another job's error still goes to the top
+        # Another job's error still shows: on the line of its tool's card (round 2 #15), not under the preview.
+        self.assertEqual(self.ws.told["text"], "The engine stopped.")
 
     def test_a_found_object_closes_the_card_as_before(self):
         self.open_pick()

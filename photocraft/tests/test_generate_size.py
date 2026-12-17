@@ -105,7 +105,7 @@ class SizingTests(unittest.TestCase):
         args = svc.app.text_to_image.call_args.args
         self.assertEqual(args[3:6], (2720, 1536, 5))
         self.assertEqual(args[7], H3_IMAGE_ID)
-        self.assertIn("5 of 5", svc.state.message)
+        self.assertIn("5 pictures made.", svc.state.message)  # round 2 #15
         self.assertIsNone(svc.bridge.on_canvas_image)
 
     def test_invalid_batch_and_size_are_rejected_before_start(self):

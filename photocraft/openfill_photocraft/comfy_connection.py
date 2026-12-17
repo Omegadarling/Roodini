@@ -141,9 +141,7 @@ def _ensure_connection(url: str, profile: Path, *, port: int, source_id: str | N
         if comfy_version(url, timeout=3) is not None:
             return None
         found["cause"] = _DIRECT_CAUSES.get(_failure(url), "slow")
-        raise RuntimeError(
-            f"ComfyUI on {source.label} is not answering at {url}. Start ComfyUI and use Engine > Check."
-        )
+        raise RuntimeError(f"ComfyUI on {source.label} is not answering at {url}. Start its ComfyUI.")
     target = (source.ssh_alias, source.remote_port)
     existing = _owned.get(port)
     if existing and existing[1].poll() is None and existing[0] == target:

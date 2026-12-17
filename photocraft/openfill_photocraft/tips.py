@@ -411,7 +411,8 @@ CONTROLS = {
                    "method known to suit it.",
     "method": "The removal method. Picking one here switches Kind of removal to Manual method.",
     "remove.cast": "Also remove the object's own shadow and reflection, and the shaded edge the selection stops short "
-                   "of. OpenFill finds them for a selected object; untick to remove only what you selected.",
+                   "of. OpenFill finds them for the object in your selection. Untick to remove only what you "
+                   "selected.",
     "go.remove": "Remove the selected object. Leave some background around it.",
     # edit
     "prompt": "What to make. Enter runs it, Shift+Enter adds a line, Up and Down recall earlier prompts.",

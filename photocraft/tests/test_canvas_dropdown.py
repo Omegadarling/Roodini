@@ -105,6 +105,26 @@ class DropdownTests(unittest.TestCase):
                 self.ws.document_key = "doc"
                 self.assertIs(self.ws.side, card)
 
+    def test_the_fit_menu_works_while_results_wait_and_the_others_do_not(self):
+        self.ws.sync()
+        method = next(r for r in self.ws.strips["remove"].hits if r[4] == "method")
+        self.fixture._waiting_results()
+        self.ws.sync()
+        with patch.object(self.ws, "_editor") as editor:
+            menu = self.strip_menu("document", "view")
+            menu.invoke("Fit on screen")
+            editor.assert_called_once_with("fit", "doc")
+            self.dismiss(menu)
+        # The method, pixels and computer menus still wait for the results to be kept or discarded.
+        from openfill_photocraft import canvas_dropdown
+
+        strip = self.ws.strips["remove"]
+        for action in ("method", "pixels", "engine"):
+            with patch.object(tk.Menu, "tk_popup", autospec=True) as show, patch.object(self.ws, "notice") as notice:
+                canvas_dropdown.show(self.ws, strip.cv, action, (method[0], method[1]))
+                show.assert_not_called()
+                notice.assert_called_with("Finish the current operation or review its results first.")
+
     def test_computer_menu_dismissal_and_explicit_settings(self):
         menu = self.strip_menu("engine", "engine")
         self.dismiss(menu)

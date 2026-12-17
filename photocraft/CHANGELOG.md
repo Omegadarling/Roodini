@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.46.1
+
+- OpenFill says what happened in plain words and leaves it there. Each tool's card has a line for its last run: what was done, what was not, and why. A failed removal says so in a panel above the Remove bar, which stays usable, and the message comes back when you return to the tool until you close it or run again.
+- With "Include shadows and reflections" ticked on a computer that cannot run Select, the card says no shadow was looked for.
+- While results wait, the results card moves off the changed spot, also when you pinned it there, and the selection outline is hidden so you see the change uncovered. Your pin stays saved, and a card you drag stays where you drop it.
+- Compare and the highlighted thumbnail follow the result you can see. Generate's Recent row shows the pictures you just made in their own shape.
+
 ### 0.46.0
 
 - In a picture with several layers, Edit, Remove, Expand and Generate work on the layer you chose and the layers under it, and put the result directly above it. Text, logos and other layers above stay on top and uncovered. Choose Whole picture to work as before. A clipped layer's result is clipped too.

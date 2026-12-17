@@ -411,7 +411,7 @@ class ColourModeTests(BridgeCase):
         svc._job("expand", {"right": 64, "variations": 1})
         svc.app.generative_expand.assert_called_once()  # the job went on
         self.assertEqual(svc.state.notices, [CONVERTED["cmyk"]])
-        self.assertIn("the engine stops here", svc.state.message)
+        self.assertIn("the engine stops here", svc.state.detail)  # round 2 #15: the engine's text is in Details
 
 
 class HelperNameTests(BridgeCase):

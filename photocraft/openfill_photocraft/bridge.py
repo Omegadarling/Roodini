@@ -309,6 +309,9 @@ class PCImage:
     # "This layer and what is below it": where the job reads and its results go (``LayerPlace``). None is "Whole
     # picture": the whole canvas is read and the results go on top, exactly as before.
     place: LayerPlace | None = None
+    # The canvas as this job first read it and ``shift`` then: what the results card shows as the original
+    # (spot.Review). The very picture the read made, never copied; let go at the job's end (``discard``).
+    source: tuple[Image.Image, tuple[int, int]] | None = None
 
     def _inspect(self) -> dict:
         self.bridge.activate(self)
@@ -866,6 +869,8 @@ class PhotoCraftBridge:
         selection = self._read(mask_rel).convert("L") if mask_rel is not None else None
         remember_area(self, image.index, doc, selection)
         image._snapshot = (revision, visible, selection)
+        if getattr(image, "source", None) is None:
+            image.source = (visible, tuple(image.shift))
         return visible, selection
 
     def _save_selection(self, image: PCImage, host: int, scratch: list[int]) -> str:
@@ -1873,6 +1878,7 @@ class PhotoCraftBridge:
         image.widened = None
         image.painted = None
         image.landed, image.pinned, image.facts = None, False, {}
+        image.source = None
 
 
 def default_profile() -> Path:

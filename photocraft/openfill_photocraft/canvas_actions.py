@@ -19,14 +19,16 @@ _COMMANDS = {
     "screen": "view.screenMode.cycle",
 }
 _BRUSHES = ("add", "subtract")
+# Commands that change only the view, never the picture: they work while results wait.
+VIEW = frozenset({"fit", "actual", "zoom_in", "zoom_out", "edges", "screen"})
 
 
-def _check_ready(service, document_key: str) -> None:
+def _check_ready(service, document_key: str, *, view: bool = False) -> None:
     if not document_key:
         raise ValueError(NO_PICTURE)
     if service.busy():
         raise RuntimeError("Wait for the current operation to finish.")
-    if service.layers:
+    if service.layers and not view:
         raise RuntimeError("Keep or discard the current choices first.")
 
 
@@ -71,7 +73,8 @@ def run_editor(service, action: str, document_key: str, *, name: str | None = No
     if not (lock.acquire(timeout=wait) if wait > 0 else lock.acquire(blocking=False)):
         raise RuntimeError("OpenFill is using the canvas. Try again in a moment.")
     try:
-        _check_ready(service, document_key)
+        view = action in VIEW
+        _check_ready(service, document_key, view=view)
         client = service.client
         _, document = (active(client, document_key) if name is None
                        else _same_picture(client, document_key, name, tab))
@@ -81,8 +84,13 @@ def run_editor(service, action: str, document_key: str, *, name: str | None = No
             # Never fall back to the ordinary Brush or Eraser, which change artwork.
             client.run("tools.select.selectionBrush")
             client.call("ui.set", selectionBrush={"mode": action})
+        elif view and service.layers and callable(getattr(service, "quiet_view", None)):
+            # While results wait: Keep and + More must not take the view change for a change in the picture.
+            service.quiet_view(_COMMANDS[action])
         else:
             client.run(_COMMANDS[action])
+        if action == "edges" and callable(getattr(getattr(service, "uncover", None), "user_toggled", None)):
+            service.uncover.user_toggled()  # the artist's own outline from now on
     finally:
         service._operation_lock.release()
 

@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from openfill import catalog as cat
-from openfill.backend import describe_error
+from openfill.backend import BackendError
 from openfill.config import normalize_model_modes, normalize_panel_layout, row_visible, validate_fibo_settings
 from openfill.supervisor import read_json, write_json
 
@@ -32,6 +32,13 @@ from .selection_advice import area_label
 from .service import Service
 
 STATIC = Path(__file__).with_name("static")
+
+
+def _said(err: BaseException) -> str:
+    """An error in the companion's own plain words (outcome.explain), never GIMP's menus."""
+    from . import outcome
+
+    return outcome.explain(err).text
 
 
 def _generate_default(rows) -> str:
@@ -186,7 +193,7 @@ class Api:
             return {
                 "rows": [],
                 "removalScenes": removal_scenes([], app.settings.remote_fibo),
-                "error": describe_error(err),
+                "error": _said(err),
                 "source": source_id,
                 "generateDefault": "",
                 "generateNone": none,
@@ -244,17 +251,29 @@ class Api:
                 "generateDefault": _generate_default(rows), "generateNone": none}
 
     def thumbnail(self, index: int) -> bytes:
-        """A small JPEG of variation ``index`` of the last job (for the page's picker)."""
-        layers = self.service.layers
+        """A small JPEG of variation ``index`` of the last job (for the page's picker): the changed area with this
+        result, as the toolbars' thumbnails show it (canvas_results._view); the result alone without a kept original."""
+        layers = tuple(self.service.layers)
         if not 0 <= index < len(layers):
             return b""
         import io
 
         from PIL import Image
 
+        from . import spot
+
         layer = layers[index]
-        im = Image.frombytes("RGBA", (layer.origin.width, layer.origin.height), layer.rgba).convert("RGB")
-        im.thumbnail((320, 240))
+        im = None
+        review = getattr(self.service, "review", None)
+        try:
+            if isinstance(review, spot.Review):
+                box = spot.view_box(review.spot, (320, 240), review.area)
+                im = review.picture(layer, box, spot.fit(box, (320, 240)))
+        except Exception:  # noqa: BLE001 - the result alone, as before
+            im = None
+        if im is None:
+            im = Image.frombytes("RGBA", (layer.origin.width, layer.origin.height), layer.rgba).convert("RGB")
+            im.thumbnail((320, 240))
         buf = io.BytesIO()
         im.save(buf, "JPEG", quality=85)
         return buf.getvalue()
@@ -641,10 +660,19 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._send(404, b"not found", "text/plain")
             except Exception as err:  # noqa: BLE001
-                self._json(500, {"error": describe_error(err)})
+                self._json(500, {"error": _said(err)})
 
         def do_POST(self) -> None:  # noqa: N802
             if not self._authorised():
+                # Read a small body before refusing: answering first makes Windows abort the connection while the
+                # client is still sending, so it never sees the 403.
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = -1
+                if 0 < length <= 65536:
+                    self.rfile.read(length)
+                self.close_connection = True
                 self._send(403, b"forbidden", "text/plain")
                 return
             try:
@@ -662,7 +690,8 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
             except KeyError as err:
                 self._json(404, {"error": f"unknown request {err}"})
             except Exception as err:  # noqa: BLE001
-                self._json(400, {"error": describe_error(err) if not isinstance(err, RuntimeError) else str(err)})
+                self._json(400, {"error": _said(err) if isinstance(err, BackendError) or not isinstance(err, RuntimeError)
+                                 else str(err)})
 
     return Handler
 

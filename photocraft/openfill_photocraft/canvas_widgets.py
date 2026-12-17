@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import ui
-from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT, moved
+from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT, WARN, moved  # noqa: F401
 from .tips import KEEP_FIRST, NO_PICTURE, NOT_ANSWERING, NOT_CONNECTED, WAIT_EDITOR, WAIT_JOB
 
 FIELD = "#0e171c"

@@ -5,7 +5,7 @@
 import tkinter as tk
 from tkinter import filedialog
 
-from . import canvas_cloud, canvas_dropdown, generate_size, layer_scope, sharpness, ui
+from . import canvas_cloud, canvas_dropdown, canvas_say, generate_size, layer_scope, sharpness, ui
 from . import canvas_widgets as cw
 from .canvas_submit import skip_text
 from .edit_plan import AUTO_EDIT
@@ -180,6 +180,10 @@ def prompt(card):
     cw.button(head, "History", lambda: ws.panel("history"), tone="flat", side="right")
     if not generate:
         cw.button(head, "Expand canvas", lambda: ws.open_tool("expand"), tone="flat", side="right")
+    # What the last run of this tool left to say (canvas_say): over the field, until closed or the next run.
+    said = canvas_say.Line(pad, ws, local={"again": lambda: ws.submit(),
+                                           "model": lambda: canvas_dropdown.show(ws, model)},
+                           pack={"fill": "x", "pady": (0, 6), "after": head})
     # Leave room for the field border, card padding and workspace margins at 800 px. The box shows the first example
     # that fits it whole: the compact cards, other fonts and screen scales get a shorter one.
     example = (("Describe the picture, for example: a lighthouse at dusk",
@@ -258,6 +262,7 @@ def prompt(card):
 
     def refresh():
         nonlocal model_key
+        said.show(canvas_say.here(ws))
         pc = bar.watcher.snapshot()
         doc = pc.get("document")
         # Compact cards put the variation controls on their own row.

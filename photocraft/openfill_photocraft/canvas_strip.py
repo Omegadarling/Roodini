@@ -82,6 +82,12 @@ class Display:
     scope_tip: str = ""
     scope_line: str = ""  # what the result covers and what stays on top, or why the chosen layer cannot be used
     scope_warn: bool = False  # the line in the cards' amber
+    viewable: bool = False  # Fit, zoom, the eye and screen mode can act (also while results wait)
+    outline_hidden: bool = False  # OpenFill hid the selection outline while results wait (uncover)
+
+
+# The eye's tip while OpenFill hides the selection outline for the results.
+EDGES_HIDDEN_TIP = "Show the selection outline again. OpenFill hides it while you choose a result."
 
 
 def moved(start, current):
@@ -331,14 +337,17 @@ class Strip:
         self._label(40, 20, name, TEXT)
         self.cv.create_line(171, 9, 171, 31, fill=LINE)
         self._button((176, 4, 64, 32), "view", "Fit, actual pixels and zoom", text="Fit", arrow=True,
-                     enabled=bool(state.document) and not state.busy, reason=state.reason)
+                     enabled=bool(state.document) and (state.viewable or not state.busy), reason=state.reason)
 
     def _paint_tools(self, state):
+        edges = EDGES_HIDDEN_TIP if state.outline_hidden else "Toggle selection edges"
         for i, (name, tip, icon) in enumerate((
             ("undo", "Undo in PhotoCraft", "undo"), ("redo", "Redo in PhotoCraft", "redo"),
-            ("edges", "Toggle selection edges", "eye"), ("screen", SCREEN_TIP, "full"),
+            ("edges", edges, "eye"), ("screen", SCREEN_TIP, "full"),
         )):
-            self._button((7 + 45 * i, 4, 41, 32), name, tip, icon="canvas-" + icon, enabled=state.editable,
+            # Undo and Redo change the picture; the eye and screen mode only the view, so they work while results wait.
+            on = state.editable or (state.viewable and name in ("edges", "screen"))
+            self._button((7 + 45 * i, 4, 41, 32), name, tip, icon="canvas-" + icon, enabled=on,
                          reason=state.reason)
 
     def _paint_selection(self, state):

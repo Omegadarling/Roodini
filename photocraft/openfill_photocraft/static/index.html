@@ -114,7 +114,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .thumbs small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .thumbs button span{display:block;width:100%;padding:2px;border-radius:4px;border:2px solid transparent}
 .thumbs button.on{color:var(--text)}.thumbs button.on span{border-color:var(--accent)}
-.thumbs img{display:block;width:100%;height:72px;object-fit:cover;border-radius:2px;background:var(--line)}
+.thumbs img{display:block;width:100%;height:72px;object-fit:contain;border-radius:2px;background:var(--line)}
 .thumbs button span{position:relative}
 .thumbs .drawn{position:absolute;right:5px;bottom:5px;padding:0 4px;border-radius:3px;background:var(--bg);color:var(--text);font-size:11px;line-height:15px;font-weight:600}
 .variation-actions{display:flex;gap:8px}
@@ -199,7 +199,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     </div>
     <div class="row" id="remove-scene-row" hidden><label for="remove-scene" data-tip="remove.kind">Kind of removal</label><div class="select"><select id="remove-scene"><option value="auto">Automatic</option></select></div></div>
     <div class="small" id="remove-text" hidden>Select the object. Its shadow and reflection are looked for, and a small edge margin clears outlines.</div>
-    <label class="check" id="remove-cast-row" data-tip="remove.cast" hidden><input type="checkbox" id="remove-cast" checked><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span>With its shadow and reflection</span></label>
+    <label class="check" id="remove-cast-row" data-tip="remove.cast" hidden><input type="checkbox" id="remove-cast" checked><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span>Include shadows and reflections</span></label>
     <div class="stack" id="expand-box" hidden>
       <div class="seg s12 fit" id="presets" role="group" aria-label="Size" data-tip="expand.ratio"></div>
       <div class="grid4" data-tip="expand.margin">
@@ -418,6 +418,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div class="head"><span class="t" id="jtitle"></span><span class="r" id="jmodel"></span></div>
       <div class="bar" id="jbarbox"><i id="jbar"></i></div>
       <div id="jtext"></div>
+      <details id="jdetail" hidden><summary>Details</summary><pre id="jdetailtext" style="white-space:pre-wrap;user-select:text"></pre></details>
       <div class="stack" id="held" hidden style="padding-top:4px">
         <div class="small" id="held-where"></div>
         <div class="variation-actions">
@@ -487,7 +488,7 @@ function tipSelects(){const c=TIPS.controls,s=$("model");
   $("go").title=c["go."+mode]||""}
 get("/api/tips").then(t=>{TIPS=t;applyTips();tipSelects()}).catch(()=>{});
 document.addEventListener("change",e=>{if(e.target.tagName==="SELECT")tipSelects()});
-let mode="fill", doc=null, sel=null, models=[], activeId="", lastSeq=-1, busy=false, lastPick=-1, note=null, pc={}, comfy=true, variations=1, target="image", removal="", variationSet=null, remoteFibo=false, backendSource="";
+let mode="fill", doc=null, sel=null, models=[], activeId="", lastSeq=-1, busy=false, lastPick=-1, note=null, pc={}, comfy=true, variations=1, target="image", removal="", variationSet=null, spotKey="", remoteFibo=false, backendSource="";
 // Generate keeps its own model: the artist's pick this session, else the engine's default (never the Edit model).
 let generateId="", generateDefault="", generateNone=null;  // generateNone: the setup card's [title, text] for this engine
 
@@ -782,7 +783,7 @@ const TEXTURE_REMOVAL = "photocraft-texture";
 const H3_IMAGE_ID = "remote-minimax-h3-image";
 const AUTO_EDIT = "openfill-auto-edit";  // Edit's Automatic (openfill_photocraft/edit_plan.py)
 let autoEdit = false, editAuto = true;   // the engine can run it; it is the choice until a model is picked
-// Remove's hint promises the shadow look-up only while "With its shadow and reflection" is ticked (removal_advice.selection_hint).
+// Remove's hint promises the shadow look-up only while "Include shadows and reflections" is ticked (removal_advice.selection_hint).
 const HINT_CAST = $("remove-text").textContent;
 const HINT_ALONE = "Select the object, with its shadow and reflection if they should go. A small edge margin clears outlines.";
 const selectionHint = () => $("remove-cast").checked ? HINT_CAST : HINT_ALONE;
@@ -1339,10 +1340,13 @@ function showVariations(job) {
   const previous = [...box.children];
   const set = job.variationSet ?? 0;
   let prefix = 0;
-  if (set === variationSet) {
+  // The changed spot: when + More widens it, every thumbnail is cut again so they all show the same area.
+  const spot = JSON.stringify(job.spot || null);
+  if (set === variationSet && spot === spotKey) {
     while (prefix < previous.length && prefix < names.length && previous[prefix].title === names[prefix]) prefix++;
   }
   variationSet = set;
+  spotKey = spot;
   for (const button of previous.slice(prefix)) {
     const url = button.querySelector("img").src;
     if (url.startsWith("blob:")) URL.revokeObjectURL(url);
@@ -1539,9 +1543,12 @@ async function tick(){
     const t=$("jtext");if(j.state==="running"){t.className="run";t.textContent=j.held?j.text:`${j.text} · ${fmt(j.elapsed)}`}
     else if(j.state==="done"){t.className="ok";t.textContent=j.kind==="select"?j.message:j.removalSummary||`Done in ${fmt(j.elapsed)}.`}
     else{t.className=j.state==="cancelled"?"dimmed":"bad";t.textContent=j.message}
+    const d=$("jdetail"),shown=j.state==="error"&&!!j.detail;d.hidden=!shown;if(shown&&$("jdetailtext").textContent!==j.detail)$("jdetailtext").textContent=j.detail;
     if(j.state!=="running")$("preview").hidden=true;
     else if(j.previewSeq!==lastSeq){lastSeq=j.previewSeq;const r=await fetch("/api/preview?t="+j.previewSeq,{headers:H});if(r.status===200){$("preview").src=URL.createObjectURL(await r.blob());$("preview").hidden=false}else $("preview").hidden=true}}
-  $("notices").innerHTML=(j.notices||[]).map(n=>`<div class="context" style="color:${C.warn}">${svg("warn",C.warn,14)}<span>${esc(n)}</span></div>`).join("");
+  // The job's notes, the most important first (canvas_say.ordered): a warning icon only for what to check.
+  const rank={fail:0,warn:1,done:2,info:3},notes=Array.isArray(j.notes)?j.notes.map((n,i)=>[n,i]).sort((a,b)=>(rank[a[0].level]??4)-(rank[b[0].level]??4)||a[1]-b[1]).map(p=>p[0]):(j.notices||[]).map(text=>({text,level:"warn"}));
+  $("notices").innerHTML=notes.map(n=>n.level==="warn"||n.level==="fail"?`<div class="context" style="color:${C.warn}">${svg("warn",C.warn,14)}<span>${esc(n.text)}</span></div>`:`<div class="context small"><span>${esc(n.text)}</span></div>`).join("");
 }
 
 // What a model can run, as catalog.job_hint says it: any fill model can also remove; erasers are marked.

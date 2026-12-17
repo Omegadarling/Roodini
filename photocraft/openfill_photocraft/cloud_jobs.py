@@ -273,6 +273,7 @@ class _ManualSession(_Session):
         name, model = PROVIDERS[provider][0], row["name"]
         svc._check_document()
         client = self._client(provider)
+        why = ""
         try:
             words = outpaint.instruction(prompt) if task == "outpaint" else prompt
             result = cloud_catalog.render(row, self.keys[provider], task, words, size, image, mask, client)
@@ -281,18 +282,19 @@ class _ManualSession(_Session):
             result.info.clear()
         except GenerationCancelled:
             raise GenerationCancelled("Cloud job cancelled.") from None
-        except Exception:  # noqa: BLE001 - never include provider replies, signed links or keys in job logs
+        except Exception as exc:  # noqa: BLE001 - never include provider replies, signed links or keys in job logs
             result = None
+            # A CloudError's text holds no reply, key or link by construction; of anything else only its type.
+            why = str(exc) if type(exc) is cloud_http.CloudError else type(exc).__name__
         finally:
             with svc.state.lock:
                 svc.state.model = ""
         self.check()
         svc._check_document()
         if result is None:
-            raise RuntimeError(
-                f"{name} could not return a usable image with {model}. Check the provider before trying again. "
-                "No other model was run."
-            )
+            from . import outcome
+
+            raise outcome.cloud(name, model, why)
         return result, name, model
 
     def accept(self, name, model):
@@ -461,7 +463,8 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
             if not manual:
                 svc._notice("Cloud repair left part of the object. Using the existing Automatic engine.")
                 return None
-            svc._notice("Part of the object may remain. Check the repair before keeping it.")
+            remains = "Part of the object may remain. Check the repair before keeping it."
+            getattr(svc, "_noted", lambda text, _level: svc._notice(text))(remains, "warn")
         svc._removal_share = round(area, 5)
     else:
         svc._edit_share = round(area, 5)

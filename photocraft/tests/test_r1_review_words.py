@@ -345,11 +345,13 @@ class ConversionNote(Fixture):
         self.snapshot(state="done", notices=[CONVERTED["lab"]])
         self.assertEqual(self.toast(), [CONVERTED["lab"]])
 
-    def test_an_error_of_the_same_moment_has_the_last_word(self):
+    def test_an_error_of_the_same_moment_stays_on_the_card(self):
+        # Round 2 (#15): the failure is the tool card's line, which stays; the conversion note is still its notice.
         self.snapshot(state="error", notices=[CONVERTED["cmyk"]], message="The engine stopped.", finished=5.0)
-        self.assertEqual(self.toast(), ["The engine stopped."])
+        self.assertEqual(self.toast(), [CONVERTED["cmyk"]])
+        self.assertEqual(self.ws.told["text"], "The engine stopped.")
         self.snapshot(state="error", notices=[CONVERTED["cmyk"]], message="The engine stopped.", finished=5.0)
-        self.assertEqual(self.toast(), ["The engine stopped."])
+        self.assertEqual(self.ws.told["text"], "The engine stopped.")
 
     def test_other_notes_stay_where_they_were(self):
         self.snapshot(notices=["Part of the object may remain. Check the repair before keeping it."])

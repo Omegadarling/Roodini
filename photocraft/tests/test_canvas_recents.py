@@ -44,7 +44,8 @@ class RecentTests(unittest.TestCase):
         items = service._canvas_recents
         self.assertEqual(len(items), 5)
         self.assertEqual(items[0].size, (512, 512))
-        self.assertEqual(len(items[0].rgb), 3 * 32 * 32)
+        self.assertEqual(items[0].tile, (55, 48))  # its own shape, 48 px high (round 2 #16)
+        self.assertEqual(len(items[0].rgb), 3 * 55 * 48)
         self.assertEqual(items[0].rgb[:3], bytes((0, 128, 0)))
         canvas_recents.record(service, png, "ship")
         self.assertEqual([r.prompt for r in service._canvas_recents], ["ship", "train", "train", "train", "train"])
@@ -87,7 +88,7 @@ class RecentTests(unittest.TestCase):
             button = holder.winfo_children()[1]
             self.assertIn("Beach", button.tip_text)
             self.assertIn("Shift-click to use this prompt", button.tip_text)
-            self.assertEqual(button.symbol.width(), 32)
+            self.assertEqual((button.symbol.width(), button.symbol.height()), (55, 48))  # the batch just made
             refresh()
             self.assertIs(button, holder.winfo_children()[1])
             # A plain click on a picture OpenFill cannot show changes nothing and says how to use its prompt.
@@ -103,6 +104,10 @@ class RecentTests(unittest.TestCase):
             refresh()
             self.assertIn("5", holder.winfo_children()[0]["text"])
             self.assertEqual(len(holder.winfo_children()[1:]), 5)
+            canvas_recents.record(service, [sample_png()], "newer")
+            refresh()
+            buttons = holder.winfo_children()[1:]
+            self.assertEqual([b.symbol.height() for b in buttons], [48, 32, 32, 32, 32])  # older prompts stay small
             service.start.assert_not_called()
         finally:
             root.update_idletasks()

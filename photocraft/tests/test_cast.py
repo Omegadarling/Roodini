@@ -328,7 +328,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((first.box, first.size, first.small_box), ((10, 100, 71, 401), 61 * 301, (10, 100, 71, 401)))
 
     def test_the_notice_says_what_went_and_how_to_keep_it(self):
-        self.assertEqual(cast.notice("shadow"), "The object's shadow was removed too. Untick “With its shadow and reflection” to keep it.")
+        self.assertEqual(cast.notice("shadow"), "Its shadow was removed too. Untick “Include shadows and reflections” to keep it.")
         self.assertIn("shadow and reflection were removed too", cast.notice("shadow and reflection"))
         self.assertIn("to keep them", cast.notice("shadow and reflection"))
         self.assertIn("shadow or reflection was removed too", cast.notice("shadow or reflection"))
@@ -1064,12 +1064,13 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(svc._remove(image, {"removal": "openfill-auto"}, 7, 2), ["one", "two"])
         self.assertEqual(len(svc.state.notices), 1)
 
-    def test_nothing_found_changes_nothing_and_says_nothing(self):
+    def test_nothing_found_changes_nothing_and_says_so(self):
+        # Round 2 (#15): asked and nothing taken, so the shadow, if there is one, stays: the artist is told.
         svc, _described = service(self.folder.name, casts={})
         image = PCImage(svc.bridge, "doc", 0)
         svc._remove(image, {"removal": "rorem"}, 7, 1)
         self.assertIsNone(image.widened)
-        self.assertEqual(svc.state.notices, [])
+        self.assertEqual(svc.state.notices, [cast.NOT_FOUND])
 
     def test_an_engine_that_cannot_answer_does_not_stop_the_removal(self):
         for problem in (ValueError("The local selection engine is not running."), RuntimeError("timed out waiting for the backend"),
@@ -1086,8 +1087,8 @@ class ServiceTests(unittest.TestCase):
             image = PCImage(svc.bridge, "doc", 0)
             self.assertEqual(svc._remove(image, {"removal": "rorem"}, 7, 1), ["layer"])
             self.assertIsNone(image.widened)
-            self.assertEqual(svc.state.notices, [cast.BUSY])
-        self.assertIn("Select them too", cast.BUSY)
+            self.assertEqual(svc.state.notices, [cast.missed("busy", "this computer")])
+        self.assertIn("add it to the selection", cast.BUSY)
 
     def test_a_timeout_on_the_reflection_question_keeps_the_shadow_already_found(self):
         svc, _described = service(self.folder.name)

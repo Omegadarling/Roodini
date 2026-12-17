@@ -9,8 +9,8 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from . import canvas_say, outcome, ui
 from . import canvas_widgets as cw
-from . import ui
 from .bridge import helper_tab
 from .local_removal import _dilate
 from .selection import STALE, active, key_for
@@ -48,7 +48,7 @@ def _run(card, work, ready):
         try:
             ready(result, error)
         except (ValueError, RuntimeError) as exc:
-            card.ws.notice(str(exc))
+            card.ws.notice(outcome.refusal(exc))
 
     def worker():
         try:
@@ -85,7 +85,7 @@ def _submit(card, action, key, target=None):
     try:
         params = _request(bar, action, key, target)
     except ValueError as exc:
-        ws.notice(str(exc))
+        ws.notice(outcome.refusal(exc))
         return
 
     def ready(_result, error):
@@ -95,7 +95,7 @@ def _submit(card, action, key, target=None):
         if error:
             raise ValueError(error)
         if params != _request(bar, action, key, target):
-            raise ValueError("Selection options changed. Check them and try again.")
+            raise ValueError("You changed an option. Press Select again.")
         # A stroke may have been added while the editor was preparing its preview.
         panel = getattr(ws, "_refiner", None)
         if panel and not panel.can_leave():
@@ -179,8 +179,12 @@ def build(card):
     entry.bind("<Return>", select)
     entry.bind("<KP_Enter>", select)
     state = {"key": "", "op": ""}
+    # What the last Select said (canvas_say): a miss with Draw a box, or closing words worth keeping.
+    said = canvas_say.Line(area, ws, local={"again": select, "box": lambda: _open(card, "box")},
+                           pack={"fill": "x", "pady": (8, 0)})
 
     def refresh():
+        said.show(canvas_say.here(ws))
         pc = bar.watcher.snapshot()
         state["key"] = pc.get("documentKey")
         if state["op"] != view.operation:

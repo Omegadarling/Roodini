@@ -337,7 +337,8 @@ class SwitchedOffTests(Fixture):
         self.assertEqual(str(strip.cv["cursor"]), "arrow")
         tools, document = ws.strips["tools"], ws.strips["document"]
         self.assertEqual(tools._tip(event(20, 20)), tips.KEEP_FIRST)
-        self.assertEqual(document._tip(event(200, 20)), tips.KEEP_FIRST)
+        # Round 2 #16: Fit only changes the view, so it stays on while results wait (Undo above still says why).
+        self.assertEqual(document._tip(event(200, 20)), "Fit, actual pixels and zoom")
         strip._down(event(TOOLS["select"], 27))
         strip._up(event(TOOLS["select"], 27))
         self.assertEqual(self.toast(), tips.KEEP_FIRST)

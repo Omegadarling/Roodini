@@ -1134,6 +1134,72 @@ class CanvasTests(unittest.TestCase):
         self.assertIsNotNone(ws.side)
         service.start.assert_not_called()
 
+    def _waiting_results(self, spot=None, batch=1):
+        service = self.service
+        service.layers = [SimpleNamespace(label="Edit", origin=SimpleNamespace(width=24, height=24),
+                                          rgba=bytes(24 * 24 * 4))]
+        service.image = SimpleNamespace(index=0, name="Lake.pcraft")
+        service.state.snapshot.return_value.update(state="done", kind="fill", variations=["Edit"], variationSet=batch,
+                                                   shown=0, spot=spot)
+
+    def test_view_tools_stay_on_while_results_wait_and_the_size_label_goes(self):
+        ws = self.canvas
+        ws.sync()
+        self.assertIn("selection", ws.strips)
+        self.assertIsNotNone(ws.strips["selection"].point)
+        self._waiting_results()
+        ws.sync()
+        self.assertEqual(ws.main.name, "results")
+        self.assertIsNone(ws.strips["selection"].point)  # off the picture while the results wait
+        tools = {hit[4] for hit in ws.strips["tools"].hits}
+        self.assertTrue({"edges", "screen"} <= tools)
+        self.assertFalse({"undo", "redo"} & tools)
+        self.assertIn("view", {hit[4] for hit in ws.strips["document"].hits})
+        self.service.layers = []
+        self.service.state.snapshot.return_value.update(state="idle", variations=[], spot=None)
+        ws.sync()
+        self.assertIsNotNone(ws.strips["selection"].point)
+
+    def test_the_size_label_hides_during_a_job_but_not_during_select(self):
+        ws, state = self.canvas, self.service.state.snapshot.return_value
+        self.service.busy.return_value = True
+        for kind, shown in (("fill", False), ("select", True)):
+            with self.subTest(kind=kind):
+                state.update(state="running", fraction=0.3, elapsed=4, text="Painting", kind=kind, title="Edit",
+                             previewSeq=1)
+                ws.sync()
+                strip = ws.strips.get("selection")
+                self.assertEqual(bool(strip and strip.point is not None), shown)
+
+    def test_the_results_card_moves_off_the_spot_once_per_batch(self):
+        ws = self.canvas
+        self._waiting_results()
+        ws.sync()
+        usual = ws.main.point
+        # The spot right under the card's usual place, in picture pixels of a 1:1 view of a window filling the screen.
+        x, y = usual[0] + 100, usual[1] + 30
+        self.pc["view"] = {"document": [0, "Lake.pcraft"], "zoom": 1.0, "center": [960, 540],
+                           "canvas": [0, 0, 1920, 1080], "window": [1920, 1080], "ppp": 1.0}
+        self._waiting_results(spot=[x, y, x + 200, y + 80], batch=2)
+        ws.sync()
+        moved = ws.main.point
+        self.assertLess(moved[1], usual[1])
+        # Zooming does not flip it during the batch.
+        self.pc["view"] = dict(self.pc["view"], zoom=0.25)
+        ws.sync()
+        self.assertEqual(ws.main.point, moved)
+        # A drag during the review is kept.
+        ws.main.point = (usual[0], usual[1] - 40)
+        ws.pin(ws.main)
+        ws.sync()
+        self.assertEqual(ws.main.point[1], usual[1] - 40)
+        # Another picture's view tells nothing about this one: the usual place.
+        ws.reset("results")
+        self.pc["view"] = dict(self.pc["view"], document=[1, "Other.png"], zoom=1.0)
+        self._waiting_results(spot=[x, y, x + 200, y + 80], batch=3)
+        ws.sync()
+        self.assertEqual(ws.main.point, usual)
+
     def test_compact_mode_and_progress(self):
         ws = self.canvas
         self.tether.rect.return_value = (0, 0, 820, 640)

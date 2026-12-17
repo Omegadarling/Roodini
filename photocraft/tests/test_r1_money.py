@@ -746,8 +746,8 @@ if tk is not None:
             self.service.state.snapshot.return_value = {"state": "done", "kind": "generate", "message": text,
                                                         "notices": [text], "variationSet": 7, "variations": []}
             self.ws.sync()
-            self.assertIsNotNone(self.ws.toast)
-            self.assertIn(text, [w.cget("text") for w in widgets(self.ws.toast.body, tk.Label)])
+            # Round 2 (#15): on the Generate card's line, which stays, instead of a toast that goes.
+            self.assertEqual((self.ws.told["text"], self.ws.told["tool"]), (text, "generate"))
 
     class ResultTitle(unittest.TestCase):
         def setUp(self):
@@ -786,8 +786,9 @@ if tk is not None:
         def test_the_results_card_title_names_the_provider_and_the_cost(self):
             review = canvas_results.results(self.card).__self__
             self.assertEqual(review.title.cget("text"), "Made by fal.ai · paid")
-            self.assertEqual(ui.tip_of(review.title, SimpleNamespace(x=0, y=0)),
-                             "Made by fal.ai · paid\nAutomatic used fal.ai (FLUX.1 Fill Pro), a paid service.")
+            # Round 2 (#15): the tooltip names the method; the notes are on the card's line, readable without hovering.
+            self.assertEqual(ui.tip_of(review.title, SimpleNamespace(x=0, y=0)), "Made by fal.ai · paid")
+            self.assertEqual(review.line.text["text"], "Automatic used fal.ai (FLUX.1 Fill Pro), a paid service.")
             # Short enough for one line of the card's title.
             self.assertLess(self.card.bar.fonts.bold.measure(review.title.cget("text")),
                             int(review.title.cget("wraplength")))

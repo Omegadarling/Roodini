@@ -224,44 +224,130 @@ class ReviewTests(unittest.TestCase):
         self.ws.submit.assert_called_once()
         self.service.keep.assert_not_called()
 
-    def test_hold_and_compare_use_only_copies(self):
-        review = canvas_results.results(self.card).__self__
-        review.hold(None)
-        self.ws.panel.assert_called_once_with("compare")
-        self.assertTrue(self.ws._hold_original)
-        overlay = self.make_card()
-        canvas_results.compare(overlay)
-        self.run_callback()
-        review.release(None)
-        self.ws.panel.assert_called_with(None)
-        self.assertFalse(self.ws._hold_original)
-        temporary = self.service.bridge._read_snapshot.call_args.args[0]
-        self.assertEqual(temporary.excluded_layers, (1, 2, 3))
-        self.assertFalse(hasattr(self.service.image, "excluded_layers"))
-        overlay.cleanup()
-        second = self.make_card()
-        refresh = canvas_results.compare(second)
-        surface = next(w for w in second.body.winfo_children() if isinstance(w, tk.Canvas))
-        self.assertEqual([surface.itemcget(i, "text") for i in surface.find_all()],
-                         ["Loading original…", "Loading result…"])
-        self.run_callback()
-        self.assertEqual([surface.type(i) for i in surface.find_all()], ["image", "text"])
+    def use_review(self, size=(900, 600), square=(400, 250, 480, 330)):
+        """Real results over a real original: red squares over blue, the job's first read (spot.Review)."""
+        from openfill_photocraft import spot
+        from openfill_photocraft.bridge import PCLayer
+
+        from openfill.geometry import Rect
+
+        mask = Image.new("L", size, 0)
+        mask.paste(255, square)
+        self.service.layers.clear()
+        self.service.state.variations.clear()
+        for i in range(3):
+            colour = (255, 40 * i, 0, 255)
+            self.service.layers.append(PCLayer(i + 1, f"Result {i + 1}", Rect(0, 0, *size),
+                                               Image.new("RGBA", size, colour).tobytes(), mask_kind="pixels",
+                                               mask=mask.tobytes(), label=f"Method {i + 1}"))
+            self.service.state.variations.append(f"Result {i + 1}")
+        self.service.review = spot.Review.build(Image.new("RGBA", size, (0, 0, 255, 255)), (0, 0),
+                                                self.service.layers)
+        return self.service.review
+
+    def surface(self, card):
+        return next(w for w in card.body.winfo_children() if isinstance(w, tk.Canvas))
+
+    def caption(self, card):
+        frame = card.body.winfo_children()[-1]
+        return next(w for w in frame.winfo_children() if isinstance(w, tk.Label))["text"]
+
+    def test_compare_draws_from_memory_at_full_size(self):
+        self.use_review()
+        card = self.make_card()
+        refresh = canvas_results.compare(card)
+        surface = self.surface(card)
+        self.assertEqual([surface.itemcget(i, "text") for i in surface.find_all()], ["Loading…", "Loading…"])
         self.run_callback()
         self.assertEqual([surface.type(i) for i in surface.find_all()], ["image", "image"])
+        self.assertEqual(self.caption(card), "Original  /  Result 1 · shown at full size")
         refresh()
-        self.assertEqual(self.service.bridge._read_snapshot.call_count, 3)
-        self.service.show_variation.assert_not_called()
-        self.service.keep.assert_not_called()
-        second.cleanup()
-
-    def test_comparison_checks_current_document_and_batch(self):
-        with self.assertRaises(RuntimeError):
-            canvas_results._capture(self.service, (11, 0), True, (240, 225))
-        self.service.image.name = "Another"
-        with self.assertRaises(RuntimeError):
-            canvas_results._capture(self.service, (12, 0), False, (240, 225))
         self.service.bridge._read_snapshot.assert_not_called()
-        self.assertFalse(self.service._operation_lock.locked())
+        self.service.bridge.active_image.assert_not_called()
+        self.service.client.assert_not_called()
+        self.service.show_variation.assert_not_called()
+        # Another picture in front or a renamed tab changes nothing: the pictures are the batch's own.
+        self.service.image.name = "Lake copy.pcraft"
+        self.pick(1)
+        refresh()
+        self.run_callback()
+        self.assertEqual(self.caption(card), "Original  /  Result 2 · shown at full size")
+        card.cleanup()
+
+    def test_compare_without_a_kept_original_says_so_and_shows_the_result(self):
+        self.use_review()
+        self.service.review = None
+        card = self.make_card()
+        canvas_results.compare(card)
+        self.run_callback()
+        surface = self.surface(card)
+        texts = [surface.itemcget(i, "text") for i in surface.find_all() if surface.type(i) == "text"]
+        self.assertEqual(texts, [canvas_results.NO_ORIGINAL])
+        self.assertIn("image", [surface.type(i) for i in surface.find_all()])
+        card.cleanup()
+
+    def test_hold_flips_the_right_picture_of_an_open_compare(self):
+        self.use_review()
+        card = self.make_card()
+        refresh = canvas_results.compare(card)
+        self.run_callback()
+        self.ws.side, self.ws.side_key = SimpleNamespace(refresh=refresh), "compare"
+        review = canvas_results.results(self.card).__self__
+        review.hold(None)
+        self.assertTrue(self.ws._hold_original)
+        self.ws.panel.assert_not_called()  # no close and reopen
+        self.assertEqual(self.caption(card), "Original  /  Original · release to see Result 1")
+        review.release(None)
+        self.assertFalse(self.ws._hold_original)
+        self.assertEqual(self.caption(card), "Original  /  Result 1 · shown at full size")
+        self.ws.panel.assert_not_called()
+        # Without Compare open, Hold opens the single Original card, from memory too.
+        self.ws.side = None
+        review.hold(None)
+        self.ws.panel.assert_called_once_with("compare")
+        held = self.make_card()
+        canvas_results.compare(held)
+        self.run_callback()
+        self.assertEqual(self.caption(held), "Release to return to your result")
+        review.release(None)
+        self.ws.panel.assert_called_with(None)
+        self.service.bridge._read_snapshot.assert_not_called()
+        card.cleanup()
+        held.cleanup()
+
+    def test_thumbnails_show_the_changed_area(self):
+        from openfill_photocraft import spot
+
+        # A red square in a corner of a wide result: the old thumbnail, cut from the middle, showed blue.
+        self.use_review(size=(1600, 400), square=(1450, 300, 1550, 380))
+        review = canvas_results.results(self.card).__self__
+        thumbs = [w for w in review.strip.winfo_children() if isinstance(w, tk.Canvas)]
+        self.assertEqual(len(thumbs), 3)
+        pictures = review._thumbnails(tuple(self.service.layers), 12, (105, 73), range(3))
+        boxes = {key[2] for key in review._pictures}
+        self.assertEqual(len(boxes), 1)  # one area for the whole batch
+        middle = pictures[0].getpixel((pictures[0].width // 2, pictures[0].height // 2))
+        self.assertEqual(middle[:2], (255, 0))
+        # + More with a larger spot cuts every thumbnail again.
+        before = review.thumbs_key
+        self.service.review = spot.Review.build(Image.new("RGBA", (1600, 400), (0, 0, 255, 255)), (0, 0),
+                                                [*self.service.layers[:1], self.service.layers[1]])
+        self.service.state.spot = (0, 0, 10, 10)
+        review.refresh()
+        self.assertNotEqual(review.thumbs_key, before)
+
+    def test_wide_windows_get_larger_thumbnails(self):
+        self.use_review()
+        for width, expected in ((1440, 83), (1800, 108)):
+            with self.subTest(width=width):
+                self.ws.width = width
+                card = self.make_card()
+                review = canvas_results.results(card).__self__
+                self.root.update_idletasks()
+                thumbs = [w for w in review.strip.winfo_children() if isinstance(w, tk.Canvas)]
+                self.assertEqual(int(thumbs[0]["height"]), expected)
+                self.assertLessEqual(card.body.winfo_reqwidth(), width - 14)
+                card.cleanup()
 
     def test_cancel_and_preview(self):
         st = self.service.state

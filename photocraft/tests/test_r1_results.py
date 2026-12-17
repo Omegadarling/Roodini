@@ -968,7 +968,9 @@ class KeepButtonTests(unittest.TestCase):
         card, review = self.review()
         review.act("selected")
         self.run_callback()
-        self.ws.notice.assert_called_once_with(SEVERAL_VISIBLE)
+        # Round 2 (#15): on the card's own line, which stays while the card does.
+        self.assertEqual(review.line.text["text"], SEVERAL_VISIBLE)
+        self.ws.notice.assert_not_called()
         self.assertFalse(review.closed)
         card.close.assert_not_called()
 

@@ -67,7 +67,8 @@ class Card:
         self.window = w = tk.Toplevel(ws.bar.root, bg=LINE)
         w.withdraw()
         title = name.removeprefix("panel:")
-        title = {"engine": "Computer", "fill": "Edit", "refine": "Refine selection", "held": "Results"}.get(
+        title = {"engine": "Computer", "fill": "Edit", "refine": "Refine selection", "held": "Results",
+                 "said": "Remove"}.get(
             title, title.title())
         w.title("OpenFill · " + title)
         if isinstance(getattr(self.bar, "mac_menu", None), tk.Menu):
@@ -153,6 +154,8 @@ class Card:
             self.ws.panel(None)
         elif self.ws.toast is self:
             self.ws.notice("")
+        elif getattr(self.ws, "said", None) is self:
+            self.ws.dismiss()  # the Remove bar's line (canvas_say.dock): it goes, the bar stays
         else:
             self.ws.fold()
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Submit Canvas choices through the guarded job service."""
 
-from . import layer_scope
+from . import layer_scope, outcome
 from .canvas_cloud import manual as cloud_model
 from .canvas_work import CanvasRequest
 from .edit_plan import AUTO_EDIT
@@ -133,7 +133,7 @@ def submit(ws, margins=None, *, skip_references=False):
                 params["generation_settings"] = values
         service.start(kind, params)
     except Exception as err:  # noqa: BLE001 - service reports setup and stale-document errors here
-        ws.notice(str(err))
+        ws.notice(outcome.refusal(err))
         return
     if mode == "fill":
         ws.skipped_references = skipping  # + More then goes on as this batch did (canvas_results._Results.act)
@@ -183,7 +183,7 @@ def add_repair(ws, method):
     try:
         service.start("fill", body)
     except Exception as err:  # noqa: BLE001 - service reports setup and stale-document errors here
-        ws.notice(str(err))
+        ws.notice(outcome.refusal(err))
         return
     if not independent:
         bar.settings_view.generation_submitted()

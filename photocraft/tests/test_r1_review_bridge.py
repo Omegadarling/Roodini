@@ -361,7 +361,7 @@ class ModeRefusedBeforeTheWait(bridgeio.BridgeCase):
         self.assertEqual([told for _, told in waits], [[CONVERTED["cmyk"]]])
         svc.app.generative_fill.assert_called_once()
         self.assertEqual(svc.state.notices, [CONVERTED["cmyk"]])  # once, not again after the wait
-        self.assertIn("the engine stops here", svc.state.message)
+        self.assertIn("the engine stops here", svc.state.detail)  # round 2 #15: the engine's text is in Details
 
     def test_a_new_picture_from_generate_waits_without_looking_at_the_picture_in_front(self):
         _pc, svc, waits = self.service("Indexed")  # the picture in front has nothing to do with a new picture
@@ -370,7 +370,7 @@ class ModeRefusedBeforeTheWait(bridgeio.BridgeCase):
                                          "_canvas_request": CanvasRequest(new_image=True)})
         self.assertEqual(waits, [(0, [])])
         svc.app.text_to_image.assert_called_once()
-        self.assertIn("the engine stops here", svc.state.message)
+        self.assertIn("the engine stops here", svc.state.detail)  # round 2 #15: the engine's text is in Details
 
 
 class LeftBehindNames(bridgeio.BridgeCase):

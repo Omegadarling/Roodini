@@ -32,9 +32,9 @@ def refused_by_cause():
 class MissedTests(unittest.TestCase):
     def test_an_engine_that_is_off_is_named_as_off_not_as_busy(self):
         self.assertEqual(_missed(EngineNotRunning("No engine is running at http://127.0.0.1:8000.")), "off")
-        self.assertIn("not running", CAST_MISSED["off"])
+        self.assertIn("not answering", CAST_MISSED["off"])
         self.assertNotIn("busy", CAST_MISSED["off"])
-        self.assertIn("Select them too", CAST_MISSED["off"])
+        self.assertIn("add it to the selection", CAST_MISSED["off"])
 
     def test_an_engine_that_did_not_answer_in_time_was_busy(self):
         for problem in (EngineBusy("ComfyUI is not answering."), BackendUnavailable("Studio is not answering."),
@@ -167,7 +167,7 @@ class RimStepTests(Fakes, unittest.TestCase):
                 image = PCImage(svc.bridge, "doc", 0)
                 self.assertEqual(svc._remove(image, {"removal": "rorem"}, 7, 1), ["layer"])
                 self.assertEqual(image.widened.getpixel((183, 150)), 255)   # the rim still took the shaded edge
-                self.assertEqual(svc.state.notices, [CAST_MISSED[why], cast.notice(RIM_ONLY_WORDS)])
+                self.assertEqual(svc.state.notices, [cast.missed(why, "this computer"), cast.notice(RIM_ONLY_WORDS)])
                 self.assertNotIn(cast.notice(RIM_WORDS), svc.state.notices)
                 self.assertEqual(svc._cast_words, RIM_ONLY_WORDS)   # and the choice note records what was taken
         self.assertIn("contact shadow", cast.notice(RIM_ONLY_WORDS))

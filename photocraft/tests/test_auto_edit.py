@@ -519,7 +519,7 @@ class AutomaticTests(unittest.TestCase):
         svc.state.stage, svc.state.stage_word = (1, 2), "Edit"
         svc.app.job_state = svc.state
         WebRunner(svc.app, "Generative Fill", "Qwen")._progress(0.5, "Sampling")
-        self.assertEqual((svc.state.text, svc.state.fraction), ("Edit 2 of 2: Sampling", 0.75))
+        self.assertEqual((svc.state.text, svc.state.fraction), ("Drawing result 2 of 2…", 0.75))
 
     def test_keeping_one_of_two_edits_is_noted_without_the_prompt(self):
         svc = service(self.profile, {QWEN21_LIGHTNING_ID: "red", TURBO_ID: "blue"})

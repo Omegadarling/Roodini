@@ -131,9 +131,14 @@ class EngineBusy(BackendUnavailable):
     """The engine takes connections but did not answer for ``PATIENCE`` seconds: it is running, busy elsewhere."""
 
 
+class SelectModelMissing(ValueError):
+    """This ComfyUI cannot run Select at all: no Detect node, no encoder or no way to return answers in words.
+    Still a ValueError, as these always were, so every handler of one still catches it."""
+
+
 def encoder(client):
     if "WeVisOneDetect" not in client.object_info("WeVisOneDetect"):
-        raise ValueError(
+        raise SelectModelMissing(
             "This ComfyUI needs the WeVisOne-VL Detect node. Update ComfyUI or choose a compatible source."
         )
     choices = []
@@ -142,7 +147,8 @@ def encoder(client):
         if match:
             choices.append((int(match[1]), match[2].lower() == "bf16", name))
     if not choices:
-        raise ValueError("Install a Comfy-Org WeVisOne-VL encoder in ComfyUI/models/text_encoders, then try again.")
+        raise SelectModelMissing(
+            "Install a Comfy-Org WeVisOne-VL encoder in ComfyUI/models/text_encoders, then try again.")
     return max(choices)[2]  # pass the loader's exact path back, including its separators
 
 
@@ -216,7 +222,7 @@ def questions(client, name, cancel=lambda: False, seconds=60.0, *, answers=None)
     them together: this is a courtesy to a removal, which goes ahead without it rather than wait
     behind somebody else's render."""
     if "PreviewAny" not in client.object_info("PreviewAny"):
-        raise ValueError("This ComfyUI cannot return the selection model's answers in words.")
+        raise SelectModelMissing("This ComfyUI cannot return the selection model's answers in words.")
     uploaded = {}
     until = time.monotonic() + seconds
 

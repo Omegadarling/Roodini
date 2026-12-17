@@ -36,10 +36,13 @@ from .local_removal import _dilate, grow_support
 from .pieces import pieces
 from .wevisone import model_frame, named  # noqa: F401 - ``named`` is part of this module's vocabulary
 
-OPTION = "With its shadow and reflection"  # the Remove option's label, in both panels
+OPTION = "Include shadows and reflections"  # the Remove option's label, on the Remove bar and in the browser view
 SECONDS = 30.0  # all the questions of one removal together; past that it goes ahead without them
-# What the artist is told when the engine could not be asked in that time, since the shadow then stays.
-BUSY = "The engine was too busy to look for the object's shadow and reflection. Select them too if they should go."
+# What the artist is told when nothing was taken along, so the shadow, if there is one, stays: the look-up asked and
+# found none, a hand-picked cloud model does not look, or the computer could not be asked (``missed``).
+ADD_IT = "If you can see one, add it to the selection."
+NOT_FOUND = "No shadow or reflection was found. " + ADD_IT
+CLOUD_NO_SHADOW = "This cloud model does not look for shadows. " + ADD_IT
 NAME_PROMPT = "What is the main object in this image? Answer with a short noun phrase."
 KINDS = ("shadow", "reflection")
 WORK = 512        # the checks run on a copy this long on its longer side
@@ -89,6 +92,29 @@ LARGEST = 3.0     # and nothing over this many times is taken
 AGREE = 0.7       # overlap (intersection over union) at which the two questions found the same place
 FRAME = 0.25      # nor anything over this share of the picture
 PENUMBRA = 0.08   # the find is grown by this share of the square root of its area, to take the soft edge along
+# A loose selection (an oval, a box or a brush around the object) holds the object, but the model's matte for its
+# name covers only a fifth to a third of it, so no name leads back and nothing was asked about its shadow. With
+# LOOSE on, a name whose mattes lie at least INSIDE within the selection, and make up LOOSE_MIN of it or more,
+# stands for the object: its outline is then the selection the shadow questions are asked about. The thresholds are
+# first guesses from synthetic geometry, so LOOSE stays off until a GPU replay of loose and boxed selections
+# (tests/eval_cast.py find --variants loose,box) shows no wrong shadow where today nothing is taken.
+LOOSE = False
+INSIDE = 0.9
+LOOSE_MIN = 0.05
+
+
+def missed(why: str, computer: str) -> str:
+    """Why no shadow was looked for: the computer Select uses was "off" (not answering), "busy", or cannot run
+    Select at all ("model"). ``computer`` is its name, or "this computer"."""
+    name = computer[:1].upper() + computer[1:]
+    if why == "model":
+        return f"No shadow was looked for: {computer} cannot run Select. " + ADD_IT
+    if why == "off":
+        return f"{name} is not answering, so no shadow was looked for. " + ADD_IT
+    return f"{name} was too busy to look for a shadow. " + ADD_IT
+
+
+BUSY = missed("busy", "the selection engine")
 
 
 @dataclass(frozen=True)
@@ -96,17 +122,21 @@ class Cast:
     """``mask``: what to add to the selection (canvas-sized, soft), or None. ``words``: what it is, for
     a notice ("shadow", "reflection", "shadow and reflection", or "shadow or reflection" when the model
     put both names on one place). ``name``: the model's name for the object, "" when none led back to
-    the selection."""
+    the selection. ``looked``: how the look-up ended, for what the artist is told: "found", "none" (asked, nothing
+    taken), "unnamed" (no name led back), "covered" (what it found is already selected), "whole" (the selection is
+    most of the picture) or "" (not looked). ``outline``: the object inside a loose selection (LOOSE), else None."""
 
     mask: Image.Image | None = None
     words: str = ""
     name: str = ""
+    looked: str = ""
+    outline: Image.Image | None = None
 
 
 def notice(words: str) -> str:
     """What the artist is told when more than the selection was removed."""
     several = " and " in words
-    return (f"The object's {words} {'were' if several else 'was'} removed too. "
+    return (f"Its {words} {'were' if several else 'was'} removed too. "
             f"Untick “{OPTION}” to keep {'them' if several else 'it'}.")
 
 
@@ -164,6 +194,53 @@ def back(found: list[Image.Image], chosen: Image.Image) -> dict:
                     row["counted"] = "pieces"
         rows.append(row)
     return {"covered": inside / max(1, _count(chosen)), "each": rows, "leads_back": inside >= needed}
+
+
+def inside(found: list[Image.Image], chosen: Image.Image) -> Image.Image | None:
+    """The object inside a loose selection (LOOSE): the union of the name's mattes whose solid part lies at least
+    INSIDE within the selection, when that union is LOOSE_MIN of the selection or more. None otherwise: a matte cut
+    by the selection, a speck in a large lasso, or a name whose matte lies elsewhere."""
+    union, total = None, max(1, _count(chosen))
+    for matte in found:
+        solid = _solid(matte)
+        size = _count(solid)
+        if size and _count(ImageChops.darker(solid, chosen)) >= INSIDE * size:
+            union = solid if union is None else ImageChops.lighter(union, solid)
+    if union is None or _count(union) < LOOSE_MIN * total:
+        return None
+    return union
+
+
+def _loose_alikes(mattes: list[Image.Image], outline: Image.Image,
+                  low: Image.Image) -> tuple[Image.Image, list[Alike], int] | None:
+    """As ``_look_alikes``, for a loose selection: the name's other mattes, from SPECK of the object up, are
+    look-alikes, so a same-name neighbour outside the selection keeps its own shadow."""
+    theirs, speck = [], SPECK * _count(outline)
+    for matte in mattes:
+        for piece in pieces(_solid(matte)):
+            size = _count(piece)
+            if _count(ImageChops.darker(piece, outline)) < LEADS_BACK * max(1, size) and size >= speck:
+                theirs.append(piece)
+    if not theirs:
+        return None
+    box = low.getbbox()
+    reach = max(2, round(max(box[2] - box[0], box[3] - box[1]) * NEAR))
+    place = outline.getbbox()
+
+    def shrunk(mask: Image.Image) -> Image.Image:
+        return _solid(mask.resize(low.size, Image.Resampling.BILINEAR), 1)
+
+    others = [Alike(small, piece, _mirror_place(place, piece.getbbox()))
+              for small, piece in zip(map(shrunk, theirs), theirs, strict=True) if small.getbbox() is not None]
+    return (shrunk(outline), others, reach) if others else None
+
+
+def _covered(matte: Image.Image, low: Image.Image) -> bool:
+    """Whether a find lies mostly inside the selection (the artist selected the shadow too): measure then drops it
+    as the object again, and nothing needs saying."""
+    solid = _solid(matte, SURE)
+    size = _count(solid)
+    return bool(size) and _count(ImageChops.darker(solid, low)) >= OWN * size
 
 
 def leads_back(found: list[Image.Image], chosen: Image.Image) -> bool:
@@ -433,10 +510,13 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
     image = image.convert("RGB")
     frame = model_frame(image)
     chosen = _solid(selection if selection.size == frame.size else selection.resize(frame.size, Image.Resampling.BILINEAR))
-    if chosen.getbbox() is None or _count(chosen) > WHOLE * frame.width * frame.height:
+    if chosen.getbbox() is None:
         return Cast()
+    if _count(chosen) > WHOLE * frame.width * frame.height:
+        return Cast(looked="whole")
     notes = answers if answers is not None else []
     name, tried, alike, led = "", set(), False, ([], [])
+    loose = None  # (label, mattes, outline) of the largest object inside a loose selection (LOOSE)
     for number, picture in enumerate(name_pictures(image, selection), 1):
         if cancelled():
             return Cast()
@@ -453,12 +533,23 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
             name, led = label, (mattes, note["each"])
             alike = not any(row["counted"] == "whole" for row in note["each"])
             break
+        if LOOSE:
+            # Not a name that leads back, but maybe the object inside a loose selection. The loop goes on, so a
+            # later picture whose name does lead back still wins: every tight selection is asked as before.
+            outline = inside(mattes, chosen)
+            if outline is not None and (loose is None or _count(outline) > _count(loose[2])):
+                loose = label, mattes, outline
+    outline = None
+    if not name and loose is not None:
+        name, mattes, outline = loose
+        chosen = outline
+        notes.append({"question": "loose", "name": name, "loose": True})
     if not name:
-        return Cast()
+        return Cast(looked="unnamed")
     small = _small(frame)
     low = _solid(chosen.resize(small.size, Image.Resampling.BILINEAR))
     if low.getbbox() is None:
-        return Cast(name=name)
+        return Cast(name=name, looked="none", outline=outline)
     # When the name led back only through a piece of a matte, the model put look-alikes into one matte, and
     # it puts their shadows into one matte as well: judged whole, every look-alike's shadow would go while
     # the look-alikes stay. Then only the pieces of a find that reach the selected object count, and of those
@@ -466,6 +557,11 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
     # counted whole keeps the whole matte, so a shadow broken in two by a kerb is still taken whole.
     reach = _reach(chosen) if alike else None
     alikes = _look_alikes(*led, chosen, low) if alike else None
+    if outline is not None:
+        alikes = _loose_alikes(mattes, outline, low)
+        alike = alikes is not None
+        reach = _reach(chosen) if alike else None
+    covered = False
     found: dict[str, list[dict]] = {}
     for kind in KINDS:
         if cancelled():
@@ -488,9 +584,12 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
                 judged, note["pieces"], note["theirs"] = _own(matte, reach, alikes)
             if judged.getextrema()[1] < 8:
                 continue
-            note["measure"] = measure(small, low, judged.resize(small.size, Image.Resampling.BILINEAR))
+            shrunk = judged.resize(small.size, Image.Resampling.BILINEAR)
+            note["measure"] = measure(small, low, shrunk)
             if note["measure"] is not None:
                 found.setdefault(kind, []).append({**note["measure"], "matte": judged, "note": note})
+            elif _covered(shrunk, low):
+                covered = True
     kept = accepted(found)
     faint = automatic and not kept and not alike
     if faint:
@@ -500,7 +599,7 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
 
             kept = glint(small, low, found)
     if not kept:
-        return Cast(name=name)
+        return Cast(name=name, looked="covered" if covered else "none", outline=outline)
     mask = Image.new("L", frame.size)
     for _kind, item in kept:
         item["note"]["kept"] = True
@@ -525,4 +624,6 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
         any(_same_place(item["solid"], other["solid"]) >= AGREE for other_kind, other in kept if other_kind != kind)
         for kind, item in kept
     )
-    return Cast(mask, " or ".join(kinds) if one_place else " and ".join(kinds), name)
+    if outline is not None and outline.size != image.size:
+        outline = outline.resize(image.size, Image.Resampling.BILINEAR)
+    return Cast(mask, " or ".join(kinds) if one_place else " and ".join(kinds), name, "found", outline)
