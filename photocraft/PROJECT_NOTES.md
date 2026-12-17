@@ -1,5 +1,21 @@
 # OpenFill for PhotoCraft development notes
 
+## 0.45.0 · Usability round 1 · 2026-12-17
+
+Round 1 of the 0.44.3 usability review: ten changes the review suggested and three more from a second reviewer, then the fixes from an independent code review of the round.
+
+Keep decides by the Layers panel, not by OpenFill's own record. An eye click there is a history step and moves the revision, so the unchanged fast path no longer applies after one. A result counts as shown only when its eye and every folder above it are on. With several shown, refuse with SEVERAL_VISIBLE and delete nothing. Expand's show_variation reads the eyes before it switches, like _switch_result. PhotoCraft puts a copy into an open top folder, so _copy_on_top closes it with layer.setExpanded and opens it again afterwards. commit clears pending as soon as the copy returns and retries the read-back once, so finish never copies the results twice.
+
+Automatic gets keys only with allow_automatic. The switch lives in cloud-automatic.json beside cloud-services.json, and only {"allow_automatic": true} counts. 0.44.3's validator refuses unknown fields and then drops every saved key, so a rollback must never find the switch in the main file. canvas_cloud.paid_line names every provider a route may use, for an expansion both rectangular shapes. + More stays local, also after its picture was closed. Cancel names a provider the job's model field showed while a request was out. Ratings keep the earlier method names (canvas_results._filed_as).
+
+Helpers use fixed names claimed under _NAMING with an exclusive create: OpenFill layer.png, layer 2 to 8, and OpenFill mask.png. _opened finds the helper's tab by that name and brings it back if the artist clicked away. Never act on the tab in front after app.open. A name whose file is over an hour old and open in no tab is taken back. eight_bit converts 16-bit grey before any 8-bit conversion, for selections, references and cloud results. check_mode refuses Indexed, Bitmap and Multichannel before the engine warm-up. CMYK and Lab carry on with a notice.
+
+txt2img_size(crop=True) draws the 4:1 box that covers a longer area, capped at TXT2IMG_CROP_COST (twice) the uncropped area, and the bridge crops it (cover_box, _fitted). Only an io with crops_long_boxes asks for the crop, which today means PhotoCraftBridge. The GIMP plug-in keeps 0.44.3's sizes and squashes, so port the crop to gimp_io before changing that.
+
+The tether skips tool, cloaked, empty and off-screen windows. While the window it found is under 420 x 320 it looks again every second, staying with the same process. Drafts are keyed by selection_advice.picture_key: the tab's file, or the tab index for a picture never saved, plus name and canvas size. Queued Undo, Redo, view and Grow clicks carry the tab and file. A press on a live control never drags its strip, but a switched-off spot with a reason (explain) drags like background. A click is a release within SLACK (8 px), and a new card ignores clicks for SETTLE (0.5 s). Esc never hides the toolbars. Placeholders are labels over the box, never part of its value. A number field selects its value on a click and a paste replaces it, also on X11.
+
+Tests: test_r1_*.py, test_r1_review_*.py and test_r1_merge_followups.py. A test that right-clicks a card must patch Workspace.context_menu, because tk_popup is modal on Windows and hangs the module. The tether stand-in tests and test_fibo_context_ui need an interactive desktop. Compile the tree with Python 3.10, the oldest supported version.
+
 ## 0.44.3 · Canvas dropdowns · 2026-12-16
 
 All Canvas down arrows open native menus. Use canvas_dropdown.show for model buttons and the drawn strip actions. The hit rectangle determines the anchor in compact and full layouts. Use the live menu inventory, including provider labels and Automatic. Check tool, job and model identity again on delayed dispatch. Keep the original document key for view commands. Grow presets only set the increment. The custom amount, model details and computer configuration still have explicit menu items.

@@ -627,9 +627,7 @@ class Bar:
         from . import tips
 
         c = tips.CONTROLS
-        ui.tip(self.pill_canvas, lambda _event: (
-            "Waiting for PhotoCraft. Enlarge its window to show OpenFill." if self.canvas_waiting else c["pill"]
-        ))
+        ui.tip(self.pill_canvas, lambda _event: self._pill_tip())
         self.modes.set_tips(lambda key: c.get(f"mode.{key}", ""))
         self.edit_tools.set_tips(lambda key: c.get(f"tool.{key}", ""))
         ui.tip(self.context_row, c["context"])
@@ -651,6 +649,16 @@ class Bar:
         ui.tip(self.keep_button, c["keep"])
         ui.tip(self.go, lambda _event: c.get(f"go.{self.tab.get()}", ""))
         ui.tip(self.cancel_button, c["cancel"])
+
+    def _pill_tip(self) -> str:
+        from . import tips
+
+        if not self.canvas_waiting:
+            return tips.CONTROLS["pill"]
+        if self.tether.available and not self.tied:
+            # PhotoCraft's main window is not on screen yet, as at a first start: nothing to enlarge.
+            return "Waiting for PhotoCraft's window to open. OpenFill appears on it by itself."
+        return "Waiting for PhotoCraft. Enlarge its window to show OpenFill."
 
     def _model_tip(self, label: str) -> str:
         """What the Model (or Method) entry ``label`` is good and bad at."""
@@ -797,6 +805,7 @@ class Bar:
         self.canvas_bars = Workspace(self)
         self.tied = False
         self._pc_rect = None
+        self._pill_owner = 0
         self.root.update_idletasks()
         self._tie()
         self.canvas_bars.open()
@@ -804,6 +813,7 @@ class Bar:
     def _tie(self) -> None:
         if not self.tied and self.tether.available and self.tether.attach(self.pill):
             self.tied = True
+            self._pill_owner = self.tether.hwnd
             self._pc_rect = self.tether.rect()
             self.pill.attributes("-topmost", False)
 
@@ -819,6 +829,10 @@ class Bar:
                     self.canvas_bars.open()
             return
         rect = self.tether.rect()
+        owner = self.tether.hwnd
+        # Tether can move on to a larger PhotoCraft window. Strips and cards re-attach when they are laid out.
+        if owner and owner != self._pill_owner and self.tether.attach(self.pill):
+            self._pill_owner = owner
         if rect is None or rect == self._pc_rect:
             return
         self._pc_rect = rect
@@ -917,10 +931,7 @@ class Bar:
         if action == "txt2img":
             action = gen.KIND
         if action in (gen.KIND, "fill", "expand", "select", "remove"):
-            if ws.pending or self.service.busy() or self.service.layers:
-                ws.notice("Finish the current operation before switching tools.")
-                return
-            if not ws.navigate(action):
+            if not ws.navigate(action):  # it says why when a job or its results are in the way
                 return
             if action == "remove":
                 if self.remove_scene == AUTO:
@@ -1095,14 +1106,23 @@ class Bar:
         self.ratio_box.set(label)
 
     def creation_size(self, prompt):
+        app, model, inventory = self._size_inputs(prompt)
+        return generate_size.resolve(app, model, self.size_name.get(), self.megapixels.get(), **inventory)
+
+    def crop_note(self, prompt, width, height):
+        """The Generate card's line for an area longer than the model draws ("" for any other area)."""
+        app, model, inventory = self._size_inputs(prompt)
+        return generate_size.crop_note(app, model, width, height, **inventory)
+
+    def _size_inputs(self, prompt):
+        """The engine, the model and the shown inventory that Generate's sizes are worked out from."""
         kind = self.tab.get()
         facts = self.refresher.get()
         rows = {r["id"]: r for r in facts.get("rows") or []}
         shown = {key: rows.get(key, {"name": name}) for name, key in self._model_ids.items()
                  if key != gen.AUTO and not canvas_cloud.manual(key)}
         count = len(self.references.current_rows()) if kind == gen.KIND else 0
-        return generate_size.resolve(self.service.app_for(kind), self._model(), self.size_name.get(),
-                                     self.megapixels.get(), prompt=prompt, references=count, rows=shown)
+        return self.service.app_for(kind), self._model(), {"prompt": prompt, "references": count, "rows": shown}
 
     def creation_params(self, prompt):
         size = self.creation_size(prompt)
@@ -1288,9 +1308,25 @@ class Bar:
             self.prefs["prompts"] = [prompt, *past][:30]
         self._recall_at = -1
 
+    def keep_unsent(self, text: str, replacement: str = "") -> bool:
+        """Call before a prompt field gets ``replacement``: text in it that History does not hold yet goes to the top
+        of History, so a click never loses it. Text already there stays where it is. True when it was added."""
+        text = text.strip()
+        if not text or text == replacement.strip() or text in self.prefs.get("prompts", []):
+            return False
+        self._remember(text)
+        self._save_prefs()
+        return True
+
     def _recall(self, step: int) -> str:
-        """Up and Down in the prompt go through the earlier prompts."""
+        """Up and Down in the prompt go through the earlier prompts. Unsent text goes to the top of History first."""
         past = self.prefs.get("prompts", [])
+        shown = past[self._recall_at] if 0 <= self._recall_at < len(past) else ""
+        text = self.prompt.get().strip()
+        if text and text != shown:
+            self.keep_unsent(text)
+            past = self.prefs.get("prompts", [])
+            self._recall_at = past.index(text)  # Up and Down go on from the typed text, now in History
         if not past:
             return "break"
         self._recall_at = max(-1, min(len(past) - 1, self._recall_at + step))
@@ -1533,7 +1569,7 @@ class Bar:
                 return f"{doc['name']} · new layer in the selection ({sel[2]} × {sel[3]} px)", DIM, "selection"
             return f"{doc['name']} · new layer, {doc.get('width', 0)} × {doc.get('height', 0)} px", DIM, "image"
         if not doc:
-            return "Open an image in PhotoCraft.", DIM, "image"
+            return "Open a picture in PhotoCraft.", DIM, "image"
         if tab == "select":
             if self.service.layers:
                 return "Keep or discard the current choices before changing the selection.", WARN, "info"

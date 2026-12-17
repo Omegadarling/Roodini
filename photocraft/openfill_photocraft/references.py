@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .bridge import eight_bit
+
 MAX_REFERENCES = 15
 MAX_UPLOAD = 16 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
@@ -41,6 +43,8 @@ def decode_reference(name: str, data: bytes) -> Reference:
             if getattr(image, "n_frames", 1) != 1:
                 raise ValueError(f"{name} is animated. Choose a still image.")
             oriented = ImageOps.exif_transpose(image)
+            if oriented.mode.startswith("I"):  # a 16-bit grey PNG: its greys kept, not cut off to white (eight_bit)
+                oriented = eight_bit(oriented)
             oriented.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
             has_alpha = "A" in oriented.getbands() or "transparency" in oriented.info
             cleaned = oriented.convert("RGBA" if has_alpha else "RGB")

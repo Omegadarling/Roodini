@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
-from .selection import MAX_GROW_PIXELS, active, valid_grow_pixels
+from .selection import MAX_GROW_PIXELS, active, key_for, valid_grow_pixels
+from .selection_advice import tab_file
+from .tips import NO_PICTURE
 
+MOVED = "Another picture is in front now. Check it and click again."
 _COMMANDS = {
     "undo": "history.undo",
     "redo": "history.redo",
@@ -20,23 +23,58 @@ _BRUSHES = ("add", "subtract")
 
 def _check_ready(service, document_key: str) -> None:
     if not document_key:
-        raise ValueError("Open an image in PhotoCraft first.")
+        raise ValueError(NO_PICTURE)
     if service.busy():
         raise RuntimeError("Wait for the current operation to finish.")
     if service.layers:
         raise RuntimeError("Keep or discard the current choices first.")
 
 
-def run_editor(service, action: str, document_key: str) -> None:
-    """Run from a worker. Reject stale clicks instead of queueing them behind a job."""
+def _same_tab(view, tab) -> bool:
+    """Whether the tab in front of a ``ui.inspect`` reply is ``tab``, (its place, its file), the tab a click was
+    made in (canvas_bar.Workspace._editor). Two open pictures can share a name. None: the click knows no tab."""
+    return tab is None or ((view.get("session") or {}).get("active"), tab_file(view)) == tuple(tab)
+
+
+def _same_picture(client, expected: str, name: str, tab=None):
+    """The document in front, if it is the one clicked on: the same key or, for a click queued behind
+    OpenFill's own commands (whose steps move the key on), the same name in the same tab."""
+    view = client.call("ui.inspect")
+    doc = view.get("document") or {}
+    if not doc:
+        raise ValueError(NO_PICTURE)
+    index = (view.get("session") or {}).get("active")
+    if key_for(index, doc) != expected and (not name or doc.get("name") != name or not _same_tab(view, tab)):
+        raise ValueError(MOVED)
+    return index, doc
+
+
+def front(service, name: str, tab=None) -> str:
+    """The key of the document in front if it is still ``name`` in the tab ``tab`` and has a selection, else ""."""
+    view = service.client.call("ui.inspect")
+    doc = view.get("document") or {}
+    if not name or doc.get("name") != name or not doc.get("hasSelection") or not _same_tab(view, tab):
+        return ""
+    return key_for((view.get("session") or {}).get("active"), doc)
+
+
+def run_editor(service, action: str, document_key: str, *, name: str | None = None, wait: float = 0.0,
+               tab=None) -> None:
+    """Run from a worker. Reject stale clicks instead of queueing them behind a job.
+
+    ``name`` and ``tab``: the click waited its turn behind OpenFill's own commands, so its key may be from
+    before them; the same picture in front, by name and tab, is enough. ``wait``: how long to wait for
+    another canvas operation."""
     if action not in _COMMANDS and action not in _BRUSHES:
         raise ValueError("Unknown canvas action.")
-    if not service._operation_lock.acquire(blocking=False):
+    lock = service._operation_lock
+    if not (lock.acquire(timeout=wait) if wait > 0 else lock.acquire(blocking=False)):
         raise RuntimeError("OpenFill is using the canvas. Try again in a moment.")
     try:
         _check_ready(service, document_key)
         client = service.client
-        _, document = active(client, document_key)
+        _, document = (active(client, document_key) if name is None
+                       else _same_picture(client, document_key, name, tab))
         if action in _BRUSHES:
             if action == "subtract" and not document.get("hasSelection"):
                 raise ValueError("Make a selection before subtracting from it.")

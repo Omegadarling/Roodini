@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -20,7 +20,7 @@ except ImportError as exc:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
 try:
-    from openfill_photocraft import canvas_recents, ui
+    from openfill_photocraft import canvas_recents, canvas_tools, ui
 finally:
     del sys.path[:3]
 
@@ -60,7 +60,7 @@ class RecentTests(unittest.TestCase):
         self.assertEqual(image.tobytes(), layer.rgba)
         self.assertEqual(first.rgb[:3], b"\xff\0\0")
 
-    def test_click_recalls_prompt_without_submitting(self):
+    def test_shift_click_uses_prompt_without_submitting_and_a_click_never_does(self):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -68,21 +68,37 @@ class RecentTests(unittest.TestCase):
         root.withdraw()
         try:
             service = SimpleNamespace(start=Mock())
-            card = SimpleNamespace(bar=SimpleNamespace(service=service))
-            prompt = tk.StringVar(master=root)
+            history = []
+
+            def keep_unsent(text, replacement=""):
+                history.insert(0, text)
+                return True
+
+            ws = SimpleNamespace(notice=Mock())
+            card = SimpleNamespace(bar=SimpleNamespace(service=service, keep_unsent=keep_unsent), ws=ws)
+            prompt = tk.StringVar(master=root, value="a draft not run yet")
             row = tk.Frame(root)
             refresh = canvas_recents.populate(card, row, prompt)
             holder = row.winfo_children()[0]
             self.assertEqual(holder.winfo_children(), [])
             canvas_recents.record(service, [sample_png()], "Beach 🌅")
-            refresh()
+            with patch.object(tk.Misc, "bind", autospec=True, side_effect=tk.Misc.bind) as bind:
+                refresh()
             button = holder.winfo_children()[1]
             self.assertIn("Beach", button.tip_text)
+            self.assertIn("Shift-click to use this prompt", button.tip_text)
             self.assertEqual(button.symbol.width(), 32)
             refresh()
             self.assertIs(button, holder.winfo_children()[1])
+            # A plain click on a picture OpenFill cannot show changes nothing and says how to use its prompt.
             button.invoke()
+            self.assertEqual(prompt.get(), "a draft not run yet")
+            ws.notice.assert_called_once_with(canvas_recents.NOT_HERE)
+            shift = next(c.args[2] for c in bind.call_args_list if c.args[:2] == (button, "<Shift-Button-1>"))
+            self.assertEqual(shift(SimpleNamespace()), "break")
             self.assertEqual(prompt.get(), "Beach 🌅")
+            self.assertEqual(history, ["a draft not run yet"])  # the replaced text went to History first
+            ws.notice.assert_called_with(canvas_tools.KEPT_PROMPT)
             self.assertTrue(canvas_recents.record(service, [sample_png()] * 5, "new"))
             refresh()
             self.assertIn("5", holder.winfo_children()[0]["text"])

@@ -9,13 +9,16 @@ from tkinter import messagebox, simpledialog
 
 from . import ui
 
-NOTICE = "Automatic and manual cloud models can send prompts to enabled providers. API fees may apply."
+NOTICE = ("Cloud models you add, and Automatic if you allow it, can send prompts to enabled providers. "
+          "Charges may apply.")
 HOW = (
     "Choose which cloud models appear under Manage models. Cloud jobs require one result "
     "and default settings. Select and manually chosen local models stay on your engine. "
     "Anthropic helps choose a method using text only. OpenRouter can advise or render. "
     "Other providers render images."
 )
+AUTOMATIC = "Let Automatic use paid services"
+AUTOMATIC_NOTE = "When off, Automatic stays on your computers. Cloud models you pick still work."
 IMAGES = "Allow sending the image and mask"
 IMAGE_NOTE = "For eligible edits, removals and outpainting, the provider may see the entire picture."
 ERROR = "Could not update cloud settings. Check the key and wait for any active job."
@@ -24,7 +27,8 @@ ERROR = "Could not update cloud settings. Check the key and wait for any active 
 def _switch(parent, label, action, width=ui.CW):
     button = ui.Checkbox(parent, label, width=width)
     help_text = {
-        "Cloud services": "Let Automatic consider configured online services. API fees may apply.",
+        "Cloud services": "Use configured online services. Charges may apply.",
+        AUTOMATIC: AUTOMATIC_NOTE,
         IMAGES: IMAGE_NOTE,
     }
     ui.tip(button, help_text.get(label, f"Include {label} when cloud services are on and a key is configured."))
@@ -63,7 +67,8 @@ def summary(data):
     if not count:
         return "On. Set up a provider with an API key to use it."
     images = "Image uploads allowed." if data["allow_images"] else "Image uploads off."
-    return f"{count} provider{'s' if count != 1 else ''} configured. {images}"
+    automatic = "" if data.get("allow_automatic") else " Automatic stays on your computers."
+    return f"{count} provider{'s' if count != 1 else ''} configured. {images}{automatic}"
 
 
 class CloudView(tk.Frame):
@@ -82,6 +87,9 @@ class CloudView(tk.Frame):
         ui.small(self, NOTICE).pack(anchor="w", pady=(4, 0))
         self.options = ui.frame(self)
         ui.small(self.options, HOW).pack(anchor="w")
+        self.allow_automatic = _switch(self.options, AUTOMATIC, lambda v: self.save({"allow_automatic": v}))
+        self.allow_automatic.pack(anchor="w")
+        ui.small(self.options, AUTOMATIC_NOTE).pack(anchor="w")
         self.allow_images = _switch(self.options, IMAGES, lambda v: self.save({"allow_images": v}))
         self.allow_images.pack(anchor="w")
         ui.small(self.options, IMAGE_NOTE).pack(anchor="w")
@@ -127,6 +135,7 @@ class CloudView(tk.Frame):
         self.enabled.set(data["enabled"])
         self.status.configure(text=summary(data), fg=ui.OK if data["enabled"] else ui.DIM)
         self.allow_images.set(data["allow_images"])
+        self.allow_automatic.set(data.get("allow_automatic", False))
         for child in self.providers.winfo_children():
             child.destroy()
         for provider, entry in data["providers"].items():

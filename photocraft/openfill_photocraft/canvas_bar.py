@@ -9,17 +9,29 @@ import threading
 import time
 import tkinter as tk
 import traceback
+from collections import deque
 
 from openfill.config import model_visible
 
 from . import canvas_actions, canvas_cloud, canvas_layout, removal_plan, ui
 from . import canvas_widgets as cw
+from .bridge import CONVERTED
 from .canvas_card import Card, ModelsCard
-from .canvas_strip import SIZES, Display, Strip
+from .canvas_strip import COMPACT_PAID, COMPACT_REMOVE, SETTLE, SIZES, SLACK, Display, Strip
+from .cloud_settings import PROVIDERS
 from .removal_advice import AUTO
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
 from .service import selection_share
+from .tips import NO_SELECTION
+
+CANCELLED = "Cancelled. Nothing was changed."
+# What a job's model says while a request to a paid provider is out ("Rendering with OpenAI...", cloud_jobs._Session).
+PROVIDER_NAMES = frozenset(name for name, _key in PROVIDERS.values())
+# Quick PhotoCraft commands clicked while one runs wait their turn, up to this many.
+QUEUE_LIMIT = 10
+# Clicks made this soon after OpenFill's own command may still carry the document as it was before it.
+SETTLING_KEYS = 1.0
 
 
 def work_area(rect):
@@ -52,11 +64,14 @@ def visible_sizes(pc):
     return {key: SIZES[key] for key in names}
 
 
-def describe(bar, pc, pixels, pending, mode="remove", locked=False):
+def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False):
+    """``quick``: what keeps OpenFill busy is its own quick commands (Undo, Grow and the like),
+    so their buttons stay live and further clicks wait their turn."""
     service = bar.service
     facts = bar.refresher.get()
     busy = bool(pending or service.busy() or service.layers or pc.get("waiting"))
-    editable = bool(pc.get("documentKey") and pc.get("connected") and not busy)
+    held = bool(((pending or service.busy()) and not quick) or service.layers or pc.get("waiting"))
+    editable = bool(pc.get("documentKey") and pc.get("connected") and not held)
     have_selection = bool(editable and pc.get("selection"))
     method = AUTO if bar.remove_scene == AUTO else bar.model_choice.get()
     share = selection_share(pc)
@@ -67,7 +82,7 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False):
         area = area_label(service.bridge, pc)
         label = f"{bounds[2]} × {bounds[3]} · {area or 'Measure'}"
     tip = bar._advice.get("tip", "") if method == AUTO else method
-    can_remove = bool(have_selection and not bar.go.disabled)
+    can_remove = bool(have_selection and not busy and not bar.go.disabled)
     if not bounds:
         count = "Make a selection"
     elif busy:
@@ -85,18 +100,36 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False):
     app = service.app_for(mode)
     source = app.source_label() if app.settings.remote_fibo else "Local"
     status = bar._engine_status(facts)
+    # Before a removal that may cost money, the line under Remove says who gets the picture.
+    paid = canvas_cloud.paid_line(bar, "remove", pc) if mode == "remove" else ""
+    short = canvas_cloud.paid_line(bar, "remove", pc, short=True) if paid else ""
     if mode != "select" and canvas_cloud.manual(bar._model()):
         source = canvas_cloud.provider_name(bar._model())
         status = "Cloud"
         if mode == "remove":
-            tip = method + "\n" + canvas_cloud.NOTE
+            tip = method + "\n" + paid
             if can_remove:
-                count = canvas_cloud.NOTE
+                count = short
+    elif paid and can_remove:
+        tip = (tip or count) + "\n" + paid
+        count = short
     if bar._note:
         tip = count = bar._note[0]
+    reason = cw.blocked(service, pc, pending)
+    if can_remove:
+        why_not = ""
+    elif reason or not bounds:
+        why_not = reason or NO_SELECTION
+    elif bar._note:
+        why_not = bar._note[0]
+    elif bar._advice.get("status") in ("sampling", "loading"):
+        why_not = "Checking the selection…"
+    else:
+        why_not = "Choose a removal method first."
     return Display((pc.get("document") or {}).get("name", ""), label, source,
                    status, method or "Choose method", tip or count, count, pixels,
-                   bar.remove_cast.get(), editable, can_remove, have_selection, busy, mode, locked)
+                   bar.remove_cast.get(), editable, can_remove, have_selection, busy, mode, locked,
+                   reason=reason, remove_reason=why_not, paid=bool(short) and count == short)
 
 
 def builder(name):
@@ -118,6 +151,23 @@ def builder(name):
         "method": canvas_tools.method, "pixels": canvas_tools.pixels, "view": canvas_tools.view,
         "results": canvas_results.results, "progress": canvas_results.progress, "compare": canvas_results.compare,
     }[name]
+
+
+def _picture(doc):
+    """Which open picture a watcher snapshot's document is: its tab, where the snapshot says, and its name."""
+    return doc.get("index"), doc.get("name")
+
+
+def _settle_focus(field):
+    """Aqua can give the focus back to the card itself after the first redraw. Keep it in the box."""
+    if not field.winfo_exists():
+        return
+    try:
+        current = field.focus_get()
+    except (KeyError, tk.TclError):
+        return
+    if current is not None and current is not field and current.winfo_toplevel() is field.winfo_toplevel():
+        field.focus_set()
 
 
 def _reflow_prompt(card):
@@ -161,6 +211,7 @@ class Workspace:
         self.target = "auto"
         self.main = self.side = self.toast = self.side_key = self.last_error = None
         self._refiner = None
+        self._told = []  # the job's notes about its result already shown as a notice (_surfaces)
         self.syncing = self.failed = False
         self.remember = bar.prefs.get("canvasRemember", True)
         self.width = self.height = 0
@@ -174,6 +225,21 @@ class Workspace:
         self.document_key = ""
         self.selection_key = None
         self.growing = False
+        # Quick commands clicked in a row: (action, document key, document name, tab), the one running,
+        # whether they hold ``pending``, and when the last of them ended.
+        self._queue = deque()
+        self._running = None
+        self._quick = False
+        self._quick_at = 0.0
+        # Cards and the Remove bar that were just replaced under the pointer, kept still and deaf
+        # until the card in their place has settled: [(until, card)] and {strip name: until}.
+        self._lingering = []
+        self._linger = {}  # 0.0 while asked for and not yet needed
+        self._linger_asked = 0.0
+        # The kind, canvas size and picture of the job now running, and the paid providers it sent a request to, for its
+        # Cancelled notice.
+        self._run = None
+        self._paid = []
 
     def open(self):
         """Resume this workspace, including any job or review already in progress."""
@@ -198,6 +264,8 @@ class Workspace:
         if self.active:
             self.active = False
             self.last_layout = None
+            self._queue.clear()
+            self._settled(everything=True)
             for slot in ("side", "toast", "main"):
                 self._drop(slot)
             for strip in self.strips.values():
@@ -212,6 +280,52 @@ class Workspace:
             setattr(self, attr, None)
             card.destroy()
             self.last_layout = None
+
+    def under_pointer(self, rect, window=None):
+        """Whether the pointer rests on ``rect`` (x, y, width, height) or just beside it. With
+        ``window``, only while that window is on screen."""
+        try:
+            if window is not None and not window.winfo_viewable():
+                return False
+            x, y = self.bar.root.winfo_pointerxy()
+        except tk.TclError:
+            return False
+        if (x, y) == (-1, -1):  # the pointer is on another screen
+            return False
+        left, top, width, height = rect
+        return left - SLACK <= x < left + width + SLACK and top - SLACK <= y < top + height + SLACK
+
+    def _retire_main(self):
+        """Take the work card away. If it lies under the pointer, a second click meant for it would
+        land on whatever comes next: leave it in place, greyed and deaf, until that has settled."""
+        card = self.main
+        if not card:
+            return
+        x, y = card.point or (0, 0)
+        w, h = card.size or (0, 0)
+        if card.point and self.under_pointer((x, y, w, h), card.window) and card.retire():
+            self.main = None
+            self.last_layout = None
+            self._lingering.append((time.monotonic() + SETTLE, card))
+            self.bar.root.after(round(SETTLE * 1000) + 20, self.sync)
+        else:
+            self._drop("main")
+
+    def _settled(self, everything=False):
+        """Remove what was left in place for a moment once its time is up (or at once)."""
+        now = time.monotonic()
+        keep = []
+        for until, card in self._lingering:
+            if everything or now >= until:
+                card.destroy()
+            else:
+                keep.append((until, card))
+        self._lingering = keep
+        for name, until in list(self._linger.items()):
+            # A bar asked to stay that no card replaced (the job did not start) is let go too.
+            if everything or (now >= until if until else now - self._linger_asked > 1.0):
+                del self._linger[name]
+                self.last_layout = None
 
     def _tab(self):
         # A shared server outpaints using its edit models. Local installations have Expand.
@@ -229,19 +343,39 @@ class Workspace:
 
     def navigate(self, mode):
         if self.pending or self.bar.service.busy() or self.bar.service.layers:
-            self.notice("Finish the current operation before switching tools.")
+            self.notice(cw.blocked(self.bar.service, pending=self.pending))
             return False
         if not self._mask_ready() or not self._apply_advanced():
             return False
         if self.side and (not self.side.pinned or self.side_key not in cw.PERSISTENT_PANELS):
             self._drop("side")
-        self._drop("main")
+        self._retire_main()
         self.mode = mode
         self.bar.select_tab(self._tab())
         self.bar.prefs["canvasTool"] = mode
         self.bar._save_prefs()
         self.last_layout = None
         self.sync()
+        return True
+
+    def open_tool(self, mode):
+        """Switch tools after a click on OpenFill, then put the cursor in the tool's text box.
+
+        A tool change from PhotoCraft's menu, a finished job or a resize leaves the keyboard alone.
+        """
+        if not self.navigate(mode):
+            return False
+        field = getattr(self.main, "field", None)
+        if field is not None and field.winfo_exists() and self.main.point is not None:
+            field.icursor("end")
+            field.xview_moveto(1.0)  # a long draft shows its end, where the cursor is; a short one starts at the left
+            field.focus_force()
+            field._root().after_idle(_settle_focus, field)
+        elif mode == "remove":
+            # Without a picture the Remove tools stay hidden, and the click would seem to do nothing.
+            reason = cw.blocked(self.bar.service, self.bar.watcher.snapshot())
+            if reason:
+                self.notice(reason)
         return True
 
     def _job_view(self, state):
@@ -292,6 +426,37 @@ class Workspace:
             self.toast_until = time.monotonic() + 7
         self.sync()
 
+    def _cancelled(self, st, pc):
+        """Say what a stopped run left behind: the service's own words never reach the toolbars. Cancel does not take
+        back a request already sent to a paid provider, so the notice then names who may still charge for it."""
+        if st["state"] == "running":
+            if self._run is None and not self.growing:
+                doc = pc.get("document") or {}
+                self._run = st.get("kind"), (doc.get("width"), doc.get("height")), _picture(doc)
+                self._paid = []
+            if self._run is not None and st.get("model") in PROVIDER_NAMES and st["model"] not in self._paid:
+                self._paid.append(st["model"])
+            return
+        run, paid, self._run, self._paid = self._run, self._paid, None, []
+        if run is None or st["state"] != "cancelled":
+            return
+        kind, size, picture = run
+        doc = pc.get("document") or {}
+        if self.bar.service.layers:
+            text = "Cancelled. Your earlier results are still here."
+        elif kind == "expand" and _picture(doc) != picture:
+            # Another picture is in front: its size says nothing about the one the Expand worked on.
+            text = f"Cancelled. The canvas of {picture[1] or 'the picture'} may already have grown."
+        elif kind == "expand" and size != (doc.get("width"), doc.get("height")):
+            # A local Expand grows the canvas round by round, so an early round may have stayed.
+            text = "Cancelled. The canvas had already grown."
+        else:
+            text = "Cancelled. Nothing was changed in PhotoCraft." if paid else CANCELLED
+        if paid:
+            names = paid[0] if len(paid) == 1 else ", ".join(paid[:-1]) + " and " + paid[-1]
+            text += f" {names} may still charge for the request{'s' if len(paid) > 1 else ''} already sent."
+        self.notice(text)
+
     def _surfaces(self, pc):
         from . import canvas_engine
 
@@ -299,6 +464,14 @@ class Workspace:
         st = service.state.snapshot()
         if self.growing and not service.busy():
             self.growing = False
+        # The job's note that PhotoCraft converts the result to the picture's CMYK or Lab colours (bridge.CONVERTED)
+        # is a notice, once per run: on the cards it is only in a title's tooltip. A notice of the same moment below
+        # (an error, Generate's closing words, Cancelled) still has the last word.
+        notes = [text for text in st.get("notices", ()) if text in CONVERTED.values()]
+        fresh = [text for text in notes if text not in self._told]
+        self._told = notes  # the next run starts without them
+        if fresh:
+            self.notice(fresh[-1])
         if st["state"] == "error" and self.last_error != (st.get("finished"), st.get("message")):
             self.last_error = st.get("finished"), st.get("message")
             self.notice(st.get("message") or "The operation failed.")
@@ -308,6 +481,7 @@ class Workspace:
                 and st["message"] in st.get("notices", ()) and st.get("variationSet") != getattr(self, "_batch", None)):
             self._batch = st["variationSet"]
             self.notice(st["message"])
+        self._cancelled(st, pc)
         task = self._job_view(st)
         job = task is not None
         if not job and self.mode != "remove":
@@ -330,7 +504,7 @@ class Workspace:
             if self.main.name == task and hasattr(self.main, "field"):
                 _reflow_prompt(self.main)
             else:
-                self._drop("main")
+                self._retire_main()
         if task and not self.main:
             self.main = Card(self, task, builder(task))
         self.main_version = version
@@ -338,7 +512,9 @@ class Workspace:
         if self.compact:
             sizes["operations"] = (264, 54)
             if "remove" in sizes:
-                sizes["remove"] = (401, 102)
+                # Before a removal that may be paid, a third row says so (Strip._small_remove).
+                paid = not self.main and canvas_cloud.paid_line(self.bar, "remove", pc, short=True)
+                sizes["remove"] = COMPACT_PAID if paid else COMPACT_REMOVE
         if self.main:
             sizes.pop("remove", None)
         for card in (self.main, self.side):
@@ -358,7 +534,7 @@ class Workspace:
         else:
             bounds = 0, 0, bar.root.winfo_screenwidth(), bar.root.winfo_screenheight()
         if any(s.press for s in self.strips.values()) or any(
-                s and s.press for s in (self.main, self.side, self.toast)):
+                s and (s.press or s.tap) for s in (self.main, self.side, self.toast)):
             return True
         self.bounds = bounds
         self.width, self.height = bounds[2] - bounds[0], bounds[3] - bounds[1]
@@ -366,10 +542,13 @@ class Workspace:
             return False
         self.compact = bool(bar.prefs.get("canvasCompact")) or self.width < 1160 or self.height < 675
         sizes, job = self._surfaces(pc)
+        for card in (self.main, self.side, self.toast):
+            if card and card.settling():
+                card.settle(0)  # controls a refresh has just built ignore presses too
         extras = [card for card in (self.side, self.toast) if card]
         popups = {card.name: card.measure() for card in extras}
-        key = bounds, tuple(sizes.items()), tuple(popups.items()), bar.tether.hwnd
-        state = describe(bar, pc, self.pixels, self.pending, self.mode, job)
+        key = bounds, tuple(sizes.items()), tuple(popups.items()), bar.tether.hwnd, tuple(sorted(self._linger))
+        state = describe(bar, pc, self.pixels, self.pending, self.mode, job, quick=self._quick or self.growing)
         self.document_key = pc.get("documentKey") or ""
         self.selection_key = pc.get("selectionKey")
         if key != self.last_layout:
@@ -379,7 +558,15 @@ class Workspace:
                 return False
             for name, strip in self.strips.items():
                 if name not in sizes:
-                    strip.hide()
+                    if name in self._linger and strip.point is not None:
+                        # The Remove bar just pressed stays put, greyed and deaf, while the job's card settles.
+                        if not self._linger[name]:
+                            self._linger[name] = time.monotonic() + SETTLE
+                            bar.root.after(round(SETTLE * 1000) + 20, self.sync)
+                        strip.settle_until = self._linger[name]
+                        strip.draw(state)
+                    else:
+                        strip.hide()
             for name, point in points.items():
                 if self.main and name == self.main.name:
                     self.main.show(point)
@@ -409,6 +596,8 @@ class Workspace:
     def conceal(self):
         """Unmap existing controls without destroying fields, pins or work in progress."""
         self.last_layout = None
+        self._queue.clear()  # quick commands waiting their turn would run unseen
+        self._settled(everything=True)
         for strip in self.strips.values():
             strip.hide()
         for card in (self.main, self.side, self.toast):
@@ -422,6 +611,8 @@ class Workspace:
             return
         self.syncing = True
         try:
+            self._settled()
+            self._pump()
             if not self._layout(self.bar.watcher.snapshot()):
                 if not self.bar.canvas_waiting:
                     self.bar._show_joey(waiting=True)
@@ -475,30 +666,124 @@ class Workspace:
         self._save()
 
     def _editor(self, action, key):
-        if self.pending or not self.active or not key:
+        """Queue a quick PhotoCraft command. Clicks made while one runs wait their turn, so three
+        quick clicks on Undo undo three steps instead of being refused."""
+        if not self.active or not key or len(self._queue) >= QUEUE_LIMIT:
             return
-        self.pending = True
+        doc = self.bar.watcher.snapshot().get("document") or {}
+        # The tab too, (its place, its file): two open pictures can share a name (canvas_actions._same_tab).
+        tab = None if doc.get("index") is None else (doc["index"], doc.get("path") or "")
+        self._queue.append((action, key, doc.get("name") or "", tab))
+        self._pump()
+        self.sync()
+
+    def _own_work(self):
+        """Whether OpenFill's own quick commands are running, waiting their turn or have just ended."""
+        return bool(self._quick or self.growing or self._queue
+                    or time.monotonic() - self._quick_at < SETTLING_KEYS)
+
+    def _pump(self):
+        """Start the next queued command once the one before it has ended."""
+        service = self.bar.service
+        if self._running == "grow" and not (self.growing and service.busy()):
+            self._running = None
+            self._quick_at = time.monotonic()
+            if service.state.snapshot().get("state") != "done":
+                self._queue.clear()  # the clicks after it counted on it
+        while self._running is None and self._queue:
+            if not self.active:
+                self._queue.clear()
+            elif self.pending and not self._quick:
+                return  # another canvas operation ends first
+            else:
+                action, key, name, tab = self._queue.popleft()
+                self.pending = self._quick = True
+                if action == "grow":
+                    self._grow(key, name, tab)
+                else:
+                    self._command(action, key, name, tab)
+        if self._running is None and not self._queue and self._quick:
+            self.pending = self._quick = False
+            self._quick_at = time.monotonic()
+
+    def _command(self, action, key, name, tab=None):
+        self._running = action
 
         def done(error):
-            self.pending = False
+            self._running = None
+            self._quick_at = time.monotonic()
             if error:
+                self._queue.clear()  # the clicks after it counted on it
                 self.notice(error)
+            self._pump()
             self.sync()
 
         def run():
             try:
-                canvas_actions.run_editor(self.bar.service, action, key)
+                canvas_actions.run_editor(self.bar.service, action, key, name=name, wait=2.0, tab=tab)
             except Exception as exc:  # noqa: BLE001 - report unsupported editor commands on the bar
                 self.bar.call_soon(done, str(exc))
             else:
                 self.bar.call_soon(done, "")
 
         threading.Thread(target=run, daemon=True, name="OpenFill canvas control").start()
+
+    def _grow(self, key, name, tab=None):
+        """Grow the selection in front. OpenFill's own command before it may have changed the
+        document since the click, so the same picture in front, by name and tab, is enough."""
+        service = self.bar.service
+        try:
+            canvas_actions.grow_selection(service, canvas_actions.front(service, name, tab) or key, self.pixels)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self._queue.clear()
+            self._quick_at = time.monotonic()
+            self.bar._say(str(exc), ui.BAD)
+            return
+        self.growing = True
+        self._running = "grow"
+
+    def escape(self):
+        """Esc on a toolbar or work card stops the running job, as its Cancel does, and does nothing
+        else: hiding OpenFill stays with the logo, the close button and the shortcut."""
+        if self.main and self.main.name == "progress" and not self.main.closed:
+            self.cancel_job()
+        return "break"
+
+    def cancel_job(self):
+        """Cancel the running job whenever its Cancel button would, not while it stops or adds its result."""
+        service = self.bar.service
+        st = service.state.snapshot()
+        if st["state"] != "running" or st.get("committing") or self.growing:
+            return False
+        with service.state.lock:
+            if getattr(service.state, "cancel_requested", False):
+                return False
+        service.cancel()
         self.sync()
+        return True
+
+    def context_menu(self, name, widget, event):
+        """Right-click on a toolbar or card: put it, or every toolbar and card, back in its default place."""
+        if not self.active or self.bar.gui_hidden or not widget.winfo_exists():
+            return
+        menu = tk.Menu(widget, tearoff=False, background=cw.BG, foreground=cw.TEXT, font=self.bar.fonts.body,
+                       activebackground=cw.ACTIVE, activeforeground=cw.MINT)
+        placed = name in self.pins or (name == "panel:models" and self.models_size)
+        menu.add_command(label="Reset position", command=lambda: self.reset(name),
+                         state="normal" if placed else "disabled")
+        menu.add_command(label="Reset all positions", command=lambda: self.reset(name, all_bars=True),
+                         state="normal" if self.pins or self.models_size else "disabled")
+        cw.popup(widget, menu, offset=(event.x_root - widget.winfo_rootx(), event.y_root - widget.winfo_rooty()))
 
     def invoke(self, action, strip, event):
         bar = self.bar
         key = self.document_key
+        if action == "explain":
+            # A switched-off button. Say why, in the words of its tooltip.
+            why = strip._hit(event)[1] if strip is not None and event is not None else ""
+            if why:
+                self.notice(why)
+            return
         if action in ("undo", "redo", "add", "subtract", "grow", "go") and not self._mask_ready():
             return
         if action == "visibility":
@@ -506,7 +791,7 @@ class Workspace:
         elif action == "fold":
             self.fold()
         elif action in ("generate", "select", "fill", "remove", "expand"):
-            self.navigate(action)
+            self.open_tool(action)
         elif action == "refine":
             self._pick_tool = "mask"
             self.panel("refine")
@@ -524,23 +809,27 @@ class Workspace:
             bar.remove_cast.set(not bar.remove_cast.get())
             self._save()
         elif action in ("grow", "go"):
-            if self.pending or bar.service.busy() or bar.service.layers:
+            # A Grow clicked while OpenFill's own Grow or Undo runs, or has just run, waits its turn: its
+            # document key may predate that command, so the same picture in front will do (_grow).
+            own = action == "grow" and self._own_work()
+            if bar.service.layers or (not own and (self.pending or bar.service.busy())):
                 return
             pc = bar.watcher.snapshot()
-            if (not key or key != pc.get("documentKey") or not pc.get("selection")
-                    or self.selection_key != pc.get("selectionKey") or not pc.get("connected")
+            stale = key != pc.get("documentKey") or self.selection_key != pc.get("selectionKey")
+            if (not key or (stale and not own) or not pc.get("selection") or not pc.get("connected")
                     or pc.get("waiting") or bar.tab.get() != "remove"):
                 self.notice("Selection changed. Check the current selection.")
                 self.sync()
                 return
             if action == "grow":
-                try:
-                    canvas_actions.grow_selection(bar.service, key, self.pixels)
-                    self.growing = True
-                except (ValueError, RuntimeError) as exc:
-                    bar._say(str(exc), ui.BAD)
-                self.sync()
+                self._editor("grow", key)
             else:
+                if strip is not None and strip.point is not None and self.under_pointer(
+                        (*strip.point, strip.width, strip.height), strip.window):
+                    # When the job's card takes over, this bar stays a moment so a second click
+                    # lands on it instead of on the picture. The moment starts when it would go (_layout).
+                    self._linger[strip.name] = 0.0
+                    self._linger_asked = time.monotonic()
                 bar.generate(canvas=True)
                 self.sync()
         else:

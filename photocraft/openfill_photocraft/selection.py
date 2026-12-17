@@ -15,9 +15,12 @@ from openfill.supervisor import read_json, write_json
 from .bridge import PCImage
 from .control import ControlError
 from .selection_advice import document_key, remember_area
+from .tips import NO_PICTURE
 from .wevisone import DEFAULT_QUERY, NothingFound, WeVisOne
 
 STALE = "The document or selection changed. Use the updated preview and try again."
+# A pick that ends after the picture or the selection changed (``Selection.run``): no preview is open by then.
+PICK_STALE = "The picture or selection changed while OpenFill was looking, so nothing was selected. Try again."
 # The merged copy a layered document is read through. The document watcher ignores tabs of this name (menu.SCRATCH_NAME).
 COPY_NAME = "OpenFill export"
 NO_COPY = "PhotoCraft did not bring up the copy the preview is read from. OpenFill tries again in a moment."
@@ -103,6 +106,19 @@ def key_for(index, doc):
     )
 
 
+def pick_key(index, doc):
+    """``key_for`` without the active layer: choosing another layer changes neither the picture nor the selection, so
+    a pick (``Selection.run``) still goes in after it. A new step, a new revision or another tab still stop it."""
+    return document_key(
+        index,
+        doc.get("name"),
+        doc.get("revision"),
+        doc.get("width"),
+        doc.get("height"),
+        doc.get("selectionBounds") if doc.get("hasSelection") else None,
+    )
+
+
 def tab_size(row):
     return (row.get("width"), row.get("height"))
 
@@ -143,10 +159,22 @@ def active(client, expected):
     view = client.call("ui.inspect")
     doc = view.get("document") or {}
     if not doc:
-        raise ValueError("Open an image in PhotoCraft first.")
+        raise ValueError(NO_PICTURE)
     index = (view.get("session") or {}).get("active")
     if not expected or key_for(index, doc) != expected:
         raise ValueError(STALE)
+    return index, doc
+
+
+def still(client, anchor):
+    """The tab in front and its document while they are as a pick found them (``pick_key``), else PICK_STALE."""
+    view = client.call("ui.inspect")
+    doc = view.get("document") or {}
+    if not doc:
+        raise ValueError(NO_PICTURE)
+    index = (view.get("session") or {}).get("active")
+    if pick_key(index, doc) != anchor:
+        raise ValueError(PICK_STALE)
     return index, doc
 
 
@@ -167,7 +195,9 @@ class Selection:
         stored = read_json(self._settings_path)
         self.grow_pixels = saved_grow_pixels(stored.get("grow_pixels") if isinstance(stored, dict) else None)
 
-    def capture(self, key, *, show_mask=False):
+    def capture(self, key, *, show_mask=False, read=True):
+        """The preview of ``key``. With ``read`` False nothing is copied or saved in PhotoCraft: only a picture and
+        mask already read are used, and STALE is raised where they would have to be read again."""
         client = self.bridge.client
         index, doc = active(client, key)
         has_mask = bool(doc.get("hasSelection"))
@@ -189,6 +219,11 @@ class Selection:
             and all(step in MASK_ONLY_EDITS for step in steps)
         )
         mask = self.matte if self.matte_key == key and has_mask else None
+        if mask is None and has_mask and same_pixels and not steps and self.matte_key == self.key:
+            # Not one step since the last read: only the active layer changed, so the selection read then is this one.
+            mask = self.matte
+        if not read and (not same_pixels or (show_mask and has_mask and mask is None)):
+            raise ValueError(STALE)
         if show_mask and has_mask and mask is None:
             # Older PhotoCraft versions expose the exact selection through a scratch
             # document. Only the artist's explicit overlay request takes this path.
@@ -432,6 +467,8 @@ class Selection:
                     return f"{message} Could not save this amount for next time."
                 self.grow_pixels = pixels
             return message
+        # The artist may choose another layer while the model looks: the pick still goes in (``pick_key``).
+        anchor = pick_key(*active(client, key))
         progress(0.05, "Finding the object with WeVisOne-VL…")
         described = params.get("query", "").strip()
         point = params.get("point") if action == "click" else None
@@ -446,7 +483,7 @@ class Selection:
             progress(0.1, "Nothing there matches the description. Looking for any object…")
             mask = self.model.mask(app, self.source, DEFAULT_QUERY, point, progress, cancel, box=box)
             unused = True
-        index, doc = active(client, key)
+        index, doc = still(client, anchor)
         size = (doc["width"], doc["height"])
         if mask.size != size:
             mask = mask.resize(size, Image.Resampling.BILINEAR)
@@ -462,18 +499,18 @@ class Selection:
         guide = Image.new("RGBA", size, "white")
         guide.putalpha(mask)
         begin_commit()
-        active(client, key)
+        still(client, anchor)
         scratch, layer = self.bridge._open(guide, "mask")
         try:
             # Opening the scratch tab is deliberate. Do not redirect the result if the artist
             # has since changed the target, or switched away from our scratch tab.
             if (
                 self.bridge.session().get("active") != scratch
-                or key_for(index, client.run("document.inspect", document=index)) != key
+                or pick_key(index, client.run("document.inspect", document=index)) != anchor
             ):
-                raise ValueError(STALE)
+                raise ValueError(PICK_STALE)
             client.run("document.activate", document=index)
-            active(client, key)
+            index, doc = still(client, anchor)
             client.run(
                 "select.loadSelection", channel="transparency", document=scratch, layer=layer, operation=operation
             )

@@ -23,6 +23,7 @@ def status():
         "enabled": False,
         "can_save": True,
         "allow_images": False,
+        "allow_automatic": False,
         "providers": {
             "fal": {
                 "name": "fal.ai",
@@ -150,6 +151,13 @@ const state=STATUS;
  const provider=row()[0].children[0];
  provider.checked=true;await provider.onchange();
  assert.deepEqual(sent.pop(),{providers:{fal:{enabled:true}}});
+ assert($("cloud-status").textContent.endsWith(" Automatic stays on your computers."));
+ const automatic=$("cloud-automatic");
+ assert.equal(automatic.checked,false);
+ automatic.checked=true;await automatic.onchange();
+ assert.deepEqual(sent.pop(),{allow_automatic:true});
+ assert.equal(automatic.checked,true);
+ assert(!$("cloud-status").textContent.includes("Automatic stays"));
  row()[1].onclick();
  const dialog=document.body.children[0], input=dialog.children[0].children[0].children[0];
  assert.equal(input.type,"password");assert.equal(input.autocomplete,"new-password");

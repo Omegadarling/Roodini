@@ -246,7 +246,8 @@ class SelectionTests(unittest.TestCase):
 
         selector.model.mask = while_gpu_runs
         commit = Mock()
-        with self.assertRaisesRegex(ValueError, "document or selection changed"):
+        # The pick ends with no preview open, so the message says what happened (selection.PICK_STALE).
+        with self.assertRaisesRegex(ValueError, "selection changed while OpenFill was looking"):
             selector.run(Mock(), {"key": selector.key, "action": "click", "point": [0.3, 0.4]}, Mock(), Mock(), commit)
         commit.assert_not_called()
         bridge._open.assert_not_called()

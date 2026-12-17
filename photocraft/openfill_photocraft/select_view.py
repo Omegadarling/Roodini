@@ -258,7 +258,7 @@ class SelectView(tk.Frame):
             msg = (
                 "Keep or discard the current choices first."
                 if blocked
-                else "Open an image in PhotoCraft."
+                else "Open a picture in PhotoCraft."
                 if not key
                 else "Reading the canvas…"
                 if here or self.loading

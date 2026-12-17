@@ -6,6 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
@@ -149,8 +150,10 @@ class BatchTests(unittest.TestCase):
             ws.sync()
             ws.document_key = "another document"
             ws.sync()
-            widgets[1].invoke()
-            self.assertEqual(draft.get(), "previous")
+            ws.notice = Mock()
+            widgets[1].invoke()  # no longer linked: the click says so and the prompt being written stays
+            self.assertEqual(draft.get(), "new prompt")
+            ws.notice.assert_called_once_with(canvas_recents.NOT_HERE)
             self.assertFalse(ws.pending)
         finally:
             root.update_idletasks()

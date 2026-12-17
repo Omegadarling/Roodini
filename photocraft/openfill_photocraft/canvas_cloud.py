@@ -10,15 +10,113 @@ import tkinter as tk
 from . import canvas_widgets as cw
 from . import ui
 from .canvas_model_list import ModelList, model_label
+from .canvas_strip import PAID as PAID  # the colour of the line before a run that may be paid, also on the toolbars
 from .cloud_settings import PROVIDERS
 
 TOOLS = {"generate": "Generate", "edit": "Edit", "remove": "Remove", "outpaint": "Expand"}
-NOTE = "1 variation · API charges may apply"
+NOTE = "1 result · charges may apply"
 UNAVAILABLE = "Cloud model unavailable"
+WORDS = "Only your words are sent."
 
 
 def manual(model):
     return isinstance(model, str) and model.startswith("cloud:")
+
+
+def _names(ids):
+    names = [PROVIDERS[i][0] for i in ids]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def _allowed(bar, images):
+    """Providers Automatic may use, by name. Reading saved keys can be expensive. Recheck on settings changes."""
+    cloud = getattr(bar.service, "cloud", None)
+    revision = getattr(cloud, "revision", None)
+    if not isinstance(revision, int):
+        return ()
+    key = revision, images
+    if getattr(bar, "_paid_key", None) != key:
+        try:
+            bar._paid_names = tuple(cloud.automatic(images))
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            bar._paid_names = ()
+        bar._paid_key = key
+    return bar._paid_names
+
+
+def _rim(pc):
+    """Whether the selection's bounds hold a point of the canvas's rim, where an Edit can fill empty margins."""
+    try:
+        x, y, w, h = (int(v) for v in pc["selection"][:4])
+        width, height = int(pc["document"]["width"]), int(pc["document"]["height"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return True
+    points = ((0, 0), (width // 2, 0), (width - 1, 0), (0, height // 2), (width - 1, height // 2),
+              (0, height - 1), (width // 2, height - 1), (width - 1, height - 1))
+    return any(x <= px < x + w and y <= py < y + h for px, py in points)
+
+
+def automatic_route(bar, mode, pc, *, prompt="", size=None, values=None, references=False):
+    """The paid providers the next Automatic run of this tool may use, from settings and the editor's facts alone:
+    never the network or the canvas. () where it stays on the artist's computers."""
+    from . import cloud_jobs, cloud_route, generate
+    from .edit_plan import AUTO_EDIT
+    from .removal_advice import AUTO
+    from .removal_plan import AUTO_REMOVAL
+    from .service import selection_share
+
+    model, layers = bar._model(), getattr(bar.service, "layers", None)
+    if mode == "generate":
+        automatic = model == generate.AUTO and not references
+    elif mode == "fill":
+        automatic = model == AUTO_EDIT and not layers  # + More stays on the computer
+    elif mode == "remove":
+        advice = getattr(bar, "_advice", None) or {}
+        automatic = getattr(bar, "remove_scene", "") == AUTO and advice.get("method") == AUTO_REMOVAL and not layers
+    else:
+        automatic = False  # Expand stays on the computer. Only a cloud model picked there is sent.
+    values = {} if mode == "remove" else values or {}  # Remove sends no seed, Avoid or Change amount
+    count = 1 if mode == "remove" else bar.variation_count(mode)
+    shown = {"negative": values.get("negative", ""), "strength": values.get("strength")}
+    if not automatic or not cloud_route.eligible(shown, values.get("seed", -1), count):
+        return ()
+    keys = _allowed(bar, mode != "generate")
+    if not keys:
+        return ()
+    if mode != "generate":
+        doc = pc.get("document") or {}
+        size = doc.get("width"), doc.get("height")
+    if not size or not all(type(v) is int for v in size):
+        size = None
+    local = None
+    if mode == "generate":
+        local = cloud_route.local_models([i for i in getattr(bar, "_model_ids", {}).values() if isinstance(i, str)])
+    # The shadow step is on unless the artist turned it off. It may widen what a removal sends.
+    cast = getattr(getattr(bar, "remove_cast", None), "get", lambda: True)()
+    task = {"generate": "generate", "fill": "edit", "remove": "remove"}[mode]
+    return cloud_jobs.automatic_providers(keys, task, prompt, size, share=selection_share(pc), local=local,
+                                          edge=mode == "fill" and _rim(pc), wider=mode == "remove" and bool(cast))
+
+
+def paid_line(bar, mode, pc, *, short=False, **facts):
+    """One line before a run that may use a paid service: who, and whether the picture leaves the computer. "" when
+    the run stays on the artist's computers. Generate sends only the words. ``short`` fits the Remove toolbar."""
+    model = bar._model()
+    if manual(model):
+        names, sure, picture = provider_name(model), True, mode != "generate"
+    else:
+        ids = automatic_route(bar, mode, pc, **facts)
+        if not ids:
+            return ""
+        # Advisers get the words only. A picture goes only to a provider that edits pictures.
+        names, sure = _names(ids), False
+        picture = mode != "generate" and any(i in ("fal", "openai", "magnific") for i in ids)
+    if short and picture:
+        return ("Uses " if sure else "May use ") + names + " (paid) · sends the whole picture"
+    verb = "uses" if sure else "may use"
+    if picture:
+        return f"This {verb} {names} (paid) and {'sends' if sure else 'send'} the whole picture."
+    return f"This {verb} {names} (paid). {WORDS}"
 
 
 def task(bar):
@@ -136,7 +234,7 @@ def _catalog(card, body, provider, pick, hint):
     buttons = cw.frame(body, pady=(0, 7))
     search = cw.frame(body, pady=(0, 6))
     cw.label(search, "Find", color=cw.DIM)
-    cw.entry(search, query, expand=True, fill="x")
+    cw.entry(search, query, placeholder="Model name", expand=True, fill="x")
     info = hint(body, "")
     hint(body, NOTE, cw.MINT)
     cw.line(body)

@@ -330,9 +330,11 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         <button type="button" class="btn" id="cloud-setup" aria-controls="cloud-options" aria-expanded="false">Set up…</button>
       </div>
       <div class="small" id="cloud-status" role="status"></div>
-        <div class="small">Automatic and manually chosen cloud models may send prompts to enabled providers. API fees may apply.</div>
+        <div class="small">Cloud models you add, and Automatic if you allow it, can send prompts to enabled providers. Charges may apply.</div>
       <div class="stack" id="cloud-options" hidden>
         <div class="small">Add manual cloud choices in Models. Use one result and default settings. Select and manual local models stay on your engine. Anthropic offers text advice only.</div>
+        <label class="check"><input type="checkbox" id="cloud-automatic" disabled><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span>Let Automatic use paid services</span></label>
+        <div class="small">When off, Automatic stays on your computers. Cloud models you pick still work.</div>
         <label class="check"><input type="checkbox" id="cloud-images" disabled><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span>Allow sending the image and mask</span></label>
         <div class="small">For eligible edits, removals and outpainting, the provider may see the entire picture.</div>
         <div class="stack" id="cloud-list"></div>
@@ -606,7 +608,7 @@ async function selectPreview(showMask=false){
   // would go to the copy. So it is read only while the artist is at this page, or asked for the overlay: never while
   // they work in PhotoCraft. A picture already shown stays meanwhile, old, so clicks on it are refused.
   const away=!showMask&&!atPage();
-  hint.textContent=pendingVariations?"Keep or discard the current choices first.":!key?"Open an image in PhotoCraft.":away&&!fetchingKey?AWAY:"Reading the canvas…";
+  hint.textContent=pendingVariations?"Keep or discard the current choices first.":!key?"Open a picture in PhotoCraft.":away&&!fetchingKey?AWAY:"Reading the canvas…";
   overlay.hidden=!key||!sel||pendingVariations||maskShown;
   overlay.disabled=busy||!!fetchingKey||selectKey!==key;
   selectButtons();
@@ -1196,7 +1198,7 @@ function baseContext(){if(!pc.connected)return["Waiting for PhotoCraft...","dim"
   if(mode==="txt2img"&&doc&&sel&&target==="layer")return[`A layer in ${doc.name}, on the selection (${sel[2]} x ${sel[3]} px)`,"dim","selection"];
   if(mode==="txt2img")return["Makes a new image"+(doc?`, or a layer in ${doc.name}`:""),"dim","image"];
   if(mode==="generate")return !doc?["Makes a new image","dim","image"]:sel?[`${doc.name} · new layer in the selection (${sel[2]} × ${sel[3]} px)`,"dim","selection"]:[`${doc.name} · new layer, ${doc.width} × ${doc.height} px`,"dim","image"];
-  if(!doc)return["Open an image in PhotoCraft.","dim","image"];
+  if(!doc)return["Open a picture in PhotoCraft.","dim","image"];
   if(mode==="select")return [doc.name+" · "+(sel?"selection "+sel[2]+" × "+sel[3]+" px":"no selection"),"dim","selection"];
   if(mode==="fill"||mode==="remove")return sel?[`${doc.name} · ${doc.width} x ${doc.height} · selection ${sel[2]} x ${sel[3]} px`,"dim","selection"]:[mode==="remove"?REMOVE_SELECTION:NO_SEL,"dim","selection"];
   return[`${doc.name} · ${doc.width} x ${doc.height} · pixels to add on each side`,"dim","image"]}
@@ -1763,18 +1765,19 @@ function cloudKey(name,apply){
   dialog.append(box);document.body.append(dialog);dialog.showModal();entry.focus();
 }
 function cloudPanel(){
-  const master=$("cloud-enabled"),images=$("cloud-images"),options=$("cloud-options");
+  const master=$("cloud-enabled"),images=$("cloud-images"),automatic=$("cloud-automatic"),options=$("cloud-options");
   const status=$("cloud-status"),setup=$("cloud-setup"),list=$("cloud-list");
   let saving=false,revision=0,shown=null;
   function render(data){
     if(!data?.providers)throw new Error("No cloud settings");
     shown=data;
     $("model").cloud?.refresh();
-    master.disabled=images.disabled=false;
-    master.checked=data.enabled;images.checked=data.allow_images;
+    master.disabled=images.disabled=automatic.disabled=false;
+    master.checked=data.enabled;images.checked=data.allow_images;automatic.checked=!!data.allow_automatic;
     const count=Object.values(data.providers).filter(p=>p.enabled&&p.configured).length;
     status.textContent=!data.enabled?"Off. Automatic uses your existing engines.":!count?"On. Set up a provider with an API key to use it.":
-      count+" provider"+(count===1?"":"s")+" configured. Image uploads "+(data.allow_images?"allowed.":"off.");
+      count+" provider"+(count===1?"":"s")+" configured. Image uploads "+(data.allow_images?"allowed.":"off.")+
+      (data.allow_automatic?"":" Automatic stays on your computers.");
     status.className="small";
     $("cloud-storage").textContent=(data.can_save?"Saved keys are protected by Windows. Changes save immediately.":
       "Set API keys using the environment variables above and restart OpenFill.")+" Check each provider you want to use.";
@@ -1821,6 +1824,7 @@ function cloudPanel(){
   }
   master.onchange=()=>send({enabled:master.checked});
   images.onchange=()=>send({allow_images:images.checked});
+  automatic.onchange=()=>send({allow_automatic:automatic.checked});
   setup.onclick=()=>{
     options.hidden=!options.hidden;
     setup.setAttribute("aria-expanded",String(!options.hidden));

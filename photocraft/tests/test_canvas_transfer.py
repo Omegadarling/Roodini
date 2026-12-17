@@ -49,8 +49,9 @@ class TransferTests(unittest.TestCase):
             Image.new("RGB", (32, 32), color).save(data, "PNG")
             self.pngs.append(data.getvalue())
 
-        def opening(*args, **kwargs):
-            self.events.append(svc.state.snapshot())
+        def opening(method, *args, **kwargs):
+            if method == "app.open":  # not the look at the picture's colour mode when a job starts
+                self.events.append(svc.state.snapshot())
             return {"name": "New"}
 
         def copy(*args):

@@ -18,6 +18,8 @@ from .bar import rounded
 _LIMIT = 5
 _EDGE = 32
 _lock = threading.Lock()
+# A plain click only ever shows a picture, never changes the prompt. A thumbnail that cannot show its picture says so.
+NOT_HERE = "OpenFill can't show this picture from here. Find it in PhotoCraft, or Shift-click it to use its prompt."
 
 
 @dataclass(frozen=True)
@@ -116,20 +118,24 @@ def _show(card, batch, index):
 
 
 def populate(card, row, prompt_var):
-    """Current batch switches layers. Earlier thumbnails recall their prompt."""
+    """A click on a thumbnail of the current batch shows that picture. Shift-click uses a thumbnail's prompt."""
     holder = cw.frame(row, side="left", fill=None)
     last = label = current = None
     buttons = []
 
     def recall(recent):
-        prompt_var.set(recent.prompt)
+        from .canvas_tools import KEPT_PROMPT, use_prompt
+
+        # The only way a thumbnail changes the prompt. Unsent text goes to the top of History first.
+        if use_prompt(card.bar, prompt_var, recent.prompt):
+            card.ws.notice(KEPT_PROMPT)
         return "break"
 
-    def choose(i, recent):
+    def choose(i):
         if current and i < len(current.layers):
             _show(card, current, i)
         else:
-            recall(recent)
+            card.ws.notice(NOT_HERE)
 
     def refresh():
         nonlocal last, label, current
@@ -163,11 +169,12 @@ def populate(card, row, prompt_var):
                 label = cw.label(holder, "", color=cw.DIM, small=True, padx=(4, 3))
             for i, recent in enumerate(items):
                 image = Image.frombytes("RGB", (_EDGE, _EDGE), recent.rgb)
-                button = cw.button(holder, "", lambda n=i, item=recent: choose(n, item), tone="flat", padx=1)
+                button = cw.button(holder, "", lambda n=i: choose(n), tone="flat", padx=1)
                 button.no_drag = True
                 button.symbol = ui.photo(rounded(image, 5, cw.BG))
                 button.configure(image=button.symbol, padx=2, pady=2)
                 button.bind("<Shift-Button-1>", lambda _, item=recent: recall(item))
+                button.bind("<Shift-Key-space>", lambda _, item=recent: recall(item))
                 buttons.append(button)
         last = state
         if not items:
@@ -182,9 +189,9 @@ def populate(card, row, prompt_var):
             text = " ".join(recent.prompt.split())
             excerpt = text if len(text) <= 180 else text[:179] + "…"
             if linked:
-                tip = f"Show picture {i+1} of {len(batch.layers)} · Shift-click to recall prompt"
+                tip = f"Show picture {i+1} of {len(batch.layers)} · Shift-click to use its prompt"
             else:
-                tip = "Recall prompt"
+                tip = "Shift-click to use this prompt"
             ui.tip(button, f"{tip} · {w} × {h} px\n{excerpt}")
 
     refresh()

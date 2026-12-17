@@ -2,10 +2,61 @@
 # SPDX-License-Identifier: Apache-2.0
 """Keyboard-capable owned windows for the Canvas tools. No input layer over the image."""
 
+import time
 import tkinter as tk
 
 from . import ui
-from .canvas_strip import BG, DIM, LINE, moved
+from .canvas_strip import BG, DIM, LINE, SETTLE, SLACK, moved
+
+# Put first in the bind tags of every widget of a card that is settling, so a press
+# reaches neither the button under it nor the card's own drag handling.
+SETTLING = "OpenFillSettling"
+FIELDS = ("Entry", "Text", "Spinbox", "TEntry", "TCombobox", "TSpinbox")
+
+
+def _card_of(event):
+    widget = getattr(event, "widget", None)
+    try:
+        top = widget.winfo_toplevel()
+    except (AttributeError, KeyError, tk.TclError):
+        return None
+    return getattr(top, "openfill_card", None)
+
+
+def _swallow_press(event):
+    card = _card_of(event)
+    if card is None:
+        return None
+    # A press whose release never came (the card was hidden meanwhile) must not eat the next click.
+    card.swallowed = card.settling()
+    return "break" if card.swallowed else None
+
+
+def _swallow_rest(event):
+    card = _card_of(event)
+    return "break" if card is not None and card.swallowed else None
+
+
+def _swallow_release(event):
+    card = _card_of(event)
+    if card is not None and card.swallowed:
+        card.swallowed = False
+        return "break"
+    return None
+
+
+def _tagged(widget):
+    if SETTLING not in widget.bindtags():
+        widget.bindtags((SETTLING, *widget.bindtags()))
+    for child in widget.winfo_children():
+        _tagged(child)
+
+
+def _enabled(widget):
+    try:
+        return str(widget.cget("state")) != "disabled"
+    except tk.TclError:
+        return False
 
 
 class Card:
@@ -29,7 +80,17 @@ class Card:
         w.resizable(False, False)
         ui.make_borderless(w)
         w.protocol("WM_DELETE_WINDOW", self.close)
+        w.openfill_card = self
+        root = ws.bar.root
+        if not getattr(root, "_openfill_settling", False):
+            root._openfill_settling = True
+            root.bind_class(SETTLING, "<ButtonPress>", _swallow_press)
+            root.bind_class(SETTLING, "<B1-Motion>", _swallow_rest)
+            root.bind_class(SETTLING, "<ButtonRelease>", _swallow_release)
         self.point = self.press = self.cleanup = self.refresh = None
+        self.tap = None  # a press on an enabled control: (where, the control)
+        self.settle_until = 0.0
+        self.swallowed = False
         self.attached = None
         self.pinned = bool(self.bar.prefs.get("canvasPin_" + name, False))
         self.size = None
@@ -45,14 +106,40 @@ class Card:
         w.bind("<ButtonPress-1>", self.down, add="+")
         w.bind("<B1-Motion>", self.motion, add="+")
         w.bind("<ButtonRelease-1>", self.up, add="+")
-        w.bind("<<ContextMenu>>", self.reset, add="+")
+        w.bind("<<ContextMenu>>", self.context_menu, add="+")
         w.bind("<MouseWheel>", self.wheel, add="+")
-        w.bind("<Escape>", lambda _: self.close(), add="+")
+        w.bind("<Escape>", self.escape, add="+")
         try:
             self.refresh = build(self)
         except Exception:
             self.destroy()
             raise
+
+    def settling(self):
+        return time.monotonic() < self.settle_until
+
+    def settle(self, seconds):
+        """Ignore presses on this card for ``seconds``, as when it appears under a resting pointer."""
+        self.settle_until = max(self.settle_until, time.monotonic() + seconds)
+        _tagged(self.window)
+
+    def escape(self, event):
+        """Esc leaves a text field, then closes a panel or notice. On a work card it stops a running
+        job, as Cancel does. It never hides OpenFill: the logo, the close button and the shortcut do."""
+        if self.closed:
+            return "break"
+        widget = getattr(event, "widget", None)
+        try:
+            typing = widget is not None and widget.winfo_class() in FIELDS
+        except (AttributeError, tk.TclError):
+            typing = False
+        if typing:
+            self.window.focus_set()
+        elif self.ws.side is self or self.ws.toast is self:
+            self.close()
+        else:
+            self.ws.escape()
+        return "break"
 
     def pin_toggle(self):
         self.pinned = not self.pinned
@@ -70,6 +157,9 @@ class Card:
 
     def destroy(self):
         if self.closed:
+            # A retired card keeps its window until the card that replaced it has settled.
+            if self.window.winfo_exists():
+                self.window.destroy()
             return
         self.closed = True
         try:
@@ -77,6 +167,37 @@ class Card:
                 self.cleanup()
         finally:
             self.window.destroy()
+
+    def retire(self):
+        """Close the card but leave its window where it is, greyed and deaf to presses, so that a
+        second click meant for it reaches neither PhotoCraft's picture nor the card taking its place.
+        ``destroy`` removes the window later. False if the card was already closed."""
+        if self.closed:
+            return False
+        self.closed = True
+        self.press = self.tap = None
+        try:
+            if self.cleanup:
+                self.cleanup()
+        finally:
+            self.settle_until = float("inf")
+            _tagged(self.window)
+            try:
+                focus = self.window.focus_get()
+                if focus is not None and focus.winfo_toplevel() is self.window:
+                    self.window.focus_set()  # typing must not reach a field that is going away
+            except (KeyError, tk.TclError):
+                pass
+            stack = [self.body]
+            while stack:
+                widget = stack.pop()
+                stack.extend(widget.winfo_children())
+                if isinstance(widget, (tk.Button, tk.Checkbutton)):
+                    try:
+                        widget.configure(state="disabled")
+                    except tk.TclError:
+                        pass
+        return True
 
     def measure(self):
         # The scrollbars are only needed if a user resizes below the compact layout.
@@ -132,6 +253,10 @@ class Card:
         if new:
             self.window.deiconify()
             self.window.lift()
+            w, h = self.size
+            if self.ws.under_pointer((point[0], point[1], w, h)):
+                # A click meant for what was here a moment ago must not press this card's controls.
+                self.settle(SETTLE)
 
     def wheel(self, event):
         if self.vertical.winfo_manager() and event.delta:
@@ -139,15 +264,20 @@ class Card:
             return "break"
         return None
 
-    def reset(self, event):
-        if isinstance(event.widget, (tk.Frame, tk.Label, tk.Button)):
-            self.ws.reset(self.name, all_bars=bool(event.state & 1))
+    def context_menu(self, event):
+        if not self.closed and isinstance(event.widget, (tk.Frame, tk.Label, tk.Button, tk.Checkbutton)):
+            self.ws.context_menu(self.name, event.widget, event)
 
     def down(self, event):
         hit = event.widget
         if not self.point or not isinstance(hit, (tk.Label, tk.Frame, tk.Button, tk.Checkbutton)):
             return
         if getattr(hit, "no_drag", False):
+            return
+        if isinstance(hit, (tk.Button, tk.Checkbutton)) and _enabled(hit):
+            # Only the background, the title and the dots drag. A control is clicked, never moved.
+            self.tap = (event.x_root, event.y_root), hit
+            self.window.lift()
             return
         self.press = (event.x_root, event.y_root), self.point, hit
         self.dragged = False
@@ -168,6 +298,7 @@ class Card:
 
     def cancel_drag(self):
         """Release temporary button state even if hiding swallows the mouse-up."""
+        self.tap = None
         if not self.press:
             return False
         _, _, hit = self.press
@@ -178,8 +309,24 @@ class Card:
         return moved_card
 
     def up(self, event):
+        tap = self.tap
         if self.cancel_drag():
             self.ws.pin(self)
+        elif tap and not self.closed:
+            self._near_click(tap[1], event)
+
+    @staticmethod
+    def _near_click(control, event):
+        """Tk clicks a control only when the pointer is released on it. Count a release just beside
+        it too, so a pen that slips a few pixels still presses the button it was put down on."""
+        if not control.winfo_exists() or not _enabled(control):
+            return
+        x, y = event.x_root, event.y_root
+        left, top = control.winfo_rootx(), control.winfo_rooty()
+        right, bottom = left + control.winfo_width(), top + control.winfo_height()
+        inside = left <= x < right and top <= y < bottom
+        if not inside and left - SLACK <= x < right + SLACK and top - SLACK <= y < bottom + SLACK:
+            control.invoke()
 
 
 class ModelsCard(Card):

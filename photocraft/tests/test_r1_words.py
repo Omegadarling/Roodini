@@ -1,0 +1,478 @@
+# OpenFill for PhotoCraft
+# SPDX-License-Identifier: Apache-2.0
+"""Words where people look: grey examples in empty boxes, tool hints, dark switched-off buttons that say why,
+and the cursor in the prompt after a toolbar click. Withdrawn Tk windows and the Canvas tests' in-memory editor."""
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+if __package__:
+    from . import test_canvas_bar as canvas
+else:
+    import test_canvas_bar as canvas
+
+tk = canvas.tk
+event = canvas.event
+from openfill_photocraft import canvas_strip, tips, ui  # noqa: E402
+from openfill_photocraft import canvas_widgets as cw  # noqa: E402
+
+TOOLS = {"generate": 180, "select": 300, "fill": 390, "remove": 480}  # x of each tool on the wide toolbar
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.fixture = canvas.CanvasTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.bar, self.ws, self.pc, self.service = (self.fixture.bar, self.fixture.canvas, self.fixture.pc,
+                                                    self.fixture.service)
+
+    def widgets(self, parent, kind):
+        return list(self.fixture._widgets(parent, kind))
+
+    def button(self, card, text):
+        return next(b for b in self.widgets(card.body, tk.Button) if text in str(b["text"]))
+
+    def toast(self):
+        self.assertIsNotNone(self.ws.toast, "no notice")
+        return next(self.fixture._widgets(self.ws.toast.body, tk.Label))["text"]
+
+    def with_models(self):
+        self.bar._model_ids = {"Painter": "test"}
+        self.bar.model_choice.set("Painter")
+
+
+class PlaceholderTests(Fixture):
+    def make_box(self, text="Describe it"):
+        variable = tk.StringVar(self.bar.root)
+        frame = tk.Frame(self.bar.root)
+        frame.pack()
+        box = cw.entry(frame, variable, width=30, placeholder=text)
+        self.bar.root.update_idletasks()
+        return variable, box
+
+    def test_grey_example_is_never_part_of_the_value(self):
+        writes = []
+        variable, box = self.make_box("What should change? For example: make the coat blue")
+        variable.trace_add("write", lambda *_: writes.append(variable.get()))
+        hint = box.placeholder
+        self.assertTrue(hint.winfo_manager())
+        self.assertEqual(hint["fg"], cw.PLACEHOLDER)
+        self.assertEqual((variable.get(), box.get()), ("", ""))
+        box.insert(0, "sofa")  # typing, and what a paste does
+        self.assertFalse(hint.winfo_manager())
+        self.assertEqual((variable.get(), box.get()), ("sofa", "sofa"))
+        box.delete(0, "end")  # the box is emptied again
+        self.assertTrue(hint.winfo_manager())
+        variable.set("set by code")
+        self.assertFalse(hint.winfo_manager())
+        variable.set("")
+        self.assertTrue(hint.winfo_manager())
+        self.assertEqual(writes, ["sofa", "", "set by code", ""])
+
+    def test_example_fits_the_box_and_its_trace_ends_with_the_box(self):
+        text = "A very long example that cannot fit in a narrow box, for example: the red suitcase"
+        variable, box = self.make_box(text)
+        box.winfo_id()  # Tk delivers events only to a window that exists
+        for width in (130, 900):
+            with patch.object(box, "winfo_width", return_value=width):
+                box.event_generate("<Configure>", width=width, height=30)
+            shown = box.placeholder["text"]
+            room = width - 2 * (int(box["bd"]) + int(box["highlightthickness"])) - 4
+            self.assertLessEqual(ui.fonts(box).body.measure(shown), room)
+            self.assertEqual(shown == text, width == 900, shown)
+            self.assertTrue(text.startswith(shown.removesuffix("...").rstrip()))
+        before = len(variable.trace_info())
+        box.destroy()
+        self.assertEqual(len(variable.trace_info()), before - 1)
+        variable.set("still works")
+
+    def test_click_on_the_example_types_into_the_box_and_never_moves_the_card(self):
+        ws = self.ws
+        ws.navigate("fill")
+        card, field = ws.main, ws.main.field
+        hint = field.placeholder
+        self.assertTrue(hint.no_drag)
+        down = event(3, 3)
+        down.widget = hint
+        card.down(down)
+        self.assertIsNone(card.press)
+        handle = tk.Label(card.body, text="handle")
+        handle.pack()
+        card.body.update_idletasks()
+        heard = []
+        field.bind("<<PasteSelection>>", lambda e: heard.append(e.widget) or "break")
+        # A right-click on the card opens its Reset position menu (round 1, unsteady hand); on the example text it
+        # belongs to the box instead.
+        with patch.object(ws, "context_menu") as menu:
+            hint.event_generate("<<ContextMenu>>", x=4, y=4)
+            menu.assert_not_called()
+            handle.event_generate("<<ContextMenu>>", x=4, y=4)  # the card's own menu still opens
+            menu.assert_called_once()
+        hint.event_generate("<<PasteSelection>>", x=4, y=4)  # a middle-click paste goes to the box
+        self.assertEqual(heard, [field])
+        with patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+            hint.event_generate("<ButtonPress-1>", x=4, y=4)
+        focus.assert_called_once_with(field)
+        handle.destroy()
+        self.service.start.assert_not_called()
+
+    def test_every_canvas_text_box_shows_an_example(self):
+        ws = self.ws
+        expected = {"generate": "Describe the picture, for example: a lighthouse at dusk",
+                    "fill": "What should change? For example: make the coat blue",
+                    "select": "What to select? For example: the red cup",
+                    "expand": "Optional: what should the new area show?"}
+        for mode, text in expected.items():
+            with self.subTest(mode=mode):
+                ws.navigate(mode)
+                draft = self.bar.select_view_panel.query if mode == "select" else ws.drafts[mode]
+                draft.set("")
+                hint = ws.main.field.placeholder
+                self.assertEqual(hint["text"], text)
+                self.assertTrue(hint.winfo_manager())
+                draft.set("a red barn")
+                self.assertFalse(hint.winfo_manager())
+                draft.set("")
+        ws.navigate("generate")
+        ws.panel("advanced")
+        _, avoid = self.widgets(ws.side.body, tk.Entry)
+        self.assertEqual(avoid.placeholder["text"], "Optional. For example: text, people")
+        ws.panel("models")
+        boxes = [e for e in self.widgets(ws.side.body, tk.Entry) if hasattr(e, "placeholder")]
+        self.assertEqual([e.placeholder["text"] for e in boxes], ["Model name"])
+        self.service.start.assert_not_called()
+
+    def test_empty_prompts_reach_the_job_and_history_empty(self):
+        ws, bar = self.ws, self.bar
+        ws.navigate("generate")
+        bar.go.disabled = False
+        with patch.object(ws, "notice", wraps=ws.notice) as notice:
+            ws.submit()
+        notice.assert_called_once_with("Describe the picture you want to generate.")
+        ws.navigate("fill")
+        bar.go.disabled = False
+        history = list(bar.prefs.get("prompts", []))
+        with patch.object(bar.settings_view, "generation_options", return_value={}):
+            ws.submit()
+        kind, body = self.service.start.call_args.args
+        self.assertEqual((kind, body["prompt"]), ("fill", ""))
+        self.assertEqual(bar.prefs.get("prompts", []), history)
+
+    def test_results_note_shows_an_example(self):
+        from openfill_photocraft import canvas_results
+
+        self.service.layers = [SimpleNamespace(id=1, origin=SimpleNamespace(width=4, height=4), rgba=bytes(64),
+                                               label="Method 1")]
+        self.service.state.snapshot.return_value = {"state": "done", "variations": ["a"], "variationSet": 3,
+                                                    "shown": 0}
+        body = tk.Frame(self.bar.root)
+        card = SimpleNamespace(body=body, ws=SimpleNamespace(width=1440, height=900, mode="fill", pins={}),
+                               bar=SimpleNamespace(service=self.service, profile=self.bar.profile,
+                                                   fonts=self.bar.fonts, go=SimpleNamespace(disabled=False),
+                                                   tab=SimpleNamespace(get=lambda: "fill")))
+        review = canvas_results._Results(card)
+        (note,) = self.widgets(body, tk.Entry)
+        self.assertEqual(note.placeholder["text"], "Optional comment")
+        self.assertTrue(note.placeholder.winfo_manager())
+        self.assertEqual(review.note.get(), "")
+        self.assertIn("Saved on this computer", ui.tip_of(note, None))
+        self.assertTrue(note.placeholder.bind("<Enter>"), "the note's tooltip also shows over the example")
+        review.closed = True
+
+
+class HintTests(Fixture):
+    def test_toolbar_tools_explain_what_they_do(self):
+        strip = self.ws.strips["operations"]
+        for action, x in TOOLS.items():
+            with self.subTest(action=action):
+                self.assertEqual(strip._hit(event(x, 27))[0], action)
+                self.assertEqual(strip._tip(event(x, 27)), tips.CONTROLS["mode." + action])
+        self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
+        self.ws.sync()
+        compact = self.ws.strips["operations"]
+        self.assertEqual(compact.width, 264)
+        for i, action in enumerate(TOOLS):
+            self.assertEqual(compact._tip(event(60 + 41 * i, 27)), tips.CONTROLS["mode." + action])
+
+    def test_one_icon_gets_a_different_hint_for_each_thing_it_stands_for(self):
+        self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
+        self.ws.sync()
+        layout = self.ws.strips["operations"]._tip(event(230, 27))
+        screen = self.ws.strips["tools"]._tip(event(150, 20))
+        self.ws.navigate("expand")
+        expand = ui.tip_of(self.button(self.ws.main, "Expand"), None)
+        self.assertEqual((layout, screen, expand),
+                         (canvas_strip.LAYOUT_TIP, canvas_strip.SCREEN_TIP, tips.CONTROLS["go.expand"]))
+        remove = self.ws.strips["remove"]
+        brushes = remove._tip(event(185, 25)), remove._tip(event(225, 25))
+        self.assertEqual(brushes, (canvas_strip.BRUSH_TIPS["add"], canvas_strip.BRUSH_TIPS["subtract"]))
+        self.assertNotEqual(brushes[1], tips.CONTROLS["mode.remove"])
+
+    def test_wide_remove_bar_and_select_card_use_the_written_explanations(self):
+        remove = self.ws.strips["remove"]
+        self.assertEqual(remove._tip(event(30, 90)), tips.CONTROLS["remove.cast"])
+        self.ws.navigate("select")
+        for op in ("replace", "add", "subtract"):
+            self.assertEqual(ui.tip_of(self.button(self.ws.main, op.title()), None), tips.CONTROLS["select." + op])
+        self.assertIn("With nothing typed", ui.tip_of(self.button(self.ws.main, "Select"), None))
+
+    def test_a_cut_file_name_shows_in_full_on_hover(self):
+        name = "2026-12 Client campaign, second round, final retouch.pcraft"
+        self.pc["document"] = dict(self.pc["document"], name=name)
+        self.ws.sync()
+        document = self.ws.strips["document"]
+        self.assertEqual(document._tip(event(60, 20)), name)
+        self.assertEqual(document._hit(event(60, 20))[0], None)
+        document._down(event(60, 20))
+        document._drag(event(60, 20, 20, 9))
+        document._up(event(60, 20, 20, 9))
+        self.assertIn("document", self.ws.pins)
+
+
+class SwitchedOffTests(Fixture):
+    def test_main_button_turns_dark_and_its_icon_grey_when_off(self):
+        frame = tk.Frame(self.bar.root)
+        run = cw.button(frame, "Run edit", Mock(), tone="go", icon="canvas-wand")
+        real = run.tk.call(run._w, "cget", "-background")
+        self.assertEqual((real, run.cget("bg"), run["bg"]), (cw.MINT, cw.MINT, cw.MINT))
+        bright = str(run.tk.call(run._w, "cget", "-image"))
+        run.configure(state="disabled")
+        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.FACE)
+        self.assertEqual(run.cget("bg"), cw.MINT)
+        self.assertNotEqual(str(run.tk.call(run._w, "cget", "-image")), bright)
+        run["state"] = "normal"
+        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.MINT)
+        self.assertEqual(str(run.tk.call(run._w, "cget", "-image")), bright)
+        run.configure(bg=cw.ACTIVE, state="disabled")
+        self.assertEqual((run.cget("bg"), run.tk.call(run._w, "cget", "-background")), (cw.ACTIVE, cw.FACE))
+        run.configure(state="normal")
+        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.ACTIVE)
+        plain = cw.button(frame, "Overlay", Mock())
+        self.assertIs(type(plain), tk.Button)
+
+    def test_a_card_drag_never_flashes_the_held_button_dark(self):
+        frame = tk.Frame(self.bar.root)
+        command = Mock()
+        run = cw.button(frame, "Done", command, tone="go")
+        run.winfo_id()  # Tk delivers events only to a window that exists
+        run.event_generate("<ButtonPress-1>", x=1, y=1)
+        run.configure(state="disabled")  # what a card drag does while the button is held
+        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.MINT)
+        run.event_generate("<ButtonRelease-1>", x=1, y=1)
+        self.bar.root.update_idletasks()
+        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.FACE)
+        command.assert_not_called()
+
+    def test_a_picture_set_by_the_caller_stays(self):
+        frame = tk.Frame(self.bar.root)
+        b = cw.button(frame, "", Mock(), tone="active", icon="canvas-wand")
+        picture = tk.PhotoImage(master=frame, width=4, height=4)
+        b.configure(image=picture, state="disabled")
+        self.assertEqual(str(b.tk.call(b._w, "cget", "-image")), str(picture))
+
+    def test_aqua_icon_has_a_switched_off_picture(self):
+        with patch.object(cw.sys, "platform", "darwin"):
+            b = cw.button(tk.Frame(self.bar.root), "Run edit", Mock(), tone="go", icon="canvas-wand")
+        self.assertIsInstance(b, cw._AquaButton)
+        spec = [str(part) for part in b.tk.splitlist(b.tk.call(b._w, "cget", "-image"))]
+        self.assertEqual(spec[1], "disabled")
+        self.assertNotEqual(spec[0], spec[2])
+        b.configure(state="disabled")
+        self.assertEqual(b.cget("state"), "disabled")
+
+    def test_card_control_says_why_on_hover_and_click(self):
+        frame = tk.Frame(self.bar.root)
+        frame.pack()
+        explain = Mock()
+        run = cw.button(frame, "Select", Mock(), tone="go")
+        ui.tip(run, "Usual hint")
+        cw.enable(run, False, tips.NO_PICTURE, explain)
+        run.winfo_id()  # Tk delivers events only to a window that exists
+        self.assertEqual(str(run["state"]), "disabled")
+        self.assertEqual(ui.tip_of(run, None), tips.NO_PICTURE)
+        with patch.object(run, "winfo_width", return_value=120), patch.object(run, "winfo_height", return_value=32):
+            run.event_generate("<ButtonPress-1>", x=5, y=5)
+            run.event_generate("<ButtonRelease-1>", x=5, y=5)
+            self.bar.root.update_idletasks()
+            explain.assert_called_once_with(tips.NO_PICTURE)
+            run.event_generate("<ButtonPress-1>", x=5, y=5, rootx=10, rooty=10)
+            run.event_generate("<ButtonRelease-1>", x=5, y=5, rootx=60, rooty=10)  # a card drag says nothing
+            run.event_generate("<ButtonPress-1>", x=5, y=5)
+            run.event_generate("<ButtonRelease-1>", x=150, y=5)  # released outside the button
+            self.bar.root.update_idletasks()
+        explain.assert_called_once()
+        cw.enable(run, True, tips.NO_PICTURE, explain)
+        self.assertEqual(str(run["state"]), "normal")
+        self.assertEqual(ui.tip_of(run, None), "Usual hint")
+
+    def test_blocked_names_the_first_thing_in_the_way(self):
+        service = Mock(layers=[])
+        service.busy.return_value = False
+        pc = {"connected": True, "documentKey": "doc"}
+        self.assertEqual(cw.blocked(service, pc), "")
+        self.assertEqual(cw.blocked(service, {"connected": True}), tips.NO_PICTURE)
+        self.assertEqual(cw.blocked(service, {"connected": True, "waiting": True}), tips.NOT_ANSWERING)
+        self.assertEqual(cw.blocked(service, {"connected": False}), tips.NOT_CONNECTED)
+        self.assertEqual(cw.blocked(service, pc, pending=True), tips.WAIT_EDITOR)
+        service.layers = ["result"]
+        self.assertEqual(cw.blocked(service, pc, pending=True), tips.KEEP_FIRST)
+        service.busy.return_value = True
+        self.assertEqual(cw.blocked(service), tips.WAIT_JOB)
+
+    def wait_for_results(self):
+        self.service.layers = [SimpleNamespace(label="Edit")]
+        self.service.state.snapshot.return_value.update(state="done", variations=["Edit"], variationSet=1, shown=0)
+        with patch("openfill_photocraft.canvas_results.threading.Thread"):
+            self.ws.sync()
+
+    def test_toolbar_says_why_while_results_wait_and_still_drags(self):
+        ws = self.ws
+        self.wait_for_results()
+        strip = ws.strips["operations"]
+        for x in TOOLS.values():
+            self.assertEqual(strip._hit(event(x, 27)), ("explain", tips.KEEP_FIRST))
+        strip._move(event(TOOLS["select"], 27))
+        self.assertEqual(str(strip.cv["cursor"]), "arrow")
+        tools, document = ws.strips["tools"], ws.strips["document"]
+        self.assertEqual(tools._tip(event(20, 20)), tips.KEEP_FIRST)
+        self.assertEqual(document._tip(event(200, 20)), tips.KEEP_FIRST)
+        strip._down(event(TOOLS["select"], 27))
+        strip._up(event(TOOLS["select"], 27))
+        self.assertEqual(self.toast(), tips.KEEP_FIRST)
+        self.assertEqual(ws.mode, "remove")
+        ws.notice("")
+        strip._down(event(TOOLS["select"], 27))
+        strip._drag(event(TOOLS["select"], 27, 15, 23))
+        strip._up(event(TOOLS["select"], 27, 15, 23))
+        self.assertIn("operations", ws.pins)
+        self.assertIsNone(ws.toast)
+        self.service.start.assert_not_called()
+
+    def test_switching_tools_while_blocked_names_the_reason(self):
+        ws = self.ws
+        self.wait_for_results()
+        self.assertFalse(ws.navigate("fill"))
+        self.assertEqual(self.toast(), tips.KEEP_FIRST)
+        self.bar.show("fill")  # PhotoCraft's menu
+        self.assertEqual(self.toast(), tips.KEEP_FIRST)
+        self.service.layers = []
+        self.service.busy.return_value = True
+        self.assertFalse(ws.navigate("fill"))
+        self.assertEqual(self.toast(), tips.WAIT_JOB)
+        self.service.busy.return_value = False
+        ws.pending = True
+        self.assertFalse(ws.navigate("fill"))
+        self.assertEqual(self.toast(), tips.WAIT_EDITOR)
+
+    def test_remove_bar_names_a_missing_selection(self):
+        self.pc["selection"] = None
+        self.ws.sync()
+        remove = self.ws.strips["remove"]
+        for x in (295, 360, 540):  # subtract, Grow, Remove
+            self.assertEqual(remove._hit(event(x, 30)), ("explain", tips.NO_SELECTION))
+        self.assertEqual(remove._hit(event(250, 30))[0], "add")
+        remove._down(event(540, 30))
+        remove._up(event(540, 30))
+        self.assertEqual(self.toast(), tips.NO_SELECTION)
+        self.service.start.assert_not_called()
+
+    def test_edit_and_select_cards_without_a_picture(self):
+        ws = self.ws
+        self.pc.clear()
+        self.pc.update(connected=True, document=None, waiting=False)
+        ws.navigate("fill")
+        self.with_models()
+        ws.sync()
+        run = self.button(ws.main, "Run edit")
+        self.assertEqual(str(run["state"]), "disabled")
+        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.FACE)
+        self.assertEqual(ui.tip_of(run, None), tips.NO_PICTURE)
+        ws.navigate("expand")
+        expand = self.button(ws.main, "Expand")
+        self.assertEqual((str(expand["state"]), ui.tip_of(expand, None)), ("disabled", tips.NO_PICTURE))
+        ws.navigate("generate")
+        destination = self.button(ws.main, "New image")
+        self.assertEqual(str(destination["state"]), "disabled")
+        self.assertIn("Generate makes a new image", ui.tip_of(destination, None))
+        ws.navigate("select")
+        go = self.button(ws.main, "Select")
+        self.assertEqual((str(go["state"]), ui.tip_of(go, None)), ("disabled", tips.NO_PICTURE))
+        self.pc.update(document={"name": "Lake.pcraft", "width": 20, "height": 10}, documentKey="doc")
+        ws.sync()
+        self.assertEqual(str(go["state"]), "normal")
+        self.assertIn("With nothing typed", ui.tip_of(go, None))
+
+    def test_remove_without_a_picture_says_so(self):
+        ws = self.ws
+        ws.navigate("generate")
+        self.pc.clear()
+        self.pc.update(connected=True, document=None, waiting=False)
+        ws.invoke("remove", ws.strips["operations"], event(TOOLS["remove"], 27))
+        self.assertEqual(ws.mode, "remove")
+        self.assertEqual(self.toast(), tips.NO_PICTURE)
+
+
+class CursorTests(Fixture):
+    def test_toolbar_click_puts_the_cursor_in_the_tool_box(self):
+        ws = self.ws
+        ws.drafts["fill"].set("make it night")
+        self.bar.select_view_panel.query.set("")
+        strip = ws.strips["operations"]
+        for action in ("fill", "generate", "select"):
+            with self.subTest(action=action), patch.object(tk.Entry, "focus_force", autospec=True) as focus:
+                strip._down(event(TOOLS[action], 27))
+                strip._up(event(TOOLS[action], 27))
+                self.assertEqual(ws.mode, action)
+                focus.assert_called_once_with(ws.main.field)
+                self.assertEqual(ws.main.field.index("insert"), len(ws.main.field.get()))
+        with patch.object(tk.Entry, "focus_force", autospec=True) as focus:
+            ws.invoke("remove", strip, event(TOOLS["remove"], 27))
+        focus.assert_not_called()
+        self.service.start.assert_not_called()
+
+    def test_card_links_to_expand_and_back_put_the_cursor_in_the_box(self):
+        ws = self.ws
+        ws.navigate("fill")
+        with patch.object(tk.Entry, "focus_force", autospec=True) as focus:
+            self.button(ws.main, "Expand canvas").invoke()
+            self.assertEqual(ws.mode, "expand")
+            focus.assert_called_once_with(ws.main.field)
+            focus.reset_mock()
+            self.button(ws.main, "Edit").invoke()
+            self.assertEqual(ws.mode, "fill")
+            focus.assert_called_once_with(ws.main.field)
+
+    def test_other_tool_changes_leave_the_keyboard_alone(self):
+        ws, bar = self.ws, self.bar
+        with patch.object(tk.Entry, "focus_force", autospec=True) as force, \
+                patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+            ws.navigate("fill")  # as the Mac menu does
+            bar.show("generate")  # PhotoCraft's menu
+            self.service.state.snapshot.return_value.update(state="done", kind="generate")
+            ws.sync()  # a finished job
+            self.fixture.tether.rect.return_value = (0, 0, 799, 700)
+            ws.sync()  # a resize that rebuilds the card
+            bar.root.update_idletasks()
+        force.assert_not_called()
+        focus.assert_not_called()
+
+    def test_focus_returning_to_the_card_is_put_back_in_the_box(self):
+        from openfill_photocraft.canvas_bar import _settle_focus
+
+        ws = self.ws
+        ws.navigate("fill")
+        field = ws.main.field
+        with patch.object(tk.Entry, "focus_get", return_value=ws.main.window), \
+                patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+            _settle_focus(field)
+        focus.assert_called_once_with(field)
+        with patch.object(tk.Entry, "focus_get", return_value=self.bar.root), \
+                patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+            _settle_focus(field)  # another window has the keyboard
+        focus.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

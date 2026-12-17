@@ -23,6 +23,7 @@ from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
 from .tips import CONTROLS
 
 WARNING = "#ffbd86"
+AUTOMATIC = "Let Automatic use paid services"
 FILTERS = {"All tools": None, "Generate": "txt2img", "Edit": "fill", "Remove": "remove", "Expand": "expand"}
 ROLES = {"openrouter": "Advise or render", "anthropic": "Advise"}
 
@@ -471,7 +472,7 @@ def generation(card):
         for key, label, _ in controls:
             row = cw.frame(body, pady=3)
             cw.label(row, label)
-            entry = cw.entry(row, field(key, tk.StringVar), side="right", width=9)
+            entry = cw.number(row, field(key, tk.StringVar), side="right", width=9)
             ui.tip(entry, CONTROLS["gen." + key])
         cw.line(body)
 
@@ -557,7 +558,7 @@ def local_engine(card):
     cw.check(cw.frame(body, pady=4), "Start the AI engine with PhotoCraft", autostart)
     row = cw.frame(body, pady=4)
     cw.label(row, "Stop after idle (minutes, 0 keeps running)")
-    cw.entry(row, idle, width=5, side="right")
+    cw.number(row, idle, width=5, side="right")
     cw.label(cw.frame(body, pady=(6, 0)), "Extra ComfyUI options")
     cw.entry(cw.frame(body, pady=4), extra, fill="x", expand=True)
     cw.line(body)
@@ -708,11 +709,17 @@ def cloud(card):
         return
     enabled = tk.BooleanVar(body, data["enabled"])
     uploads = tk.BooleanVar(body, data["allow_images"])
-    cw.check(cw.frame(body, pady=3), "Use cloud services", enabled)
-    _hint(body, "Automatic and models you add can send prompts to enabled providers.")
-    _hint(body, "API charges may apply.", WARNING)
-    cw.line(body)
-    cw.check(cw.frame(body, pady=3), "Allow sending the image and mask", uploads)
+    # Off until the artist ticks it, including in settings saved before it existed.
+    automatic = tk.BooleanVar(body, data.get("allow_automatic", False))
+    row = cw.frame(body, pady=3)
+    cw.check(row, "Use cloud services", enabled)
+    cw.label(row, "Charges may apply.", small=True, color=WARNING, side="right")
+    _hint(body, "Cloud models you add can send prompts to enabled providers.")
+    # The three consent switches share one group, so the card keeps its height.
+    switch = cw.check(cw.frame(body, pady=(0, 1)), AUTOMATIC, automatic)
+    ui.tip(switch, "Automatic may then choose a paid service for some runs. Cloud models you pick work either way.")
+    _hint(body, "When off, Automatic stays on your computers.")
+    cw.check(cw.frame(body, pady=(0, 1)), "Allow sending the image and mask", uploads)
     _hint(body, "Providers may receive the entire visible image.")
     section = cw.frame(body, pady=(9, 3))
     cw.label(section, "PROVIDERS", small=True, color=cw.DIM)
@@ -767,7 +774,8 @@ def cloud(card):
                 change["enabled"] = var.get()
             if change:
                 changes[key] = change
-        patch = {k: v for k, v in (("enabled", enabled.get()), ("allow_images", uploads.get())) if data[k] != v}
+        ticks = (("enabled", enabled.get()), ("allow_images", uploads.get()), ("allow_automatic", automatic.get()))
+        patch = {k: v for k, v in ticks if data.get(k, False) != v}
         if changes:
             patch["providers"] = changes
         try:
@@ -784,6 +792,7 @@ def cloud(card):
     def local_only():
         enabled.set(False)
         uploads.set(False)
+        automatic.set(False)
         status.configure(text="Save to keep Automatic on your existing computers.")
 
     footer = cw.frame(body, pady=(7, 0))
@@ -1016,7 +1025,7 @@ def _local_models(card, body):
             False: cw.button(strip, "Available", lambda: change(False, tool), fill="x", expand=True)}
     search = cw.frame(body, pady=(0, 8))
     cw.label(search, "Find", color=cw.DIM)
-    cw.entry(search, query, expand=True, fill="x")
+    cw.entry(search, query, placeholder="Model name", expand=True, fill="x")
     picker = _pick(search, tool, [(k, k) for k in FILTERS], lambda key: change(installed, key), side="right")
     summary = cw.frame(body)
     scope_button = cw.check(summary, "Per mode for all", scope_state, toggle_all)

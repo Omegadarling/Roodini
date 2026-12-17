@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .control import ControlClient, ControlError
-from .selection_advice import document_key, selection_key
+from .selection_advice import document_key, selection_key, tab_file
 
 # (action, menu label). The label is also the name of the history step the entry leaves.
 # One entry: everything else is in the OpenFill bar it opens.
@@ -164,7 +164,9 @@ def install(client: ControlClient) -> list[str]:
 # Watching -----------------------------------------------------------------------------
 
 LABEL_ACTION = {label: action for action, label in ENTRIES}
-SCRATCH_NAME = re.compile(r"OpenFill (?:export|mask|(?:layer|mask|removal mask|removal source) \d+-\d+\.png)")
+# OpenFill's own short-lived tabs: its copies, and the helper pictures it opens under a few fixed names or, when those
+# are all in use, a one-off name (bridge.PhotoCraftBridge._write).
+SCRATCH_NAME = re.compile(r"OpenFill (?:export|mask|(?:layer|mask)(?: \d+| \d+-\d+)?\.png)")
 
 
 @dataclass
@@ -185,6 +187,8 @@ class DocInfo:
     waiting: bool = False  # PhotoCraft has stopped answering (window hidden on Wayland)
     revision: int = 0
     active_layer: int | None = None
+    # The tab's file, "" for a picture never saved. With the tab's place it tells two open pictures of one name apart.
+    path: str = ""
 
     def snapshot(self) -> dict[str, Any]:
         if not self.connected:
@@ -194,7 +198,8 @@ class DocInfo:
         return {
             "connected": True,
             "waiting": self.waiting,
-            "document": {"name": self.name, "width": self.width, "height": self.height, "mode": self.mode},
+            "document": {"name": self.name, "width": self.width, "height": self.height, "mode": self.mode,
+                         "index": self.index, "path": self.path},
             "selection": self.selection,
             "documentKey": document_key(
                 self.index, self.name, self.revision, self.width, self.height, self.selection, self.active_layer
@@ -275,10 +280,11 @@ class Watcher:
         key = (int(active["index"]), str(active.get("name")))
         revision = int(active.get("revision") or 0)
         doc = ui.get("document") or {}
+        path = tab_file(ui)  # another file of the same name in this tab is another picture
         if (
             self.info.connected
             and self._seen.get(key) == revision
-            and (self.info.index, self.info.name) == key
+            and (self.info.index, self.info.name, self.info.path) == (*key, path)
             and (
                 not doc
                 or (
@@ -321,6 +327,7 @@ class Watcher:
                 waiting=self.info.waiting,
                 revision=int(d.get("revision", revision)),
                 active_layer=d.get("activeLayer"),
+                path=path,
             )
         self._seen[key] = int(d.get("revision") or revision) if picked else revision
         if picked:

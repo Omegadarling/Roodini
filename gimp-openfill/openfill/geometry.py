@@ -153,6 +153,21 @@ def working_size(source_w: int, source_h: int, profile: ModelProfile, max_upscal
     return WorkingSize(width, height, width / source_w)
 
 
+def cover_box(source_w: int, source_h: int, box_w: int, box_h: int) -> tuple[float, float, float, float]:
+    """The middle of a ``source_w x source_h`` picture in the proportions of a ``box_w x box_h`` box, as
+    (left, top, right, bottom) in the picture's pixels. Scaled by the same factor both ways it fills the box
+    exactly: a wider picture loses some of its sides, a taller one some of its top and bottom, and a picture
+    of the box's shape is whole."""
+    if min(source_w, source_h, box_w, box_h) <= 0:
+        raise ValueError("sizes must be positive")
+    if source_w * box_h > box_w * source_h:
+        width, height = source_h * box_w / box_h, float(source_h)
+    else:
+        width, height = float(source_w), source_w * box_h / box_w
+    left, top = (source_w - width) / 2, (source_h - height) / 2
+    return left, top, left + width, top + height
+
+
 @dataclass(frozen=True)
 class ExpandPlan:
     """Result of planning a canvas expansion (outpaint)."""

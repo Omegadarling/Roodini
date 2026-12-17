@@ -179,7 +179,12 @@ class Client:
         with Image.open(io.BytesIO(blob), formats=("PNG", "JPEG", "WEBP")) as src:
             if src.width * src.height > MAX_PIXELS or getattr(src, "n_frames", 1) != 1:
                 raise CloudError("Unsupported image dimensions.")
-            image = src.convert("RGBA")
+            if src.mode.startswith("I"):  # a 16-bit grey PNG: its greys kept, not cut off to white
+                from .bridge import eight_bit
+
+                image = eight_bit(src).convert("RGBA")
+            else:
+                image = src.convert("RGBA")
             image.info.clear()
             self._remaining()
             return image

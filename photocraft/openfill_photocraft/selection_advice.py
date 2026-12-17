@@ -21,6 +21,24 @@ def selection_key(index, name, revision, width, height, bounds, active_layer=Non
     return document_key(index, name, revision, width, height, bounds, active_layer) if bounds else ""
 
 
+def picture_key(snapshot):
+    """The picture an unsent draft belongs to: its file (for a picture never saved, its tab), name and canvas size.
+    Unlike documentKey it stays the same across layer clicks, strokes and selections, and two open files of one name
+    (IMG_0001.JPG from two folders) are two pictures. A snapshot without a name falls back to its documentKey."""
+    doc = snapshot.get("document") or {}
+    size = doc.get("width"), doc.get("height")
+    if doc.get("name") and all(size):
+        return doc.get("path") or doc.get("index"), doc["name"], *size
+    return snapshot.get("documentKey")
+
+
+def tab_file(view):
+    """The file of the tab in front of a ``ui.inspect`` reply, or "" for a picture never saved."""
+    session = view.get("session") or {}
+    row = next((d for d in session.get("documents") or [] if d.get("index") == session.get("active")), None) or {}
+    return str(row.get("path") or (view.get("document") or {}).get("path") or "")
+
+
 def live_selection_key(client):
     ui = client.call("ui.inspect")
     return _selected((ui.get("session") or {}).get("active"), ui.get("document") or {})

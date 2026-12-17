@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.45.0
+
+- Keep keeps the result you can see, including one you showed with PhotoCraft's eye icon. With more than one result showing, Keep deletes nothing and asks you to hide the others. The button names the result, such as Keep only 2.
+- New results go above an open folder at the top of the Layers panel instead of inside it.
+- Automatic stays on your computers unless you tick Let Automatic use paid services under Cloud services. Before a run, Generate, Edit, Expand and Remove say which paid service may be used and what it receives. Result titles and notices name the paid service, and Cancel says when a request had already gone out.
+- Clicking a layer, a tool or a Recent picture keeps your work. Typed Expand margins, Refine mask strokes and unsent prompts stay, separately for each open file. A click on a Recent picture only shows it; Shift-click reuses its prompt.
+- A click that slips a few pixels still presses the button, a double-click no longer cancels a run, and Esc in a text box no longer hides OpenFill. Right-click a toolbar or card to reset its position. Greyed buttons still drag their toolbar.
+- Text boxes show grey examples that fit the card. Opening a tool puts the cursor at the end of its prompt, and a greyed button says why it is off.
+- Very wide or tall selections get a picture cropped to fit instead of squashed, so round things stay round, at no more than about twice the pixels. The Generate card says so beforehand.
+- OpenFill attaches to PhotoCraft's main window even when PhotoCraft first shows a small one.
+- Number fields such as Custom Grow and the Expand margins select their value on a click, so typing or pasting replaces it.
+- 16-bit pictures keep soft selection edges, and 16-bit grey references stay grey. Indexed, Bitmap and Multichannel pictures are refused at once with the menu command that converts them. CMYK and Lab pictures get a notice that the result is made in RGB.
+- OpenFill's helper pictures reuse a few fixed names, so they no longer fill PhotoCraft's Recent Files. Clicking your own picture while OpenFill opens a helper no longer lets the helper's work land on it, and a lost connection no longer copies results in twice.
+
 ### 0.44.3
 
 - Choose a model, removal method, Grow amount, view action or computer directly from a native dropdown. Esc and outside clicks dismiss the menu. The current choice is marked.

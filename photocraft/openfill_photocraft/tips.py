@@ -519,6 +519,15 @@ CONTROLS = {
     "gen.fibo_boundary_strength": "How strongly edge colours are matched. High values can tint the whole edit.",
 }
 
+# Why a switched-off Canvas control cannot be used now: its tooltip, and the notice a click on it shows.
+KEEP_FIRST = "Keep or discard the results first."
+WAIT_JOB = "Wait for the current job to finish."
+WAIT_EDITOR = "PhotoCraft is busy. Try again in a moment."
+NOT_CONNECTED = "Waiting for PhotoCraft…"
+NOT_ANSWERING = "PhotoCraft is not answering. If its window is minimized or covered, bring it into view."
+NO_PICTURE = "Open a picture in PhotoCraft first."
+NO_SELECTION = "Select something first."
+
 
 def page(rows: Any = ()) -> dict[str, Any]:
     """Everything the browser view shows as tooltips."""

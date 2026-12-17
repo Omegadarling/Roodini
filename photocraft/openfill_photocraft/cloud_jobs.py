@@ -12,11 +12,16 @@ from openfill.backend import GenerationCancelled
 from openfill.config import model_visible
 from openfill.geometry import Rect
 
-from . import cloud_advice, cloud_http, cloud_images, cloud_route, generate, local_text, outpaint, recolor
+from . import cast, cloud_advice, cloud_http, cloud_images, cloud_route, generate, local_text, outpaint, recolor
 from .bridge import PCLayer
 from .cloud_settings import PROVIDERS
 
 _MAX_PIXELS = 20_000_000
+_LEAST_EDIT = 0.005  # Automatic keeps smaller edits on the measured local paths
+_REMOVAL = 0.12, 0.98  # the shares of the picture an Automatic removal may send
+# A removal's shadow and reflection steps can each add up to three times the selection (cast.LARGEST), with soft rims.
+# Before the run, a selection this many times smaller than the least share may still be sent.
+_GROWTH = 1 + 3 * cast.LARGEST
 _REMOVE = (
     "Remove the selected object completely. Continue the surrounding background, structure, light and "
     "texture naturally. Do not replace it with another object. Preserve everything outside the mask."
@@ -111,10 +116,48 @@ def _ready(service, p, seed, variations, *, images):
         return _ManualSession(service, revision, keys, model)
     if config is None or not cloud_route.eligible(p, seed, variations):
         return None
-    revision, keys = config.snapshot(images)
+    # Automatic's own switch covers the renderer and the text advisor: with it off nothing leaves this computer.
+    revision, keys = config.snapshot(images, automatic=True)
     if not keys or (images and not set(keys).intersection(("openai", "fal", "magnific"))):
         return None
     return _Session(service, revision, keys)
+
+
+def automatic_providers(keys, task, prompt, size=None, *, share=None, local=None, edge=False, wider=False):
+    """The paid providers an eligible Automatic job may use, by name and advisor first, or () where it stays on this
+    computer. For the card before a run: it reads no pixels and sends nothing. ``share`` is the share of the picture
+    inside the selection's bounds, the most the selection can cover; ``edge`` says the bounds reach the canvas's rim,
+    where an Edit can turn out to fill empty margins; ``wider`` says a removal's shadow and reflection steps may still
+    grow its selection (``_GROWTH``). It may name a provider for a job that stays local, not the reverse."""
+    if not keys or (size is not None and not _shape_ok(size)):
+        return ()
+    prompt = str(prompt or "").strip()
+    tasks = []
+    if task == "generate" and prompt:
+        tasks = ["generate"]
+    elif task == "remove" and (share is None or share >= _REMOVAL[0] / (_GROWTH if wider else 1)):
+        tasks = ["remove"]
+    elif task == "edit" and prompt:
+        local_path = recolor._instructions(prompt) or local_text.request(prompt)
+        if (share is None or share >= _LEAST_EDIT) and not local_path:
+            tasks.append("edit")
+        if edge:
+            tasks.append("outpaint")
+    advisor = next((name for name in cloud_advice.ADVISORS if name in keys), None)
+    used = []
+    for job in tasks:
+        nearby = local if job == "generate" and advisor else None
+        # fill() lets Magnific expand only a selection that holds all of the empty canvas, which only the pixels tell.
+        for rectangular in (True, False) if job == "outpaint" else (True,):
+            options, choice = cloud_route.options(keys, job, prompt, local=nearby, shape=size or (1024, 1024),
+                                                  rectangular=rectangular)
+            if len(options) < 2:
+                continue  # _Session.attempt asks no one
+            asked = advisor and job != "remove" and (job != "outpaint" or outpaint.described(prompt))
+            for name in [advisor, *options] if asked else [choice]:
+                if name in PROVIDERS and name not in used:
+                    used.append(name)
+    return tuple(used)
 
 
 class _Session:
@@ -198,9 +241,13 @@ class _Session:
     def accept(self, name, model):
         self.check()
         self.service._check_document()
-        self.service._notice(f"Automatic used {name} ({model}).")
+        self._done(f"Automatic used {name} ({model}), a paid service.")
+
+    def _done(self, text):
+        # The same words end the job, so Generate, which has no results card, can show them afterwards.
+        self.service._notice(text)
         with self.service.state.lock:
-            self.service.state.text = f"Done with {name}."
+            self.service.state.text = text
 
 
 class _ManualSession(_Session):
@@ -251,9 +298,7 @@ class _ManualSession(_Session):
     def accept(self, name, model):
         self.check()
         self.service._check_document()
-        self.service._notice(f"Used {name} ({model}).")
-        with self.service.state.lock:
-            self.service.state.text = f"Done with {name}."
+        self._done(f"Used {name} ({model}), a paid service.")
 
 
 def generation(svc, app, image, p, seed, variations):
@@ -363,7 +408,7 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
         raise ValueError("Could not locate the empty margins. Try extending a larger area.")
     rectangular = False
     if removing:
-        if not manual and (area < 0.12 or area >= 0.98):
+        if not manual and not _REMOVAL[0] <= area < _REMOVAL[1]:
             return None
         task = "remove"
     elif found:
@@ -381,7 +426,7 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
         task = "outpaint"
     else:
         # The measured local recolor and exact text paths must retain their edge quality and quick preview.
-        if not manual and (area < 0.005 or recolor._instructions(prompt) or local_text.request(prompt)):
+        if not manual and (area < _LEAST_EDIT or recolor._instructions(prompt) or local_text.request(prompt)):
             return None
         task = "edit"
     app._check_image(image)
@@ -397,7 +442,8 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
             raise RuntimeError(f"{name} left the selected area unfilled. No other model was run.")
         svc._notice("Cloud result left the selection unfilled. Using the existing Automatic engine.")
         return None
-    label = f"{name} · {model}" if manual else f"{name} cloud"
+    # The results card's title: who made it and that it was paid.
+    label = f"{name} · {model} · paid" if manual else f"Made by {name} · paid"
     layer = PCLayer(
         None,
         f"{task.capitalize()} ({name})",

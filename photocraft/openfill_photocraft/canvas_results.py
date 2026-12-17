@@ -213,6 +213,14 @@ def compare(card):
     return refresh
 
 
+def _filed_as(method):
+    """The method a rating is filed under. Round 1 added who was paid to the card's title ("Made by fal.ai · paid");
+    ratings keep the earlier names ("fal.ai cloud"), so ratings from before and after group together."""
+    if method.startswith("Made by ") and method.endswith(" · paid"):
+        return method[len("Made by "):-len(" · paid")] + " cloud"
+    return method[:-len(" · paid")] if method.endswith(" · paid") else method
+
+
 class _Review:
     """One small local file per batch with feedback. No prompts, paths or pixels."""
     def __init__(self, profile, batch, mode):
@@ -327,7 +335,7 @@ class _Results:
         if self.small:
             feedback = cw.frame(controls, pady=3)
         self.saved = cw.label(feedback, "Note", color=cw.DIM, small=True, padx=(8, 2))
-        entry = cw.entry(feedback, self.note, width=17, fill="x", expand=True)
+        entry = cw.entry(feedback, self.note, width=17, placeholder="Optional comment", fill="x", expand=True)
         ui.tip(entry, "Optional notes for this result. Saved on this computer alongside its rating.")
         entry.bind("<Return>", lambda _: self.save() and "break")
         entry.bind("<FocusOut>", lambda _: self.save())
@@ -343,10 +351,23 @@ class _Results:
             return b
 
         add("Discard", lambda: self.act("none"), "Discard all results from this batch.")
-        self.more = add("+ More", lambda: self.act("more"), "Add variations using your current controls.")
+        self.more = add("+ More", lambda: self.act("more"), self._more_tip)
         add("Keep all", lambda: self.act("all"), "Keep every result. Only the selected one stays visible.")
         caption = {"fill": "Keep edit", "remove": "Keep repair"}.get(self.card.ws.mode, "Keep")
-        add("Keep" if self.small else caption, lambda: self.act("selected"), "Keep only this result.", "go")
+        # With several results the button names the one it keeps (refresh): "Keep only 2".
+        self.keep_text = "Keep" if self.small else caption
+        self.keep_button = add(self.keep_text, lambda: self.act("selected"), "Keep only this result.", "go")
+
+    def _more_tip(self, _event=None):
+        """+ More runs the current controls again: with a cloud model picked by hand, that is another paid request.
+        It exists for Edit and Remove only, which send the whole picture (canvas_cloud.paid_line)."""
+        from . import canvas_cloud
+
+        text = "Make more results with the same settings."
+        model = getattr(self.card.bar, "_model", lambda: "")()
+        if canvas_cloud.manual(model):
+            text += f" This uses {canvas_cloud.provider_name(model)} (paid) again and sends the whole picture."
+        return text
 
     def toggle_pin(self):
         ws = self.card.ws
@@ -397,7 +418,7 @@ class _Results:
     def changed(self, *_args):
         if self.loading or self.current is None:
             return
-        self.book.set(self.current[1] + 1, self.method, self.rating, self.note.get())
+        self.book.set(self.current[1] + 1, _filed_as(self.method), self.rating, self.note.get())
         if self.timer is not None:
             self.card.body.after_cancel(self.timer)
         self.timer = self.card.body.after(450, self.save)
@@ -435,14 +456,19 @@ class _Results:
         self.refresh()
         batch = self.current
 
-        def done(error):
+        def done(error, note=""):
             self.pending = False
+            if note:
+                # The result a Keep kept when it was not the one this card showed, or that it is hidden. The Keep
+                # usually closes this card first, so the note goes to the workspace either way.
+                self.card.ws.notice(note)
             if not self.closed:
                 if error:
                     self.card.ws.notice(error)
                 self.card.ws.sync()
 
         def run():
+            note = ""
             try:
                 st = self.service.state.snapshot()
                 if (st["variationSet"], st["shown"]) != batch:
@@ -450,11 +476,11 @@ class _Results:
                 if isinstance(action, int):
                     self.service.show_variation(action)
                 else:
-                    self.service.keep(action)
+                    note = self.service.keep(action)
             except Exception as exc:  # noqa: BLE001 - communicate a failed editor operation to the artist
                 self.card.bar.call_soon(done, str(exc))
             else:
-                self.card.bar.call_soon(done, "")
+                self.card.bar.call_soon(done, "", note if isinstance(note, str) else "")
 
         threading.Thread(target=run, name="OpenFill review", daemon=True).start()
 
@@ -512,6 +538,7 @@ class _Results:
                 nxt = cw.symbol_button(self.strip, "›", lambda: self.turn(1), enabled=end < n, padx=(gap, 0))
                 ui.tip(nxt, "Next results")
             self.position.configure(text=f"{i + 1} of {n}")
+            self.keep_button.configure(text=f"Keep only {i + 1}" if n > 1 else self.keep_text)
             # Hold and Compare move to their own line on the smallest cards.
             width = 220 if self.small else min(254, self.card.ws.width - 420)
             self.title.configure(text=self.method or f"Result {i + 1}", wraplength=width, justify="left")

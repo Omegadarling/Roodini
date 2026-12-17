@@ -93,6 +93,12 @@ def resolve(app, model, ratio, megapixels, *, prompt="", references=0, rows=None
             w, h = min(w, 3 * h), min(h, 3 * w)
         return {"width": w, "height": h, "megapixels": w * h / MP, "step": step,
                 "minMP": low / MP, "maxMP": high / MP, "model": "Cloud canvas"}
+    spec, name = _engine_model(app, model, prompt, references, rows)
+    return dimensions(app, spec, ratio, megapixels, name)
+
+
+def _engine_model(app, model, prompt, references, rows):
+    """(spec, name) of the engine's model a Generate job with ``model`` runs."""
     catalog = getattr(app, "catalog", ())
     if not isinstance(catalog, (list, tuple)):
         catalog = ()
@@ -119,7 +125,26 @@ def resolve(app, model, ratio, megapixels, *, prompt="", references=0, rows=None
         if row.get("template") not in workflow.TXT2IMG_SIZES:
             raise ValueError("Waiting for the selected model’s size limits.")
         spec = ModelSpec(template=row["template"])
-    return dimensions(app, spec, ratio, megapixels, row.get("name", model))
+    return spec, row.get("name", model)
+
+
+def crop_note(app, model, width, height, *, prompt="", references=0, rows=None):
+    """The Generate card's line for a selection or canvas longer than the model draws, which the picture is cropped
+    to fill (``workflow.txt2img_crops``). Empty for any other area, for a cloud model and for a checkpoint, which draws
+    any shape."""
+    if min(width, height) < 1 or not workflow.txt2img_crops(width, height) or str(model).startswith("cloud:"):
+        return ""
+    try:
+        spec, _name = _engine_model(app, model, prompt, references, rows)
+        size = workflow.txt2img_size(spec, width, height, crop=True)
+    except ValueError:
+        return ""
+    if size is None:
+        return ""
+    shape = f"{round(2 * max(size) / min(size)) / 2:g}"
+    wide = width > height
+    return (f"This area is very {'wide' if wide else 'tall'}. OpenFill draws a "
+            f"{shape + ':1' if wide else '1:' + shape} picture and crops it to fit.")
 
 
 def caption(plan, *, compact=False):

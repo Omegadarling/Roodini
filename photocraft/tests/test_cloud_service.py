@@ -41,7 +41,9 @@ class CloudServiceTests(unittest.TestCase):
         svc._warm = svc._thread = None
         svc._operation_lock = threading.Lock()
         svc.cloud = CloudSettings(profile)
-        svc.configure_cloud({"enabled": True, "allow_images": True, "providers": {"openai": {"enabled": True}}})
+        # Automatic uses a provider only with its own switch on (tests/test_r1_money.py covers it off).
+        svc.configure_cloud({"enabled": True, "allow_images": True, "allow_automatic": True,
+                             "providers": {"openai": {"enabled": True}}})
         svc.state = JobState(state="running")
         svc.layers = []
         svc.app = self.app = Mock()

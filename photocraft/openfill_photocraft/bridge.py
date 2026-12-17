@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,10 +36,11 @@ from PIL import Image, ImageChops, ImageFilter
 
 from openfill import job_inputs, png
 from openfill.backend import GenerationCancelled
-from openfill.geometry import Rect, flatten_over_mean, plan_native_removal
+from openfill.geometry import Rect, cover_box, flatten_over_mean, plan_native_removal
+from openfill.workflow import txt2img_crops
 
 from . import qwen_guide
-from .control import ControlClient, ControlError
+from .control import NOT_RUN_PATIENCE_S, ControlClient, ControlError
 from .local_removal import (
     SMOOTH_DIRECTIONS,
     grow_support,
@@ -54,6 +56,65 @@ from .selection_advice import remember_area
 
 # How often a mask is tried before a job's result fails (see ``_add_mask``).
 MASK_ATTEMPTS = 4
+
+# PhotoCraft lists every file it opens under Recent Files. The helper pictures OpenFill opens there take the lowest free
+# of a few fixed names per kind, "OpenFill layer.png", "OpenFill layer 2.png" and so on (``_free_name``), so the list
+# keeps the artist's own files; a one-off name only when all of them are in use. Files PhotoCraft saves for OpenFill are
+# not listed there and keep their one-off names (``_file``).
+HELPER_NAMES = 8
+# Generate's new picture is named after its prompt: "Generate A fox.png", "Generate A fox 2.png" while that is open.
+NEW_IMAGE_NAMES = 99
+_NAMING = threading.RLock()  # held from choosing a name to the open, so two opens never take the same one
+_HELPER_TAB = re.compile(r"OpenFill (.+?)(?: \d+(?:-\d+)?)?\.png")
+# A helper's file is in the exchange folder only while PhotoCraft opens it. One older than this was left there by an
+# OpenFill that ended meanwhile (a crash), so ``_free_name`` takes its name back: no open waits that long.
+LEFT_BEHIND_S = 2 * NOT_RUN_PATIENCE_S
+
+# PhotoCraft cannot add a layer to a picture in these colour modes (``_colour_mode``): a job stops before any work.
+NO_LAYERS = {
+    "indexed": "This picture uses indexed colours. Choose Image > Mode > RGB Color, then try again.",
+    "bitmap": "This picture is in Bitmap mode. Choose Image > Mode > Grayscale, then try again.",
+    "multichannel": "This picture is in Multichannel mode. Change it to RGB Color under Image > Mode, then try again.",
+}
+# OpenFill reads and makes RGB pictures. PhotoCraft converts the result into these modes; said once per picture.
+CONVERTED = {
+    "cmyk": "This picture uses CMYK colours. OpenFill makes the result in RGB, and PhotoCraft converts it to CMYK.",
+    "lab": "This picture uses Lab colours. OpenFill makes the result in RGB, and PhotoCraft converts it to Lab.",
+}
+
+
+def helper_tab(name: object, stem: str | None = None) -> bool:
+    """Whether ``name`` is the tab of a helper picture OpenFill opened (``_write``), of kind ``stem`` when one is given:
+    "OpenFill mask.png", "OpenFill mask 2.png" or a one-off "OpenFill mask 4108-7.png"."""
+    found = _HELPER_TAB.fullmatch(name) if isinstance(name, str) else None
+    return found is not None and (stem is None or found.group(1) == stem)
+
+
+def eight_bit(image: Image.Image) -> Image.Image:
+    """``image`` with 8 bits per channel. From a 16-bit document PhotoCraft saves the selection, and a grey picture, as
+    a 16-bit grey PNG, which Pillow opens as "I;16" (older versions: "I"). Pillow's own conversion to "L" or "RGBA"
+    cuts every value above 255 off, so a soft edge became hard and a grey picture white. Here they keep the high byte,
+    as Pillow does for a 16-bit colour PNG. Any other picture is copied as it is."""
+    if image.mode in ("I", "I;16"):
+        return image.point(lambda v: v * (1 / 256)).convert("L")
+    if image.mode.startswith("I;16"):  # I;16B, I;16L: point() scales only I and I;16
+        return image.convert("I").point(lambda v: v * (1 / 256)).convert("L")
+    return image.copy()
+
+
+def _colour_mode(doc: object) -> str:
+    """document.inspect's "mode" in lower case without a trailing "Color" ("rgb", "grayscale", "indexed", "cmyk", "lab",
+    "bitmap", "multichannel", "duotone"); "" when the reply names none."""
+    mode = doc.get("mode") if isinstance(doc, dict) else None
+    return mode.replace(" ", "").casefold().removesuffix("color") if isinstance(mode, str) else ""
+
+
+def _left_behind(path: Path) -> bool:
+    """Whether the file at ``path`` was last written more than ``LEFT_BEHIND_S`` ago (``_free_name``)."""
+    try:
+        return time.time() - path.stat().st_mtime > LEFT_BEHIND_S
+    except OSError:
+        return False
 
 
 class BridgeError(RuntimeError):
@@ -145,8 +206,19 @@ class _Progress:
         pass
 
 
+def _fitted(picture: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """A generated ``picture`` at the ``size`` of the box it fills. For a box longer than the models draw
+    (``txt2img_crops``) the middle of the picture fills it, scaled the same both ways, so round things stay round;
+    any other picture is resized to the box as it is."""
+    box = cover_box(picture.width, picture.height, *size) if txt2img_crops(*size) else None
+    return picture.resize(size, Image.LANCZOS, box=box)
+
+
 class PhotoCraftBridge:
     """``App.io`` for PhotoCraft (same function names as ``openfill.gimp_io``)."""
+
+    # A generated picture for a box longer than the models draw is cropped to it (``_fitted``), never squashed.
+    crops_long_boxes = True
 
     def __init__(
         self,
@@ -167,6 +239,7 @@ class PhotoCraftBridge:
         self.before_open: Callable[[], None] | None = None
         self._names = itertools.count(1)
         self._known_images: WeakSet[PCImage] = WeakSet()
+        self._noted_modes: set[tuple[str, str]] = set()  # (picture, mode) whose conversion was said (check_mode)
         self.exchange.mkdir(parents=True, exist_ok=True)
 
     # session ------------------------------------------------------------------
@@ -224,13 +297,45 @@ class PhotoCraftBridge:
             time.sleep(0.05)
         with Image.open(path) as im:
             im.load()
-            out = im.copy()
+            out = eight_bit(im)  # a 16-bit document's selection or grey picture, scaled, not cut off
         self._forget(rel)
         return out
 
+    def _free_name(self, base: str, count: int) -> str | None:
+        """The first of "{base}.png", "{base} 2.png" ... "{base} {count}.png" that no open tab has, held by an empty
+        file in the exchange folder until the caller writes it (a name whose file is already there is left alone,
+        unless an OpenFill that ended left it there long ago, ``LEFT_BEHIND_S``); None when all are taken. Called with
+        ``_NAMING`` held, so no other open comes in between."""
+        taken = {str(d.get("name") or "").casefold() for d in self.documents()}
+        for number in range(1, count + 1):
+            rel = f"{base}.png" if number == 1 else f"{base} {number}.png"
+            if rel.casefold() in taken:
+                continue
+            path = self.exchange / rel
+            try:
+                path.open("xb").close()
+            except FileExistsError:  # there already: an open still going on, or left behind
+                if not _left_behind(path):
+                    continue
+                try:  # its OpenFill ended while PhotoCraft opened it: the name is free again
+                    path.unlink()
+                    path.open("xb").close()
+                except OSError:
+                    continue
+            except OSError:
+                continue
+            return rel
+        return None
+
     def _write(self, image: Image.Image, stem: str) -> str:
-        rel = self._file(stem)
-        image.save(self.exchange / rel, compress_level=1)
+        """Save ``image`` for app.open as "OpenFill {stem}.png", or the next free of its few fixed names
+        (``HELPER_NAMES``), or a one-off name when all are in use. Called with ``_NAMING`` held."""
+        rel = self._free_name(f"OpenFill {stem}", HELPER_NAMES) or self._file(stem)
+        try:
+            image.save(self.exchange / rel, compress_level=1)
+        except BaseException:
+            self._forget(rel)
+            raise
         return rel
 
     def _open_path(self, rel: str) -> str:
@@ -254,17 +359,42 @@ class PhotoCraftBridge:
             pass
 
     def _open(self, image: Image.Image, stem: str) -> tuple[int, int]:
-        """Open ``image`` as a scratch document; (its index, its one layer's id)."""
-        rel = self._write(image, stem)
-        try:
-            self.client.call("app.open", path=self._open_path(rel))
-        finally:
-            self._forget(rel)
-        index = int(self.session().get("active"))
-        layers = (self.client.run("layer.list") or {}).get("layers") or []
+        """Open ``image`` as a scratch document; (its index, its one layer's id). Its tab is named after ``stem``, a
+        kind such as "layer" or "mask", and no other open tab has its name (``_write``), so it is found by that name,
+        not by being in front: the artist may click their own tab while PhotoCraft opens it (``_opened``)."""
+        with _NAMING:
+            rel = self._write(image, stem)
+            try:
+                opened = self.client.call("app.open", path=self._open_path(rel))
+            finally:
+                self._forget(rel)
+            index = self._opened(opened, rel)
+        layers = (self.client.run("layer.list", document=index) or {}).get("layers") or []
         if not layers:
             raise BridgeError("PhotoCraft opened an empty document")
         return index, int(layers[0]["id"])
+
+    def _opened(self, reply: object, rel: str) -> int:
+        """The tab of the picture app.open just opened from the file ``rel`` (``reply``: app.open's), found by its
+        name and brought to the front again when a click took the artist to another tab meanwhile, so no command for
+        the picture OpenFill opened reaches theirs. A session that lists no tabs: the tab in front, as before."""
+        named = reply.get("name") if isinstance(reply, dict) else None
+        names = {str(named or rel).casefold(), rel.casefold()}
+        session = self.session()
+        tabs, front = session.get("documents") or [], session.get("active")
+        if not tabs:
+            return int(front)
+        mine = [d for d in tabs if str(d.get("name") or "").casefold() in names]
+        if len(mine) > 1:  # another tab of that name came up meanwhile: the one in front, if it is one of them
+            mine = [d for d in mine if d.get("index") == front] or mine
+        if not mine:
+            raise BridgeError(f"the picture '{named or rel}' that OpenFill opened is no longer open in PhotoCraft")
+        if len(mine) > 1:
+            raise BridgeError(f"more than one tab in PhotoCraft is named '{named or rel}'")
+        index = int(mine[0]["index"])
+        if index != front:
+            self.client.run("document.activate", document=index)
+        return index
 
     def _close(self, index: int) -> None:
         try:
@@ -284,7 +414,27 @@ class PhotoCraftBridge:
         return _Progress(title)
 
     def is_indexed(self, image: PCImage) -> bool:
-        return False  # PhotoCraft documents are RGB, Gray, CMYK or Lab; the export is RGB(A)
+        """PhotoCraft opens a palette PNG or GIF in Indexed Color mode, which takes no new layer (``check_mode``)."""
+        return _colour_mode(image._inspect()) == "indexed"
+
+    def check_mode(self, image: PCImage) -> None:
+        """At the start of a job, before any work: stop on a picture that cannot take a new layer (``NO_LAYERS``), and
+        say once per picture that the result for a CMYK or Lab one is converted (``CONVERTED``). Read without bringing
+        the picture to the front: from ui.inspect while it is the tab in front (``active_image`` found it so), else by
+        its tab."""
+        view = self.client.call("ui.inspect")
+        doc = view.get("document") if isinstance(view, dict) else None
+        shown = (view.get("session") or {}).get("active") if isinstance(view, dict) else None
+        if not isinstance(doc, dict) or shown != image.index or doc.get("name") != image.name:
+            doc = {} if image.index is None else self.client.run("document.inspect", document=int(image.index))
+        mode = _colour_mode(doc)
+        if mode in NO_LAYERS:
+            from openfill.app import UnsupportedImage  # the core's error for a picture that cannot take a result
+
+            raise UnsupportedImage(NO_LAYERS[mode])
+        if mode in CONVERTED and (image.name, mode) not in self._noted_modes:
+            self._noted_modes.add((image.name, mode))
+            self.notify(CONVERTED[mode])
 
     def image_rect(self, image: PCImage) -> Rect:
         d = image._inspect()
@@ -360,8 +510,9 @@ class PhotoCraftBridge:
         return visible, selection
 
     def _save_selection(self, image: PCImage, host: int, scratch: list[int]) -> str:
-        """Save ``image``'s selection as an 8-bit mask PNG (its exchange name) through ``host``, a same-size scratch
-        document. The mask document is added to ``scratch`` for the caller to close."""
+        """Save ``image``'s selection as a mask PNG (its exchange name; 16-bit from a 16-bit document, which ``_read``
+        makes 8-bit) through ``host``, a same-size scratch document. The mask document is added to ``scratch`` for the
+        caller to close."""
         self.activate(image)
         self.client.run("select.saveSelection", name="OpenFill selection", document=host)
         self.client.run("document.activate", document=host)
@@ -552,19 +703,20 @@ class PhotoCraftBridge:
         guide.putalpha(support)
         first_seed = secrets.randbits(32) if seed < 0 else seed
         results = []
-        mask_doc, mask_layer = self._open(guide, "removal mask")
+        # Opened as masks and a layer, so they share those kinds' few fixed names (_write) and Recent Files entries.
+        mask_doc, mask_layer = self._open(guide, "mask")
         donor_doc = None
         progress_label = "Sampling nearby texture"
         try:
             if donors is not None:
                 guide.putalpha(donors)
-                donor_doc, donor_layer = self._open(guide, "texture samples")
+                donor_doc, donor_layer = self._open(guide, "mask")
                 progress_label = "Sampling matching background texture"
             for index in range(variations):
                 if cancelled():
                     raise GenerationCancelled("Object removal cancelled.")
                 progress(index / variations, f"{progress_label} ({index + 1}/{variations})...")
-                scratch, layer = self._open(source, "removal source")
+                scratch, layer = self._open(source, "layer")
                 rel = self._file("removal result")
                 try:
                     options = {"sampling": "auto"}
@@ -623,7 +775,7 @@ class PhotoCraftBridge:
             with Image.open(_io.BytesIO(data)) as im:
                 rgba = im.convert("RGBA")
             if scale_to_origin and rgba.size != (origin.width, origin.height):
-                rgba = rgba.resize((origin.width, origin.height), Image.LANCZOS)
+                rgba = _fitted(rgba, (origin.width, origin.height))
             kind = "" if not use_selection_mask else ("pixels" if mask_pixels is not None else "selection")
             layers.append(
                 PCLayer(
@@ -790,24 +942,70 @@ class PhotoCraftBridge:
         layers, group_name = image.pending, image.pending_group
         if not layers:
             return
-        # The results stay pending until they are in the document, so a failure here can be
-        # tried again and never loses them.
+        # The results stay pending until they are in the document, so a failure before that can be
+        # tried again and never loses them. Once copied they are pending no more, so another try
+        # (``finish``) never copies them a second time; only reading them back is tried once more.
         scratch, _ids, top = self._build(image, layers, group_name)
+        copied = None
         try:
             copied = self._copy_on_top(image, scratch, top)
+            image.pending, image.pending_group, image._snapshot = [], "", None
         finally:
             self._close(scratch)
+            if copied is None:
+                self.activate(image)
+        try:
             self.activate(image)
-        image.pending, image.pending_group = [], ""
-        self._take_ids(image, layers, group_name, copied)
-        image._snapshot = None
+            self._take_ids(image, layers, group_name, copied)
+        except ControlError:  # a click or a lost reply just after the copy
+            self.activate(image)
+            self._take_ids(image, layers, group_name, copied)
 
     def _copy_on_top(self, image: PCImage, scratch: int, top: int) -> int:
         self.activate(image)
-        top_layer = self._top_layer(image)
-        if top_layer is not None:
-            self.client.run("layer.select", layer=top_layer)  # not a history step
-        return self._copy_in(image, scratch, top)
+        rows = self._flat_layers(image)
+        top_layer = self._top_layer(image, rows)
+        reopen = None
+        try:
+            if top_layer is not None:
+                reopen = self._shut(rows, top_layer)
+                self.client.run("layer.select", layer=top_layer)  # not a history step
+            return self._copy_in(image, scratch, top)
+        finally:
+            if reopen is not None:
+                try:
+                    self.activate(image)  # layer commands act on the document in front
+                    self.client.run("layer.setExpanded", layer=reopen, expanded=True)
+                except (BridgeError, ControlError):
+                    pass  # it stays closed, with the result above it
+
+    def _shut(self, rows: list[dict], layer: int) -> int | None:
+        """Close ``layer``, the top of the stack, when it is a folder that may be open. A copy goes first inside the
+        active layer when that is an open folder, under the folder's eye, opacity and mask, so a hidden folder hides
+        the result; a closed folder takes the copy above it. Opening and closing a folder is view state, not a history
+        step, and a host without the command changes nothing. ``layer`` when it was open, to be opened again."""
+        folder = self._folder(rows, layer)
+        if folder is None:
+            return None
+        # Open or closed: in the list on newer hosts, else in document.inspect, else not known.
+        expanded = folder["expanded"] if "expanded" in folder else self._expanded(layer)
+        if expanded is False:
+            return None
+        try:
+            self.client.run("layer.setExpanded", layer=layer, expanded=False)
+        except ControlError:
+            return None
+        return layer if expanded is True else None
+
+    def _expanded(self, layer: int) -> bool | None:
+        """Whether ``layer``, a folder at the top level of the document in front, is open as ``document.inspect``
+        reports it; None when that is not known."""
+        try:
+            tree = (self.client.run("document.inspect") or {}).get("layers") or []
+        except ControlError:
+            return None
+        value = next((row.get("expanded") for row in tree if row.get("id") == layer), None)
+        return value if isinstance(value, bool) else None
 
     def _take_ids(self, image: PCImage, layers: list[PCLayer], group_name: str, copied: int) -> None:
         """Note the ids the copied ``layers`` have in the document; the first is selected."""
@@ -824,12 +1022,23 @@ class PhotoCraftBridge:
         if visible is not None:
             self.client.run("layer.select", layer=visible.id)
 
-    def _top_layer(self, image: PCImage) -> int | None:
-        """The topmost layer outside any group, so a result lands on top of the stack."""
-        for row in self._flat_layers(image):
+    def _top_layer(self, image: PCImage, rows: list[dict] | None = None) -> int | None:
+        """The topmost layer outside any group, so a result lands on top of the stack (``rows``: ``layer.list`` rows
+        already read for ``image``)."""
+        for row in self._flat_layers(image) if rows is None else rows:
             if not row.get("depth"):
                 return int(row["id"]) if row.get("id") is not None else None
         return None
+
+    @staticmethod
+    def _folder(rows: list[dict], layer: int) -> dict | None:
+        """``layer``'s row in flat ``layer.list`` rows when it is a folder (by its kind or, in a reply without kinds,
+        by the rows inside it), else None. An artboard is left alone."""
+        row = next((r for r in rows if r.get("id") == layer), None)
+        if row is None or row.get("artboard"):
+            return None
+        kind = str(row.get("kind") or "").lower()
+        return row if "group" in kind or (not kind and any(r.get("parent") == layer for r in rows)) else None
 
     def _remember_target(self, image: PCImage, layers: list[PCLayer]) -> None:
         """Keep just the document address and colour space, with no layers or canvas."""
@@ -959,14 +1168,18 @@ class PhotoCraftBridge:
             raise
 
     def show_variation(self, image: PCImage, layers: list[PCLayer], index: int) -> None:
-        """The variations picker: only ``layers[index]`` visible (two steps, not one per layer)."""
+        """The variations picker: only ``layers[index]`` visible, from the eyes as the document has them, so a result
+        the artist switched on in PhotoCraft's Layers panel goes off too (a step per eye that changes, usually two)."""
         self.commit(image)
         self.activate(image)
+        eyes = {row.get("id"): row.get("visible") for row in self._layer_rows()}
         for i, layer in enumerate(layers):
-            want = i == index
-            if layer.visible != want and layer.id is not None:
+            if layer.id is None:
+                continue
+            want, eye = i == index, eyes.get(layer.id)
+            if (eye if isinstance(eye, bool) else layer.visible) != want:  # a reply without eyes: as OpenFill left it
                 self.client.run("layer.setProps", layer=layer.id, visible=want)
-                layer.visible = want
+            layer.visible = want
         if layers[index].id is not None:
             self.client.run("layer.select", layer=layers[index].id)
 
@@ -994,25 +1207,25 @@ class PhotoCraftBridge:
             images = [self._sized_png(data, size) for data in images]
         with Image.open(_io.BytesIO(images[0])) as im:
             first = im.convert("RGBA")
-        # The document takes the file's name: make it the prompt's, not a temporary one.
+        # The document takes the file's name: make it the prompt's, not a temporary one, and one no open tab has, so a
+        # second try of the same prompt is "... 2.png" (the Recent pictures find their document by its name).
         stem = re.sub(r"[^A-Za-z0-9 ,._-]+", "", base_name).strip()[:60] or "Text to Image"
-        rel = f"{stem}.png"
-        if (self.exchange / rel).exists():
-            rel = f"{stem} {next(self._names)}.png"
-        first.save(self.exchange / rel, compress_level=1)
-        try:
-            # The new document itself is the commit. A cancel during resizing
-            # must still prevent the open and clean up its temporary PNG.
-            if self.before_open is not None:
-                self.before_open()
-            if transfer:
-                transfer("Opening in PhotoCraft…", 1, len(images))
-            opened = self.client.call("app.open", path=self._open_path(rel)) or {}
-        finally:
-            self._forget(rel)
-        index = int(self.session().get("active"))
+        with _NAMING:
+            rel = self._free_name(stem, NEW_IMAGE_NAMES) or f"{stem} {next(self._names)}.png"
+            try:
+                first.save(self.exchange / rel, compress_level=1)
+                # The new document itself is the commit. A cancel during resizing
+                # must still prevent the open and clean up its temporary PNG.
+                if self.before_open is not None:
+                    self.before_open()
+                if transfer:
+                    transfer("Opening in PhotoCraft…", 1, len(images))
+                opened = self.client.call("app.open", path=self._open_path(rel)) or {}
+            finally:
+                self._forget(rel)
+            index = self._opened(opened, rel)  # its own tab, also when a click took the artist to theirs
         image = self.track(PCImage(self, str(opened.get("name") or rel), index))
-        base = (self.client.run("document.inspect") or {}).get("activeLayer")
+        base = (self.client.run("document.inspect", document=index) or {}).get("activeLayer")
         layer_ids = [base]
         if base is not None:
             self.client.run("layer.setProps", layer=base, name=base_name if len(images) == 1 else f"{base_name} (1)")
@@ -1047,7 +1260,7 @@ class PhotoCraftBridge:
             if im.size == tuple(size):
                 return data
             out = _io.BytesIO()
-            im.convert("RGBA").resize(tuple(size), Image.LANCZOS).save(out, "PNG", compress_level=1)
+            _fitted(im.convert("RGBA"), tuple(size)).save(out, "PNG", compress_level=1)
             return out.getvalue()
 
     def finish(self, image: PCImage) -> None:

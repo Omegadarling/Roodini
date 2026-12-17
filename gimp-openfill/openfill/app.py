@@ -1757,7 +1757,9 @@ class App:
                 self.io.export_selection_mask(image, origin)
             elif capture(image) is False:
                 masked = False  # deselected in the moment between: the layer fills the box it was measured for
-        size = workflow.txt2img_size(model, width, height)
+        # An editor that crops a long box instead of squashing it into it (``crops_long_boxes``) gets a picture
+        # of the shape that covers it; any other one keeps the 4:1 picture it resizes.
+        size = workflow.txt2img_size(model, width, height, crop=bool(getattr(self.io, "crops_long_boxes", False)))
         if size is None:
             ws = geometry.working_size(width, height, self.profile_for(model))
             size = ws.width, ws.height

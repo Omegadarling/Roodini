@@ -287,6 +287,7 @@ class Api:
             return {
                 "enabled": status["enabled"],
                 "allow_images": status["allow_images"],
+                "allow_automatic": bool(status.get("allow_automatic", False)),
                 "can_save": status["can_save"],
                 "providers": {
                     provider: {k: entry[k] for k in fields} for provider, entry in status["providers"].items()

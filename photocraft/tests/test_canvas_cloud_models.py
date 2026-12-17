@@ -127,7 +127,8 @@ class CloudModelTests(unittest.TestCase):
         self.assertNotIn("cloud:", repr(self.bar.prefs))
         self.assertEqual(self.bar.variation_count("generate"), 1)
         self.assertEqual(self.bar.variations.get(), 5)
-        self.assertTrue(any("API charges" in w.cget("text") for w in self.widgets(tk.Label, main=True)))
+        self.assertTrue(any(w.cget("text") == "This uses OpenAI (paid). Only your words are sent."
+                            for w in self.widgets(tk.Label, main=True)))
         self.ws.target = "image"
         self.ws.drafts["generate"].set("a river")
         self.ws.submit()
@@ -146,7 +147,8 @@ class CloudModelTests(unittest.TestCase):
             self.select()
             display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
             self.assertEqual(display.source, "OpenAI")
-            self.assertIn("API charges", display.count)
+            self.assertEqual(display.count, "Uses OpenAI (paid) · sends the whole picture")
+            self.assertIn("This uses OpenAI (paid) and sends the whole picture.", display.explanation)
             self.ws.submit()
             kind, params = self.service.start.call_args.args
             self.assertEqual((kind, params["removal"], params["remove"]), ("fill", MODEL, True))

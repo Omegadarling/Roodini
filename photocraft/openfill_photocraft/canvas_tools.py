@@ -10,6 +10,7 @@ from . import canvas_widgets as cw
 from .edit_plan import AUTO_EDIT
 from .removal_advice import AUTO
 from .selection import MAX_GROW_PIXELS
+from .tips import NO_PICTURE, WAIT_JOB
 
 
 def _choice(parent, getter, items, apply):
@@ -49,6 +50,16 @@ def _wrap_label(text, font, width):
             rest = rest[cut:].lstrip()
         lines.append(rest)
     return "\n".join(lines)
+
+
+def _status_text(paid, issue, font, width):
+    """The line under the run button. The paid line is never cut, as its end says what is sent: where it does not fit,
+    each of its sentences and the issue after it start a line, and a line still too long wraps."""
+    if not paid:
+        return ui.ellipsize(issue, font, width)
+    parts = [*paid.replace(". ", ".\n").split("\n"), *([issue] if issue else [])]
+    whole = " ".join(parts)
+    return whole if font.measure(whole) <= width else _wrap_label("\n".join(parts), font, width)
 
 
 def _method_text(bar, width):
@@ -117,20 +128,31 @@ def prompt(card):
         recent = canvas_recents.populate(card, cw.frame(pad) if compact else head, var)
     cw.button(head, "History", lambda: ws.panel("history"), tone="flat", side="right")
     if not generate:
-        cw.button(head, "Expand canvas", lambda: ws.navigate("expand"), tone="flat", side="right")
-    # Leave room for the field border, card padding and workspace margins at 800 px.
-    field = cw.entry(cw.frame(pad), var, width=38 if compact else 80, fill="x", expand=True, ipady=3)
+        cw.button(head, "Expand canvas", lambda: ws.open_tool("expand"), tone="flat", side="right")
+    # Leave room for the field border, card padding and workspace margins at 800 px. The box shows the first example
+    # that fits it whole: the compact cards, other fonts and screen scales get a shorter one.
+    example = (("Describe the picture, for example: a lighthouse at dusk",
+                "Describe the picture, for example: a lighthouse", "For example: a lighthouse at dusk") if generate
+               else ("What should change? For example: make the coat blue",
+                     "What should change? For example: make it blue", "For example: make it blue"))
+    field = cw.entry(cw.frame(pad), var, width=38 if compact else 80, placeholder=example,
+                     fill="x", expand=True, ipady=3)
     field.bind("<Return>", lambda _: ws.submit())
     cw.prompt_tip(field, "Describe a new image" if generate else "Describe the change you want in the selection")
     if generate:
         sizing = cw.frame(pad, pady=(gap, 0))
         ratio = _choice(sizing, bar.size_name.get, lambda: [(r, r) for r in generate_size.RATIOS], bar.pick_size)
         ui.tip(ratio, "Aspect ratio for a new image")
-        mp = cw.entry(sizing, bar.megapixels, width=5)
+        mp = cw.number(sizing, bar.megapixels, width=5)
         mp.bind("<Return>", lambda _: field.focus_set())
         ui.tip(mp, "Target megapixels. The preview shows what the model can draw.")
         unit = cw.label(sizing, "MP", color=cw.DIM)
         dimensions = cw.label(sizing, "", color=cw.MINT, small=True, padx=(7 if compact else 14, 3))
+        # Only for an area longer than the model draws: the picture is cropped to fill it.
+        crop_row = cw.frame(pad)
+        crop = cw.label(crop_row, "", color=cw.DIM, small=True, padx=(7 if compact else 14, 3))
+        crop.configure(justify="left")
+        crop_row.pack_forget()
     row = cw.frame(pad, pady=(gap, 0))
     model = cw.button(row, "Choose model", lambda: canvas_dropdown.show(ws, model), fill="y")
     model.configure(justify="left", pady=2 if compact else 6)
@@ -158,6 +180,7 @@ def prompt(card):
                     fill="x", expand=True)
     status_row = cw.frame(pad)
     status = cw.label(status_row, "", color=cw.DIM, small=True, pady=(5, 0))
+    status.configure(justify="left")  # a wrapped paid line
 
     def refresh():
         nonlocal model_key
@@ -171,32 +194,43 @@ def prompt(card):
             model_key = key
         refresh_count()
         issue = ""
+        size = None  # the picture Generate asks for, which decides where Automatic may send it
         if generate:
             layer = bool(doc and ws.target != "image")
             _text(title, ("Selection layer" if pc.get("selection") else "New layer") if layer else "New image")
             _text(destination, ("New layer" if layer else "New image") + "   ▾")
-            destination.configure(state="normal" if doc else "disabled")
+            cw.enable(destination, bool(doc), "With no picture open, Generate makes a new image.", ws.notice)
             _text(ratio, bar.size_name.get() + "   ▾")
+            note = ""
             if layer:
                 for widget in (ratio, mp, unit):
                     widget.pack_forget()
                 w, h = pc["selection"][2:4] if pc.get("selection") else (doc["width"], doc["height"])
+                size = w, h
                 _text(dimensions, f"{w} × {h} px  ·  Matches " + ("selection" if pc.get("selection") else "canvas"))
+                note = bar.crop_note(var.get().strip(), w, h)
             else:
                 if not ratio.winfo_manager():
                     for widget in (ratio, mp, unit):
                         widget.pack(side="left", padx=3, before=dimensions)
                 try:
                     plan = bar.creation_size(var.get().strip())
+                    size = plan.get("width"), plan.get("height")
                     _text(dimensions, generate_size.caption(plan, compact=compact))
                 except ValueError as err:
                     _text(dimensions, "")
                     issue = str(err)
+            _text(crop, _wrap_label(note, bar.fonts.small, max(280, min(670, ws.width - 74))) if note else "")
+            if note and not crop_row.winfo_manager():
+                crop_row.pack(fill="x", pady=(3, 0), after=sizing)
+            elif not note and crop_row.winfo_manager():
+                crop_row.pack_forget()
         images = len(bar.references.current_rows())
         limit, _ = bar._reference_options(bar.refresher.get())
         _text(refs, f"Reference · {images}" if images else "Reference")
         if not generate and not pc.get("selection"):
-            issue = "Select an area in PhotoCraft first. Select All edits the whole image."
+            issue = ("Select an area in PhotoCraft first. Select All edits the whole image." if doc
+                     else NO_PICTURE)
         elif images and not limit:
             issue = ("Choose a model that takes references or clear the list to generate." if generate
                      else "This model skips your references. Choose a reference-capable model to use them.")
@@ -206,7 +240,7 @@ def prompt(card):
         elif bar.references.adding:
             issue = "Loading reference images…"
         cloud = canvas_cloud.manual(bar._model())
-        refs.configure(state="disabled" if cloud and not images else "normal")
+        cw.enable(refs, not (cloud and not images), "This cloud model cannot use reference images.", ws.notice)
         if cloud and images:
             issue = "Clear references or switch models. Manual cloud requests cannot use references."
         elif cloud and canvas_cloud.pending_settings(ws):
@@ -214,20 +248,29 @@ def prompt(card):
         elif bar.model_choice.get() == canvas_cloud.UNAVAILABLE:
             issue = "Select a model or check Cloud setup in Manage models."
         elif bar._model_ids and not bar.model_choice.get():
-            issue = "Choose a model to continue. Cloud API charges may apply."
+            issue = "Choose a model to continue. Charges may apply to cloud models."
         elif not bar._model_ids:
             issue = ("No models shown. Check visibility in Manage models."
                      if bar.model_box.get() == "No models shown"
                      else "Waiting for models. Check the engine or choose another computer.")
-        message = issue or (canvas_cloud.NOTE if cloud else "")
-        _text(status, ui.ellipsize(message, bar.fonts.small, max(280, min(670, ws.width - 74))))
+        busy = bar.service.busy()
+        off = bool(((generate or cloud) and issue) or bar.go.disabled or busy or (
+            not generate and not pc.get("selection")))
+        # Before a run that may cost money: who, and whether the picture is sent. Never asks the network. Whenever
+        # Run is on, also beside an issue that does not stop the run (references the model skips), and first.
+        paid = "" if off else canvas_cloud.paid_line(bar, ws.mode, pc, prompt=var.get(), size=size,
+                                                      values=ws.settings[ws.mode], references=bool(images))
+        message = " ".join(text for text in (paid, issue) if text)
+        _text(status, _status_text(paid, issue, bar.fonts.small, max(280, min(670, ws.width - 74))))
+        tone = canvas_cloud.PAID if paid else cw.DIM
+        if status.cget("fg") != tone:
+            status.configure(fg=tone)
         # Empty packed frames otherwise retain the height of the last message.
         if message and not status_row.winfo_manager():
             status_row.pack(fill="x")
         elif not message and status_row.winfo_manager():
             status_row.pack_forget()
-        run.configure(state="disabled" if ((generate or cloud) and issue) or bar.go.disabled or bar.service.busy() or (
-            not generate and not pc.get("selection")) else "normal")
+        cw.enable(run, not off, (WAIT_JOB if busy else issue) or "Choose a model first.", ws.notice)
         if callable(recent):
             recent()
 
@@ -282,6 +325,12 @@ def method(card):
     return refresh
 
 
+def _whole(text):
+    """The whole number a field shows, or None. Spaces around it are fine; signs and other digits are not."""
+    text = text.strip()
+    return int(text) if text.isascii() and text.isdecimal() else None
+
+
 def pixels(card):
     ws = card.ws
     cw.header(card, "Grow amount")
@@ -290,27 +339,58 @@ def pixels(card):
     cw.label(row, "Document pixels")
     var = tk.StringVar(card.body, str(ws.pixels))
     cw.label(row, "px", color=cw.DIM, side="right")
-    field = cw.entry(row, var, width=6, side="right")
+    field = cw.number(row, var, width=6, side="right")
     row = cw.frame(body, pady=8)
-    for n in canvas_dropdown.GROW_AMOUNTS:
-        cw.button(row, str(n), lambda v=n: var.set(str(v)), tone="active" if n == ws.pixels else "", padx=2)
-    info = cw.label(cw.frame(body), f"Choose 1–{MAX_GROW_PIXELS} px, then click Grow.", color=cw.DIM, small=True)
+    presets = {n: cw.button(row, str(n), lambda v=n: var.set(str(v)), padx=2) for n in canvas_dropdown.GROW_AMOUNTS}
+    info = cw.label(cw.frame(body), "", color=cw.DIM, small=True)
+    # The field shows the toolbar amount until the artist enters another one. That value is a draft: it stays,
+    # marked, when the toolbar menu picks another amount, and Set amount applies exactly what the field shows.
+    state = {"amount": ws.pixels, "error": False}
+
+    def show():
+        value = _whole(var.get())
+        for n, b in presets.items():
+            bg, fg = (cw.ACTIVE, cw.MINT) if n == value else (cw.FACE, cw.TEXT)
+            if b.cget("bg") != bg:
+                b.configure(bg=bg, fg=fg)
+        if state["error"]:
+            text, color = f"Use a whole number from 1 to {MAX_GROW_PIXELS}.", "#ffbd73"
+        elif value != ws.pixels:
+            text, color = f"Not set yet. Grow uses {ws.pixels} px.", cw.MINT
+        else:
+            text, color = f"Choose 1–{MAX_GROW_PIXELS} px, then click Grow.", cw.DIM
+        if (info.cget("text"), info.cget("fg")) != (text, color):
+            info.configure(text=text, fg=color)
+
+    def edited(*_):
+        state["error"] = False
+        show()
+
+    def refresh():
+        if ws.pixels != state["amount"]:
+            # The amount changed, as from the toolbar menu. A field without a draft follows it.
+            follow = _whole(var.get()) == state["amount"]
+            state["amount"] = ws.pixels
+            if follow:
+                var.set(str(ws.pixels))
+        show()
 
     def save():
-        try:
-            value = int(var.get())
-            if not 1 <= value <= MAX_GROW_PIXELS:
-                raise ValueError
-        except ValueError:
-            info.configure(text=f"Use a whole number from 1 to {MAX_GROW_PIXELS}.", fg="#ffbd73")
+        value = _whole(var.get())
+        if value is None or not 1 <= value <= MAX_GROW_PIXELS:
+            state["error"] = True
+            show()
             return
         ws._amount(value)
         card.close()
 
+    var.trace_add("write", edited)
     field.bind("<Return>", lambda _: save())
     row = cw.frame(body, pady=(10, 0))
     cw.button(row, "Cancel", card.close, fill="x", expand=True)
     cw.button(row, "Set amount", save, tone="go", fill="x", expand=True)
+    refresh()
+    return refresh
 
 
 def view(card):
@@ -327,6 +407,17 @@ def view(card):
                   fill="x", padx=9, pady=2).configure(anchor="w", width=23)
 
 
+KEPT_PROMPT = "The prompt you were writing is at the top of History."
+
+
+def use_prompt(bar, var, value):
+    """Put ``value`` in the prompt field ``var``. Text it replaces that History does not hold yet goes to the top of
+    History first (``Bar.keep_unsent``). True when it was saved there: then say so with KEPT_PROMPT."""
+    kept = bar.keep_unsent(var.get(), value)
+    var.set(value)
+    return kept
+
+
 def history(card):
     cw.header(card, "Prompt history")
     body = cw.frame(card.body, padx=9, pady=8)
@@ -337,8 +428,11 @@ def history(card):
     entries = []
     for text in past:
         def recall(value=text):
-            card.ws.drafts[card.ws.mode].set(value)
+            ws = card.ws
+            kept = use_prompt(card.bar, ws.drafts[ws.mode], value)
             card.close()
+            if kept:
+                ws.notice(KEPT_PROMPT)
 
         b = cw.button(body, " ", recall, tone="flat", side="top", fill="x")
         b.configure(anchor="w", justify="left")
@@ -445,9 +539,10 @@ def advanced(card):
     row = cw.frame(area)
     cw.label(row, "Seed")
     cw.button(row, "Random", lambda: seed.set("Random"), side="right")
-    cw.entry(row, seed, width=15, side="right")
+    cw.number(row, seed, width=15, side="right")
     cw.label(cw.frame(area, pady=(10, 4)), "Avoid")
-    cw.prompt_tip(cw.entry(cw.frame(area), avoid, width=39, fill="x", expand=True))
+    cw.prompt_tip(cw.entry(cw.frame(area), avoid, width=39, placeholder="Optional. For example: text, people",
+                           fill="x", expand=True))
     refs = cw.frame(area, pady=(8, 0))
     cw.button(refs, "Reference images   +", lambda: ws.panel("references"), tone="flat")
     rule = cw.line(area)

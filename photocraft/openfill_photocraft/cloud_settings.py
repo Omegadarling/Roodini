@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Per-profile consent. Credentials never go in status, logs, exports or the engine routing file."""
+"""Per-profile consent. Credentials never go in status, logs, exports or the engine routing file.
+
+Automatic has its own switch (``allow_automatic``), off unless the artist turns it on. It lives in a file of its own
+(``AUTOMATIC_FILE``), so cloud-services.json stays exactly as older versions read it: an older OpenFill started again
+neither turns cloud services off nor drops saved keys. Without that file Automatic stays on the artist's computers.
+Cloud models picked by hand do not depend on it."""
 
 from __future__ import annotations
 
@@ -19,6 +24,8 @@ PROVIDERS = {
     "anthropic": ("Anthropic", "ANTHROPIC_API_KEY"),
     "magnific": ("Magnific", "MAGNIFIC_API_KEY"),
 }
+_SWITCHES = ("enabled", "allow_images", "allow_automatic")
+AUTOMATIC_FILE = "cloud-automatic.json"
 
 
 class _Blob(ctypes.Structure):
@@ -50,7 +57,7 @@ def _valid(key):
 def _check_fields(data, valid):
     if not isinstance(data, dict) or set(data) - set(valid):
         raise ValueError("Unknown cloud option.")
-    for key in ("enabled", "allow_images", "clear"):
+    for key in (*_SWITCHES, "clear"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError("A cloud switch must be on or off.")
 
@@ -58,7 +65,7 @@ def _check_fields(data, valid):
 def _read(path):
     try:
         data = json.loads(path.read_text("utf-8"))
-        _check_fields(data, {"enabled", "allow_images", "providers"})
+        _check_fields(data, {*_SWITCHES, "providers"})
         items = data.get("providers", {})
         _check_fields(items, PROVIDERS)
         for row in items.values():
@@ -68,6 +75,15 @@ def _read(path):
         return data
     except (OSError, ValueError, RecursionError):
         return {}
+
+
+def _read_automatic(path):
+    """Whether Automatic may use paid services. A missing or damaged file means no."""
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("allow_automatic") is True
 
 
 def _key(provider, row):
@@ -84,8 +100,12 @@ def _key(provider, row):
 class CloudSettings:
     def __init__(self, profile):
         self.path = Path(profile) / "cloud-services.json"
+        self.automatic_path = self.path.with_name(AUTOMATIC_FILE)
         self.lock = threading.RLock()
         self._data = _read(self.path)
+        self._data.pop("allow_automatic", None)  # only its own file counts
+        if self._data and _read_automatic(self.automatic_path):
+            self._data["allow_automatic"] = True
         self.revision = 0
         self._menu = None
 
@@ -172,16 +192,18 @@ class CloudSettings:
             return dict(
                 enabled=self._data.get("enabled", False),
                 allow_images=self._data.get("allow_images", False),
+                allow_automatic=self._data.get("allow_automatic", False),
                 can_save=os.name == "nt",
                 providers=rows,
             )
 
     def configure(self, patch):
-        _check_fields(patch, {"enabled", "allow_images", "providers"})
+        _check_fields(patch, {*_SWITCHES, "providers"})
         changes = patch.get("providers", {})
         _check_fields(changes, PROVIDERS)
         with self.lock:
             data = {**self._data, **patch}
+            automatic = bool(data.pop("allow_automatic", False))  # saved in its own file, below
             rows = dict(self._data.get("providers", {}))
             for provider, change in changes.items():
                 _check_fields(change, {"enabled", "key", "clear"})
@@ -201,14 +223,20 @@ class CloudSettings:
                 rows[provider] = row
             data["providers"] = rows
             write_json(self.path, data)
-            self._data = data
+            if automatic:
+                write_json(self.automatic_path, {"allow_automatic": True})
+            else:
+                self.automatic_path.unlink(missing_ok=True)
+            self._data = {**data, "allow_automatic": True} if automatic else data
             self.revision += 1
             return self.status()
 
-    def snapshot(self, images=False):
-        """Never fetch credentials when the master switch or required image permission is off."""
+    def snapshot(self, images=False, *, automatic=False):
+        """Never fetch credentials when the master switch, the required image permission or, for a job Automatic
+        routes (``automatic``), its own switch is off."""
         with self.lock:
-            if not self._data.get("enabled") or (images and not self._data.get("allow_images")):
+            if (not self._data.get("enabled") or (images and not self._data.get("allow_images"))
+                    or (automatic and not self._data.get("allow_automatic"))):
                 return self.revision, {}
             keys = {}
             for pid, row in self._data.get("providers", {}).items():
@@ -217,3 +245,9 @@ class CloudSettings:
                     if key:
                         keys[pid] = key
             return self.revision, keys
+
+    def automatic(self, images=False):
+        """The providers Automatic may use now, by name only, never their keys. Reading saved keys can be expensive:
+        a caller that asks often keeps the answer until ``revision`` changes."""
+        with self.lock:
+            return tuple(self.snapshot(images, automatic=True)[1])

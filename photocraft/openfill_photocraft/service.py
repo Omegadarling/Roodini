@@ -40,6 +40,7 @@ from .removal_plan import AUTO_REMOVAL
 from .selection import Selection, key_for
 from .selection_advice import SelectionSampler, live_selection_key, selection_key
 from .staged_preview import offer as offer_preview
+from .tips import NO_PICTURE
 
 NO_SELECTION = "Select an area first: Marquee, Lasso or Object Selection. Select > All works on the whole image."
 TEXTURE_LABEL = "Local background repair"
@@ -379,11 +380,12 @@ class Service:
         share = selection_share(self.photocraft() if snapshot is None else snapshot)
         return (None if share is None else removal_plan.first_method(available, share)), share
 
-    def selection_preview(self, key, *, show_mask=False):
+    def selection_preview(self, key, *, show_mask=False, read=True):
+        """Select's preview of ``key``. With ``read`` False nothing is read in PhotoCraft (``Selection.capture``)."""
         with self._operation_lock:
             if self.busy() or self.layers:
                 raise RuntimeError("Finish the current job and keep or discard its choices before selecting.")
-            return self.selection.capture(key, show_mask=show_mask)
+            return self.selection.capture(key, show_mask=show_mask, read=read)
 
     # jobs -------------------------------------------------------------------------------
 
@@ -648,18 +650,25 @@ class Service:
         image = None
         self._guard = None  # what the steps of this job check its document against (_check_document)
         app = getattr(self, "_job_app", self.app)
-        if (
+        use_document = not new_image and (kind != "txt2img" or p.get("target") == "layer")
+        warming = (
             app is self.app
             and kind != "select"
             and not manual
             and not self.state.local_removal
             and self._warm is not None
             and self._warm.is_alive()
-        ):
-            with self.state.lock:
-                self.state.text = "Starting the AI engine (the first time takes about a minute)..."
-            self._warm.join()  # one start of ComfyUI, not two
+        )
         try:
+            if warming:
+                # A picture that cannot take a new layer is refused now, not once the engine has started (check_mode).
+                check = getattr(self.bridge, "check_mode", None)
+                shown = self.bridge.active_image() if use_document and check is not None else None
+                if shown is not None:
+                    check(shown)
+                with self.state.lock:
+                    self.state.text = "Starting the AI engine (the first time takes about a minute)..."
+                self._warm.join()  # one start of ComfyUI, not two
             if kind == "select":
 
                 def progress(fraction, message):
@@ -700,11 +709,16 @@ class Service:
 
                 self.bridge.on_transfer = transfer
                 self.bridge.on_canvas_image = created
-            use_document = not new_image and (kind != "txt2img" or p.get("target") == "layer")
             image = self.bridge.active_image() if use_document else None
             if kind not in ("txt2img", generate.KIND) and image is None:
-                raise RuntimeError("Open an image in PhotoCraft first.")
+                raise RuntimeError(NO_PICTURE)
+            check_mode = getattr(self.bridge, "check_mode", None)  # a bridge without the check reads nothing here
+            if image is not None and check_mode is not None:
+                check_mode(image)  # a picture that cannot take a new layer stops here, before any work
             previous = getattr(self, "layers", [])
+            # + More: results were waiting. Automatic then stays on this computer, as the card's line says
+            # (canvas_cloud.automatic_route), also when their picture was closed and they are forgotten below.
+            more = bool(previous)
             if previous and not self.bridge.has_image(self.image):
                 self._clear_choices()
                 previous = []
@@ -750,7 +764,7 @@ class Service:
                 if manual and not cloud_generated:
                     raise RuntimeError("The selected cloud model did not produce an image.")
             elif (kind == "fill" and not expanding and not p.get("remove")
-                  and (manual or (model == AUTO_EDIT and not previous))):
+                  and (manual or (model == AUTO_EDIT and not more))):
                 from . import cloud_jobs
 
                 cloud_layers = cloud_jobs.fill(self, app, image, p, seed, variations)
@@ -765,7 +779,7 @@ class Service:
                 with self.state.lock:
                     self.state.removal_summary = _joined([layer.label for layer in layers], "edits")
             elif kind == "fill" and p.get("remove"):
-                layers = self._remove(image, p, seed, variations)
+                layers = self._remove(image, p, seed, variations, more=more)
                 if p.get("removal") == AUTO_REMOVAL and not getattr(self, "_removal_older", ""):
                     with self.state.lock:
                         self.state.removal_summary = _joined([layer.label for layer in layers])
@@ -1008,8 +1022,12 @@ class Service:
     # two-pass "LaMa + a generation model", which LaMa at full resolution replaced.
     OLD_REMOVALS = {"lama": "lama-big", "mat": "mat-places512"}
 
-    def _remove(self, image: PCImage, p: dict[str, Any], seed: int, variations: int) -> list:
-        """Stage texture or model-based removal through the usual variation and commit path."""
+    def _remove(self, image: PCImage, p: dict[str, Any], seed: int, variations: int, *,
+                more: bool | None = None) -> list:
+        """Stage texture or model-based removal through the usual variation and commit path. ``more``: results were
+        waiting when the job started (+ More), so Automatic stays on this computer. By default, while results wait."""
+        if more is None:
+            more = bool(getattr(self, "layers", []))
         app = getattr(self, "_job_app", self.app)
         how = str(p.get("removal") or "default")
         self._removal_share, self._removal_older = None, ""
@@ -1035,7 +1053,7 @@ class Service:
             from . import cloud_jobs
 
             layers = None
-            if not getattr(self, "layers", []):
+            if not more:
                 layers = cloud_jobs.fill(self, app, image, p, seed, variations, removing=True)
             if layers is None:
                 layers = self._remove_auto(image, app, seed, variations)
@@ -1876,12 +1894,16 @@ class Service:
         except ControlError as err:
             self.app.log.warning("the job's steps were not made one: %s", err)
 
-    def keep(self, which: str) -> None:
-        """'selected': delete the hidden variations; 'all': keep them (hidden); 'none': delete all."""
+    # Keep after the artist turned on several results with the eyes in PhotoCraft's Layers panel: nothing is deleted.
+    SEVERAL_VISIBLE = "More than one result is visible. Hide the ones you do not want, or press Keep all."
+
+    def keep(self, which: str) -> str:
+        """'selected': delete the hidden variations; 'all': keep them (hidden); 'none': delete all. Returns what the
+        artist should be told about the result Keep kept (``_visible_result``), else ""."""
         with self._operation_lock:
             if self.busy():
                 raise RuntimeError("Wait for generation to finish before keeping or discarding choices.")
-            self._keep(which)
+            return self._keep(which)
 
     def _clear_choices(self) -> None:
         self.layers, self.image, self._choice_kind = [], None, ""
@@ -1893,17 +1915,19 @@ class Service:
             self.state.shown = 0
             self.state.variation_set += 1
 
-    def _keep(self, which: str) -> None:
+    def _keep(self, which: str) -> str:
         if which not in ("selected", "all", "none"):
             raise ValueError("Choose Keep, Keep all, or Discard.")
         if not self.image or not self.layers:
-            return
+            return ""
         if which == "all" or not self.bridge.has_image(self.image):
             if which == "all":
                 self._log_choice(which)
             self._clear_choices()
-            return
-        shown = self.state.shown
+            return ""
+        shown, note = self.state.shown, ""
+        # Unchanged since the job: the document is as OpenFill's own confirmed switch left it, so the result on
+        # screen is the selected one. A result switched in the Layers panel moves the revision: the branch below.
         if self._unchanged_since_job():
             # Everything here works from the job's stored layers (pixels, mask, selection), not
             # from PhotoCraft's live selection, and the job is only forgotten once it worked: a
@@ -1926,14 +1950,51 @@ class Service:
         else:
             # Other document history belongs to the user. Remove only existing
             # result layers by ID, even if they were moved out of their group.
-            live_ids = {layer["id"] for layer in self.bridge._flat_layers(self.image)}
-            if which == "selected" and self.layers[shown].id not in live_ids:
+            live = {layer["id"]: layer for layer in self.bridge._flat_layers(self.image)}
+            if which == "selected":
+                shown, note = self._visible_result(live, shown)
+            if which == "selected" and self.layers[shown].id not in live:
                 raise RuntimeError("The selected variation is no longer in the document.")
             for i, layer in enumerate(self.layers):
-                if layer.id in live_ids and (which == "none" or i != shown):
+                if layer.id in live and (which == "none" or i != shown):
                     self.client.run("layer.delete", layer=layer.id)
         self._log_choice(which)
         self._clear_choices()
+        return note
+
+    def _visible_result(self, live: dict[int, dict], shown: int) -> tuple[int, str]:
+        """Which result Keep keeps once the document changed, read from the live flat ``layer.list`` rows ``live`` (by
+        id): the one result the picture shows (its eye on and the eye of every folder it is in, ``_seen``), also when
+        the artist switched results in PhotoCraft's Layers panel (the picker then follows it, and so does the choice
+        log). With several showing nothing is deleted; a result whose eye is on inside a switched-off folder does not
+        count (after + More each batch has a folder of its own). With none showing, the one result whose eye is on,
+        else the selected one, as the Keep button names it. Unknown eyes (an older reply) change nothing. The note names
+        the result kept when it was not the selected one, or says that it is hidden: its eye or a folder's is off."""
+        eyes = [live[layer.id].get("visible") if layer.id in live else None for layer in self.layers]
+        on = [i for i, eye in enumerate(eyes) if eye is True]
+        shows = [i for i in on if self._seen(live, self.layers[i].id)]
+        if len(shows) > 1:
+            raise RuntimeError(self.SEVERAL_VISIBLE)
+        kept = shows[0] if shows else on[0] if len(on) == 1 else shown
+        if kept != shown:
+            with self.state.lock:
+                self.state.shown = kept
+        if eyes[kept] is not None and not self._seen(live, self.layers[kept].id):
+            named = f"result {kept + 1}" if len(self.layers) > 1 else "the result"
+            return kept, f"Kept {named}. It is hidden in PhotoCraft's Layers panel."
+        return kept, (f"Kept result {kept + 1}, the one visible in PhotoCraft." if kept != shown else "")
+
+    @staticmethod
+    def _seen(rows: dict[int, dict], layer_id: int | None) -> bool:
+        """Whether the layer shows in the picture: its eye and the eye of every folder it is in are on (``rows``: flat
+        ``layer.list`` rows by id, with their ``parent``)."""
+        row, passed = rows.get(layer_id), set()
+        while row is not None and row.get("id") not in passed:
+            if row.get("visible") is False:
+                return False
+            passed.add(row.get("id"))
+            row = rows.get(row.get("parent"))
+        return True
 
     def _log_choice(self, which: str) -> None:
         """One line per removal or automatic edit the artist kept or discarded: the methods offered and

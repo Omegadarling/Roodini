@@ -2162,7 +2162,8 @@ def _reference_condition(g: Graph, inputs: dict, *, negative: bool) -> list:
     return g.out("reference", 0)
 
 
-TXT2IMG_MAX_RATIO = 4.0  # a thinner box is generated at 4:1 and stretched to fit
+TXT2IMG_MAX_RATIO = 4.0  # a thinner box is generated at 4:1 and cropped to fit (txt2img_crops)
+TXT2IMG_CROP_COST = 2.0  # ...with at most twice the pixels of the uncropped picture, as most of it is cropped away
 TXT2IMG_AREA_SLACK = 0.1  # a box within a tenth of a model's area is generated as it is
 QWEN21_TXT2IMG_MAX_AREA = 1328 * 1328  # Qwen Image's native square; its template's default is 1024 x 1024
 FLUX3_KLEIN_TXT2IMG_MAX_AREA = 2048 * 2048  # the 4 MP the model is run at for edits
@@ -2219,13 +2220,17 @@ TXT2IMG_SIZES = {
 }
 
 
-def txt2img_size(model: ModelSpec, width: int, height: int) -> tuple[int, int] | None:
+def txt2img_size(model: ModelSpec, width: int, height: int, *, crop: bool = False) -> tuple[int, int] | None:
     """The size a server's model generates at for a picture that will fill a ``width`` x ``height`` box.
     A box the model can draw as it is (its sides multiples of the model's step, its area within a tenth of
     the model's) is that size, so nothing is resampled afterwards: the panels' Square, Landscape and
-    Portrait are such sizes for every model but H3. Any other box gets its proportions (4:1 at most) at
-    the area the model was made for. None for a model without a rule of its own (the catalog's
-    checkpoints, which their profile sizes)."""
+    Portrait are such sizes for every model but H3. Any other box gets its proportions (4:1 at most) at the
+    area the model was made for. With ``crop`` (an editor that crops the picture to the box, PhotoCraft's
+    bridge) a box longer than 4:1 (``txt2img_crops``) is drawn as the 4:1 box of its length, which covers
+    it, and the picture is cropped to the box instead of squashed into it: that box's area, within the
+    model's and at most TXT2IMG_CROP_COST times the area the box is drawn at uncropped, keeps the part
+    that is shown at least as sharp along its length as a squashed picture. None for a model without a
+    rule of its own (the catalog's checkpoints, which their profile sizes)."""
     rule = TXT2IMG_SIZES.get(model.effective_template)
     if rule is None:
         return None
@@ -2240,10 +2245,24 @@ def txt2img_size(model: ModelSpec, width: int, height: int) -> tuple[int, int] |
     ):
         return int(width), int(height)
     ratio = _between(width / height, 1 / TXT2IMG_MAX_RATIO, TXT2IMG_MAX_RATIO)
+    if crop and txt2img_crops(width, height):
+        # The 4:1 box that covers it, of which a thin banner keeps little: at most TXT2IMG_CROP_COST times the area
+        # it is drawn at uncropped. At the model's own area, so the sides a family's own rule (fit) is given keep 4:1
+        # even for a tiny box.
+        cover = max(width, height) ** 2 / TXT2IMG_MAX_RATIO
+        area = _between(min(cover, TXT2IMG_CROP_COST * _between(area, rule.low, rule.high)), rule.low, rule.high)
     wide, high = math.sqrt(area * ratio), math.sqrt(area / ratio)
     if rule.fit is not None:
         return rule.fit(wide, high)
     return _area_size(wide, high, _between(area, rule.low, rule.high), rule.multiple)
+
+
+def txt2img_crops(width: int, height: int) -> bool:
+    """Whether a picture made to fill a ``width`` x ``height`` box is cropped to it rather than resized to it: the
+    box is longer than TXT2IMG_MAX_RATIO, which no model draws, so ``txt2img_size`` draws the box of that shape that
+    covers it and the middle of the picture fills the box (``geometry.cover_box``). A checkpoint draws such a box in
+    about its own shape, so its crop is a sliver."""
+    return max(width, height) > TXT2IMG_MAX_RATIO * min(width, height)
 
 
 def _txt2img_batch(req: Txt2ImgRequest) -> int:

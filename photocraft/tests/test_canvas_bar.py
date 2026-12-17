@@ -71,6 +71,7 @@ class ShortcutTests(unittest.TestCase):
         self.user.EnumWindows.side_effect = lambda visit, data: all(visit(h, data) for h in self.owners)
         self.user.IsWindow.return_value = True
         self.user.IsWindowVisible.return_value = True
+        self.user.GetWindowLongPtrW.return_value = 0  # no tool windows among them
         self.user.GetWindow.side_effect = lambda h, _: 11 if h == 14 else 0
         self.user.GetWindowThreadProcessId.side_effect = thread_id
         self.user.GetWindowRect.side_effect = rect
@@ -244,19 +245,22 @@ class CanvasTests(unittest.TestCase):
         self.canvas.sync()
         badge = self.canvas.strips["selection"]
         self.assertEqual(badge.state.selection, "300 × 180 · 0.9%")
-        self.assertIn("opacity", badge._tip(event(15, 10)))
+        self.assertIn("opacity", badge._tip(event(60, 10)))
         self.pc["documentKey"] = "another"
         self.canvas.sync()
         self.assertEqual(badge.state.selection, "300 × 180 · Measure")
-        self.assertIn("measure", badge._tip(event(15, 10)))
-        self.assertEqual(badge._hit(event(15, 10))[0], "refine")
+        self.assertIn("measure", badge._tip(event(60, 10)))
+        # The icon end is the badge's handle; the label refines.
+        self.assertIsNone(badge._hit(event(15, 10))[0])
+        self.assertEqual(badge._hit(event(60, 10))[0], "refine")
         self.service.selection_preview.assert_not_called()
 
     def test_move_all_and_reset(self):
+        # Every bar has a background edge to drag by. A press on a control never moves it.
         for name, s in self.canvas.strips.items():
-            s._down(event(11, 11))
-            s._drag(event(11, 11, 15, 23))
-            s._up(event(11, 11, 15, 23))
+            s._down(event(3, 20))
+            s._drag(event(3, 20, 15, 23))
+            s._up(event(3, 20, 15, 23))
             self.assertIn(name, self.canvas.pins)
         self.service.start.assert_not_called()
         pins = dict(self.canvas.pins)
@@ -274,11 +278,19 @@ class CanvasTests(unittest.TestCase):
 
     def test_dragging_remove_never_submits(self):
         s = self.canvas.strips["remove"]
-        s._down(event(541, 30))
-        s._up(event(541, 30, 6, 0))
+        s._down(event(20, 60))  # the background between the rows drags
+        s._drag(event(20, 60, 6, 0))
+        s._up(event(20, 60, 6, 0))
         self.service.start.assert_not_called()
+        self.assertIn("remove", self.canvas.pins)
+        self.canvas.reset("remove")
+        point = s.point
+        # A slip of a few pixels on Remove still presses it and leaves the bar where it is.
         s._down(event(541, 30))
-        s._up(event(541, 30))
+        s._drag(event(541, 30, 6, 0))
+        s._up(event(541, 30, 6, 0))
+        self.assertEqual(s.point, point)
+        self.assertNotIn("remove", self.canvas.pins)
         self.service.start.assert_called_once()
         kind, body = self.service.start.call_args.args
         self.assertEqual(kind, "fill")
@@ -318,12 +330,15 @@ class CanvasTests(unittest.TestCase):
             down.widget = button
             card.down(down)
             card.motion(event(2, 2, dx=17))
-            self.assertEqual(button["state"], "disabled")
+            # A press on a live button never drags the card. A disabled one is part of the background.
+            self.assertEqual(card.press is None, state == "normal")
+            self.assertEqual(button["state"], state)
             self.bar.toggle_gui()
             self.bar.toggle_gui()
             card.up(down)
             self.assertEqual(button["state"], state)
             self.assertIsNone(card.press)
+            self.assertIsNone(card.tap)
             self.assertEqual(ws.pins, pins)
         self.service.start.assert_not_called()
 
@@ -585,9 +600,17 @@ class CanvasTests(unittest.TestCase):
             panel.values[0].set("0")
             panel.submit()
             submit.assert_called_once_with(margins=(0, 0, 256, 0))
+        # A layer click, a stroke or a new selection change the document key, not the picture: the fields stay.
         self.pc["documentKey"] = "other"
         ws.sync()
+        self.assertEqual(ws.main.refresh.__self__.margins(), (0, 0, 256, 0))
+        # A canvas that grew (an Expand that was kept) starts at 0. Back at its old size (Discard) they return.
+        self.pc.update(documentKey="grown", document=dict(self.pc["document"], width=2256))
+        ws.sync()
         self.assertEqual(ws.main.refresh.__self__.margins(), (0, 0, 0, 0))
+        self.pc.update(documentKey="discarded", document=dict(self.pc["document"], width=2000))
+        ws.sync()
+        self.assertEqual(ws.main.refresh.__self__.margins(), (0, 0, 256, 0))
 
     def test_completion_never_reopens_hidden_controls(self):
         bar, ws = self.bar, self.canvas
@@ -901,10 +924,23 @@ class CanvasTests(unittest.TestCase):
         self.assertIsNone(ws._refiner)
         self.assertTrue(ws.navigate("fill"))
 
-    def test_changed_document_does_not_block_switch_from_refine(self):
+    def test_layer_click_keeps_the_mask_draft_and_another_picture_frees_the_switch(self):
+        from openfill_photocraft import canvas_select
+
         panel = self._open_mask()
         panel.grow.set(5)
-        self.pc["documentKey"] = "other"
+        # A layer click or a stroke in PhotoCraft gives the same picture a new key: the draft stays and still guards
+        # the switch. The quiet look at the picture finds that the preview needs a fresh read.
+        with patch.object(canvas_select, "_run") as run:
+            self.pc["documentKey"] = "other"
+            self.assertFalse(self.canvas.navigate("remove"))
+        run.call_args.args[-1](None, canvas_select.STALE)
+        self.assertIs(self.canvas._refiner, panel)
+        self.assertTrue(panel.outdated)
+        self.assertEqual(panel.grow.get(), 5)
+        self.assertEqual(str(panel.apply["text"]), "Refresh")
+        # Another picture in front: the draft does not fit it, so it goes and the switch is free.
+        self.pc.update(documentKey="another", document=dict(self.pc["document"], name="Other.pcraft"))
         self.assertTrue(self.canvas.navigate("remove"))
         self.assertIsNone(self.canvas._refiner)
         self.service.start.assert_not_called()

@@ -7,11 +7,30 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import ui
-from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT
+from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT, moved
+from .tips import KEEP_FIRST, NO_PICTURE, NOT_ANSWERING, NOT_CONNECTED, WAIT_EDITOR, WAIT_JOB
 
 FIELD = "#0e171c"
 ACTIVE = "#244a44"
+PLACEHOLDER = DISABLED  # the grey example text in an empty box
 PERSISTENT_PANELS = ("engine", "models", "layout", "cloud")
+
+
+def blocked(service, pc=None, pending=False):
+    """Why the tools cannot act now, in the artist's words, or "" when nothing stands in the way."""
+    if service.busy():
+        return WAIT_JOB
+    if service.layers:
+        return KEEP_FIRST
+    if pending:
+        return WAIT_EDITOR
+    if pc is None:
+        return ""
+    if not pc.get("connected"):
+        return NOT_CONNECTED
+    if pc.get("waiting"):
+        return NOT_ANSWERING
+    return "" if pc.get("documentKey") else NO_PICTURE
 
 
 def frame(parent, **pack):
@@ -112,6 +131,63 @@ class _AquaButton(tk.Button):
     __getitem__ = cget
 
 
+class _Button(tk.Button):
+    """A classic Tk button that looks switched off when it is.
+
+    Tk keeps a disabled button's background and picture, so a mint main action stayed bright with faint
+    grey text. Off, a main action turns dark grey as on the drawn toolbars, and an icon turns grey with
+    its label. ``cget("bg")`` still answers the button's own colour.
+    """
+
+    def __init__(self, parent, *, dim, **options):
+        self.face, self.dim, self.icons = options["bg"], dim, None
+        # Tk screens a switched-off picture with dots of the colour the button had when it was made.
+        # Make it with the dark face, so the dots never bring back the bright one.
+        super().__init__(parent, **dict(options, bg=FACE if dim else self.face))
+        # A card drag switches the held button off for a moment. Settle its face after the release.
+        self.bind("<ButtonRelease-1>", lambda _e: self._root().after_idle(self._paint), add="+")
+        self._paint()
+
+    def _held(self):
+        try:
+            return str(self.tk.call("set", "::tk::Priv(buttonWindow)")) == str(self)
+        except tk.TclError:
+            return False
+
+    def _paint(self):
+        if not self.winfo_exists():
+            return
+        off = str(super().cget("state")) == "disabled" and not self._held()
+        face = {"background": FACE if off and self.dim else self.face}
+        if self.icons:
+            face["image"] = self.icons[off]
+        super().configure(**face)
+
+    def configure(self, cnf=None, **options):
+        if isinstance(cnf, dict):
+            options, cnf = {**cnf, **options}, None
+        if not options:
+            return super().configure(cnf)
+        if "image" in options:
+            self.icons = None  # the caller's own picture replaces the icon
+        repaint = "state" in options or "image" in options
+        for key in ("bg", "background"):
+            if key in options:
+                self.face = options.pop(key)
+                repaint = True
+        result = super().configure(**options) if options else None
+        if repaint:
+            self._paint()
+        return result
+
+    config = configure
+
+    def cget(self, key):
+        return self.face if key in ("bg", "background") else super().cget(key)
+
+    __getitem__ = cget
+
+
 def button(parent, text, command, *, tone="", icon="", enabled=True, **pack):
     f = ui.fonts(parent)
     bg, fg = {"": (FACE, TEXT), "flat": (parent["bg"], DIM), "go": (MINT, DARK),
@@ -120,15 +196,25 @@ def button(parent, text, command, *, tone="", icon="", enabled=True, **pack):
     if sys.platform == "darwin":
         b = _AquaButton(parent, text=text, command=command, bg=bg, fg=fg, font=font, enabled=enabled)
     else:
-        b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, relief="flat",
-                      activebackground="#b2f8e9" if tone == "go" else HOVER,
-                      activeforeground=fg, disabledforeground=DISABLED, highlightthickness=1,
-                      highlightbackground=parent["bg"], highlightcolor=MINT, bd=0,
-                      padx=11 if text else 7, pady=6, cursor="hand2", takefocus=1, font=font,
-                      state="normal" if enabled else "disabled")
+        options = dict(text=text, command=command, bg=bg, fg=fg, relief="flat",
+                       activebackground="#b2f8e9" if tone == "go" else HOVER,
+                       activeforeground=fg, disabledforeground=DISABLED, highlightthickness=1,
+                       highlightbackground=parent["bg"], highlightcolor=MINT, bd=0,
+                       padx=11 if text else 7, pady=6, cursor="hand2", takefocus=1, font=font,
+                       state="normal" if enabled else "disabled")
+        # A bright face or a picture must change when the button is switched off. Others keep Tk's own.
+        dim = tone in ("go", "active")
+        b = _Button(parent, dim=dim, **options) if dim or icon else tk.Button(parent, **options)
     if icon:
-        b.symbol = ui.icon(icon, fg, 16, bg)
-        b.configure(image=b.symbol, compound="left", text=("  " + text) if text else "")
+        b.symbol = image = ui.icon(icon, fg, 16, bg)
+        if isinstance(b, _AquaButton):
+            # Aqua draws a switched-off button dark. Its icon must not keep a bright square.
+            b.symbol_off = ui.icon(icon, DISABLED, 16, FIELD)
+            image = (b.symbol, "disabled", b.symbol_off)
+        b.configure(image=image, compound="left", text=("  " + text) if text else "")
+        if isinstance(b, _Button):
+            b.icons = b.symbol, ui.icon(icon, DISABLED, 16, FACE if b.dim else bg)
+            b._paint()
         if not text:
             if isinstance(b, _AquaButton):
                 b.configure(padx=7, pady=7)
@@ -151,6 +237,45 @@ def symbol_button(parent, text, command, **options):
     return b
 
 
+def enable(widget, on, reason="", explain=None):
+    """Switch a card control on or off. Off, it says why: as its tooltip and, with ``explain``, when clicked.
+
+    Call it after ``ui.tip``. The control's usual tooltip returns once it is on again.
+    """
+    if not hasattr(widget, "why"):
+        _reasons(widget, explain)
+    widget.why = "" if on else reason
+    if (str(widget.cget("state")) == "disabled") == on:
+        widget.configure(state="normal" if on else "disabled")
+
+
+def _reasons(widget, explain):
+    usual = getattr(widget, "tip_text", "")
+    widget.why, widget.why_press = "", None
+
+    def off():
+        return bool(widget.why) and str(widget.cget("state")) == "disabled"
+
+    def tip(event):
+        if off():
+            return widget.why
+        return usual(event) if callable(usual) else usual
+
+    def press(event):
+        widget.why_press = (event.x_root, event.y_root) if event.num == 1 else None
+
+    def release(event):
+        start, widget.why_press = widget.why_press, None
+        inside = 0 <= event.x < widget.winfo_width() and 0 <= event.y < widget.winfo_height()
+        if explain and start and inside and not moved(start, (event.x_root, event.y_root)) and off():
+            # After the card has seen the release, so the notice is placed at once.
+            widget._root().after_idle(explain, widget.why)
+
+    ui.tip(widget, tip)
+    widget.bind("<ButtonPress>", press, add="+")
+    widget.bind("<ButtonRelease-1>", release, add="+")
+
+
 def popup(button, menu, *, offset=None):
     """Keep native menu commands alive through Windows' deferred dispatch."""
     def dispose(_event=None):
@@ -170,12 +295,167 @@ def popup(button, menu, *, offset=None):
                 dispose()
 
 
-def entry(parent, variable, *, width=16, **pack):
+def entry(parent, variable, *, width=16, placeholder="", **pack):
     e = tk.Entry(parent, textvariable=variable, width=width, fg=TEXT, bg=FIELD,
                  insertbackground=MINT, selectbackground=ACTIVE, selectforeground=TEXT,
                  highlightthickness=1, highlightbackground=LINE, highlightcolor=MINT,
                  relief="flat", bd=5, font=ui.fonts(parent).body)
+    if placeholder:
+        _placeholder(e, variable, placeholder)
     return _place(e, pack)
+
+
+# Bind tags of a number field, just before and just after Tk's own Entry bindings. Bindings of the
+# field itself, such as a tooltip's, stay as they are.
+NUMBER_TAGS = ("OpenFillNumberPress", "OpenFillNumber")
+
+
+def _number_press(event):
+    # Note the focus before Tk's own click binding moves it here. A disabled field takes no focus.
+    field = event.widget
+    try:
+        focused = field.focus_get() is field
+    except (KeyError, tk.TclError):  # The focus is in a window tkinter does not track.
+        focused = False
+    arrived = getattr(field, "number_arrived", False)
+    field.number_click = str(field["state"]) != "disabled" and (arrived or not focused)
+
+
+def _number_paste(event):
+    """A paste replaces the selected value. Tk's Entry already does so on Windows and macOS; on X11 it pastes
+    beside the selection, which turned 8 and a pasted 200 into 8200 in a field the click had selected."""
+    field = event.widget
+    try:
+        if field.selection_present():
+            field.delete("sel.first", "sel.last")
+    except tk.TclError:
+        pass
+
+
+def _number_select(event):
+    field = event.widget
+    if getattr(field, "number_click", False):
+        field.number_click = False
+        field.selection_range(0, "end")
+        field.icursor("end")
+
+
+def _number_focus(event):
+    field = event.widget
+    field.number_arrived = True
+    field._root().after_idle(_number_settled, field)
+
+
+def _number_settled(field):
+    field.number_arrived = False
+
+
+def _number_closed(event):
+    variable, trace = getattr(event.widget, "number_trace", (None, None))
+    if variable is not None:
+        try:
+            variable.trace_remove("write", trace)
+        except tk.TclError:
+            pass
+
+
+def number(parent, variable, *, width=6, **pack):
+    """A field for a number. A click or Tab into it selects the value, so typing replaces it.
+
+    Tk already selects the text on Tab. A click into a field without focus selects it here, including
+    a click that brings its window forward, where Windows gives the field focus just before the click.
+    A click into the focused field still places the cursor. A value that is fully selected stays fully
+    selected when a step, preset or drag changes it.
+    """
+    field, size = None, 0
+
+    def written(*_):
+        # Added before the field's own trace, so this runs once the field shows the new text.
+        nonlocal size
+        if field is None or not field.winfo_exists():
+            return
+        old, size = size, len(field.get())
+        if size > old and field.selection_present() and (
+                field.index("sel.first"), field.index("sel.last")) == (0, old):
+            field.selection_range(0, "end")
+            field.icursor("end")
+
+    trace = variable.trace_add("write", written)
+    field = entry(parent, variable, width=width, **pack)
+    size = len(field.get())
+    field.number_trace = variable, trace
+    field.number_click = field.number_arrived = False
+    tags = field.bindtags()
+    at = tags.index(field.winfo_class())
+    field.bindtags((*tags[:at], NUMBER_TAGS[0], tags[at], NUMBER_TAGS[1], *tags[at + 1:]))
+    root = field._root()
+    if not root.bind_class(NUMBER_TAGS[1], "<ButtonPress-1>"):
+        root.bind_class(NUMBER_TAGS[0], "<ButtonPress-1>", _number_press)
+        root.bind_class(NUMBER_TAGS[0], "<FocusIn>", _number_focus)
+        root.bind_class(NUMBER_TAGS[0], "<Destroy>", _number_closed)
+        root.bind_class(NUMBER_TAGS[1], "<ButtonPress-1>", _number_select)
+        root.bind_class(NUMBER_TAGS[0], "<<Paste>>", _number_paste)
+    return field
+
+
+def _placeholder(field, variable, text):
+    """Grey example text in an empty box. It is drawn over the box and is never part of its value.
+
+    ``text`` may also be several examples, longest first: the box shows the first that fits it whole, and cuts the
+    last one only when none does. A small card, another font or screen scale then still shows a whole example.
+    """
+    examples = (text,) if isinstance(text, str) else tuple(text)
+    font = ui.fonts(field).body
+    hint = tk.Label(field, text=examples[0], fg=PLACEHOLDER, bg=field["bg"], font=font, bd=0, padx=0, pady=0,
+                    anchor="w", cursor="xterm")
+    hint.no_drag = True  # A press puts the cursor in the box. It never moves the card.
+    hint.examples = examples
+    field.placeholder = hint
+
+    def fit(_event=None):
+        # The inner width, less a little room at the start, where the text cursor blinks.
+        room = field.winfo_width() - 2 * (int(field["bd"]) + int(field["highlightthickness"])) - 4
+        if room <= 0:
+            hint.configure(text=examples[0])
+            return
+        whole = next((example for example in examples if font.measure(example) <= room), None)
+        hint.configure(text=whole if whole is not None else ui.ellipsize(examples[-1], font, room))
+
+    def show(*_):
+        # The variable, not the box: a value set by code reaches the box after this trace.
+        if not hint.winfo_exists():
+            return
+        if variable.get():
+            hint.place_forget()
+        elif not hint.winfo_manager():
+            hint.place(x=2, rely=0.5, anchor="w", relwidth=1, width=-2)
+
+    def type_here(_event):
+        field.focus_set()
+        field.icursor("end")
+
+    def pass_on(name):
+        # A middle-click paste or a right-click menu belongs to the box, never to the card behind it.
+        def handler(event):
+            field.event_generate(name, x=event.x + hint.winfo_x(), y=event.y + hint.winfo_y(),
+                                 rootx=event.x_root, rooty=event.y_root)
+            return "break"
+        return handler
+
+    watch = variable.trace_add("write", show)
+
+    def forget(_event):
+        try:
+            variable.trace_remove("write", watch)
+        except (tk.TclError, ValueError):
+            pass
+
+    hint.bind("<Destroy>", forget, add="+")
+    hint.bind("<ButtonPress-1>", type_here, add="+")
+    for name in ("<<PasteSelection>>", "<<ContextMenu>>"):
+        hint.bind(name, pass_on(name))
+    field.bind("<Configure>", fit, add="+")
+    show()
 
 
 def prompt_tip(field, hint=""):

@@ -14,9 +14,15 @@ from openfill import ui_expand as geometry
 from . import canvas_cloud, canvas_dropdown, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
+from .selection_advice import picture_key
+from .tips import CONTROLS, NO_PICTURE
 
 EDGES = ("Left", "Top", "Right", "Bottom")
 ZERO = (0, 0, 0, 0)
+# What was typed stays with its picture and canvas size, for this many pictures (``_Expand.refresh``).
+REMEMBERED = 12
+# A press on a handle that moves less than this many screen pixels before its release changes no field.
+SLOP = 3
 
 
 def _parse(strings):
@@ -24,6 +30,27 @@ def _parse(strings):
         return None
     margins = tuple(map(int, strings))
     return margins if max(margins) <= geometry.MAX_MARGIN else None
+
+
+def _side(text):
+    """One field on its own: its pixels, or None while it is blank or out of range."""
+    margins = _parse([text, "0", "0", "0"])
+    return None if margins is None else margins[0]
+
+
+def _lenient(strings):
+    """Each field on its own, a blank or out-of-range one as 0: for drawing and dragging. Expand checks every field."""
+    return tuple(_side(s) or 0 for s in strings)
+
+
+def _incomplete(strings):
+    """The edges whose field is blank or out of range."""
+    return [name for name, text in zip(EDGES, strings, strict=True) if _side(text) is None]
+
+
+def _words(names):
+    """"Top", "Left and Top", "Left, Top and Bottom"."""
+    return " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _drag(view, current, handle, dx, dy):
@@ -62,8 +89,11 @@ class _Expand:
     def __init__(self, card):
         self.card, self.ws, self.bar = card, card.ws, card.bar
         self.key, self.size, self.drag = None, None, None
+        # The picture the fields are for (picture_key): a layer click, a stroke or a new selection in PhotoCraft keep
+        # it, and with it what was typed. ``shown`` is the document key the preview was read at.
+        self.picture = self.shown = None
         self.view = self.thumbnail = self.photo = self.checkers = None
-        self.closed = self.resetting = self.loading = False
+        self.closed = self.resetting = self.loading = self.dragged = False
         self.values = [tk.StringVar(card.body, "0") for _ in EDGES]
         compact = self.ws.width < 800
         area = cw.frame(card.body, padx=11, pady=7)
@@ -71,7 +101,7 @@ class _Expand:
         cw.label(row, "⠿", color=cw.DIM)
         cw.label(row, "Expand canvas", bold=True)
         cw.button(row, "", lambda: self.ws.panel("advanced"), icon="canvas-sliders", side="right")
-        cw.button(row, "Edit", lambda: self.ws.navigate("fill"), icon="back", tone="flat", side="right")
+        cw.button(row, "Edit", lambda: self.ws.open_tool("fill"), icon="back", tone="flat", side="right")
         cw.button(row, "Reset", lambda: self.set_values(ZERO), tone="flat", side="right")
         if compact:
             row = cw.frame(area)
@@ -88,7 +118,10 @@ class _Expand:
         ui.tip(c, "Drag an edge or corner to add space in 8 px steps. Type a value for exact placement.")
         row = cw.frame(area, pady=(0, 4))
         prompt_row = row
-        prompt = card.field = cw.entry(row, self.ws.drafts["expand"], width=22, fill="x", expand=True)
+        # The first example that fits the box whole: the compact card's box takes the short one.
+        prompt = card.field = cw.entry(row, self.ws.drafts["expand"], width=22, fill="x", expand=True,
+                                       placeholder=("Optional: what should the new area show?",
+                                                    "Optional: what goes there?"))
         prompt.bind("<Return>", self.submit)
         cw.prompt_tip(prompt, "Describe what should continue into the new space.")
         self.model_row = cw.frame(area, pady=(0, 4))
@@ -105,7 +138,7 @@ class _Expand:
             cw.label(control, name, color=cw.DIM, small=True)
             for amount in (-8, 8):
                 if amount > 0:
-                    field = cw.entry(control, self.values[i], width=4, padx=1)
+                    field = cw.number(control, self.values[i], width=4, padx=1)
                     card.numeric_fields.append(field)
                     field.configure(justify="center")
                     field.bind("<Return>", self.submit)
@@ -117,6 +150,7 @@ class _Expand:
         if compact:
             row = prompt_row
         self.go = cw.button(row, "Expand", self.submit, icon="canvas-full", tone="go", expand=True, fill="x")
+        ui.tip(self.go, CONTROLS["go.expand"])
         for variable in self.values:
             variable.trace_add("write", self.changed)
         self.refresh()
@@ -132,10 +166,18 @@ class _Expand:
         self.resetting = True
         try:
             for field, margin in zip(self.values, margins, strict=True):
-                field.set(str(margin))
+                if field.get() != str(margin):  # a field that keeps its text keeps its cursor too
+                    field.set(str(margin))
         finally:
             self.resetting = False
         self.changed()
+
+    def _drafts(self):
+        """What was typed for each picture. The workspace keeps it while the card is rebuilt or another tool is used."""
+        drafts = getattr(self.ws, "_expand_drafts", None)
+        if drafts is None:
+            drafts = self.ws._expand_drafts = {}
+        return drafts
 
     def step(self, index, delta):
         field = self.values[index]
@@ -143,13 +185,17 @@ class _Expand:
         field.set(str(max(0, min(geometry.MAX_MARGIN, n + delta))))
         return "break"
 
-    def _loaded(self, key, thumbnail):
-        if self.closed or self.key != key:
+    def _loaded(self, picture, key, thumbnail):
+        if self.closed or self.picture != picture:
             return
         self.loading = False
-        if self.bar.watcher.snapshot().get("documentKey") == key:
-            self.thumbnail = thumbnail
+        if picture_key(self.bar.watcher.snapshot()) == picture:
+            self.thumbnail, self.shown, self.photo = thumbnail, key, None
             self.draw()
+
+    def _stale(self):
+        """No preview, or one read before the last change in PhotoCraft: a click on the picture reads it again."""
+        return self.thumbnail is None or self.shown != self.key
 
     def refresh(self):
         pc = self.bar.watcher.snapshot()
@@ -159,27 +205,36 @@ class _Expand:
         # The built-in local Expand view already requests a thumbnail. Reuse its
         # first read, then require a fresh request if this document has changed.
         local = hasattr(self.bar, "tab") and self.bar.tab.get() == "expand"
+        picture = picture_key(pc) if key else None
         if key != self.key or (self.size is None and key):
             first = not self.key
             self.key = key
-            self.size = size if key and all(size) else None
-            self.drag = self.thumbnail = self.photo = self.view = None
-            self.loading = False
-            remembered = getattr(self.ws, "_expand_draft", None)
-            self.set_values(remembered[1] if remembered and remembered[0] == key else ZERO)
-            # A layered read may open a temporary copy. Never launch a new
-            # one after every brush stroke while the user is in PhotoCraft.
-            self.use_local_thumb = bool(first and local and self.size)
-            if first and self.size and not local and not pc.get("waiting"):
-                self.load()
+            # A stroke, a layer click or a new selection keep the picture, the fields and the preview. Another picture
+            # or canvas size brings back what was typed for it: after an Expand that was kept the fields start at 0,
+            # after Discard they hold the margins tried. Without a document the fields stay as they are.
+            if picture != self.picture or self.size is None or not (key and all(size)):
+                self.picture = picture
+                self.size = size if key and all(size) else None
+                self.drag = self.thumbnail = self.photo = self.view = self.shown = None
+                self.loading = False
+                if self.size:
+                    self.set_values(self._drafts().get(picture, ZERO))
+                else:
+                    self.changed()
+                # A layered read may open a temporary copy. Never launch a new
+                # one after every brush stroke while the user is in PhotoCraft.
+                self.use_local_thumb = bool(first and local and self.size)
+                if first and self.size and not local and not pc.get("waiting"):
+                    self.load()
         elif not self.size:
             self.size_label.configure(text="Open a document in PhotoCraft")
         if local and self.size and getattr(self, "use_local_thumb", False):
             view = self.bar.expand_view
             if view.image_key == (doc["name"], *self.size) and view.thumbnail is not None:
                 self.use_local_thumb = False
-                self._loaded(key, view.thumbnail)
+                self._loaded(self.picture, key, view.thumbnail)
         ready = bool(self.size and not pc.get("waiting"))
+        why = "" if ready else cw.blocked(self.bar.service, pc) or NO_PICTURE
         # Keep the compact shared-engine layout when it only offers Automatic.
         choices = getattr(self.bar, "_model_ids", {})
         if any(map(canvas_cloud.manual, choices.values())) or "outpaint" in getattr(self.bar, "_cloud_picks", {}):
@@ -187,27 +242,30 @@ class _Expand:
                 self.model_row.pack(fill="x", after=self.prompt_row, pady=(0, 4))
             choice = self.bar.model_choice.get()
             manual = canvas_cloud.manual(self.bar._model())
-            message = canvas_cloud.NOTE if manual else ""
+            # A cloud model picked by hand: who gets paid, and that the picture is sent.
+            message = canvas_cloud.paid_line(self.bar, "expand", pc) if manual else ""
             if manual and canvas_cloud.pending_settings(self.ws):
                 message = "Reset Advanced settings to use this model."
-                ready = False
+                ready, why = False, why or message
             label = ui.ellipsize(choice or "Choose model", self.bar.fonts.body, 257)
             if label + "   ▾" != self.model.cget("text"):
                 self.model.configure(text=label + "   ▾")
-            if message != self.model_note.cget("text"):
-                self.model_note.configure(text=message)
-            ready = ready and not self.bar.go.disabled
+            tone = canvas_cloud.PAID if manual and message.startswith("This") else cw.DIM
+            if (message, tone) != (self.model_note.cget("text"), self.model_note.cget("fg")):
+                self.model_note.configure(text=message, fg=tone)
+            if ready and self.bar.go.disabled:
+                ready, why = False, cw.blocked(self.bar.service) or "Choose a model first."
         elif self.model_row.winfo_manager():
             self.model_row.pack_forget()
-        self.go.configure(state="normal" if ready else "disabled")
+        cw.enable(self.go, ready, why, self.ws.notice)
 
     def load(self):
         if self.loading or not self.size or self.bar.service.busy() or self.bar.service.layers:
             return
         self.loading = True
         self.draw()
-        key = self.key
-        _thumbnail(self.bar.service, key, lambda image: self.bar.call_soon(self._loaded, key, image))
+        picture, key = self.picture, self.key
+        _thumbnail(self.bar.service, key, lambda image: self.bar.call_soon(self._loaded, picture, key, image))
 
     def changed(self, *_):
         if self.resetting:
@@ -216,12 +274,18 @@ class _Expand:
         # margins on a resize or tool change, even if the other sides are valid.
         raw = tuple(v.get() for v in self.values)
         if self.size:
-            self.ws._expand_draft = self.key, raw
+            drafts = self._drafts()
+            drafts.pop(self.picture, None)  # the picture worked on last is forgotten last
+            drafts[self.picture] = raw
+            while len(drafts) > REMEMBERED:
+                del drafts[next(iter(drafts))]
         margins = _parse(raw)
         if not self.size:
             text = "Open a document in PhotoCraft"
         elif margins is None:
-            text = f"Enter 0–{geometry.MAX_MARGIN} px per side"
+            # Say which edge needs a number. Three or four names would not fit on the line.
+            names = _incomplete(raw)
+            text = f"Enter 0–{geometry.MAX_MARGIN} px " + (f"for {_words(names)}" if len(names) < 3 else "per side")
         else:
             x, y = self.size
             w, h = geometry.Margins(*margins).canvas(x, y)
@@ -234,7 +298,8 @@ class _Expand:
         c.delete("all")
         if not self.size:
             return
-        margins = geometry.Margins(*(self.margins() or ZERO))
+        # A blank or out-of-range field draws as 0. The other edges still show what was typed for them.
+        margins = geometry.Margins(*_lenient([v.get() for v in self.values]))
         if self.drag:
             frozen = self.drag[0]
             v = geometry.view_at(frozen.scale, frozen.ix, frozen.iy, *self.size, margins)
@@ -274,21 +339,34 @@ class _Expand:
         if self.drag or not self.view:
             return
         handle = geometry.hit_test(self.view, event.x, event.y)
-        self.canvas.configure(cursor=TK_CURSORS.get(handle, "hand2" if self.thumbnail is None else ""))
+        self.canvas.configure(cursor=TK_CURSORS.get(handle, "hand2" if self._stale() else ""))
 
     def press(self, event):
         if not self.view:
             return
         handle = geometry.hit_test(self.view, event.x, event.y)
         if handle:
-            self.drag = self.view, self.margins() or ZERO, handle, event.x, event.y
-        elif self.thumbnail is None:
+            # A blank or out-of-range field starts from 0. Only the edges of this handle change (``move``).
+            self.drag = self.view, _lenient([v.get() for v in self.values]), handle, event.x, event.y
+            self.dragged = False
+        elif self._stale():
             self.load()
 
     def move(self, event):
-        if self.drag:
-            view, start, handle, x, y = self.drag
-            self.set_values(_drag(view, start, handle, event.x - x, event.y - y))
+        if not self.drag:
+            return
+        view, start, handle, x, y = self.drag
+        # A press and release in place, or with the slight slip of a click, changes nothing, not even a blank field.
+        self.dragged = self.dragged or max(abs(event.x - x), abs(event.y - y)) >= SLOP
+        if not self.dragged:
+            return
+        moved = _drag(view, start, handle, event.x - x, event.y - y)
+        # Only the edges of this handle change. The others keep what was typed, a blank field too.
+        values = [v.get() for v in self.values]
+        for i, side in enumerate(geometry.SIDES):
+            if side in handle:
+                values[i] = str(moved[i])
+        self.set_values(values)
 
     def release(self, event):
         if self.drag:
@@ -304,7 +382,8 @@ class _Expand:
         elif self.bar.service.busy() or self.bar.service.layers:
             self.ws.notice("Finish the current job or review its results first.")
         elif margins is None:
-            self.ws.notice(f"Enter whole pixels between 0 and {geometry.MAX_MARGIN}.")
+            names = _words(_incomplete([v.get() for v in self.values]))
+            self.ws.notice(f"Enter whole pixels between 0 and {geometry.MAX_MARGIN} for {names}.")
         elif not any(margins):
             self.ws.notice("Drag an edge or enter the number of pixels to add.")
         elif self.bar.service.app_for("fill").settings.remote_fibo and any(0 < n < 8 for n in margins):
