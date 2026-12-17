@@ -71,6 +71,8 @@ const usable=()=>models,referenceLimit=()=>0,autoWaiting=()=>false,referenceBloc
 function drawReferences(){} function updateSize(){} function showRemovalGuide(){}
 function removalChoices(){return [["Local", "local"]]}
 function say(s){message=s}
+// The layer-scope choice adds nothing when its row is not shown (scopeParams in the page).
+function scopeParams(){return {}}
 const id="cloud:openai:paint";
 const state={enabled:false,allow_images:false,providers:{
   openai:{enabled:true,configured:true,name:"OpenAI"},

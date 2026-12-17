@@ -200,6 +200,8 @@ const post=(path,body)=>{
 function submitSelection(){throw new Error("not in Generate")}
 let models=[{id:"flux3-klein",generateReferenceLimit:1,installed:true,runnable:true,capabilities:["txt2img"]}];
 const openSection=name=>assert.equal(name,"references");
+// The layer-scope choice adds nothing when its row is not shown (scopeParams in the page).
+function scopeParams(){return {}}
 function segPick(){}
 """
             + self.part("function usable()", "function removalChoices")

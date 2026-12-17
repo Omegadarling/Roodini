@@ -242,7 +242,8 @@ class BrowserOptionTests(unittest.TestCase):
 const assert=require('assert');
 const CAST={cast}, ALONE={alone};
 """
-            + """const els={'remove-cast':{checked:true},'select-whole':{checked:true},'remove-text':{textContent:CAST}};
+            + """const els={'remove-cast':{checked:true},'select-whole':{checked:true},'remove-text':{textContent:CAST},
+ 'scope':{}};  // the layer-scope menu, whose handler is set beside the option boxes
 const $=id=>els[id];
 let mode='remove', stateSequence=0, filled=0;
 const posted=[], said=[], waiting=[];
