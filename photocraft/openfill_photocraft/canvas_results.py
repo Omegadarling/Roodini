@@ -10,15 +10,45 @@ import threading
 import time
 import tkinter as tk
 import uuid
+from pathlib import Path
 
 from PIL import Image
 
-from . import canvas_say, engine_link, sharpness, spot, ui
+from . import canvas_say, engine_link, keep_order, sharpness, spot, ui
 from . import canvas_widgets as cw
 from .bar import rounded
+from .scale import px, unpx
 from .tips import WAIT_EDITOR, WAIT_JOB
 
 MORE_CHECK = "Review the method and selection before adding more results."
+# Generate's pictures on this card (round 3 #26): "Change this one" keeps the picture shown and opens Edit on it.
+CHANGE = "Change this one"
+CHANGE_TIP = "Keep this picture and open Edit with the whole picture selected, to change one thing in it."
+GENERATE_DISCARD_TIP = "Discard these pictures. A new picture OpenFill made closes without saving."
+
+# Stop and use this one (Service.use_finished): on the progress card while Automatic works on more candidates.
+STOPPING_REST = "Stopping the other candidates…"
+
+
+def use_label(n):
+    return "Stop and use this one" if n == 1 else f"Stop and use these {n}"
+
+
+def use_tip(n):
+    return (f"Stop the candidates still being made and review the {n} finished "
+            f"{'result' if n == 1 else 'results'}.")
+
+
+def cancel_tip(n):
+    return (f"Stops the job. The {n} finished {'result is' if n == 1 else 'results are'} not kept: "
+            "Stop and use keeps them.")
+
+
+# Discard sits alone at the left end of the results card, this far from + More (Keep and its neighbours at the right).
+DISCARD_GAP = 48
+DISCARD_TIP = "Discard all results from this batch. Bring back puts them back until you run again."
+
+EXPAND_MORE_TIP = "Draw the new area again: one Wide and one Close result where the computer offers both."
 
 
 def _automatic_removal(card):
@@ -27,6 +57,13 @@ def _automatic_removal(card):
     from .removal_advice import AUTO
 
     return getattr(getattr(card, "ws", None), "mode", "") == "remove" and getattr(card.bar, "remove_scene", "") == AUTO
+
+
+def _generated(service):
+    """Whether the waiting results are Generate's pictures: no original to hold or compare, no + More."""
+    from . import generate
+
+    return getattr(service, "_choice_kind", "") == generate.KIND
 
 
 def _busy(button, disabled):
@@ -51,39 +88,84 @@ def _quiet_computer(service):
 def progress(card):
     """Use the worker's actual elapsed time and draft frames, including partial repairs."""
     service = card.bar.service
-    width = max(290, min(562, card.ws.width - 62))
+    width = max(px(290), min(px(562), card.ws.width - px(62)))
     head = cw.frame(card.body, padx=12, pady=(12, 8))
     cw.label(head, "⠿", color=cw.DIM)
     title = cw.label(head, "", bold=True)
     elapsed = cw.label(head, "", color=cw.DIM, side="right")
     model = cw.label(card.body, "", color=cw.DIM, side="top")
-    model.configure(wraplength=width - 4, justify="left")
+    model.configure(wraplength=width - px(4), justify="left")
     model.pack_forget()
-    track = tk.Canvas(card.body, width=width, height=4, bd=0, bg=cw.LINE, highlightthickness=0)
-    track.pack(padx=16, fill="x")
-    bar = track.create_rectangle(0, 0, 0, 4, fill=cw.MINT, width=0)
+    track = tk.Canvas(card.body, width=width, height=px(4), bd=0, bg=cw.LINE, highlightthickness=0)
+    track.pack(padx=px(16), fill="x")
+    bar = track.create_rectangle(0, 0, 0, px(4), fill=cw.MINT, width=0)
     actions = cw.frame(card.body, padx=10, pady=(4, 7))
     preview = cw.button(actions, "Preview", lambda: _show_preview(card), tone="flat", enabled=False)
     preview.configure(fg=cw.MINT)
+
+    def use_finished():
+        try:
+            service.use_finished()
+        except RuntimeError as err:
+            card.ws.notice(str(err))
+        refresh()
+
     cancel = cw.button(actions, "■   Cancel", service.cancel, tone="flat", side="right")
+    finished = {"n": 0}  # the finished candidates Cancel would drop, for its tip
+    ui.tip(cancel, lambda _event=None: cancel_tip(finished["n"]) if finished["n"] else "")
     percent = cw.label(actions, "", color=cw.DIM, side="right")
+    # A Generate or Edit job: the tool's prompt box stays usable below, for the next prompt (canvas_tools).
+    from .canvas_tools import next_prompt
+
+    field = next_prompt(card, width)
+    if field is not None:
+        card.field, card.numeric_fields = field, []
+    # Stop and use this one, beside Preview: made the first time Automatic has a finished candidate and works on more,
+    # so the row is Preview, Cancel and the percent until then.
+    made = {}
+
+    def offer(n, on):
+        """Show Stop and use for ``n`` finished candidates, or hide it."""
+        finished["n"] = n if on else 0
+        use = made.get("use")
+        if not on:
+            if use is not None and use.winfo_manager():
+                use.pack_forget()
+            return
+        if use is None:
+            use = made["use"] = cw.button(actions, use_label(n), use_finished, tone="flat")
+            use.configure(fg=cw.MINT)
+            use.pack_forget()
+        if use.cget("text") != use_label(n):
+            use.configure(text=use_label(n))
+        ui.tip(use, use_tip(n))
+        if not use.winfo_manager():
+            use.pack(side="left", padx=px(3), after=preview)
 
     def refresh():
         st = service.state.snapshot()
         if st["state"] != "running":
             _busy(cancel, True)
+            offer(0, False)
             return
         fraction = min(1.0, max(0.0, st["fraction"]))
         minutes, seconds = divmod(int(st["elapsed"]), 60)
         with service.state.lock:
             ready = bool(service.state.preview)
             stopping = bool(getattr(service.state, "cancel_requested", False))
+            using = bool(getattr(service.state, "use_finished", False))
             repair = getattr(service.state, "candidate_at", None) is not None
             # Automatic Edit may run several passes with the same model.
             # This is the planned candidate count, not a count of unique models.
             candidates = service.state.stage[1] if getattr(service.state, "stage_word", "") == "Edit" else 0
+            planned = service.state.stage[1] if isinstance(getattr(service.state, "stage", None), tuple) else 1
         message = st["text"] or st["title"] or "Working…"
         transfer = st.get("transfer")
+        done = int(st.get("candidatesDone") or 0)
+        offer(done, done >= 1 and planned > 1 and not (stopping or using or transfer or st.get("committing")
+                                                        or st.get("ready")))
+        if using and not stopping:
+            message = STOPPING_REST
         if stopping:
             message = "Stopping…"
         if st.get("committing") and not transfer:
@@ -94,7 +176,7 @@ def progress(card):
         if quiet is not None:
             minutes_quiet, seconds_quiet = divmod(int(quiet.quiet()), 60)
             message = f"{quiet.label} is not answering"
-        title.configure(text=ui.ellipsize(message, card.bar.fonts.bold, width - 87))
+        title.configure(text=ui.ellipsize(message, card.bar.fonts.bold, width - px(87)))
         ui.tip(title, "\n".join([message, *st.get("notices", [])]))
         detail = st.get("model") or ""
         if candidates > 1 and not (stopping or transfer or st.get("committing")):
@@ -109,7 +191,7 @@ def progress(card):
         if detail != model["text"]:
             model.configure(text=detail)
             if detail:
-                model.pack(before=track, padx=16, pady=(0, 6), fill="x")
+                model.pack(before=track, padx=px(16), pady=px((0, 6)), fill="x")
                 ui.tip(model, detail)
             else:
                 model.pack_forget()
@@ -133,7 +215,8 @@ def progress(card):
         )
         _busy(preview, not ready)
         # Finished results are never thrown away by Cancel: only Discard on their card does that.
-        _busy(cancel, stopping or st.get("committing") or st.get("ready"))
+        # Nor the ones Stop and use keeps: Cancel goes dark once it was pressed.
+        _busy(cancel, stopping or using or st.get("committing") or st.get("ready"))
     refresh()
     return refresh
 
@@ -160,13 +243,13 @@ def held(card):
     """Finished results held for the artist's word (``Service._ask``), or waiting while a PhotoCraft dialog is open:
     the question, the picture's name, and only the answers it offers. Esc and Cancel do nothing here."""
     service = card.bar.service
-    width = max(290, min(562, card.ws.width - 62))
+    width = max(px(290), min(px(562), card.ws.width - px(62)))
     head = cw.frame(card.body, padx=12, pady=(12, 4))
     cw.label(head, "⠿", color=cw.DIM)
     question = cw.label(head, "", bold=True)
-    question.configure(wraplength=width - 40, justify="left")
+    question.configure(wraplength=width - px(40), justify="left")
     where = cw.label(card.body, "", color=cw.DIM, side="top")
-    where.configure(wraplength=width - 4, justify="left")
+    where.configure(wraplength=width - px(4), justify="left")
     actions = cw.frame(card.body, padx=10, pady=(6, 9))
     buttons = {}
 
@@ -194,7 +277,7 @@ def held(card):
         if where["text"] != line:
             where.configure(text=line)
             if line:
-                where.pack(before=actions, padx=16, pady=(0, 4), fill="x")
+                where.pack(before=actions, padx=px(16), pady=px((0, 4)), fill="x")
             else:
                 where.pack_forget()
         layout = (reason, count, offered)
@@ -206,7 +289,7 @@ def held(card):
         for choice in order:
             buttons[choice].configure(text=held_label(choice, reason, count))
             if choice in offered:
-                buttons[choice].pack(side="left" if choice == "discard" else "right", padx=3)
+                buttons[choice].pack(side="left" if choice == "discard" else "right", padx=px(3))
     refresh()
     return refresh
 
@@ -239,6 +322,11 @@ def _view(service, layers, frame):
     review = _review_of(service)
     if review is not None:
         box = spot.view_box(review.spot, frame, review.area)
+    elif _generated(service):
+        # Generate's pictures: each whole, in its own shape, as Recent shows the batch just made.
+        box = spot.union(spot._origin(layer) for layer in layers)
+        if box is None:
+            return None, None
     else:
         area, limit = _layer_area(layers)
         if area is None:
@@ -263,14 +351,14 @@ def compare(card):
     split = not running and not held
     cw.header(card, "Live preview" if running else "Original" if held else "Compare")
     if running:
-        width = max(240, min(564, ws.width - 74))
-        height = max(120, min(285, ws.height - 230))
+        width = max(px(240), min(px(564), ws.width - px(74)))
+        height = max(px(120), min(px(285), ws.height - px(230)))
     else:
-        width = max(240, min(max(564, min(1400, ws.width // 3)), ws.width - 74))
-        height = max(120, min(640, round(0.42 * ws.height), ws.height - 330))
-    size = (width // 2 - 6 if split else width, height)
+        width = max(px(240), min(max(px(564), min(px(1400), ws.width // 3)), ws.width - px(74)))
+        height = max(px(120), min(px(640), round(0.42 * ws.height), ws.height - px(330)))
+    size = (width // 2 - px(6) if split else width, height)
     surface = tk.Canvas(card.body, width=width, height=height, bg=cw.FIELD, bd=0, highlightthickness=0)
-    surface.pack(padx=12, pady=8)
+    surface.pack(padx=px(12), pady=px(8))
     status = cw.label(cw.frame(card.body, padx=10, pady=(0, 10)), "", color=cw.DIM, small=True)
     frames = []
     previous = None
@@ -294,9 +382,9 @@ def compare(card):
                 frames.append(ui.photo(item))
                 surface.create_image(x, height / 2, image=frames[-1])
             elif item:
-                surface.create_text(x, height / 2, width=width / columns - 12, justify="center",
+                surface.create_text(x, height / 2, width=width / columns - px(12), justify="center",
                                     text=item, fill=cw.DIM, font=card.bar.fonts.small)
-        status.configure(text=ui.ellipsize(caption, card.bar.fonts.small, width - 8))
+        status.configure(text=ui.ellipsize(caption, card.bar.fonts.small, width - px(8)))
         ui.tip(status, caption)
 
     def show():
@@ -375,20 +463,42 @@ def compare(card):
     return refresh
 
 
-def _filed_as(method):
-    """The method a rating is filed under. Round 1 added who was paid to the card's title ("Made by fal.ai · paid");
-    ratings keep the earlier names ("fal.ai cloud"), so ratings from before and after group together."""
-    if method.startswith("Made by ") and method.endswith(" · paid"):
-        return method[len("Made by "):-len(" · paid")] + " cloud"
-    return method[:-len(" · paid")] if method.endswith(" · paid") else method
+# The method a rating is filed under (keep_order.filed_as), which also reads the ratings back.
+_filed_as = keep_order.filed_as
+
+
+REVIEWS = "canvas-reviews"  # the profile's folder of ratings, one file per batch (_Review)
+# Settings > Rate results: the stars and note on the results card. Off in a new profile; a profile that already has
+# ratings starts with it on, until the artist sets it (bar.json).
+RATE_RESULTS = "canvasRateResults"
+RATE_TITLE = "Rate results"
+RATE_LINE = "Stars and a note on each result, kept on this computer for your own records."
+
+
+def has_ratings(profile):
+    """Whether the profile's canvas-reviews folder holds anything: ratings made before Rate results was a setting."""
+    try:
+        return any((Path(profile) / REVIEWS).iterdir())
+    except (OSError, TypeError):
+        return False
+
+
+def rating_on(bar):
+    """Rate results: the artist's own choice once made, else on only where ratings already exist."""
+    chosen = (getattr(bar, "prefs", None) or {}).get(RATE_RESULTS)
+    if isinstance(chosen, bool):
+        return chosen
+    return has_ratings(getattr(bar, "profile", None))
 
 
 class _Review:
-    """One small local file per batch with feedback. No prompts, paths or pixels."""
-    def __init__(self, profile, batch, mode):
-        self.path = profile / "canvas-reviews" / f"{uuid.uuid4().hex}.json"
+    """One small local file per batch with feedback. No prompts, paths or pixels. ``kind``: the kind of edit of an
+    Automatic batch (keep_order), so its stars order the next run of that kind."""
+    def __init__(self, profile, batch, mode, kind=None):
+        self.path = profile / REVIEWS / f"{uuid.uuid4().hex}.json"
         self.batch = batch
         self.mode = mode
+        self.kind = kind if isinstance(kind, str) and kind else None
         self.items = {}
         self.dirty = False
 
@@ -405,6 +515,8 @@ class _Review:
         if self.items:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             record = {"time": round(time.time()), "operation": self.mode, "results": self.items}
+            if self.kind:
+                record["kind"] = self.kind
             temp = self.path.with_suffix(".tmp")
             temp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
             temp.replace(self.path)
@@ -416,7 +528,9 @@ class _Review:
 def _review(card, st):
     group = getattr(card.ws, "_review_group", None)
     if group is None or group.batch != st["variationSet"]:
-        group = card.ws._review_group = _Review(card.bar.profile, st["variationSet"], card.ws.mode)
+        info = getattr(card.bar.service, "_choice_info", None)
+        kind = info.get("kind") if isinstance(info, dict) else None
+        group = card.ws._review_group = _Review(card.bar.profile, st["variationSet"], card.ws.mode, kind)
     return group
 
 
@@ -425,25 +539,25 @@ def _thumb(parent, layer, index, width, chosen, command, picture=None, height=83
     bars where its shape differs; its number, ring and keys."""
     cv = tk.Canvas(parent, width=width, height=height, bg=cw.BG, bd=0, highlightthickness=0,
                    takefocus=1, cursor="hand2")
-    cv.pack(side="left", padx=1)
+    cv.pack(side="left", padx=px(1))
     if isinstance(picture, Image.Image):
-        cv.thumbnail = ui.photo(rounded(picture.convert("RGB"), 5, cw.BG))
+        cv.thumbnail = ui.photo(rounded(picture.convert("RGB"), px(5), cw.BG))
         cv.create_image(width / 2, height / 2, image=cv.thumbnail)
     else:
-        cv.create_text(width / 2, height / 2 + 3, text="Preview\nunavailable", font=ui.fonts(cv).small, fill=cw.DIM)
-    cv.create_rectangle(7, 7, 28, 27, fill=cw.MINT if chosen else cw.BG, width=0)
-    cv.create_text(18, 17, text=str(index + 1), font=ui.fonts(cv).bold, fill=cw.DARK if chosen else cw.TEXT)
+        cv.create_text(width / 2, height / 2 + px(3), text="Preview\nunavailable", font=ui.fonts(cv).small, fill=cw.DIM)
+    cv.create_rectangle(px(7), px(7), px(28), px(27), fill=cw.MINT if chosen else cw.BG, width=0)
+    cv.create_text(px(18), px(17), text=str(index + 1), font=ui.fonts(cv).bold, fill=cw.DARK if chosen else cw.TEXT)
     label = getattr(layer, "label", "")
     shown = sharpness.figure(getattr(layer, "drawn", None))
     if shown:
         # How much of the picture's resolution it was drawn at, in the corner over the picture, on the card's own
         # dark colour so it reads on a bright thumbnail too.
-        figure = cv.create_text(width - 8, height - 8, text=shown, anchor="se", font=ui.fonts(cv).small,
+        figure = cv.create_text(width - px(8), height - px(8), text=shown, anchor="se", font=ui.fonts(cv).small,
                                 fill=cw.TEXT, tags="drawn")
         left, top, right, bottom = cv.bbox(figure)
         cv.tag_lower(cv.create_rectangle(left - 3, top - 1, right + 3, bottom + 1, fill=cw.BG, width=0, tags="drawn"),
                      figure)
-    cv.create_rectangle(1, 1, width - 1, height - 1, width=2, outline=cw.MINT if chosen else cw.BG, tags="ring")
+    cv.create_rectangle(1, 1, width - 1, height - 1, width=px(2), outline=cw.MINT if chosen else cw.BG, tags="ring")
     cv.bind("<Button-1>", lambda _: command(index))
     cv.bind("<Return>", lambda _: command(index))
     cv.bind("<space>", lambda _: command(index))
@@ -461,13 +575,15 @@ class _Results:
         self.current = self.thumbs_key = self.timer = None
         self.page = self.rating = 0
         self.method = ""
-        self.narrow = card.ws.width < 900
-        self.small = card.ws.width < 560
-        self.wide = card.ws.width >= 1800  # larger thumbnails on large screens
+        self.narrow = card.ws.width < px(900)
+        self.small = card.ws.width < px(560)
+        self.wide = card.ws.width >= px(1800)  # larger thumbnails on large screens
         self.in_compare = False  # Hold was pressed with Compare open: its right picture flips instead
         self._pictures, self._pictures_set = {}, None  # thumbnails made for this batch, by (review, layer, box, size)
         self.note = tk.StringVar(master=card.body)
         self.stars = []
+        self.rating_on = rating_on(card.bar)  # Rate results (Settings): the stars and note are built only then
+        self.book = None
         # The line under the results (canvas_say.Line): a Keep, Discard or switch that failed while the card stays,
         # else the batch's notes, the most important first. ``notes``: every note of this batch, across + More runs.
         self.problem = ""
@@ -483,59 +599,72 @@ class _Results:
         cw.label(top, "⠿", color=cw.DIM)
         self.position = cw.label(top, "", color=cw.MINT, bold=True)
         self.title = cw.label(top, "", bold=True, padx=8)
-        self.pin = cw.symbol_button(top, "◇", self.toggle_pin, tone="flat", side="right")
-        ui.tip(self.pin, "Pin these controls here or return them to their default position.")
-        if self.small:
-            top = cw.frame(body, padx=10)
-        hold = cw.button(top, "Hold for original", lambda: None, tone="flat")
-        hold.bind("<ButtonPress-1>", self.hold)
-        hold.bind("<ButtonRelease-1>", self.release)
-        hold.bind("<KeyPress-space>", self.hold)
-        hold.bind("<KeyRelease-space>", self.release)
-        hold.bind("<Unmap>", self.release)
-        ui.tip(hold, HOLD_TIP)
-        compare_button = cw.button(top, "Compare", lambda: _show_preview(self.card), tone="flat")
-        ui.tip(compare_button, COMPARE_TIP)
-        line = cw.frame(body, padx=11, pady=(0, 9))
+        # To keep the card where it is: its right-click menu (Workspace.keep_choice), no longer a diamond here.
+        self.generated = _generated(self.service)
+        self.actions = []
+        if not self.generated:  # a generated picture has no original to hold or compare it with
+            if self.small:
+                top = cw.frame(body, padx=10)
+            hold = cw.button(top, "Hold for original", lambda: None, tone="flat")
+            hold.bind("<ButtonPress-1>", self.hold)
+            hold.bind("<ButtonRelease-1>", self.release)
+            hold.bind("<KeyPress-space>", self.hold)
+            hold.bind("<KeyRelease-space>", self.release)
+            hold.bind("<Unmap>", self.release)
+            ui.tip(hold, HOLD_TIP)
+            compare_button = cw.button(top, "Compare", lambda: _show_preview(self.card), tone="flat")
+            ui.tip(compare_button, COMPARE_TIP)
+            self.actions = [hold, compare_button]
+        line = cw.frame(body, padx=11, pady=(0, 3))
         side = "top" if self.narrow else "left"
         self.strip = cw.frame(line, side=side, fill=None, padx=2)
         if not self.narrow:
-            tk.Frame(line, bg=cw.LINE, width=1).pack(side="left", fill="y", padx=9, pady=3)
+            tk.Frame(line, bg=cw.LINE, width=1).pack(side="left", fill="y", padx=px(9), pady=px(3))
         controls = cw.frame(line, side=side, expand=True)
-        feedback = cw.frame(controls, pady=4)
-        cw.label(feedback, "Rate", color=cw.DIM)
-        for i in range(1, 6):
-            star = cw.symbol_button(feedback, "☆", lambda n=i: self.rate(n), tone="flat", padx=0)
-            star.configure(font=(self.card.bar.fonts.family, -19))
-            ui.tip(star, f"{i} of 5. Click again to clear.")
-            self.stars.append(star)
-        if self.small:
-            feedback = cw.frame(controls, pady=3)
-        self.saved = cw.label(feedback, "Note", color=cw.DIM, small=True, padx=(8, 2))
-        entry = cw.entry(feedback, self.note, width=17, placeholder="Optional comment", fill="x", expand=True)
-        ui.tip(entry, "Optional notes for this result. Saved on this computer alongside its rating.")
-        entry.bind("<Return>", lambda _: self.save() and "break")
-        entry.bind("<FocusOut>", lambda _: self.save())
-        buttons = cw.frame(controls, pady=3)
-        self.actions = [hold, compare_button]
-
-        def add(text, fn, tip, tone=""):
-            b = cw.button(buttons, text, fn, tone=tone, fill="x", expand=True)
+        if self.rating_on:
+            # Stars and a note for the artist's own records, only with Rate results on (rating_on).
+            feedback = cw.frame(controls, pady=4)
+            cw.label(feedback, "Rate", color=cw.DIM)
+            for i in range(1, 6):
+                star = cw.symbol_button(feedback, "☆", lambda n=i: self.rate(n), tone="flat", padx=0)
+                star.configure(font=(self.card.bar.fonts.family, -px(19)))
+                ui.tip(star, f"{i} of 5. Click again to clear.")
+                self.stars.append(star)
             if self.small:
-                b.configure(padx=5)
+                feedback = cw.frame(controls, pady=3)
+            self.saved = cw.label(feedback, "Note", color=cw.DIM, small=True, padx=(8, 2))
+            entry = cw.entry(feedback, self.note, width=17, placeholder="Optional comment", fill="x", expand=True)
+            ui.tip(entry, "Optional notes for this result. Saved on this computer alongside its rating.")
+            entry.bind("<Return>", lambda _: self.save() and "break")
+            entry.bind("<FocusOut>", lambda _: self.save())
+        # The answers, in a row of their own across the card: Discard alone at its left end, + More, Keep all and Keep
+        # together at the right, so a slip from + More never lands on Discard.
+        row = cw.frame(body, padx=11, pady=(0, 9))
+
+        def add(text, fn, tip, tone="", parent=None, **pack):
+            b = cw.button(buttons if parent is None else parent, text, fn, tone=tone,
+                          **(pack or {"fill": "x", "expand": True}))
+            if self.small:
+                b.configure(padx=px(5))
             ui.tip(b, tip)
             self.actions.append(b)
             return b
 
-        add("Discard", lambda: self.act("none"), "Discard all results from this batch.")
-        self.more = add("+ More ▾" if _automatic_removal(self.card) else "+ More", lambda: self.act("more"),
-                        self._more_tip)
+        self.discard = add("Discard", lambda: self.act("none"),
+                           GENERATE_DISCARD_TIP if self.generated else DISCARD_TIP, parent=row, side="left")
+        buttons = cw.frame(row, side="left", expand=True, padx=(DISCARD_GAP // 2 if self.small else DISCARD_GAP, 0))
+        self.more = self.change = None
+        if not self.generated:  # Generate runs again from its own card, after Keep or Discard
+            self.more = add("+ More ▾" if _automatic_removal(self.card) else "+ More", lambda: self.act("more"),
+                            self._more_tip)
         add("Keep all", lambda: self.act("all"), "Keep every result. Only the selected one stays visible.")
+        if self.generated:
+            self.change = add(CHANGE, lambda: self.act("change"), CHANGE_TIP)
         caption = {"fill": "Keep edit", "remove": "Keep repair"}.get(self.card.ws.mode, "Keep")
         # With several results the button names the one it keeps (refresh): "Keep only 2".
         self.keep_text = "Keep" if self.small else caption
         self.keep_button = add(self.keep_text, lambda: self.act("selected"), "Keep only this result.", "go")
-        width = 300 if self.small else min(620, max(300, self.card.ws.width - 140))
+        width = px(300) if self.small else min(px(620), max(px(300), self.card.ws.width - px(140)))
         self.line = canvas_say.Line(body, self.card.ws, local={"again": lambda: self.act("more")}, panels=False,
                                     pack={"fill": "x", "padx": 12, "pady": (0, 8)}, wrap=width,
                                     on_close=self.close_line)
@@ -547,18 +676,13 @@ class _Results:
 
         if _automatic_removal(self.card):
             return "Add one repair with a method you choose."
+        if getattr(getattr(self.card, "ws", None), "mode", "") == "expand":
+            return EXPAND_MORE_TIP
         text = "Make more results with the same settings."
         model = getattr(self.card.bar, "_model", lambda: "")()
         if canvas_cloud.manual(model):
             text += f" This uses {canvas_cloud.provider_name(model)} (paid) again and sends the whole picture."
         return text
-
-    def toggle_pin(self):
-        ws = self.card.ws
-        if "results" in ws.pins:
-            ws.reset("results")
-        elif self.card.point:
-            ws.pin(self.card)
 
     def hold(self, _event):
         ws = self.card.ws
@@ -597,7 +721,7 @@ class _Results:
         if self.timer is not None:
             self.card.body.after_cancel(self.timer)
             self.timer = None
-        if self.current is None or not self.book.dirty:
+        if self.current is None or self.book is None or not self.book.dirty:
             return True
         try:
             self.book.save()
@@ -609,7 +733,7 @@ class _Results:
         return True
 
     def changed(self, *_args):
-        if self.loading or self.current is None:
+        if self.loading or self.current is None or self.book is None:
             return
         self.book.set(self.current[1] + 1, _filed_as(self.method), self.rating, self.note.get())
         if self.timer is not None:
@@ -617,7 +741,7 @@ class _Results:
         self.timer = self.card.body.after(450, self.save)
 
     def rate(self, number):
-        if self.current is not None:
+        if self.current is not None and self.book is not None:
             self.rating = 0 if self.rating == number else number
             self._stars()
             self.changed()
@@ -655,18 +779,25 @@ class _Results:
             return
         if action == self.current[1]:
             return
+        if action == "change":
+            self._change()
+            return
         self.pending = True
         self.problem = ""  # a new try: the last one's problem goes
         self.refresh()
         batch = self.current
 
-        def done(error, note=""):
+        def done(error, note="", aside=""):
             self.pending = False
             ws = self.card.ws
-            if note:
+            tell = getattr(ws, "tell", None)
+            if aside and callable(tell):
+                # The results this Discard or Keep took out can come back until the next run: the line under the
+                # tool says so, with Bring back (canvas_say, Service.bring_back), after the Keep's own note.
+                tell(" ".join(text for text in (note, aside) if text), actions=("bring",))
+            elif note:
                 # The result a Keep kept when it was not the one this card showed, or that it is hidden. The Keep
                 # usually closes this card first, so the note goes on the tool's card line, where it stays.
-                tell = getattr(ws, "tell", None)
                 tell(note) if callable(tell) else ws.notice(note)
             if not self.closed:
                 if error:
@@ -677,7 +808,7 @@ class _Results:
                 ws.notice(error)
 
         def run():
-            note = ""
+            note = aside = ""
             try:
                 st = self.service.state.snapshot()
                 if (st["variationSet"], st["shown"]) != batch:
@@ -686,15 +817,60 @@ class _Results:
                     self.service.show_variation(action)
                 else:
                     note = self.service.keep(action)
+                    words = getattr(self.service, "aside_words", None) if action in ("none", "selected") else None
+                    aside = words() if callable(words) else ""
             except Exception as exc:  # noqa: BLE001 - communicate a failed editor operation to the artist
                 self.card.bar.call_soon(done, str(exc))
             else:
-                self.card.bar.call_soon(done, "", note if isinstance(note, str) else "")
+                self.card.bar.call_soon(done, "", note if isinstance(note, str) else "",
+                                        aside if isinstance(aside, str) else "")
 
         threading.Thread(target=run, name="OpenFill review", daemon=True).start()
 
+    def _change(self):
+        """Change this one: Keep the picture shown, select all of its picture, and open Edit there (round 3 #26)."""
+        self.pending = True
+        self.problem = ""
+        self.refresh()
+
+        def done(error, note="", selected=False):
+            self.pending = False
+            ws = self.card.ws
+            if error:
+                if not self.closed:
+                    self.problem = error
+                    self.refresh_line()
+                    ws.sync()
+                else:
+                    ws.notice(error)
+                return
+            from .service import CHANGE_SELECT
+
+            open_tool = getattr(ws, "open_tool", None)
+            if callable(open_tool):
+                open_tool("fill")
+            text = note or ("" if selected else CHANGE_SELECT)
+            if text:
+                tell = getattr(ws, "tell", None)
+                tell(text) if callable(tell) else ws.notice(text)
+
+        def run():
+            try:
+                note, selected = self.service.change_this_one()
+            except Exception as exc:  # noqa: BLE001 - communicate a failed editor operation to the artist
+                self.card.bar.call_soon(done, str(exc))
+            else:
+                self.card.bar.call_soon(done, "", note if isinstance(note, str) else "", bool(selected))
+
+        threading.Thread(target=run, name="OpenFill change this one", daemon=True).start()
+
     def can_append(self):
         mode = self.card.ws.mode
+        if mode == "expand":
+            # After an Expand on a shared computer, which runs through Edit (Workspace._tab): its frame drawn again.
+            more = getattr(self.service, "expand_more", None)
+            return (getattr(self.service, "_choice_kind", "") == "expand" and callable(more) and not more()
+                    and self.card.bar.tab.get() == "fill")
         return (mode in ("fill", "remove") and self.card.bar.tab.get() == mode
                 and getattr(self.service, "_choice_kind", "") == "fill")
 
@@ -705,9 +881,6 @@ class _Results:
     def refresh(self):
         if self.closed:
             return
-        marker = "◆" if "results" in getattr(self.card.ws, "pins", {}) else "◇"
-        if self.pin.cget("text") != marker:
-            self.pin.configure(text=marker)
         st = self.service.state.snapshot()
         layers = tuple(self.service.layers)
         n = len(layers)
@@ -720,8 +893,9 @@ class _Results:
             self.save()
             self.current, self.page = key, i // limit
             self.method = getattr(layers[i], "label", "") or st.get("model", "")
-            self.book = _review(self.card, st)
-            item = self.book.items.get(i + 1, {})
+            # Without Rate results nothing is filed: no book, no file in canvas-reviews.
+            self.book = _review(self.card, st) if self.rating_on else None
+            item = self.book.items.get(i + 1, {}) if self.book is not None else {}
             self.rating = item.get("rating", 0)
             self.loading = True
             self.note.set(item.get("note", ""))
@@ -737,10 +911,11 @@ class _Results:
             start = self.page * limit
             end = min(start + limit, n)
             if self.wide:
-                width, height = (140 if n > limit else 156), 108
+                width, height = px((140 if n > limit else 156, 108))
             else:
-                width, height = (100 if n > limit else 115), 83
-            pictures = self._thumbnails(layers, st["variationSet"], (width - 10, height - 10), range(start, end))
+                width, height = px((100 if n > limit else 115, 83))
+            inner = width - px(10), height - px(10)
+            pictures = self._thumbnails(layers, st["variationSet"], inner, range(start, end))
             if n > limit:
                 prev = cw.symbol_button(self.strip, "‹", lambda: self.turn(-1), enabled=self.page > 0, padx=0)
                 ui.tip(prev, "Previous results")
@@ -748,12 +923,12 @@ class _Results:
                 _thumb(self.strip, layers[j], j, width, j == i, self.act, pictures.get(j), height)
             if n > limit:
                 # Reserve empty thumbnail slots so paging never moves Keep or the arrows.
-                gap = (start + limit - end) * (width + 2)
-                nxt = cw.symbol_button(self.strip, "›", lambda: self.turn(1), enabled=end < n, padx=(gap, 0))
+                gap = (start + limit - end) * (width + 2 * px(1))
+                nxt = cw.symbol_button(self.strip, "›", lambda: self.turn(1), enabled=end < n, padx=(unpx(gap), 0))
                 ui.tip(nxt, "Next results")
             self.keep_button.configure(text=f"Keep only {i + 1}" if n > 1 else self.keep_text)
             # Hold and Compare move to their own line on the smallest cards.
-            width = 220 if self.small else min(254, self.card.ws.width - 420)
+            width = px(220) if self.small else min(px(254), self.card.ws.width - px(420))
             # A result drawn well below the picture's resolution says by how much ("Qwen · 58%"). Ratings keep the
             # plain method (self.method).
             drawn = getattr(layers[i], "drawn", None)
@@ -771,7 +946,8 @@ class _Results:
         for b in self.actions:
             if b is not self.more:
                 _busy(b, disabled)
-        self._more_state(disabled, st.get("moreBlocked") or "")
+        if self.more is not None:
+            self._more_state(disabled, st.get("moreBlocked") or "")
         self._gather(st)
         self.refresh_line(st)
 
@@ -858,6 +1034,10 @@ class _Results:
         else:
             text, why = "+ More", ""
             on = not (disabled or not self.can_append() or bar.go.disabled)
+            more = getattr(self.service, "expand_more", None)
+            if not on and not disabled and getattr(getattr(self.card, "ws", None), "mode", "") == "expand" \
+                    and callable(more):
+                why = more()   # an Expand that cannot make more says why on the dark + More
         if blocked and not self.service.busy():
             # The picture changed after these results, or another picture is in front: say why on a dark + More.
             on, why = False, blocked
@@ -868,3 +1048,31 @@ class _Results:
 
 def results(card):
     return _Results(card).refresh
+
+
+def bring_back(ws):
+    """Bring back on the line under a tool (canvas_say): the results the last Discard or Keep took out go into their
+    picture again (Service.bring_back), and their results card opens as it was. The line goes once they are back; a
+    refusal says why and leaves it, so the artist can try again."""
+    service = ws.bar.service
+    reason = cw.blocked(service, pending=getattr(ws, "pending", False))
+    if reason:
+        ws.notice(reason)
+        return
+
+    def done(error):
+        if error:
+            ws.notice(error)
+        else:
+            dismiss = getattr(ws, "dismiss", None)
+            dismiss() if callable(dismiss) else ws.sync()
+
+    def run():
+        try:
+            service.bring_back()
+        except Exception as exc:  # noqa: BLE001 - said on a notice, the line stays for another try
+            ws.bar.call_soon(done, str(exc))
+        else:
+            ws.bar.call_soon(done, "")
+
+    threading.Thread(target=run, name="OpenFill bring back", daemon=True).start()

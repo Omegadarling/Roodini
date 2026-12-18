@@ -214,6 +214,40 @@ class DiscoveryTests(unittest.TestCase):
         ):
             self.assertEqual(remote_models.discover(client), ["first", "middle", "last"])
 
+    def test_a_failed_family_does_not_keep_the_callers_alive(self):
+        # Live (round 3, wave 2): every job's model check went through discover, whose SDXL family failed on
+        # a server without an SDXL registry. Its error, kept in its future, held discover's frame and through f_back
+        # the job's frames with their 24 MP pictures, freed only by the garbage collector.
+        import gc
+        import weakref
+
+        class Picture:
+            pass
+
+        client = Mock()
+        client.object_info.return_value = {}
+
+        def unavailable(*_args):
+            raise ValueError("unavailable")  # a new error each time, as a real family's (a Mock would keep one)
+
+        def job():
+            picture = Picture()
+            with (
+                patch.object(remote_models, "_discover_fibo", return_value=["first"]),
+                patch.object(remote_models, "_discover_qwen21", side_effect=unavailable),
+            ):
+                remote_models.discover(client)
+            return weakref.ref(picture)
+
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            ref = job()
+            self.assertIsNone(ref())  # gone by reference counting, without a collection
+        finally:
+            if enabled:
+                gc.enable()
+
     def test_even_expired_catalog_is_rechecked_only_once_and_cannot_be_used_if_stale(self):
         app = Mock()
         app.settings.remote_fibo = True

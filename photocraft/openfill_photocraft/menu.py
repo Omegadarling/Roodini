@@ -231,12 +231,15 @@ class DocInfo:
     # How the picture in front sits in PhotoCraft's window (``view_of``); None when that cannot be told. Not part of
     # the document or selection keys: zooming never makes a click stale.
     view: dict | None = None
+    # PhotoCraft's window around the picture (``chrome_of``): its canvas area, its floating task bar, an open dialog,
+    # panels hidden with Tab. Read on every look, with or without a picture; None before the first.
+    chrome: dict | None = None
 
     def snapshot(self) -> dict[str, Any]:
         if not self.connected:
             return {"connected": False, "error": self.error}
         if not self.name:
-            return {"connected": True, "document": None, "waiting": self.waiting}
+            return {"connected": True, "document": None, "waiting": self.waiting, "chrome": self.chrome}
         return {
             "connected": True,
             "waiting": self.waiting,
@@ -251,6 +254,7 @@ class DocInfo:
             ),
             "layers": self.layers,
             "view": self.view,
+            "chrome": self.chrome,
         }
 
 
@@ -272,7 +276,10 @@ def view_of(ui: dict, active: dict | None, docs: list) -> dict | None:
         window = ui.get("window") or {}
         if not isinstance(views, list) or not views or not isinstance(rect, (list, tuple)) or len(rect) != 4:
             return None
-        if view.get("arrange") != "tabs" or view.get("flip_horizontal") is not False:
+        # The current PhotoCraft (live, round 3) reports no "arrange"; a picture floating in its own window
+        # leaves ``rects`` without "canvas.0" there, which the check above refuses. An older "arrange" other than tabs
+        # still refuses.
+        if view.get("arrange", "tabs") != "tabs" or view.get("flip_horizontal") is not False:
             return None
         size = [int(active.get("width") or 0), int(active.get("height") or 0)]
         same = [v for v in views if isinstance(v, dict) and list(v.get("doc_size") or []) == size]
@@ -293,8 +300,70 @@ def view_of(ui: dict, active: dict | None, docs: list) -> dict | None:
         cx, cy = _number(center[0]), _number(center[1])
         if cx is None or cy is None:
             return None
+        # For the pick on the picture (canvas_pick): an open dialog (as PhotoCraftBridge.dialog_open reads it), and
+        # PhotoCraft's floating task bar over the canvas (window points), which must stay clickable. Missing: none.
+        dialogs = ui.get("dialogs")
+        holes = []
+        task_bar = ui.get("taskBar")
+        if isinstance(task_bar, dict) and task_bar.get("visible") is True:
+            hole = task_bar.get("rect")
+            if isinstance(hole, (list, tuple)) and len(hole) == 4 and None not in (box := [_number(n) for n in hole]):
+                holes.append(box)
         return {"document": [active.get("index"), active.get("name")], "zoom": zoom, "center": [cx, cy],
-                "canvas": canvas, "window": [width, height], "ppp": ppp}
+                "canvas": canvas, "window": [width, height], "ppp": ppp,
+                "dialog": isinstance(dialogs, list) and len(dialogs) > 0, "holes": holes}
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _rect_of(value) -> list[float] | None:
+    if isinstance(value, (list, tuple)) and len(value) == 4:
+        box = [_number(n) for n in value]
+        if None not in box and box[2] > box[0] and box[3] > box[1]:
+            return box
+    return None
+
+
+# The panels Tab hides in PhotoCraft (as in Photoshop): the tools, the options bar and the dock.
+TAB_PANELS = ("dock", "toolbar", "options_bar")
+# Flags a PhotoCraft may give for panels hidden with Tab. None is confirmed live: read defensively (live check).
+TAB_FLAGS = ("panelsHidden", "panels_hidden", "hidePanels", "hide_panels")
+
+
+def chrome_of(ui: dict) -> dict | None:
+    """What of PhotoCraft's window OpenFill's toolbars must keep clear of, from a ``ui.inspect`` reply, in window
+    points: ``canvas`` (``rects['canvas.0']``, the area the picture is shown in) and ``window`` (its width and height);
+    ``holes`` (PhotoCraft's floating task bar while it shows); ``dialog``, True while a dialog is open (``dialogs``,
+    confirmed live, or the start-up shortcuts question ``kysOffer`` or the updates window ``updatesOpen``); and
+    ``tab``, True while Tab has hidden PhotoCraft's panels: a flag of TAB_FLAGS, or ``panels`` reporting each of
+    TAB_PANELS off. A missing field is None (or [] for holes): the toolbars then keep their usual ways."""
+    try:
+        if not isinstance(ui, dict):
+            return None
+        rects = ui.get("rects") if isinstance(ui.get("rects"), dict) else {}
+        window = ui.get("window") if isinstance(ui.get("window"), dict) else {}
+        size = [_number(window.get(k)) for k in ("width", "height")]
+        holes = []
+        task_bar = ui.get("taskBar")
+        if isinstance(task_bar, dict) and task_bar.get("visible") is True:
+            hole = _rect_of(task_bar.get("rect"))
+            if hole is not None:
+                holes.append(hole)
+        dialog = None
+        if isinstance(ui.get("dialogs"), list):
+            dialog = len(ui["dialogs"]) > 0
+        if ui.get("kysOffer") or ui.get("updatesOpen") is True:
+            dialog = True
+        view = ui.get("view") if isinstance(ui.get("view"), dict) else {}
+        tab = None
+        panels = ui.get("panels")
+        if isinstance(panels, dict) and all(k in panels for k in TAB_PANELS):
+            tab = all(panels[k] is False for k in TAB_PANELS)
+        if any(ui.get(k) is True or view.get(k) is True for k in TAB_FLAGS):
+            tab = True
+        return {"canvas": _rect_of(rects.get("canvas.0")),
+                "window": size if None not in size and min(size) > 0 else None,
+                "holes": holes, "dialog": dialog, "tab": tab}
     except (AttributeError, TypeError, ValueError):
         return None
 
@@ -377,6 +446,7 @@ class Watcher:
     def poll(self) -> str | None:
         """One look at PhotoCraft; the action picked from the menu since the last look, if any."""
         ui = self.client.call("ui.inspect")
+        chrome = chrome_of(ui)
         session = ui.get("session") or {}
         docs = session.get("documents") or []
         self._follow(docs)
@@ -388,7 +458,8 @@ class Watcher:
         active = next((d for d in docs if d.get("index") == session.get("active")), None)
         if active is None:
             with self.lock:
-                self.info = DocInfo(connected=True, documents=len(docs), updated=time.time(), waiting=self.info.waiting)
+                self.info = DocInfo(connected=True, documents=len(docs), updated=time.time(), waiting=self.info.waiting,
+                                    chrome=chrome)
             return None
         if SCRATCH_NAME.fullmatch(str(active.get("name") or "")):
             return None  # OpenFill's own short-lived document: keep showing the user's
@@ -414,9 +485,9 @@ class Watcher:
                 )
             )
         ):
-            if view != self.info.view:
+            if view != self.info.view or chrome != self.info.chrome:
                 with self.lock:  # a zoom or pan alone: the view follows, nothing else is read again
-                    self.info.view = view
+                    self.info.view, self.info.chrome = view, chrome
             return None
         d = ui.get("document") or self.client.run("document.inspect") or {}
         history = list(d.get("history") or [])
@@ -454,6 +525,7 @@ class Watcher:
                 path=path,
                 layers=self._layers(d, key[1]),
                 view=view,
+                chrome=chrome,
             )
         self._seen[key] = int(d.get("revision") or revision) if picked else revision
         if picked:

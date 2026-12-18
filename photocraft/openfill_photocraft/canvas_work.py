@@ -17,8 +17,11 @@ def get_request(params):
     return item if isinstance(item, CanvasRequest) else None
 
 
-def render(service, image, app, params, seed, variations, model, request):
-    """Use the existing outpaint planner on a larger memory canvas before touching PhotoCraft."""
+def render(service, image, app, params, seed, variations, model, request, *, frame=None, first=0):
+    """Use the existing outpaint planner on a larger memory canvas before touching PhotoCraft. The Expand makes one
+    result with each view where the model gives both (Service._outpaint's ``both``). ``frame``: + More after an
+    Expand, the frame its first run drew (the picture with its empty new area, Service._expand_frame), drawn again with
+    the views and seeds going on from the ``first`` results the batch has, never the grown canvas with them on it."""
     from PIL import Image
 
     from openfill import geometry
@@ -34,25 +37,34 @@ def render(service, image, app, params, seed, variations, model, request):
             type(v) is not int or (v != 0 and not 8 <= v <= geometry.EXPAND_LIMIT) for v in margins):
         raise ValueError("Check the expansion margins.")
     manual = model.startswith("cloud:")
+    if frame is not None and (manual or tuple(margins) != frame["margins"]):
+        raise ValueError("Check the expansion margins.")
     if not manual and not service._outpaint_model(app, model):
         raise RuntimeError("No enabled outpainting model is available. Check the Edit engine and models.")
     service._check_document()
-    visible, _ = service.bridge._snapshot(image)
-    lft, top, right, bottom = margins
-    width, height = visible.width + lft + right, visible.height + top + bottom
-    if geometry.fit_expand_margins(margins, visible.width, visible.height) != margins:
-        raise ValueError("The requested canvas exceeds the expansion limit. Reduce the margins.")
+    if frame is not None:
+        full, chosen = frame["full"], frame["chosen"]
+        width, height = full.size
+    else:
+        visible, _ = service.bridge._snapshot(image)
+        lft, top, right, bottom = margins
+        width, height = visible.width + lft + right, visible.height + top + bottom
+        if geometry.fit_expand_margins(margins, visible.width, visible.height) != margins:
+            raise ValueError("The requested canvas exceeds the expansion limit. Reduce the margins.")
     if manual:
         from . import cloud_jobs
 
         if not cloud_jobs._shape_ok((width, height)):
             raise ValueError("Cloud jobs support up to 20 MP and 8192 pixels per side.")
     draft = Draft(service.bridge, image.name, image.index)
-    draft.rgb_profile = image.rgb_profile
-    full = Image.new("RGBA", (width, height))
-    full.paste(visible, (lft, top))
-    chosen = Image.new("L", full.size, 255)
-    chosen.paste(0, (lft, top, lft + visible.width, top + visible.height))
+    if frame is not None:
+        draft.rgb_profile = frame.get("profile")
+    else:
+        draft.rgb_profile = image.rgb_profile
+        full = Image.new("RGBA", (width, height))
+        full.paste(visible, (lft, top))
+        chosen = Image.new("L", full.size, 255)
+        chosen.paste(0, (lft, top, lft + visible.width, top + visible.height))
     draft._snapshot = (service.bridge._revision(image), full, chosen)
     # The frame is the job's own: a layer click or a new selection in the picture never brings the real canvas back
     # over it (PCImage.pinned), and the canvas grows only once however often the commit is tried (commit_frame).
@@ -61,7 +73,7 @@ def render(service, image, app, params, seed, variations, model, request):
     if manual:
         layers = cloud_jobs.fill(service, app, draft, params, seed, variations, frame=(full, chosen))
     else:
-        layers = service._outpaint(draft, app, params, seed, variations, model)
+        layers = service._outpaint(draft, app, params, seed, variations, model, both=True, first=first)
     if not layers or not draft.pending:
         raise RuntimeError("Could not plan an expansion for this frame. Try larger margins.")
     return draft

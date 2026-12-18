@@ -14,6 +14,7 @@ from PIL import Image, ImageOps
 from . import canvas_batch, ui
 from . import canvas_widgets as cw
 from .bar import rounded
+from .scale import px
 
 _LIMIT = 5
 _EDGE = 32  # older prompts: small squares
@@ -46,8 +47,9 @@ def _picture(recent, large):
     """The button's picture: the batch just made in its own shape, an older prompt as a small square."""
     image = Image.frombytes("RGB", recent.tile, recent.rgb)
     if large:
-        return image
-    return ImageOps.fit(image, (_EDGE, _EDGE), method=Image.Resampling.LANCZOS)
+        size = px(image.size)  # kept at the design's size; shown at the interface's
+        return image if size == image.size else image.resize(size, Image.Resampling.LANCZOS)
+    return ImageOps.fit(image, px((_EDGE, _EDGE)), method=Image.Resampling.LANCZOS)
 
 
 def _thumbnail(source, prompt, size):
@@ -183,8 +185,8 @@ def populate(card, row, prompt_var):
                 image = _picture(recent, i < newest)
                 button = cw.button(holder, "", lambda n=i: choose(n), tone="flat", padx=1)
                 button.no_drag = True
-                button.symbol = ui.photo(rounded(image, 5, cw.BG))
-                button.configure(image=button.symbol, padx=2, pady=2)
+                button.symbol = ui.photo(rounded(image, px(5), cw.BG))
+                button.configure(image=button.symbol, padx=px(2), pady=px(2))
                 button.bind("<Shift-Button-1>", lambda _, item=recent: recall(item))
                 button.bind("<Shift-Key-space>", lambda _, item=recent: recall(item))
                 buttons.append(button)

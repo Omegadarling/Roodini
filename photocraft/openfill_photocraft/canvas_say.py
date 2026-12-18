@@ -14,6 +14,7 @@ import tkinter as tk
 
 from . import canvas_widgets as cw
 from . import outcome, ui
+from .scale import px
 
 LEVELS = ("fail", "warn", "done", "info")
 CLOSE_TIP = "Close this message. It also goes when you run again."
@@ -89,7 +90,7 @@ class Line:
 
     def __init__(self, parent, ws, *, local=None, panels=True, pack=None, wrap=None, on_close=None):
         self.ws, self.local, self.panels, self.on_close = ws, dict(local or {}), panels, on_close
-        self.pack = dict(pack or {"fill": "x", "pady": (0, 6)})
+        self.pack = cw.spaced(dict(pack or {"fill": "x", "pady": (0, 6)}))  # design pixels
         self.wrap = wrap
         self.frame = tk.Frame(parent, bg=cw.BG, bd=0)
         self.key = None
@@ -101,7 +102,7 @@ class Line:
     def _width(self):
         if self.wrap:
             return self.wrap
-        return max(260, min(560, getattr(self.ws, "width", 800) - 120))
+        return max(px(260), min(px(560), getattr(self.ws, "width", px(800)) - px(120)))
 
     def _front(self):
         try:
@@ -142,10 +143,10 @@ class Line:
         color = cw.WARN if amber else cw.TEXT if level == "done" else cw.DIM
         top = cw.frame(self.frame)
         if amber:
-            picture = ui.icon("warn", cw.WARN, 14, cw.BG)
+            picture = ui.icon("warn", cw.WARN, px(14), cw.BG)
             mark = tk.Label(top, image=picture, bg=cw.BG, bd=0)
             mark.picture = picture  # Tk keeps no reference of its own
-            mark.pack(side="left", anchor="n", padx=(3, 4), pady=2)
+            mark.pack(side="left", anchor="n", padx=px((3, 4)), pady=px(2))
         self.text = cw.label(top, self._words(item), color=color, small=True)
         self.text.configure(wraplength=self._width(), justify="left")
         close = cw.button(top, "", self.close, icon="close", tone="flat", side="right")
@@ -172,6 +173,8 @@ class Line:
         if key == "log":
             return callable(getattr(getattr(getattr(self.ws.bar, "service", None), "app", None), "open_log_folder",
                                     None))
+        if key == "bring":
+            return callable(getattr(getattr(self.ws.bar, "service", None), "bring_back", None))
         return False
 
     def act(self, key):
@@ -181,6 +184,10 @@ class Line:
             self.ws.panel(PANELS[key])
         elif key == "log":
             self.ws.bar.service.app.open_log_folder()
+        elif key == "bring":
+            from . import canvas_results  # it shows this line too: imported here, not at the top
+
+            canvas_results.bring_back(self.ws)
 
     def close(self):
         if self.on_close is not None:
@@ -196,7 +203,7 @@ class Line:
             lines = max(1, min(DETAIL_LINES, len(detail.splitlines()) or 1))
             area = cw.frame(self.frame, pady=(2, 0))
             box = tk.Text(area, height=lines, width=1, wrap="word", bg=cw.FIELD, fg=cw.TEXT, bd=0,
-                          highlightthickness=0, font=ui.fonts(area).small, padx=6, pady=4)
+                          highlightthickness=0, font=ui.fonts(area).small, padx=px(6), pady=px(4))
             box.insert("1.0", detail)
             box.configure(state="disabled")  # read-only, still selectable
             box.pack(side="left", fill="x", expand=True)

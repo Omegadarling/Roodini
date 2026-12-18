@@ -40,6 +40,7 @@ ACTIONS = {
     "box": "Draw a box",
     "log": "View logs",
     "again": "Try again",
+    "bring": "Bring back",  # the results a Discard or a Keep took out (canvas_results.bring_back)
 }
 # Sentences of the shared core that point at GIMP's menus or files: never shown, and dropped from Details too.
 GIMP_WORDS = ("Filters > OpenFill", "Engine > Check", "GIMP profile", "Generative Fill Settings", "openfill.log",

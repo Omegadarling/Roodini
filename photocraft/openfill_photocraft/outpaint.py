@@ -463,12 +463,13 @@ def mask(size: tuple[int, int], part: Part) -> Image.Image:
     return chosen
 
 
-def views(model: str, variations: int) -> list[str]:
+def views(model: str, variations: int, first: int = 0) -> list[str]:
     """The view each result is drawn with: a model that can redraw over a draft alternates, the wide view first (it
-    was the better of the two more often); any other has the close view alone."""
+    was the better of the two more often); any other has the close view alone. ``first``: the results the batch has
+    already (+ More after an Expand), so the views go on alternating from there: after a lone Wide comes Close."""
     if model not in TWO_VIEWS:
         return [CLOSE] * variations
-    return [WIDE if number % 2 == 0 else CLOSE for number in range(variations)]
+    return [WIDE if number % 2 == 0 else CLOSE for number in range(first, first + variations)]
 
 
 def view_label(model: str, view: str, name: str = "") -> str:

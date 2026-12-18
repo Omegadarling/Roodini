@@ -180,7 +180,7 @@ class Studio(unittest.TestCase):
         return self.svc._remove_auto
 
     def expand_on_the_canvas(self):
-        def plan(draft, *args):
+        def plan(draft, *args, **kwargs):   # kwargs: the Expand tool's both views and + More's first (round 3)
             draft.pending = [self.local]
             return [self.local]
 

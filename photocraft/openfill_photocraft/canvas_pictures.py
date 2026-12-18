@@ -13,6 +13,7 @@ from . import canvas_widgets as cw
 from . import engine_pictures as ep
 from . import ui
 from .canvas_strip import SETTLE
+from .scale import px
 from .tips import CONTROLS
 
 WARNING = "#ffbd86"
@@ -121,7 +122,7 @@ class Pictures:
     def _line(self, text, tone, tip=""):
         label = cw.label(self.lines, text, small=True, color=TONES.get(tone, cw.DIM), side="top", anchor="w",
                          fill="x")
-        label.configure(wraplength=352, justify="left", anchor="w")
+        label.configure(wraplength=px(352), justify="left", anchor="w")
         if tip:
             ui.tip(label, tip)
         return label

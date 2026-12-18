@@ -333,10 +333,9 @@ class QueuedClickTabTests(hand.Fixture):
         self.ws.sync()
 
     def click_undo_twice(self):
-        tools = self.ws.strips["tools"]
+        # Undo is PhotoCraft's own now (round 3 #20); OpenFill's queued quick commands still keep to their tab.
         for _ in range(2):
-            tools._down(hand.event(27, 20))
-            tools._up(hand.event(27, 20))
+            self.ws.invoke("undo", None, None)
         end = time.monotonic() + 5
         while not self.done and time.monotonic() < end:  # the first Undo has run where it was clicked
             time.sleep(0.01)

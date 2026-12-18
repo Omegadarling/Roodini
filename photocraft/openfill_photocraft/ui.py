@@ -4,9 +4,11 @@
 the bar is made of (segmented controls, buttons, inputs, the prompt box, selects, cards,
 progress bars and message boxes).
 
-Sizes are screen pixels (fonts too: a negative Tk font size is pixels, so text is the same
-size whatever DPI Tk assumes). Rounded shapes and icons are drawn with Pillow at four times
-the size and scaled down, so their edges are smooth; Tk only places them.
+Sizes are pixels (fonts too: a negative Tk font size is pixels, so text is the same size
+whatever DPI Tk assumes). The Canvas toolbars and cards write them as on a 100% screen and
+turn them into screen pixels with ``scale.px``; the fonts here follow it. Rounded shapes
+and icons are drawn with Pillow at four times the size and scaled down, so their edges are
+smooth; Tk only places them.
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ from tkinter import font as tkfont
 from typing import Any
 
 from PIL import Image, ImageDraw
+
+from . import scale
 
 BG, PANEL, LINE, TEXT, DIM, ACCENT, BAD, OK, WARN = (
     "#1e1f22",
@@ -54,7 +58,8 @@ SS = 4  # supersampling for drawn shapes
 
 
 class Fonts:
-    """The design's type: 11 px labels, 12 px hints, 13 px body; 600 weight for titles."""
+    """The design's type: 11 px labels, 12 px hints, 13 px body; 600 weight for titles. The sizes are design pixels:
+    each font is ``scale.px`` of its size, so it grows with the interface's size, and follows when that changes."""
 
     def __init__(self, root: tk.Misc) -> None:
         families = set(tkfont.families(root))
@@ -62,11 +67,13 @@ class Fonts:
         family = next((f for f in wanted if f in families), tkfont.nametofont("TkDefaultFont").actual("family"))
         semibold = "Segoe UI Semibold" if sys.platform == "win32" and "Segoe UI Semibold" in families else ""
         self.family = family
+        self._sized: list[tuple[tkfont.Font, int]] = []
 
-        def make(px: int, strong: bool = False) -> tkfont.Font:
+        def make(size: int, strong: bool = False) -> tkfont.Font:
             if strong and semibold:
-                return tkfont.Font(root, family=semibold, size=-px)
-            return tkfont.Font(root, family=family, size=-px, weight="bold" if strong else "normal")
+                return self.sized(tkfont.Font(root, family=semibold, size=-scale.px(size)), size)
+            weight = "bold" if strong else "normal"
+            return self.sized(tkfont.Font(root, family=family, size=-scale.px(size), weight=weight), size)
 
         self.body = make(13)
         self.bold = make(13, True)
@@ -76,7 +83,21 @@ class Fonts:
         self.tiny = make(11)
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
             try:
-                tkfont.nametofont(name).configure(family=family, size=-13)
+                self.sized(tkfont.nametofont(name), 13).configure(family=family)
+            except tk.TclError:
+                pass
+        scale.on_change(self.rescale)
+
+    def sized(self, font: tkfont.Font, size: int) -> tkfont.Font:
+        """``font`` at ``size`` design pixels, kept at that size when the interface's size changes."""
+        font.configure(size=-scale.px(size))
+        self._sized.append((font, size))
+        return font
+
+    def rescale(self) -> None:
+        for font, size in self._sized:
+            try:
+                font.configure(size=-scale.px(size))
             except tk.TclError:
                 pass
 
@@ -1331,13 +1352,13 @@ class Tips:
                 window.attributes("-topmost", True)
             except tk.TclError:
                 pass
-            tk.Label(window, text=self.text, justify="left", wraplength=TIP_WRAP, bg=TIP_BG, fg=TEXT,
-                     font=fonts(self.root).small, padx=8, pady=6, bd=0).pack(padx=1, pady=1)
+            tk.Label(window, text=self.text, justify="left", wraplength=scale.px(TIP_WRAP), bg=TIP_BG, fg=TEXT,
+                     font=fonts(self.root).small, padx=scale.px(8), pady=scale.px(6), bd=0).pack(padx=1, pady=1)
             window.update_idletasks()
             width, height = window.winfo_reqwidth(), window.winfo_reqheight()
             if place is None:
                 px, py = self.root.winfo_pointerxy()
-                x, y = px + 12, py + 20
+                x, y = px + scale.px(12), py + scale.px(20)
             else:
                 x, y = place()
             left, top = self.root.winfo_vrootx(), self.root.winfo_vrooty()
@@ -1568,10 +1589,15 @@ class _Curtain:
         u.SetWindowPos.argtypes = [vp, vp, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
         u.UpdateLayeredWindow.argtypes = [vp, vp, vp, vp, vp, vp, wintypes.DWORD, vp, wintypes.DWORD]
         self.hwnd = self.mem = None
-        try:
-            self.old_ctx = u.SetThreadDpiAwarenessContext(vp(-4))  # per-monitor aware: real pixels
-        except (AttributeError, OSError):
-            self.old_ctx = None
+        self.old_ctx = None
+        if not scale.aware():
+            # Tk's windows and this curtain must use the same pixels as the screen picture. A process that sees the
+            # screen's real pixels (scale.screen_aware) already does; one that does not switches this thread for a
+            # moment, as before.
+            try:
+                self.old_ctx = u.SetThreadDpiAwarenessContext(vp(-4))  # per-monitor aware: real pixels
+            except (AttributeError, OSError):
+                self.old_ctx = None
         try:
             self._show(window)
         except Exception:

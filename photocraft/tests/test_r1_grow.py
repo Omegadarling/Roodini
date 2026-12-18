@@ -62,6 +62,8 @@ def selected(field):
 def is_number(field):
     """The shared number behaviour wraps Tk's own Entry bindings, and only those."""
     tags = field.bindtags()
+    if "Entry" not in tags:  # Generate's prompt is a box of lines since round 3
+        return False
     at = tags.index("Entry")
     return tags[at - 1:at + 2] == (cw.NUMBER_TAGS[0], "Entry", cw.NUMBER_TAGS[1])
 

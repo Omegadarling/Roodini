@@ -475,8 +475,12 @@ class CardTests(unittest.TestCase):
         except tk.TclError as exc:
             raise unittest.SkipTest("Tk needs a display") from exc
         self.root.withdraw()
-        self.addCleanup(self.free_widgets)  # runs last, after the root is destroyed
-        self.addCleanup(self.root.destroy)
+        # Cleanups run last first: the window goes, then its Python objects. The root sits in reference cycles
+        # (ui.Tips on root._openfill_tips, the cards' closures), so only the cyclic collector frees it. Collect here,
+        # on the thread that made it: left to chance, a later test's worker thread runs the collection and Tcl
+        # aborts ("Tcl_AsyncDelete: async handler deleted by the wrong thread").
+        self.addCleanup(self.free_widgets)
+        self.addCleanup(self.dispose)
         ui.FONTS = None   # fonts of an earlier test's window are gone with it
         self.service = Mock()
         self.service.state = JobState(state="running", kind="fill", text=QUESTIONS["changed"](2), held="changed",
@@ -488,15 +492,17 @@ class CardTests(unittest.TestCase):
         body.pack()
         self.card = SimpleNamespace(body=body, ws=self.ws, bar=self.bar, close=Mock())
 
-    def free_widgets(self):
-        """Free the root and its widgets here, on the main thread. A Tk interpreter that the garbage collector frees
-        on another thread (a later test's server) aborts the whole run with "Tcl_AsyncDelete: async handler deleted
-        by the wrong thread"."""
+    def dispose(self):
         from openfill_photocraft import ui
 
-        for name in ("card", "bar", "ws", "service", "root"):
-            vars(self).pop(name, None)
+        self.root.update_idletasks()   # run the window's pending idle work (ttk::ThemeChanged) while it exists
+        ui._cache.clear()
         ui.FONTS = None
+        self.root.destroy()
+
+    def free_widgets(self):
+        for name in ("root", "card", "bar", "ws", "service"):
+            vars(self).pop(name, None)
         gc.collect()
 
     def shown(self, actions):

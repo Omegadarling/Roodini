@@ -70,16 +70,16 @@ class Fixture(unittest.TestCase):
 
 class ButtonsNeverDragTests(Fixture):
     def test_slip_on_a_strip_control_clicks_and_keeps_the_bar_still(self):
-        tools = self.ws.strips["tools"]
+        tools = self.ws.strips["remove"]   # the Undo bar is gone (round 3 #20): the Remove bar's Selection Brush
         point, pins = tools.point, dict(self.ws.pins)
         with patch.object(self.ws, "_editor") as editor:
-            tools._down(event(27, 20))                     # Undo
-            tools._drag(event(27, 20, SLACK - 1, 3))
-            tools._up(event(27, 20, SLACK - 1, 3))
-            editor.assert_called_once_with("undo", self.pc["documentKey"])
+            tools._down(event(250, 30))                    # Selection Brush, add
+            tools._drag(event(250, 30, SLACK - 1, 3))
+            tools._up(event(250, 30, SLACK - 1, 3))
+            editor.assert_called_once_with("add", self.pc["documentKey"])
             editor.reset_mock()
-            tools._down(event(27, 20))
-            tools._up(event(27, 20, 40, 0))               # released well away: nothing happens
+            tools._down(event(250, 30))
+            tools._up(event(250, 30, 60, 0))              # released well away: nothing happens
             editor.assert_not_called()
         self.assertEqual((tools.point, self.ws.pins), (point, pins))
 
@@ -102,27 +102,32 @@ class ButtonsNeverDragTests(Fixture):
         from openfill_photocraft import canvas_dropdown
 
         remove = self.ws.strips["remove"]
+        # The repair-count link at the right of the second row (beside the selection's words since round 3).
+        x, y, w, h = next(hit[:4] for hit in remove.hits if hit[4] == "method" and hit[1] > 60)
         with patch.object(canvas_dropdown, "show") as show:
-            remove._down(event(400, 90))                  # the repair-count link opens the method menu
-            remove._up(event(400, 90, 0, 20))             # released just below the link
+            remove._down(event(x + w // 2, 90))           # the repair-count link opens the method menu
+            remove._up(event(x + w // 2, 90, 0, 20))      # released just below the link
             show.assert_called_once()
-            self.assertEqual(show.call_args.args[3], (306, 71 + 36))
+            self.assertEqual(show.call_args.args[3], (x, y + h))
 
-    def test_selection_badge_drags_by_its_icon_and_refines_from_its_label(self):
-        badge = self.ws.strips["selection"]
+    def test_selection_words_refine_and_the_bar_drags_by_its_dots(self):
+        # The size label left the picture for the Remove bar (round 3, #21); it keeps the label's click and press.
+        bar = self.ws.strips["remove"]
+        x, y, w, h = next(hit[:4] for hit in bar.hits if hit[4] == "refine")
+        cx, cy = x + w // 2, y + h // 2
         with patch.object(self.ws, "panel") as panel:
-            badge._down(event(60, 18))
-            badge._drag(event(60, 18, 0, 30))             # pulled off the badge: neither a click nor a move
-            badge._up(event(60, 18, 0, 30))
+            bar._down(event(cx, cy))
+            bar._drag(event(cx, cy, 0, 30))               # pulled off the words: neither a click nor a move
+            bar._up(event(cx, cy, 0, 30))
             panel.assert_not_called()
-            self.assertNotIn("selection", self.ws.pins)
-            badge._down(event(60, 18))
-            badge._up(event(60, 18, 3, 2))
+            self.assertNotIn("remove", self.ws.pins)
+            bar._down(event(cx, cy))
+            bar._up(event(cx, cy, 3, 2))
             panel.assert_called_once_with("refine")
-        badge._down(event(15, 18))
-        badge._drag(event(15, 18, 30, 0))
-        badge._up(event(15, 18, 30, 0))
-        self.assertIn("selection", self.ws.pins)
+        bar._down(event(15, 30))                          # the dots
+        bar._drag(event(15, 30, 30, 0))
+        bar._up(event(15, 30, 30, 0))
+        self.assertIn("remove", self.ws.pins)
 
     def test_card_buttons_click_when_released_just_outside(self):
         self.ws.navigate("fill")
@@ -316,7 +321,7 @@ class EscapeTests(Fixture):
         self.service.cancel.reset_mock()
         state.snapshot.return_value["committing"] = False
         state.cancel_requested = False
-        ws.strips["tools"].cv.event_generate("<Escape>")   # a toolbar with the keyboard
+        ws.strips["operations"].cv.event_generate("<Escape>")   # a toolbar with the keyboard
         self.assertFalse(self.bar.gui_hidden)
 
     def test_escape_on_a_panel_closes_it_after_leaving_its_field(self):
@@ -382,25 +387,34 @@ class RightClickTests(Fixture):
         popup.assert_called_once()
         menu = popup.call_args.args[1]
         self.assertEqual(popup.call_args.kwargs["offset"], (5, 6))
-        items = {menu.entrycget(i, "label"): menu.entrycget(i, "state") for i in range(menu.index("end") + 1)}
+        items = {menu.entrycget(i, "label"): menu.entrycget(i, "state") for i in range(menu.index("end") + 1)
+                 if menu.type(i) != "separator"}
         return menu, items
+
+    @staticmethod
+    def choose(menu, label):
+        menu.invoke(next(i for i in range(menu.index("end") + 1)
+                         if menu.type(i) != "separator" and menu.entrycget(i, "label") == label))
 
     def test_menu_resets_one_position_or_all_and_nothing_else(self):
         ws = self.ws
         ws.pins.update({"remove": [0.5, 0.5], "operations": [0.2, 0.1]})
         strip = ws.strips["engine"]
         menu, items = self.menu("engine", strip.cv)
-        self.assertEqual(items, {"Reset position": "disabled", "Reset all positions": "normal"})
+        # The selection outline's switch came from the Undo bar (round 3 #20).
+        self.assertEqual(items, {canvas_bar.EDGES_MENU: "normal", "Reset position": "disabled",
+                                 "Reset all positions": "normal"})
         menu, items = self.menu("remove", ws.strips["remove"].cv)
         self.assertEqual(items["Reset position"], "normal")
         self.assertIn("operations", ws.pins)
-        menu.invoke(0)
+        self.choose(menu, "Reset position")
         self.assertEqual(set(ws.pins), {"operations"})
         menu, _ = self.menu("operations", ws.strips["operations"].cv)
-        menu.invoke(1)
+        self.choose(menu, "Reset all positions")
         self.assertEqual(ws.pins, {})
         _, items = self.menu("operations", ws.strips["operations"].cv)
-        self.assertEqual(set(items.values()), {"disabled"})
+        self.assertEqual({k: v for k, v in items.items() if k != canvas_bar.EDGES_MENU},
+                         {"Reset position": "disabled", "Reset all positions": "disabled"})
 
     def test_right_click_on_a_card_opens_the_menu_instead_of_resetting(self):
         ws = self.ws
@@ -440,11 +454,11 @@ class QuickCommandTests(Fixture):
         self.gates.setdefault(n, threading.Event()).set()
 
     def test_quick_undo_clicks_run_one_after_another(self):
-        ws, tools = self.ws, self.ws.strips["tools"]
+        # Undo is PhotoCraft's own now (round 3 #20); the queue still serves OpenFill's quick commands.
+        ws, tools = self.ws, self.ws.strips["operations"]
         key = self.pc["documentKey"]
         for _ in range(3):
-            tools._down(event(27, 20))
-            tools._up(event(27, 20))
+            ws.invoke("undo", None, None)
         self.calls(lambda: len(self.ran) == 1)
         self.assertEqual(len(ws._queue), 2)
         self.assertTrue(ws.pending)
@@ -458,10 +472,9 @@ class QuickCommandTests(Fixture):
         self.assertIsNone(self.toast())
 
     def test_a_refused_command_drops_the_clicks_behind_it(self):
-        ws, tools = self.ws, self.ws.strips["tools"]
+        ws = self.ws
         canvas_actions.run_editor.side_effect = [ValueError(canvas_actions.MOVED)]
-        tools._down(event(27, 20))
-        tools._up(event(27, 20))
+        ws.invoke("undo", None, None)
         ws._editor("redo", self.pc["documentKey"])
         self.calls(lambda: not ws._running)
         self.assertEqual(self.toast(), canvas_actions.MOVED)
@@ -507,10 +520,9 @@ class QuickCommandTests(Fixture):
         self.assertIn("Selection changed", self.toast())
 
     def test_hiding_drops_waiting_clicks(self):
-        ws, tools = self.ws, self.ws.strips["tools"]
+        ws = self.ws
         for _ in range(3):
-            tools._down(event(27, 20))
-            tools._up(event(27, 20))
+            ws.invoke("undo", None, None)
         self.calls(lambda: len(self.ran) == 1)
         self.bar.toggle_gui()
         self.assertEqual(len(ws._queue), 0)

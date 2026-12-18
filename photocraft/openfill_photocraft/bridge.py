@@ -312,6 +312,9 @@ class PCImage:
     # The canvas as this job first read it and ``shift`` then: what the results card shows as the original
     # (spot.Review). The very picture the read made, never copied; let go at the job's end (``discard``).
     source: tuple[Image.Image, tuple[int, int]] | None = None
+    # Generate's "Whole picture" with a selection (round 3 #26): the job sees no selection, so its new layer covers
+    # the whole canvas and gets no mask. Only Generate sets it.
+    whole: bool = False
 
     def _inspect(self) -> dict:
         self.bridge.activate(self)
@@ -704,9 +707,11 @@ class PhotoCraftBridge:
                 self._said_no_tree = True
                 self.notify(layer_scope.NO_TREE)
             return None
-        if layer_id is not None and active != layer_id:
-            raise layer_scope.LayerRefused(layer_scope.LAYER_CHANGED)
         scope = layer_scope.resolve(tree, active, self.result_groups(image.name))
+        # A layer inside one of OpenFill's results folders counts as that folder (resolve), on the card too: the card
+        # names the folder while the layer in it is active (live, round 3: after Recent showed a kept picture).
+        if layer_id is not None and active != layer_id and (scope is None or scope.id != layer_id):
+            raise layer_scope.LayerRefused(layer_scope.LAYER_CHANGED)
         if scope is None:
             raise layer_scope.LayerRefused(layer_scope.LAYER_GONE)
         if scope.hidden:
@@ -789,6 +794,8 @@ class PhotoCraftBridge:
         return Rect(0, 0, int(d["width"]), int(d["height"]))
 
     def selection_rect(self, image: PCImage) -> Rect | None:
+        if getattr(image, "whole", False) is True:
+            return None  # Generate's "Whole picture": the selection is left alone and the layer fills the canvas
         if image.widened is not None:
             box = image.widened.getbbox()
             return Rect(box[0], box[1], box[2] - box[0], box[3] - box[1]) if box else None
@@ -1656,25 +1663,18 @@ class PhotoCraftBridge:
                     made += 1
                 gone.add(group)
 
-        def under_gone(layer_id):
-            seen, parent = set(), rows.get(layer_id, {}).get("parent")
-            while parent is not None and parent not in seen:
-                if parent in gone:
-                    return True
-                seen.add(parent)
-                parent = rows.get(parent, {}).get("parent")
-            return False
-
         if kept is not None and name and keep.name != name and rows[kept].get("name") == keep.name:
             self.client.run("layer.setProps", layer=kept, name=name)
             keep.name = name
             made += 1
-        targets = sorted(gone | {layer_id for layer_id in doomed if not under_gone(layer_id)})
+        # A folder goes selected together with every layer in it: PhotoCraft deletes a folder alone only after asking
+        # (its Delete Group dialog), but a folder and all its layers go at once, in one step.
+        targets = sorted(doomed - gone) + sorted(gone)
         if targets:
             try:
                 self.client.run("layer.select", layers=targets)  # exactly these selected: not a History step
             except ControlError:  # a host without the multi-select: one deletion per layer, made one step below
-                for layer_id in targets:
+                for layer_id in targets:  # the layers first, so each folder is empty when it goes
                     self.client.run("layer.delete", layer=layer_id)
                 made += len(targets)
             else:
@@ -1814,8 +1814,11 @@ class PhotoCraftBridge:
         image = self.track(PCImage(self, str(opened.get("name") or rel), index))
         base = (self.client.run("document.inspect", document=index) or {}).get("activeLayer")
         layer_ids = [base]
+        first_name = base_name if len(images) == 1 else f"{base_name} (1)"
         if base is not None:
-            self.client.run("layer.setProps", layer=base, name=base_name if len(images) == 1 else f"{base_name} (1)")
+            self.client.run("layer.setProps", layer=base, name=first_name)
+        # The pictures as layers of the new picture, with their pixels, for Generate's results card (round 3 #26).
+        made = [PCLayer(base, first_name, Rect(0, 0, first.width, first.height), first.tobytes())]
         for number, data in enumerate(images[1:], start=2):
             if transfer:
                 transfer("Adding layers to PhotoCraft…", number, len(images))
@@ -1831,6 +1834,10 @@ class PhotoCraftBridge:
             finally:
                 self._close(scratch)
                 self.activate(image)
+            extra.id = layer_ids[-1]
+            made.append(extra)
+        image.layers = made
+        image.anchors.update(layer for layer in layer_ids if type(layer) is int)
         if transfer:
             transfer("Finishing in PhotoCraft…")
         if base is not None:
@@ -1865,6 +1872,18 @@ class PhotoCraftBridge:
         image.selection = None
         image._snapshot = None
         image.widened = None
+
+    def close_picture(self, image: PCImage) -> None:
+        """Close a picture Generate made, without saving (Discard on its results card). It is found again by its tab
+        and a layer it is known to hold (``confirm``), so no other picture is ever closed."""
+        d = self.confirm(image)
+        self.client.run("file.close", document=int(d["index"]))
+
+    def select_all(self, image: PCImage) -> None:
+        """Select the whole of ``image`` (Change this one: the kept picture goes to Edit with all of it selected)."""
+        self.activate(image)
+        self.client.run("select.all")
+        image._snapshot = None
 
     def discard(self, image: PCImage) -> None:
         """Release staging after any job, including a successful one."""

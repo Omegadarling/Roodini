@@ -162,7 +162,8 @@ class CompactRemoveBarSaysItIsPaid(PaidRig):
         x, y, right, bottom = strip.cv.bbox(item)
         self.assertTrue(x >= 0 and right <= strip.width and y > 92 and bottom <= strip.height, (x, y, right, bottom))
         # As on the full bar, the line explains in full on hover and opens the method menu.
-        on_line = event(200, 110)
+        # Beside the selection's words since round 3 (#21): the line is at the right of the third row.
+        on_line = event(380, 110)
         self.assertEqual(strip._hit(on_line), ("method", strip.state.explanation))
         self.assertIn(LONG, strip._tip(on_line))
         # The two rows of buttons are where they were.
@@ -187,10 +188,21 @@ class CompactRemoveBarSaysItIsPaid(PaidRig):
     def test_without_a_paid_route_the_compact_bar_keeps_two_rows(self):
         self.bar.prefs["canvasCompact"] = True
         self.cloud.configure({"allow_automatic": False})
-        strip = self.automatic_removal()
+        strip = self.automatic_removal(box=None)
         self.assertEqual((strip.width, strip.height), (401, 102))  # as before
         self.assertNotIn("paid", " ".join(text for text, _ in drawn(strip)))
         self.assertNotIn(strip.state.count, [text for text, _ in drawn(strip)])  # no third row
+
+    def test_without_a_paid_route_a_selection_gets_the_third_row_for_its_size(self):
+        # Round 3 (#21): the size left the picture; on the compact bar it is the third row, without the count.
+        self.bar.prefs["canvasCompact"] = True
+        self.cloud.configure({"allow_automatic": False})
+        strip = self.automatic_removal()
+        self.assertEqual((strip.width, strip.height), canvas_strip.COMPACT_PAID)
+        texts = [text for text, _ in drawn(strip)]
+        self.assertTrue(any(text.startswith("Selected: up to 36.0%") for text in texts), texts)
+        self.assertNotIn("paid", " ".join(texts))
+        self.assertNotIn(strip.state.count, texts)
 
     def test_the_full_bar_draws_the_line_in_the_colour_of_the_cards(self):
         strip = self.automatic_removal()
@@ -207,19 +219,20 @@ class CompactRemoveBarSaysItIsPaid(PaidRig):
 
 class SelectionBadgeHandle(Fixture):
     def test_the_handle_says_drag_and_points_to_the_size(self):
+        # Round 3 (#21): the size is the Remove bar's words; the bar's dots are the handle.
         self.service.bridge.selection_area = ("doc", "0.9%")
         self.sync()
-        badge = self.ws.strips["selection"]
-        handle, size = event(15, 10), event(60, 10)
-        self.assertIsNone(badge._hit(handle)[0])  # a press here drags; a click does nothing
-        self.assertNotIn("Click to refine", badge._tip(handle))
-        self.assertEqual(badge._tip(handle), "Drag to position. Click the size to refine the mask.")
-        self.assertEqual(badge._hit(size)[0], "refine")
-        self.assertIn("Click to refine the mask.", badge._tip(size))
-        badge._down(handle)
-        badge._drag(event(15, 10, 20, 9))
-        badge._up(event(15, 10, 20, 9))
-        self.assertIn("selection", self.ws.pins)
+        bar = self.ws.strips["remove"]
+        x, y, w, h = next(hit[:4] for hit in bar.hits if hit[4] == "refine")
+        handle, size = event(15, 30), event(x + w // 2, y + h // 2)
+        self.assertIsNone(bar._hit(handle)[0])  # a press here drags; a click does nothing
+        self.assertNotIn("Click to refine", bar._tip(handle))
+        self.assertEqual(bar._hit(size)[0], "refine")
+        self.assertIn("Click to refine the mask.", bar._tip(size))
+        bar._down(handle)
+        bar._drag(event(15, 30, 20, 9))
+        bar._up(event(15, 30, 20, 9))
+        self.assertIn("remove", self.ws.pins)
         self.service.selection_preview.assert_not_called()
 
 

@@ -18,7 +18,7 @@ except ImportError as exc:
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import canvas_layout, ui  # noqa: E402
+from openfill_photocraft import canvas_layout, scale, ui  # noqa: E402
 from openfill_photocraft.bar import Bar  # noqa: E402
 from openfill_photocraft.canvas_strip import SIZES, moved  # noqa: E402
 from openfill_photocraft.engine_routes import EngineRoutes  # noqa: E402
@@ -204,7 +204,8 @@ class CanvasTests(unittest.TestCase):
         self.tether.available, self.tether.hwnd = True, 123
         self.tether.attach.return_value = True
         self.tether.rect.return_value = (0, 0, 1920, 1080)
-        self.bar = Bar(service, watcher, "", folder)
+        with patch.object(scale, "screen_aware", return_value=False):  # sizes as at 100% on any screen: a Bar would make the process see a 125% screen's pixels
+            self.bar = Bar(service, watcher, "", folder)
         self.canvas = self.bar.canvas_bars
         self.assertTrue(self.canvas.active)
 
@@ -237,22 +238,30 @@ class CanvasTests(unittest.TestCase):
                     x, y, right, bottom = s.cv.bbox(item)
                     self.assertTrue(x >= 0 and y >= 0 and right <= s.width and bottom <= s.height,
                                     s.cv.itemcget(item, "text"))
-        self.assertEqual(self.canvas.strips["selection"].state.selection, "300 × 180 · Measure")
+        # The size of the selection is on the Remove bar, never on the picture (round 3, #21).
+        self.assertNotIn("selection", self.canvas.strips)
+        self.assertEqual(self.canvas.strips["remove"].state.selection, "Selected: up to 1.8% of the picture")
         self.service.start.assert_not_called()
 
     def test_selection_area_is_current_and_remains_legible(self):
         self.service.bridge.selection_area = ("doc", "0.9%")
         self.canvas.sync()
-        badge = self.canvas.strips["selection"]
-        self.assertEqual(badge.state.selection, "300 × 180 · 0.9%")
-        self.assertIn("opacity", badge._tip(event(60, 10)))
+        bar = self.canvas.strips["remove"]
+
+        def words():
+            x, y, w, h, _action, _tip = next(hit for hit in bar.hits if hit[4] == "refine")
+            return event(x + w // 2, y + h // 2)
+
+        self.assertEqual(bar.state.selection, "Selected: 0.9% of the picture")
+        self.assertIn("opacity", bar._tip(words()))
+        self.assertIn("300 × 180 px", bar._tip(words()))
         self.pc["documentKey"] = "another"
         self.canvas.sync()
-        self.assertEqual(badge.state.selection, "300 × 180 · Measure")
-        self.assertIn("measure", badge._tip(event(60, 10)))
-        # The icon end is the badge's handle; the label refines.
-        self.assertIsNone(badge._hit(event(15, 10))[0])
-        self.assertEqual(badge._hit(event(60, 10))[0], "refine")
+        self.assertEqual(bar.state.selection, "Selected: up to 1.8% of the picture")
+        self.assertIn("measure", bar._tip(words()))
+        # The bar's dots are its handle; the words refine.
+        self.assertIsNone(bar._hit(event(15, 30))[0])
+        self.assertEqual(bar._hit(words())[0], "refine")
         self.service.selection_preview.assert_not_called()
 
     def test_move_all_and_reset(self):
@@ -271,7 +280,7 @@ class CanvasTests(unittest.TestCase):
         self.assertTrue(canvas_layout.fits(self.canvas.bounds, SIZES, points))
         self.assertEqual(pins, self.canvas.pins)
         self.canvas.reset("remove")
-        self.assertEqual(len(self.canvas.pins), 5)
+        self.assertEqual(len(self.canvas.pins), len(SIZES) - 1)  # the one bar: tools, computer and Remove (#20)
         self.canvas.reset("engine", all_bars=True)
         self.assertFalse(self.canvas.pins)
         self.assertFalse(moved((0, 0), (3, 3)))
@@ -305,7 +314,8 @@ class CanvasTests(unittest.TestCase):
         self.pc["selection"] = None
         self.canvas.sync()
         self.assertFalse(self.canvas.strips["remove"].state.can_remove)
-        self.assertIsNone(self.canvas.strips["selection"].point)
+        self.assertEqual(self.canvas.strips["remove"].state.selection, "")
+        self.assertNotIn("refine", {hit[4] for hit in self.canvas.strips["remove"].hits})
         self.pc.clear()
         self.canvas.sync()
         self.assertEqual({k for k, s in self.canvas.strips.items() if s.point}, {"operations", "engine"})
@@ -507,10 +517,15 @@ class CanvasTests(unittest.TestCase):
                 ws.navigate(mode)
                 ws.drafts[mode].set("abcdefghij" * 40)
                 window, field = ws.main.window, ws.main.field
-                field.icursor(77)
-                field.selection_from(45)
-                field.selection_to(77)
-                field.xview(40)
+                box = mode != "expand"  # Generate and Edit have a box of lines (round 3), Expand a field
+                if box:
+                    field.mark_set("insert", "1.77")
+                    field.tag_add("sel", "1.45", "1.77")
+                else:
+                    field.icursor(77)
+                    field.selection_from(45)
+                    field.selection_to(77)
+                    field.xview(40)
                 for width in (899, 799, 559, 800):
                     self.tether.rect.return_value = (0, 0, width, 925)
                     ws.sync()
@@ -518,10 +533,15 @@ class CanvasTests(unittest.TestCase):
                     new = ws.main.field
                     if width in (899, 559):
                         self.assertIs(new, field)
-                    self.assertEqual(new.index("insert"), 77)
-                    self.assertEqual(new.index("anchor"), 45)
-                    self.assertEqual((new.index("sel.first"), new.index("sel.last")), (45, 77))
-                    self.assertEqual(new.index("@0"), 40)
+                    if box:
+                        self.assertEqual(new.get(), "abcdefghij" * 40)
+                        self.assertEqual(new.index("insert"), "1.77")
+                        self.assertEqual(tuple(str(i) for i in new.tag_ranges("sel")), ("1.45", "1.77"))
+                    else:
+                        self.assertEqual(new.index("insert"), 77)
+                        self.assertEqual(new.index("anchor"), 45)
+                        self.assertEqual((new.index("sel.first"), new.index("sel.last")), (45, 77))
+                        self.assertEqual(new.index("@0"), 40)
                     field = new
         self.service.start.assert_not_called()
 
@@ -979,16 +999,17 @@ class CanvasTests(unittest.TestCase):
         self.assertNotIn("strength", ws.settings["generate"])
 
     def test_pin_button_matches_panel_behavior(self):
+        # The pin is in the card's right-click menu now (round 3, #21), with the same effect as the diamond had.
         ws = self.canvas
         ws.panel("settings")
-        self.assertFalse(hasattr(ws.side, "pin_button"))
+        self.assertIsNone(ws.keep_choice("panel:settings"))
         ws.panel("layout")
         layout = ws.side
-        layout.pin_button.invoke()
+        ws.keep_choice("panel:layout")[2]()
         ws.navigate("generate")
         self.assertIs(ws.side, layout)
         ws.panel("method")
-        ws.side.pin_button.invoke()
+        ws.keep_choice("panel:method")[2]()
         ws.navigate("fill")
         self.assertIsNone(ws.side)
 
@@ -1145,31 +1166,29 @@ class CanvasTests(unittest.TestCase):
     def test_view_tools_stay_on_while_results_wait_and_the_size_label_goes(self):
         ws = self.canvas
         ws.sync()
-        self.assertIn("selection", ws.strips)
-        self.assertIsNotNone(ws.strips["selection"].point)
+        self.assertNotIn("selection", ws.strips)  # the size is on the Remove bar, never on the picture
+        self.assertIsNotNone(ws.strips["remove"].point)
         self._waiting_results()
         ws.sync()
         self.assertEqual(ws.main.name, "results")
-        self.assertIsNone(ws.strips["selection"].point)  # off the picture while the results wait
-        tools = {hit[4] for hit in ws.strips["tools"].hits}
-        self.assertTrue({"edges", "screen"} <= tools)
-        self.assertFalse({"undo", "redo"} & tools)
-        self.assertIn("view", {hit[4] for hit in ws.strips["document"].hits})
+        self.assertIsNone(ws.strips["remove"].point)  # with its size, while the results wait
+        # No file-name or Undo bar (round 3 #20): PhotoCraft has its own; the outline is in the right-click menu.
+        self.assertFalse({"tools", "document"} & set(ws.strips))
         self.service.layers = []
         self.service.state.snapshot.return_value.update(state="idle", variations=[], spot=None)
         ws.sync()
-        self.assertIsNotNone(ws.strips["selection"].point)
+        self.assertIsNotNone(ws.strips["remove"].point)
+        self.assertTrue(ws.strips["remove"].state.selection.startswith("Selected: "))
 
-    def test_the_size_label_hides_during_a_job_but_not_during_select(self):
+    def test_no_size_label_on_the_picture_during_any_job(self):
         ws, state = self.canvas, self.service.state.snapshot.return_value
         self.service.busy.return_value = True
-        for kind, shown in (("fill", False), ("select", True)):
+        for kind in ("fill", "select"):
             with self.subTest(kind=kind):
                 state.update(state="running", fraction=0.3, elapsed=4, text="Painting", kind=kind, title="Edit",
                              previewSeq=1)
                 ws.sync()
-                strip = ws.strips.get("selection")
-                self.assertEqual(bool(strip and strip.point is not None), shown)
+                self.assertNotIn("selection", ws.strips)
 
     def test_the_results_card_moves_off_the_spot_once_per_batch(self):
         ws = self.canvas
@@ -1204,7 +1223,7 @@ class CanvasTests(unittest.TestCase):
         ws = self.canvas
         self.tether.rect.return_value = (0, 0, 820, 640)
         ws.sync()
-        self.assertEqual(ws.strips["operations"].width, 264)
+        self.assertEqual(ws.strips["operations"].width, 305)  # five tools (round 3 #20)
         self.assertEqual(ws.strips["remove"].width, 401)
         self.service.state.snapshot.return_value.update(
             state="running", fraction=0.3, elapsed=4, text="Painting", kind="fill", title="Edit")

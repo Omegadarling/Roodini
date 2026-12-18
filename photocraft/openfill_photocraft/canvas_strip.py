@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from tkinter import font as tkfont
 from types import SimpleNamespace
 
-from . import ui
+from . import scale, ui
+from .scale import px, unpx
 from .tips import CONTROLS, NO_SELECTION, TOGGLE_KEYS
 
 # An unsteady hand: a press on a control still clicks it when the pointer is released
@@ -19,12 +20,16 @@ from .tips import CONTROLS, NO_SELECTION, TOGGLE_KEYS
 # pointer ignores presses for this many seconds.
 SLACK = 8
 SETTLE = 0.5
-SIZES = {
-    "operations": (560, 54), "engine": (234, 48), "remove": (622, 116),
-    "selection": (192, 36), "document": (246, 40), "tools": (190, 40),
-}
-# The compact Remove bar has two rows. Before a run that may be paid it gets a third for the line the full bar shows
-# beside its shadow switch: who may get the picture.
+# The one bar (round 3 #20): the tools and the computer side by side, the chosen tool's work (its card, or the Remove
+# bar) under them. PhotoCraft has its own file name and Undo, so the file-name and Undo bars are gone.
+SIZES = {"operations": (666, 54), "engine": (234, 48), "remove": (622, 116)}
+# In Edit and Expand the tools' row also says how much of the picture is selected, as the Remove bar does: this much
+# wider, and on the compact row a second line.
+WORDS = 234
+COMPACT_TOOLS, COMPACT_WORDS = (305, 54), (305, 84)
+WORDS_MODES = ("fill", "expand")
+# The compact Remove bar has two rows. Before a run that may be paid, or with a selection, it gets a third for the
+# line the full bar shows beside its shadow switch: who may get the picture, and how much of it is selected.
 COMPACT_REMOVE, COMPACT_PAID = (401, 102), (401, 126)
 # For a picture of several layers the Remove bar gets one more row, the layer choice (layer_scope): this much taller,
 # full and compact.
@@ -47,6 +52,7 @@ for _name, _path in {
     "redo": "M16 4L21 9L16 14 M21 9H9C1 9 1 20 9 20H14",
     "eye": "M2 12C7 2 17 2 22 12C17 22 7 22 2 12Z M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12",
     "full": "M3 9V3H9 M15 3H21V9 M21 15V21H15 M9 21H3V15",
+    "expand": "M4 9V4H9 M4 4L10 10 M20 15V20H15 M20 20L14 14 M15 4H20V9 M9 20H4V15",
 }.items():
     ui.ICONS.setdefault("canvas-" + _name, [("path", _path)])
 # What a button does. One icon can stand for different things, so the words tell them apart.
@@ -59,7 +65,7 @@ BRUSH_TIPS = {"add": "Selection Brush: paint in PhotoCraft to add to the selecti
 @dataclass(frozen=True)
 class Display:
     document: str
-    selection: str
+    selection: str  # the Remove bar's words for the selection ("Selected: 4.6% of the picture"), or ""
     source: str
     status: str
     method: str
@@ -84,6 +90,9 @@ class Display:
     scope_warn: bool = False  # the line in the cards' amber
     viewable: bool = False  # Fit, zoom, the eye and screen mode can act (also while results wait)
     outline_hidden: bool = False  # OpenFill hid the selection outline while results wait (uncover)
+    selection_short: str = ""  # ``selection`` where the bar has less room ("Selected: 4.6%")
+    selection_tip: str = ""  # its tooltip: the bounds, and what a click does
+    paid_row: bool = False  # a removal that may be paid: the compact bar's third row also holds ``count``
 
 
 # The eye's tip while OpenFill hides the selection outline for the results.
@@ -100,12 +109,40 @@ def near(bounds, point, slack=SLACK):
     return x - slack <= point[0] < x + w + slack and y - slack <= point[1] < y + h + slack
 
 
+# Drawing helpers for the toolbars: sizes in design pixels, images in screen pixels (scale.px).
+def _rrect(w, h, r, fill, bg, border=None):
+    return ui.rrect(px(w), px(h), r * scale.SCALE, fill, bg, border, max(1, px(1)))
+
+
+def _icon(name, ink, size, fill):
+    return ui.icon(name, ink, px(size), fill)
+
+
+def _dot(color, bg, size):
+    return ui.dot(color, bg, px(size))
+
+
+def _measure(font, text):
+    """How wide ``text`` is in ``font``, in design pixels."""
+    return unpx(font.measure(text))
+
+
+def _fit(text, font, width):
+    """``text`` cut with "..." to ``width`` design pixels."""
+    return ui.ellipsize(text, font, px(width))
+
+
 class Strip:
-    """One owned window. Its background and dots drag it; a press on a control never does."""
+    """One owned window. Its background and dots drag it; a press on a control never does.
+
+    Its paint methods, hit areas and SIZES are in the design's pixels, as at 100%. The drawing helpers here turn them
+    into screen pixels (scale.px), and a pointer position on the bar into design pixels (``_design``): ``width`` and
+    ``height`` are the window's screen pixels, ``dw`` and ``dh`` its design size."""
 
     def __init__(self, owner, name):
         self.owner, self.name = owner, name
-        self.width, self.height = SIZES[name]
+        self.dw, self.dh = SIZES[name]
+        self.width, self.height = px(SIZES[name])
         self.window = w = tk.Toplevel(owner.bar.root, bg=BG)
         w.withdraw()
         w.title("OpenFill · " + name.title())
@@ -131,7 +168,7 @@ class Strip:
         self.images = []
         f = owner.bar.fonts
         self.normal, self.bold, self.tiny = f.body, f.bold, f.tiny
-        self.brand = tkfont.Font(root=w, family=f.family, size=-16, weight="bold")
+        self.brand = tkfont.Font(root=w, family=f.family, size=-px(16), weight="bold")
         self._attached = 0
         self.point = None
         self.settle_until = 0.0  # a bar on its way out ignores presses until then
@@ -163,8 +200,10 @@ class Strip:
             self.window.geometry(f"{self.width}x{self.height}+{xy[0]}+{xy[1]}")
 
     def resize(self, size):
+        """``size`` in screen pixels, as the layout gives it."""
         if size != (self.width, self.height):
             self.width, self.height = size
+            self.dw, self.dh = (round(unpx(n)) for n in size)
             self.cv.configure(width=self.width, height=self.height)
             self.state = self.point = None
 
@@ -174,20 +213,27 @@ class Strip:
         self.settle_until = 0.0
         self.window.withdraw()
 
+    @staticmethod
+    def _design(event):
+        """A pointer event's place on the bar in design pixels (the hit areas'), as an object with x and y."""
+        return SimpleNamespace(x=unpx(event.x), y=unpx(event.y))
+
     def _target(self, event):
+        """The hit area under ``event`` (design pixels, ``_design``) and its bounds."""
         for x, y, w, h, action, _ in self.hits:
             if x <= event.x < x + w and y <= event.y < y + h:
                 return action, (x, y, w, h)
         return None, None
 
     def _hit(self, event):
+        """(action, tip) under ``event``, in design pixels (``_design``; Workspace.invoke passes them so)."""
         for x, y, w, h, action, tip in self.hits:
             if x <= event.x < x + w and y <= event.y < y + h:
                 return action, tip
         return None, ""
 
     def _tip(self, event):
-        return self._hit(event)[1] or "Drag to position. Right-click to reset positions."
+        return self._hit(self._design(event))[1] or "Drag to position. Right-click to reset positions."
 
     def _hover(self, action):
         if self.hover != action:
@@ -199,13 +245,14 @@ class Strip:
 
     def _move(self, event):
         if self.press is None:
-            self._hover(self._hit(event)[0])
+            self._hover(self._hit(self._design(event))[0])
 
     def _down(self, event):
         if self.settling():
             return  # a second click meant for the control that was just here
-        action, bounds = self._target(event)
-        self.press = ((event.x_root, event.y_root), self.point, action, bounds, (event.x, event.y))
+        at = self._design(event)
+        action, bounds = self._target(at)
+        self.press = ((event.x_root, event.y_root), self.point, action, bounds, (at.x, at.y))
         self.dragged = False
         self.window.lift()
 
@@ -227,21 +274,29 @@ class Strip:
         if not self.press:
             return
         self._drag(event)
-        (x, y), _, action, bounds, (px, py) = self.press
+        (x, y), _, action, bounds, (px_, py) = self.press
         self.press = None
         self._hover(None)
         if self.dragged:
             self.owner.pin(self)
-        elif action and near(bounds, (px + event.x_root - x, py + event.y_root - y)):
-            # Released on the control or just beside it. Anchor any menu where it was pressed.
-            self.owner.invoke(action, self, SimpleNamespace(x=px, y=py, x_root=event.x_root, y_root=event.y_root))
+        elif action and near(bounds, (px_ + unpx(event.x_root - x), py + unpx(event.y_root - y))):
+            # Released on the control or just beside it. Anchor any menu where it was pressed (design pixels).
+            self.owner.invoke(action, self, SimpleNamespace(x=px_, y=py, x_root=event.x_root, y_root=event.y_root))
+
+    # drawing, in design pixels --------------------------------------------------------------------------------
 
     def _image(self, x, y, image):
         self.images.append(image)
-        self.cv.create_image(x, y, image=image, anchor="nw")
+        self.cv.create_image(px(x), px(y), image=image, anchor="nw")
 
     def _label(self, x, y, value, color=TEXT, font=None):
-        self.cv.create_text(x, y, anchor="w", text=value, fill=color, font=font or self.normal)
+        self.cv.create_text(px(x), px(y), anchor="w", text=value, fill=color, font=font or self.normal)
+
+    def _line(self, x1, y1, x2, y2, color=LINE):
+        self.cv.create_line(px(x1), px(y1), px(x2), px(y2), fill=color, width=max(1, px(1)))
+
+    def _measure_normal(self, text):
+        return _measure(self.normal, text)
 
     def _spot(self, bounds, action, tip, enabled=True, reason=""):
         """A hit area. Switched off, it says why: on hover and as a notice when clicked."""
@@ -261,18 +316,18 @@ class Strip:
         elif self.hover == action:
             fill = "#b2f8e9" if tone == "go" else HOVER
         if fill != BG:
-            self._image(x, y, ui.rrect(w, h, 8, fill, BG))
+            self._image(x, y, _rrect(w, h, 8, fill, BG))
         font = self.bold if tone in ("active", "go") else self.normal
         iw = 18 if icon else 0
         gap = 7 if icon and text else 0
-        text = ui.ellipsize(text, font, w - 12 - iw - gap - (22 if arrow else 0)) if text else ""
-        start = x + 10 if arrow else x + (w - iw - gap - font.measure(text)) // 2
+        text = _fit(text, font, w - 12 - iw - gap - (22 if arrow else 0)) if text else ""
+        start = x + 10 if arrow else x + (w - iw - gap - _measure(font, text)) // 2
         if icon:
-            self._image(start, y + (h - iw) // 2, ui.icon(icon, ink, iw, fill))
+            self._image(start, y + (h - iw) // 2, _icon(icon, ink, iw, fill))
         if text:
             self._label(start + iw + gap, y + h // 2, text, ink, font)
         if arrow:
-            self._image(x + w - 23, y + h // 2 - 7, ui.icon("chevron", ink, 14, fill))
+            self._image(x + w - 23, y + h // 2 - 7, _icon("chevron", ink, 14, fill))
 
     def draw(self, state, *, force=False):
         if self.state == state and not force:
@@ -281,30 +336,38 @@ class Strip:
         self.cv.delete("all")
         self.images.clear()
         self.hits.clear()
-        radius = 18 if self.name == "selection" else 12
-        self._image(0, 0, ui.rrect(self.width, self.height, radius, BG, self.outside, LINE))
+        self._image(0, 0, _rrect(self.dw, self.dh, 12, BG, self.outside, LINE))
         getattr(self, "_paint_" + self.name)(state)
 
     def _paint_operations(self, state):
-        compact = self.width < 560
+        compact = self.dw < SIZES["operations"][0]
         self.hits.append((6, 6, 42, 42, "visibility", f"Hide OpenFill controls ({TOGGLE_KEYS})"))
-        self._image(14, 13, ui.app_icon(28, BG))
+        self._image(14, 13, ui.app_icon(px(28), BG))
         if not compact:
             self.hits.append((48, 6, 74, 42, "visibility", f"Hide OpenFill controls ({TOGGLE_KEYS})"))
             self._label(48, 27, "OpenFill", TEXT, self.brand)
-            self.cv.create_line(123, 13, 123, 41, fill=LINE)
-        active = "fill" if state.mode == "expand" else state.mode
+            self._line(123, 13, 123, 41)
+        # The five tools. Expand has a button of its own (it was reached through Edit).
         for i, (action, text, icon, x, width) in enumerate((
             ("generate", "Generate", "canvas-create", 131, 119), ("select", "Select", "selection", 251, 99),
             ("fill", "Edit", "canvas-pencil", 351, 86), ("remove", "Remove", "canvas-erase", 439, 112),
+            ("expand", "Expand", "canvas-expand", 553, 104),
         )):
             if compact:
                 x, width = 49 + i * 41, 39
-            self._button((x, 8, width, 38), action, CONTROLS["mode." + action], icon=icon,
-                         text="" if compact else text, tone="active" if action == active else "",
+            self._button((x, 8, width, 38), action, CONTROLS.get("mode." + action) or CONTROLS["tool." + action],
+                         icon=icon, text="" if compact else text, tone="active" if action == state.mode else "",
                          enabled=not state.locked, reason=state.reason)
         if compact:
-            self._button((219, 8, 37, 38), "layout", LAYOUT_TIP, icon="canvas-full")
+            self._button((260, 8, 37, 38), "layout", LAYOUT_TIP, icon="canvas-full")
+        if state.mode in WORDS_MODES:
+            # Edit and Expand: how much of the picture is selected, and a click refines it, as on the Remove bar.
+            if compact and self.dh >= COMPACT_WORDS[1]:
+                self._line(12, 54, self.dw - 12, 54)
+                self._share_and_count(state, 69, 56, 14, self.dw - 12)
+            elif not compact:
+                self._line(663, 13, 663, 41)
+                self._share_and_count(state, 27, 8, 673, self.dw - 12)
 
     def _paint_engine(self, state):
         # The tool's computer on two lines: its name, and what it is doing now in words, so the dot's colour is never
@@ -313,65 +376,53 @@ class Strip:
         waiting = kind in ("connecting", "starting")
         color = MINT if kind in ("ready", "cloud") else DIM if waiting else WARN
         if waiting:
-            self._image(12, 20, ui.rrect(9, 9, 4.5, BG, BG, DIM))
+            self._image(12, 20, _rrect(9, 9, 4.5, BG, BG, DIM))
         else:
-            self._image(13, 20, ui.dot(color, BG, 8))
+            self._image(13, 20, _dot(color, BG, 8))
         x, y, w, h = 23, 6, 130, 36
         self._spot((x, y, w, h), "engine", state.engine_tip or state.source)
         if self.hover == "engine":
-            self._image(x, y, ui.rrect(w, h, 8, HOVER, BG))
+            self._image(x, y, _rrect(w, h, 8, HOVER, BG))
         fill = HOVER if self.hover == "engine" else BG
-        self._label(x + 10, y + 11, ui.ellipsize(state.source, self.normal, w - 42), TEXT)
-        self._label(x + 10, y + 26, ui.ellipsize(state.status, self.tiny, w - 42), color if not waiting else DIM,
+        self._label(x + 10, y + 11, _fit(state.source, self.normal, w - 42), TEXT)
+        self._label(x + 10, y + 26, _fit(state.status, self.tiny, w - 42), color if not waiting else DIM,
                     self.tiny)
-        self._image(x + w - 23, y + h // 2 - 7, ui.icon("chevron", DIM, 14, fill))
-        self.cv.create_line(156, 10, 156, 38, fill=LINE)
+        self._image(x + w - 23, y + h // 2 - 7, _icon("chevron", DIM, 14, fill))
+        self._line(156, 10, 156, 38)
         self._button((160, 6, 34, 36), "settings", "Engine, toolbar layout and models", icon="canvas-sliders")
         self._button((194, 6, 34, 36), "fold", f"Hide OpenFill controls ({TOGGLE_KEYS})", icon="close")
 
-    def _paint_document(self, state):
-        self._image(14, 11, ui.icon("image", DIM, 18, BG))
-        name = ui.ellipsize(state.document, self.normal, 126)
-        if name != state.document:
-            self.hits.append((0, 0, 171, 40, None, state.document))  # the whole name where it is cut
-        self._label(40, 20, name, TEXT)
-        self.cv.create_line(171, 9, 171, 31, fill=LINE)
-        self._button((176, 4, 64, 32), "view", "Fit, actual pixels and zoom", text="Fit", arrow=True,
-                     enabled=bool(state.document) and (state.viewable or not state.busy), reason=state.reason)
+    def _share_and_count(self, state, middle, top, left, right, count=""):
+        """A row of the Remove bar from ``left`` to ``right``: how much of the picture is selected at the left, and
+        ``count`` (the repairs, or who may get the picture) at the right, centred on ``middle``. The count comes first:
+        the selection's words take the room left over, in their short form where the long one does not fit.
 
-    def _paint_tools(self, state):
-        edges = EDGES_HIDDEN_TIP if state.outline_hidden else "Toggle selection edges"
-        for i, (name, tip, icon) in enumerate((
-            ("undo", "Undo in PhotoCraft", "undo"), ("redo", "Redo in PhotoCraft", "redo"),
-            ("edges", edges, "eye"), ("screen", SCREEN_TIP, "full"),
-        )):
-            # Undo and Redo change the picture; the eye and screen mode only the view, so they work while results wait.
-            on = state.editable or (state.viewable and name in ("edges", "screen"))
-            self._button((7 + 45 * i, 4, 41, 32), name, tip, icon="canvas-" + icon, enabled=on,
-                         reason=state.reason)
-
-    def _paint_selection(self, state):
-        self._image(14, 10, ui.icon("selection", TEXT, 16, BG))
-        bounds, _, area = state.selection.partition(" · ")
-        suffix = " · " + area if area else ""
-        # Keep the area visible even for five-digit canvas dimensions.
-        label = ui.ellipsize(bounds, self.normal, 140 - self.normal.measure(suffix)) + suffix
-        self._label(38, 18, label)
-        tip = (f"Selection bounds {bounds} px. " +
-               ("The percentage counts soft edges by opacity. Click to refine the mask."
-                if area.endswith("%") else "Click to measure selected pixels and refine the mask."))
-        # The icon end is the handle: a press on the label never moves the badge. Switched off, the label says why.
-        # A click on the handle does nothing, so its words point to the label.
-        self.hits.append((0, 0, 34, 36, None, "Drag to position. Click the size to refine the mask."))
-        self._spot((34, 0, 158, 36), "refine", tip, state.can_grow and not state.busy, state.reason)
+        The words open Refine selection, as the size label on the picture did. Like any live control a press on them
+        never moves the bar (its dots and background do); switched off they only say why, and drag like background."""
+        font = self.normal
+        text = _fit(count, font, right - left) if count else ""
+        room = right - left - (_measure(font, text) + 18 if text else 0)
+        words = next((w for w in (state.selection, state.selection_short)
+                      if w and _measure(font, w) <= room), "")
+        if words:
+            width = _measure(font, words)
+            self._spot((left - 4, top, width + 8, 2 * (middle - top)), "refine", state.selection_tip,
+                       state.can_grow and not state.busy, state.reason)
+            self._label(left, middle, words, MINT if self.hover == "refine" else DIM)
+        if text:
+            x = right - _measure(font, text)
+            self._label(x, middle, text, PAID if state.paid else DIM)
+            start = max(x - 6, left + (_measure(font, words) + 12 if words else 0))
+            self._spot((start, top, right + 4 - start, 2 * (middle - top)), "method", state.explanation,
+                       not state.busy, state.reason)
 
     def _paint_remove(self, state):
-        if self.width < 622:
+        if self.dw < 622:
             self._small_remove(state)
             return
         for dx in (13, 18):
             for dy in (27, 32, 37):
-                self._image(dx, dy, ui.dot("#8498a2", BG, 3))
+                self._image(dx, dy, _dot("#8498a2", BG, 3))
         button = self._button
         why, unselected = state.reason, state.reason or NO_SELECTION
         button((33, 13, 190, 40), "method", state.explanation, text=state.method, arrow=True, tone="field",
@@ -380,34 +431,34 @@ class Strip:
                enabled=state.editable, reason=why)
         button((278, 13, 39, 40), "subtract", BRUSH_TIPS["subtract"], icon="canvas-erase",
                tone="field", enabled=state.can_grow, reason=unselected)
-        self.cv.create_line(329, 18, 329, 48, fill=LINE)
+        self._line(329, 18, 329, 48)
         button((335, 13, 49, 40), "grow", f"Grow the selection by {state.grow} px now", text="Grow",
                enabled=state.can_grow, reason=unselected)
         button((385, 13, 80, 40), "pixels", "Set the amount, then click Grow", text=f"{state.grow} px",
                tone="field", arrow=True, enabled=not state.busy, reason=why)
         button((478, 13, 130, 40), "go", state.explanation, icon="canvas-wand", text="Remove", tone="go",
                enabled=state.can_remove, reason=state.remove_reason)
-        self.cv.create_line(17, 65, 605, 65, fill=LINE)
-        self._spot((15, 72, 276, 36), "cast", CONTROLS["remove.cast"], not state.busy, why)
-        self._image(19, 81, ui.rrect(18, 18, 5, MINT if state.cast else FACE, BG, MINT if state.cast else LINE))
+        self._line(17, 65, 605, 65)
+        shadows = "Include shadows and reflections"
+        end = 46 + self._measure_normal(shadows) + 8  # the switch ends with its words
+        self._spot((15, 72, end - 15, 36), "cast", CONTROLS["remove.cast"], not state.busy, why)
+        self._image(19, 81, _rrect(18, 18, 5, MINT if state.cast else FACE, BG, MINT if state.cast else LINE))
         if state.cast:
-            self._image(21, 83, ui.icon("check", DARK, 14, MINT))
-        self._label(46, 90, "Include shadows and reflections", TEXT if self.hover != "cast" else MINT)
-        text = ui.ellipsize(state.count, self.normal, 289)
-        self._label(601 - self.normal.measure(text), 90, text, PAID if state.paid else DIM)
-        self._spot((306, 71, 299, 36), "method", state.explanation, not state.busy, why)
+            self._image(21, 83, _icon("check", DARK, 14, MINT))
+        self._label(46, 90, shadows, TEXT if self.hover != "cast" else MINT)
+        self._share_and_count(state, 90, 72, end + 10, 601, state.count)
         if state.scope:
             self._scope_row(state, 112, 17, 605)
 
     def _scope_row(self, state, top, left, right):
         """The layer choice under the Remove bar's rows (``Display.scope``): its menu button and its line, the whole
         line as the tip where it is cut."""
-        self.cv.create_line(left, top, right, top, fill=LINE)
-        width = min(190, max(120, self.normal.measure(state.scope) + 44))
+        self._line(left, top, right, top)
+        width = min(190, max(120, self._measure_normal(state.scope) + 44))
         self._button((left - 2, top + 5, width, 30), "scope", state.scope_tip, text=state.scope, arrow=True,
                      tone="field", enabled=not state.busy, reason=state.reason or state.scope_tip)
         x = left + width + 8
-        text = ui.ellipsize(state.scope_line, self.normal, right - x)
+        text = _fit(state.scope_line, self.normal, right - x)
         self._label(x, top + 20, text, PAID if state.scope_warn else DIM)
         if state.scope_line:
             self.hits.append((x, top + 5, right - x, 30, None, state.scope_line))
@@ -429,11 +480,11 @@ class Strip:
                      tone="active" if state.cast else "", enabled=not state.busy, reason=why)
         self._button((245, 55, 146, 37), "go", state.explanation, icon="canvas-wand",
                      text="Remove", tone="go", enabled=state.can_remove, reason=state.remove_reason)
-        base = self.height - (SCOPE_ROW[1] if state.scope else 0)
+        base = self.dh - (SCOPE_ROW[1] if state.scope else 0)
         if state.scope:
             self._scope_row(state, base, 12, 389)
         if base >= COMPACT_PAID[1]:
-            # The third row (canvas_bar: a removal that may be paid) holds the full bar's line: who may get the
-            # picture, or what Remove waits for. Like that line, it opens the method menu and explains on hover.
-            self._label(12, 110, ui.ellipsize(state.count, self.normal, 377), PAID if state.paid else DIM)
-            self._spot((10, 99, 381, 23), "method", state.explanation, not state.busy, why)
+            # The third row (canvas_bar: a removal that may be paid, or a selection) holds the full bar's line: how
+            # much is selected, and before a paid run who may get the picture, or what Remove waits for. As there,
+            # the selection's words open Refine selection, and the rest opens the method menu and explains on hover.
+            self._share_and_count(state, 110, 99, 12, 389, state.count if state.paid_row else "")

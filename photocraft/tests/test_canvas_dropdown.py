@@ -48,6 +48,15 @@ class DropdownTests(unittest.TestCase):
         self.assertEqual(anchor, (strip.cv.winfo_rootx() + x, strip.cv.winfo_rooty() + y + h))
         return menu
 
+    def view_menu(self):
+        """The Fit and zoom menu. Its file-name bar is gone (round 3 #20, PhotoCraft has View > Fit on Screen and
+        zoom); the menu itself is still OpenFill's, opened here as a toolbar would."""
+        from openfill_photocraft import canvas_dropdown
+
+        strip = self.ws.strips["operations"]
+        menu, _anchor = self.open_menu(lambda: canvas_dropdown.show(self.ws, strip.cv, "view", (10, 40)))
+        return menu
+
     def model_button(self, card):
         return next(b for b in self.fixture._widgets(card.body, tk.Button)
                     if b["text"].endswith("▾") and
@@ -96,7 +105,7 @@ class DropdownTests(unittest.TestCase):
         with patch.object(self.ws, "_editor") as editor:
             for label, command in (("Actual pixels (100%)", "actual"), ("Zoom in", "zoom_in"),
                                    ("Zoom out", "zoom_out"), ("Fit on screen", "fit")):
-                menu = self.strip_menu("document", "view")
+                menu = self.view_menu()
                 self.ws.document_key = "changed"
                 menu.invoke(label)
                 editor.assert_called_once_with(command, "doc")
@@ -111,7 +120,7 @@ class DropdownTests(unittest.TestCase):
         self.fixture._waiting_results()
         self.ws.sync()
         with patch.object(self.ws, "_editor") as editor:
-            menu = self.strip_menu("document", "view")
+            menu = self.view_menu()
             menu.invoke("Fit on screen")
             editor.assert_called_once_with("fit", "doc")
             self.dismiss(menu)

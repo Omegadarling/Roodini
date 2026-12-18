@@ -24,6 +24,7 @@ from .engine_link import connecting
 from .engine_routes import MODES, mode_for
 from .modelinfo import download_card_line, model_detail
 from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
+from .scale import px
 from .tips import CONTROLS
 
 WARNING = "#ffbd86"
@@ -45,7 +46,7 @@ ROLES = {"openrouter": "Advise or render", "anthropic": "Advise"}
 
 def _hint(body, text, color=cw.DIM):
     label = cw.label(body, text, small=True, color=color, side="top", anchor="w", fill="x")
-    label.configure(wraplength=352, justify="left", anchor="w")
+    label.configure(wraplength=px(352), justify="left", anchor="w")
     return label
 
 
@@ -53,7 +54,7 @@ def _body(card, title, page=""):
     cw.header(card, title)
     body = cw.frame(card.body, padx=13, pady=(9, 13))
     # Give short messages and the tab strip consistent width without forcing height.
-    tk.Frame(body, width=360, height=1, bg=cw.BG).pack()
+    tk.Frame(body, width=px(360), height=1, bg=cw.BG).pack()
     if page:
         tabs = cw.frame(body, pady=(0, 8))
         for key, name in (("engine", "Computer"), ("cloud", "Cloud services"), ("models", "Models")):
@@ -76,7 +77,7 @@ def _pick(parent, label, choices, select, **pack):
                        activeforeground=cw.MINT, font=button.cget("font"))
         font = ui.fonts(button).body
         for name, value in choices:
-            menu.add_command(label=_short_label(name, font, 340), command=lambda v=value: select(v))
+            menu.add_command(label=_short_label(name, font, px(340)), command=lambda v=value: select(v))
         cw.popup(button, menu)
 
     button = cw.button(parent, label + "   ▾", show, enabled=bool(choices), **pack)
@@ -158,7 +159,7 @@ def _connect(card, status, *, source=None, retry=False):
             # OpenFill's own engine keeps telling its setup in its own words; a computer gets OpenFill's sentence.
             text = (f"Connected to {found.name}." if found.ok and found.remote
                     else found.detail if found.answered and not found.remote and found.detail else found.text)
-            status.configure(text=ui.ellipsize(" ".join(text.split()), bar.fonts.small, 880),
+            status.configure(text=ui.ellipsize(" ".join(text.split()), bar.fonts.small, px(880)),
                              fg=cw.MINT if found.ok else WARNING)
             if found.detail:
                 ui.tip(status, found.detail)  # the computer's own words, only on hover
@@ -259,7 +260,7 @@ def engine_menu(ws, menu, choose):
     if choices:
         menu.engine_choice = tk.StringVar(menu, current)
         for name, key in choices:
-            menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, 340), value=key,
+            menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, px(340)), value=key,
                                  variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
     else:
         menu.add_command(label=data["shared"], state="disabled")
@@ -492,16 +493,17 @@ def engine(card):
                 cw.label(row, mode.title()).configure(width=10, anchor="w")
                 choices = _routes(data, mode)
                 label = next((n for n, key in choices if key == data["routes"][mode]), "Choose")
-                _pick(row, _short_label(label, card.bar.fonts.body, 207), [*choices, ("Other ComfyUI URL…", "other")],
+                _pick(row, _short_label(label, card.bar.fonts.body, px(207)),
+                      [*choices, ("Other ComfyUI URL…", "other")],
                       lambda k, m=mode: _assign(card, status, True, m, k) and refresh(), expand=True, fill="x")
         else:
             choices = _computers(service, data)
             _hint(area, "Shared computer")
             if choices:
-                _pick(cw.frame(area, pady=5), _short_label(data["shared"], card.bar.fonts.body, 280), choices,
+                _pick(cw.frame(area, pady=5), _short_label(data["shared"], card.bar.fonts.body, px(280)), choices,
                       lambda key: _connect(card, status, source=key), expand=True, fill="x")
             else:
-                cw.label(cw.frame(area, pady=6), _short_label(data["shared"], card.bar.fonts.bold, 320), bold=True)
+                cw.label(cw.frame(area, pady=6), _short_label(data["shared"], card.bar.fonts.bold, px(320)), bold=True)
         if _managed(card):
             cw.button(cw.frame(area, pady=4), "Local setup", lambda: card.ws.panel("local_engine"),
                       fill="x", expand=True)
@@ -542,9 +544,9 @@ def generation(card):
         row = cw.frame(body)
         cw.label(row, label, color=cw.DIM)
         control = tk.Scale(row, from_=low, to=high, resolution=1, orient="horizontal", variable=field(key, tk.DoubleVar),
-                           length=164, highlightthickness=0, bd=0, bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT,
+                           length=px(164), highlightthickness=0, bd=0, bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT,
                            troughcolor=cw.FIELD)
-        control.pack(side="right", padx=4)
+        control.pack(side="right", padx=px(4))
         # A whole-percent scale can round an existing fractional value on creation.
         # Treat that initial display as unchanged until the user actually edits it.
         original[key] = fields[key].get()
@@ -792,7 +794,8 @@ def reconnect(card):
     card.computer_key = computer.key
     body = _body(card, "Reconnect")
     font = bar.fonts.bold
-    title = cw.label(cw.frame(body, pady=4), ui.ellipsize(computer.name, font, 240) + " is not answering", bold=True)
+    title = cw.label(cw.frame(body, pady=4), ui.ellipsize(computer.name, font, px(240)) + " is not answering",
+                     bold=True)
     line = _job_line(service, ws.mode)
     if line:
         _hint(body, line)
@@ -825,7 +828,7 @@ def reconnect(card):
                 text = f"{found.name} is not answering either." if other else f"{found.name} is still not answering."
             else:
                 text = found.text
-            status.configure(text=ui.ellipsize(text, bar.fonts.small, 352), fg=WARNING)
+            status.configure(text=ui.ellipsize(text, bar.fonts.small, px(352)), fg=WARNING)
 
         _check_computer(bar, mode, source, finish)
         refresh()
@@ -839,13 +842,13 @@ def reconnect(card):
 
     computers = _routes(data, mode) if data["enabled"] else _computers(service, data)
     if computers:
-        width = 340
+        width = px(340)
         marked = [(_marked(service, bar.fonts.body, name, key, width), key) for name, key in computers]
         _pick(cw.frame(body, pady=(12, 0)), "Choose another computer", marked, switch, fill="x", expand=True)
     previous = getattr(service, "previous_source", None)
     if (not data["enabled"] and isinstance(previous, tuple) and len(previous) == 2
             and previous[0] != getattr(service.app.settings, "fibo_source", None)):
-        cw.button(cw.frame(body, pady=(6, 0)), "Back to " + ui.ellipsize(str(previous[1]), bar.fonts.body, 260),
+        cw.button(cw.frame(body, pady=(6, 0)), "Back to " + ui.ellipsize(str(previous[1]), bar.fonts.body, px(260)),
                   lambda: attempt(previous[0]), fill="x", expand=True)
     cw.button(cw.frame(body, pady=(6, 12)), "Computer settings", lambda: ws.panel("engine"),
               fill="x", expand=True)
@@ -858,7 +861,7 @@ def reconnect(card):
         now = computer_of(bar, mode)
         if now.key != computer.key:
             return  # another tool's computer: the Workspace drops this card
-        words = (ui.ellipsize(now.name, font, 240) + " is not answering", now.sentence)
+        words = (ui.ellipsize(now.name, font, px(240)) + " is not answering", now.sentence)
         if shown.get("words") != words:
             shown["words"] = words
             title.configure(text=words[0])
@@ -1102,7 +1105,7 @@ def _local_models(card, body):
                     toggle(row, visibility_scope(row, value))
 
             picker = _pick(line, scope, [("Global", "Global"), ("Per mode", "Per mode")], change_scope)
-            picker.configure(padx=7, pady=3)
+            picker.configure(padx=px(7), pady=px(3))
             ui.tip(picker, CONTROLS["models.visible"])
         if modes is None:
             var = tk.BooleanVar(line, row["visible"])
@@ -1169,11 +1172,11 @@ def _local_models(card, body):
         custom = sum(model_id in bar.service.app.settings.model_modes for model_id in targets)
         scope_state.set("none" if not custom else "all" if custom == len(targets) else "mixed")
         if targets:
-            scope_button.pack(side="left", padx=(0, 10), before=status)
-            status.configure(wraplength=211)
+            scope_button.pack(side="left", padx=px((0, 10)), before=status)
+            status.configure(wraplength=px(211))
         else:
             scope_button.pack_forget()
-            status.configure(wraplength=352)
+            status.configure(wraplength=px(352))
         matches = [visibility_row(bar.service.app.settings, row)
                    for row in _visible_rows(rows, installed, tool, query.get())]
         if _managed(card) and not installed:

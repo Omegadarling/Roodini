@@ -4,6 +4,7 @@
 and the cursor in the prompt after a toolbar click. Withdrawn Tk windows and the Canvas tests' in-memory editor."""
 
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -105,16 +106,19 @@ class PlaceholderTests(Fixture):
         field.bind("<<PasteSelection>>", lambda e: heard.append(e.widget) or "break")
         # A right-click on the card opens its Reset position menu (round 1, unsteady hand); on the example text it
         # belongs to the box instead.
-        with patch.object(ws, "context_menu") as menu:
+        # The box's own menu (round 3) is modal on Windows: its popup is stubbed.
+        with patch.object(ws, "context_menu") as menu, patch.object(tk.Menu, "tk_popup", autospec=True) as popup:
             hint.event_generate("<<ContextMenu>>", x=4, y=4)
             menu.assert_not_called()
+            popup.assert_called_once()  # the box's Cut, Copy, Paste and Select all
             handle.event_generate("<<ContextMenu>>", x=4, y=4)  # the card's own menu still opens
             menu.assert_called_once()
         hint.event_generate("<<PasteSelection>>", x=4, y=4)  # a middle-click paste goes to the box
         self.assertEqual(heard, [field])
-        with patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+        with patch.object(tk.Text, "focus_set", autospec=True) as focus:  # Edit's prompt box (round 3)
             hint.event_generate("<ButtonPress-1>", x=4, y=4)
         focus.assert_called_once_with(field)
+        self.assertEqual(field.index("insert"), field.index("end-1c"))
         handle.destroy()
         self.service.start.assert_not_called()
 
@@ -171,7 +175,8 @@ class PlaceholderTests(Fixture):
         card = SimpleNamespace(body=body, ws=SimpleNamespace(width=1440, height=900, mode="fill", pins={}),
                                bar=SimpleNamespace(service=self.service, profile=self.bar.profile,
                                                    fonts=self.bar.fonts, go=SimpleNamespace(disabled=False),
-                                                   tab=SimpleNamespace(get=lambda: "fill")))
+                                                   tab=SimpleNamespace(get=lambda: "fill"),
+                                                   prefs={canvas_results.RATE_RESULTS: True}))  # Rate results on
         review = canvas_results._Results(card)
         (note,) = self.widgets(body, tk.Entry)
         self.assertEqual(note.placeholder["text"], "Optional comment")
@@ -192,19 +197,19 @@ class HintTests(Fixture):
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
         self.ws.sync()
         compact = self.ws.strips["operations"]
-        self.assertEqual(compact.width, 264)
+        self.assertEqual(compact.width, 305)   # five tools (round 3 #20)
         for i, action in enumerate(TOOLS):
             self.assertEqual(compact._tip(event(60 + 41 * i, 27)), tips.CONTROLS["mode." + action])
 
     def test_one_icon_gets_a_different_hint_for_each_thing_it_stands_for(self):
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
         self.ws.sync()
-        layout = self.ws.strips["operations"]._tip(event(230, 27))
-        screen = self.ws.strips["tools"]._tip(event(150, 20))
+        layout = self.ws.strips["operations"]._tip(event(275, 27))
+        tool = self.ws.strips["operations"]._tip(event(230, 27))   # Expand, the fifth tool (round 3 #20)
         self.ws.navigate("expand")
         expand = ui.tip_of(self.button(self.ws.main, "Expand"), None)
-        self.assertEqual((layout, screen, expand),
-                         (canvas_strip.LAYOUT_TIP, canvas_strip.SCREEN_TIP, tips.CONTROLS["go.expand"]))
+        self.assertEqual((layout, tool, expand),
+                         (canvas_strip.LAYOUT_TIP, tips.CONTROLS["tool.expand"], tips.CONTROLS["go.expand"]))
         remove = self.ws.strips["remove"]
         brushes = remove._tip(event(185, 25)), remove._tip(event(225, 25))
         self.assertEqual(brushes, (canvas_strip.BRUSH_TIPS["add"], canvas_strip.BRUSH_TIPS["subtract"]))
@@ -218,17 +223,15 @@ class HintTests(Fixture):
             self.assertEqual(ui.tip_of(self.button(self.ws.main, op.title()), None), tips.CONTROLS["select." + op])
         self.assertIn("With nothing typed", ui.tip_of(self.button(self.ws.main, "Select"), None))
 
-    def test_a_cut_file_name_shows_in_full_on_hover(self):
+    def test_no_file_name_bar_photocraft_shows_the_name(self):
+        # Round 3 #20: PhotoCraft's own tab says the file name, so OpenFill has no bar for it.
         name = "2026-12 Client campaign, second round, final retouch.pcraft"
         self.pc["document"] = dict(self.pc["document"], name=name)
         self.ws.sync()
-        document = self.ws.strips["document"]
-        self.assertEqual(document._tip(event(60, 20)), name)
-        self.assertEqual(document._hit(event(60, 20))[0], None)
-        document._down(event(60, 20))
-        document._drag(event(60, 20, 20, 9))
-        document._up(event(60, 20, 20, 9))
-        self.assertIn("document", self.ws.pins)
+        self.assertNotIn("document", self.ws.strips)
+        drawn = [s.cv.itemcget(i, "text") for s in self.ws.strips.values() for i in s.cv.find_all()
+                 if s.cv.type(i) == "text"]
+        self.assertFalse(any(name[:12] in text for text in drawn))
 
 
 class SwitchedOffTests(Fixture):
@@ -335,10 +338,6 @@ class SwitchedOffTests(Fixture):
             self.assertEqual(strip._hit(event(x, 27)), ("explain", tips.KEEP_FIRST))
         strip._move(event(TOOLS["select"], 27))
         self.assertEqual(str(strip.cv["cursor"]), "arrow")
-        tools, document = ws.strips["tools"], ws.strips["document"]
-        self.assertEqual(tools._tip(event(20, 20)), tips.KEEP_FIRST)
-        # Round 2 #16: Fit only changes the view, so it stays on while results wait (Undo above still says why).
-        self.assertEqual(document._tip(event(200, 20)), "Fit, actual pixels and zoom")
         strip._down(event(TOOLS["select"], 27))
         strip._up(event(TOOLS["select"], 27))
         self.assertEqual(self.toast(), tips.KEEP_FIRST)
@@ -415,6 +414,20 @@ class SwitchedOffTests(Fixture):
         self.assertEqual(self.toast(), tips.NO_PICTURE)
 
 
+def at_end(field):
+    """Whether the text cursor is after the last letter, in a field or in a prompt box (round 3)."""
+    if isinstance(field, tk.Text):
+        return field.index("insert") == field.index("end-1c")
+    return field.index("insert") == len(field.get())
+
+
+@contextmanager
+def fields_patched(name, **options):
+    """Patch ``name`` on fields and on prompt boxes (Generate and Edit since round 3) with one mock."""
+    with patch.object(tk.Entry, name, autospec=True, **options) as mock, patch.object(tk.Text, name, mock):
+        yield mock
+
+
 class CursorTests(Fixture):
     def test_toolbar_click_puts_the_cursor_in_the_tool_box(self):
         ws = self.ws
@@ -422,13 +435,13 @@ class CursorTests(Fixture):
         self.bar.select_view_panel.query.set("")
         strip = ws.strips["operations"]
         for action in ("fill", "generate", "select"):
-            with self.subTest(action=action), patch.object(tk.Entry, "focus_force", autospec=True) as focus:
+            with self.subTest(action=action), fields_patched("focus_force") as focus:
                 strip._down(event(TOOLS[action], 27))
                 strip._up(event(TOOLS[action], 27))
                 self.assertEqual(ws.mode, action)
                 focus.assert_called_once_with(ws.main.field)
-                self.assertEqual(ws.main.field.index("insert"), len(ws.main.field.get()))
-        with patch.object(tk.Entry, "focus_force", autospec=True) as focus:
+                self.assertTrue(at_end(ws.main.field))
+        with fields_patched("focus_force") as focus:
             ws.invoke("remove", strip, event(TOOLS["remove"], 27))
         focus.assert_not_called()
         self.service.start.assert_not_called()
@@ -436,7 +449,7 @@ class CursorTests(Fixture):
     def test_card_links_to_expand_and_back_put_the_cursor_in_the_box(self):
         ws = self.ws
         ws.navigate("fill")
-        with patch.object(tk.Entry, "focus_force", autospec=True) as focus:
+        with fields_patched("focus_force") as focus:
             self.button(ws.main, "Expand canvas").invoke()
             self.assertEqual(ws.mode, "expand")
             focus.assert_called_once_with(ws.main.field)
@@ -447,8 +460,7 @@ class CursorTests(Fixture):
 
     def test_other_tool_changes_leave_the_keyboard_alone(self):
         ws, bar = self.ws, self.bar
-        with patch.object(tk.Entry, "focus_force", autospec=True) as force, \
-                patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+        with fields_patched("focus_force") as force, fields_patched("focus_set") as focus:
             ws.navigate("fill")  # as the Mac menu does
             bar.show("generate")  # PhotoCraft's menu
             self.service.state.snapshot.return_value.update(state="done", kind="generate")
@@ -464,13 +476,13 @@ class CursorTests(Fixture):
 
         ws = self.ws
         ws.navigate("fill")
-        field = ws.main.field
-        with patch.object(tk.Entry, "focus_get", return_value=ws.main.window), \
-                patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+        field = ws.main.field  # Edit's prompt box (round 3)
+        with patch.object(tk.Text, "focus_get", return_value=ws.main.window), \
+                patch.object(tk.Text, "focus_set", autospec=True) as focus:
             _settle_focus(field)
         focus.assert_called_once_with(field)
-        with patch.object(tk.Entry, "focus_get", return_value=self.bar.root), \
-                patch.object(tk.Entry, "focus_set", autospec=True) as focus:
+        with patch.object(tk.Text, "focus_get", return_value=self.bar.root), \
+                patch.object(tk.Text, "focus_set", autospec=True) as focus:
             _settle_focus(field)  # another window has the keyboard
         focus.assert_not_called()
 

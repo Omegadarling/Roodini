@@ -13,6 +13,7 @@ from . import canvas_say, outcome, ui
 from . import canvas_widgets as cw
 from .bridge import helper_tab
 from .local_removal import _dilate
+from .scale import px
 from .selection import STALE, active, key_for
 from .selection_advice import picture_key
 from .tips import CONTROLS, NO_PICTURE
@@ -29,6 +30,20 @@ GONE = "Nothing is selected any more. Select something in PhotoCraft, or pick an
 PICK_OBJECT = "Pick an object"
 NO_SELECTION_YET = "Make a selection first. Click an object in the preview to select it."
 MASK_TOOLS = ("paint", "erase", "add", "subtract", "mask", "overlay")
+# A rough marquee or lasso made in PhotoCraft becomes the exact object inside it: a box pick on its bounds (_inside).
+INSIDE = "Select what is inside my selection"
+INSIDE_TIP = ("Turn a rough marquee or lasso into the exact object inside it. OpenFill looks for the object within "
+              "the selection's edges and replaces the selection with it.")
+NO_ROUGH = "Draw a rough selection around the object in PhotoCraft first, with the marquee or the lasso."
+# PhotoCraft's own Selection Brush, which shows the selection in colour on the picture (_brush).
+BRUSH = "Brush on the picture"
+PREVIEW = (282, 172)  # the Refine card's preview, design pixels
+BRUSH_TIP = "Refine the selection on the picture with PhotoCraft's Selection Brush. Paint to add to it."
+BRUSH_ON = "PhotoCraft's Selection Brush is on. Paint on the picture to add to the selection."
+BRUSH_FIRST = "Select something first, then refine it with the brush."
+# The Refine card's hint while the picture itself takes the dot or the box too (canvas_pick).
+ON_PICTURE = {"click": "Click the object on the picture or in this preview.",
+              "box": "Drag a box around the object on the picture or in this preview."}
 
 
 def _document(bar):
@@ -61,29 +76,31 @@ def _run(card, work, ready):
     threading.Thread(target=worker, daemon=True, name="OpenFill selection").start()
 
 
-def _request(bar, action, key, target=None):
+def _request(bar, action, key, target=None, operation=None):
+    """The Select job's parameters. ``operation``: this one instead of the Select bar's Replace, Add or Subtract."""
     pc = _document(bar)
     view = bar.select_view_panel
+    operation = operation or view.operation
     if key != pc["documentKey"]:
         raise ValueError(STALE)
-    if view.operation == "subtract" and not pc.get("selection"):
+    if operation == "subtract" and not pc.get("selection"):
         raise ValueError("Make a selection before subtracting from it.")
     query = view.query.get().strip()
     if len(query) > 500 or (action == "describe" and not query):
         raise ValueError("Describe the object in 1–500 characters or use the point or box tool.")
-    params = {"key": key, "action": action, "operation": view.operation, "query": query, "whole": view.whole.get()}
+    params = {"key": key, "action": action, "operation": operation, "query": query, "whole": view.whole.get()}
     if action in ("box", "click"):
         params["point" if action == "click" else "box"] = target
     return params
 
 
-def _submit(card, action, key, target=None):
+def _submit(card, action, key, target=None, operation=None):
     bar = card.bar
     ws = card.ws
     if getattr(ws, "_selecting", False):
         return
     try:
-        params = _request(bar, action, key, target)
+        params = _request(bar, action, key, target, operation)
     except ValueError as exc:
         ws.notice(outcome.refusal(exc))
         return
@@ -94,7 +111,7 @@ def _submit(card, action, key, target=None):
         ws._selecting = None
         if error:
             raise ValueError(error)
-        if params != _request(bar, action, key, target):
+        if params != _request(bar, action, key, target, operation):
             raise ValueError("You changed an option. Press Select again.")
         # A stroke may have been added while the editor was preparing its preview.
         panel = getattr(ws, "_refiner", None)
@@ -122,6 +139,47 @@ def _open(card, tool):
         ws.panel("refine")
 
 
+def inside_box(pc):
+    """The selection's bounds (x, y, width, height in PhotoCraft) as the box a pick takes: fractions of the picture,
+    cut to it. None without a selection, or for one with nothing of the picture inside."""
+    try:
+        x, y, w, h = (float(v) for v in pc.get("selection") or ())
+        width, height = (float((pc.get("document") or {})[k]) for k in ("width", "height"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    box = (max(0.0, x / width), max(0.0, y / height), min(1.0, (x + w) / width), min(1.0, (y + h) / height))
+    return box if box[2] > box[0] and box[3] > box[1] else None
+
+
+def _inside(card):
+    """Select what is inside my selection: the object within the selection's bounds replaces the selection."""
+    pc = card.bar.watcher.snapshot()
+    box = inside_box(pc)
+    if box is None:
+        card.ws.notice(NO_ROUGH)
+        return
+    _submit(card, "box", pc.get("documentKey"), box, operation="replace")
+
+
+def _brush(card):
+    """PhotoCraft's Selection Brush, adding to the selection, as the Remove bar's brush button switches it on. The
+    Refine card goes first (it asks to keep a draft), so the picture takes PhotoCraft's brush, not OpenFill's arrow."""
+    ws, pc = card.ws, card.bar.watcher.snapshot()
+    key = pc.get("documentKey")
+    if not pc.get("selection") or not key:
+        ws.notice(BRUSH_FIRST if key else NO_PICTURE)
+        return
+    if getattr(ws, "_refiner", None) is not None:
+        if not ws._refiner.can_leave():
+            return
+        ws.panel(None)
+    ws._editor("add", key)
+    good = getattr(ws, "_good_news", None)
+    (good if callable(good) else ws.notice)(BRUSH_ON)
+
+
 def _highlight(btn, selected):
     btn.configure(bg=cw.ACTIVE if selected else cw.FACE, fg=cw.MINT if selected else cw.TEXT)
 
@@ -129,7 +187,7 @@ def _highlight(btn, selected):
 def build(card):
     bar, ws = card.bar, card.ws
     view = bar.select_view_panel
-    small = ws.width < 800
+    small = ws.width < px(800)
     area = cw.frame(card.body, padx=10, pady=13)
     row = cw.frame(area)
     cw.label(row, "⠿", color=cw.DIM)
@@ -153,7 +211,7 @@ def build(card):
 
         choices[op] = cw.button(row, op.title(), pick, expand=True, fill="x", padx=1)
         ui.tip(choices[op], CONTROLS["select." + op])
-    cw.line(area).configure(width=270 if small else 630)
+    cw.line(area).configure(width=px(270 if small else 630))
     row = cw.frame(area)
     whole = cw.check(row, "Include attached parts", view.whole.var)
     ui.tip(whole, "Include connected parts of the object. Subtract only trims the selected object.")
@@ -176,6 +234,13 @@ def build(card):
 
     go = cw.button(row, "Select", select, tone="go", icon="selection", fill="x", expand=True)
     ui.tip(go, "Select what you described. With nothing typed, click the object in a preview instead.")
+    # A rough selection made in PhotoCraft: the exact object inside it, or PhotoCraft's brush to refine it. One row;
+    # on a small card the brush shows its icon alone (its words are in the tip).
+    row = cw.frame(area, pady=(6, 0))
+    inside = cw.button(row, INSIDE, lambda: _inside(card), icon="selection", fill="x", expand=True)
+    ui.tip(inside, INSIDE_TIP)
+    brush = cw.button(row, "" if small else BRUSH, lambda: _brush(card), icon="canvas-brush")
+    ui.tip(brush, (BRUSH + ". " + BRUSH_TIP) if small else BRUSH_TIP)
     entry.bind("<Return>", select)
     entry.bind("<KP_Enter>", select)
     state = {"key": "", "op": ""}
@@ -195,6 +260,9 @@ def build(card):
             "Wait for the current selection to finish." if getattr(ws, "_selecting", None) else "")
         for button in (go, overlay):
             cw.enable(button, not why, why, ws.notice)
+        rough = bool(pc.get("selection"))
+        cw.enable(inside, not why and rough, why or NO_ROUGH, ws.notice)
+        cw.enable(brush, not why and rough, why or BRUSH_FIRST, ws.notice)
 
     def cleanup():
         # A layout change rebuilds the fields in the same card. Its preview
@@ -295,20 +363,22 @@ def _slider(parent, name, limit, step, panel):
     row = cw.frame(parent, pady=2)
     cw.label(row, name, color=cw.DIM).configure(width=8, anchor="w")
     var = tk.DoubleVar(row, 0)
-    track = tk.Canvas(row, width=134, height=26, bg=cw.BG, bd=0, highlightthickness=1,
+    track = tk.Canvas(row, width=px(134), height=px(26), bg=cw.BG, bd=0, highlightthickness=1,
                       highlightbackground=cw.BG, highlightcolor=cw.MINT, cursor="hand2", takefocus=1)
     track.pack(side="left", fill="x", expand=True)
     number = cw.label(row, "")
-    number.configure(bg=cw.FACE, width=7, pady=4)
+    number.configure(bg=cw.FACE, width=7, pady=px(4))
 
     def paint(*_):
         n = var.get()
         number.configure(text=f"{n:g} px")
-        x = 10 + (track.winfo_width() - 20) * n / limit
+        end, middle = px(10), px(13)
+        x = end + (track.winfo_width() - 2 * end) * n / limit
         track.delete("all")
-        track.create_line(10, 13, track.winfo_width() - 10, 13, fill=cw.LINE, width=3)
-        track.create_line(10, 13, x, 13, fill=cw.MINT, width=3)
-        track.create_oval(x - 6, 7, x + 6, 19, outline=cw.MINT, width=2, fill=cw.TEXT)
+        track.create_line(end, middle, track.winfo_width() - end, middle, fill=cw.LINE, width=px(3))
+        track.create_line(end, middle, x, middle, fill=cw.MINT, width=px(3))
+        track.create_oval(x - px(6), middle - px(6), x + px(6), middle + px(6), outline=cw.MINT, width=px(2),
+                          fill=cw.TEXT)
 
     def move(n):
         if panel.saving or (panel.loading and not panel.following) or panel.base is None:
@@ -318,7 +388,7 @@ def _slider(parent, name, limit, step, panel):
 
     def drag(e):
         track.focus_set()
-        move((e.x - 10) * limit / max(1, track.winfo_width() - 20))
+        move((e.x - px(10)) * limit / max(1, track.winfo_width() - 2 * px(10)))
 
     var.trace_add("write", paint)
     track.bind("<Configure>", paint)
@@ -351,7 +421,8 @@ def _preview(service, key, show_mask, read=True):
     if (sel.key != key or source is None or (show_mask and matte is None)
             or (matte is not None and matte.size != source.size)):
         raise ValueError(STALE)
-    scale = min(282 / source.width, 172 / source.height)
+    room = px(PREVIEW)
+    scale = min(room[0] / source.width, room[1] / source.height)
     size = tuple(max(1, round(n * scale)) for n in source.size)
     pic = source.resize(size, Image.Resampling.LANCZOS)
     alpha = None if matte is None else matte.resize(size, Image.Resampling.LANCZOS)
@@ -374,13 +445,15 @@ class _Refiner:
         # its error under the preview until the next click. ``leaving``: the pick worked and the card closes.
         self.picking = self.leaving = False
         self.note = ""
+        # ``on_canvas``: the picture itself takes the dot or the box too (canvas_pick.PicturePicker sets it).
+        self.on_canvas = False
         self.strokes = []
         cw.header(card, "Refine mask")
         area = cw.frame(card.body, padx=10, pady=(2, 10))
         row = cw.frame(area, pady=(0, 7))
         self.views = {name: cw.button(row, name, lambda m=name: self.view(m), fill="x", expand=True, padx=1)
                       for name in VIEWS}
-        self.preview = tk.Canvas(area, width=282, height=172, bg="#0c151a", bd=0,
+        self.preview = tk.Canvas(area, width=px(PREVIEW[0]), height=px(PREVIEW[1]), bg="#0c151a", bd=0,
                                  highlightthickness=0, cursor="crosshair")
         self.preview.pack()
         self.preview.bind("<ButtonPress-1>", self.press)
@@ -389,7 +462,7 @@ class _Refiner:
         # Include focus on sliders or toolbar buttons. Card.close would drop every stroke.
         getattr(card, "window", self.preview).bind("<Escape>", self._escape_panel)
         self.hint = cw.label(area, "", small=True, color=cw.DIM, side="top", pady=3)
-        self.hint.configure(wraplength=282, justify="center")
+        self.hint.configure(wraplength=px(PREVIEW[0]), justify="center")
         self.adjust = cw.frame(area)
         row = cw.frame(self.adjust, pady=(0, 4))
         self.tools = {}
@@ -429,6 +502,17 @@ class _Refiner:
         self.ws._pick_tool = "mask"
         self.base = self.photo = self.source = None
         self.strokes.clear()
+        self._follow_arrow()
+
+    def _follow_arrow(self):
+        """The picture takes picks only while this card's arrow is on: tell the picker at once, not at the next look,
+        so that no click meant for PhotoCraft lands on OpenFill's window after the arrow went off."""
+        picker = getattr(self.ws, "picker", None)
+        if picker is not None:
+            try:
+                picker.update()
+            except tk.TclError:
+                pass
 
     def view(self, mode):
         self.mode = mode
@@ -478,6 +562,7 @@ class _Refiner:
         # A tool chosen here reads an outdated preview again (the draft stays on it), as Refresh does.
         if self.source is None or (not picking and self.base is None) or (key and self.key != key):
             self.read(key)
+        self._follow_arrow()
 
     def read(self, key):
         try:
@@ -540,6 +625,29 @@ class _Refiner:
         self.picking, self.note = True, ""
         self.draw()
 
+    def pick_on_picture(self, tool, target):
+        """A click (``tool`` "click", a point) or a box on the picture itself (canvas_pick), in fractions of the
+        picture as this preview gives them: the same pick as one made here, started at once. Its dot or box shows
+        here and on the picture; after a miss the card stays open and says so, as for a pick made here."""
+        if self.picking or self.saving or self.source is None or (self.loading and not self.following):
+            return False
+        if self.dirty:
+            self.ws.notice("Apply or reset the draft before picking another object.")
+            return False
+        self.tool, self.target, self.origin, self.note = tool, tuple(target), None, ""
+        self.draw()
+        self.submit()
+        return True
+
+    def missed_on_picture(self, text):
+        """A click beside the picture, or a box with none of it inside: nothing is looked for, and the hint says so in
+        orange until the next click."""
+        if self.picking or self.saving or self.source is None:
+            return
+        self.target = self.origin = None
+        self.note = text
+        self.draw()
+
     def _pick_ended(self):
         """While the pick made here runs, nothing. Once it ended: it worked, and the card closes as it did before; it
         failed, and its message stays under the preview with the dot or box until the next click; it was cancelled,
@@ -562,7 +670,7 @@ class _Refiner:
 
     def message(self, text):
         self.preview.delete("all")
-        self.preview.create_text(141, 86, text=text, width=254, fill=cw.DIM,
+        self.preview.create_text(*px((141, 86)), text=text, width=px(254), fill=cw.DIM,
                                  font=self.bar.fonts.body, justify="center")
         self.apply.configure(text="Refresh")
         cw.enable(self.apply, not self.loading, "Wait for the preview to load.", self.ws.notice)
@@ -617,16 +725,16 @@ class _Refiner:
             thumb = _composite(thumb, draft, self.mode)
         self.photo = ui.photo(thumb)
         self.preview.delete("all")
-        x, y = (282 - thumb.width) // 2, (172 - thumb.height) // 2
+        x, y = (px(PREVIEW[0]) - thumb.width) // 2, (px(PREVIEW[1]) - thumb.height) // 2
         self.preview.create_image(x, y, image=self.photo, anchor="nw")
         if self.target:
             coords = [round((x if i % 2 == 0 else y) + p * thumb.size[i % 2]) for i, p in enumerate(self.target)]
             colour = ui.WARN if self.note else cw.MINT  # where a pick found nothing, or went wrong
             if len(coords) == 2:
                 a, b = coords
-                self.preview.create_oval(a - 5, b - 5, a + 5, b + 5, fill=colour, outline=cw.DARK)
+                self.preview.create_oval(a - px(5), b - px(5), a + px(5), b + px(5), fill=colour, outline=cw.DARK)
             else:
-                self.preview.create_rectangle(*coords, outline=colour, width=2)
+                self.preview.create_rectangle(*coords, outline=colour, width=px(2))
         self._controls()
 
     def _readable(self, pc):
@@ -653,6 +761,8 @@ class _Refiner:
             return
         hint = {"box": "Drag a box around the object.", "click": "Click the object in this preview.",
                 "paint": "Brush into the mask in this preview.", "erase": "Erase from the mask in this preview."}
+        if self.on_canvas:
+            hint.update(ON_PICTURE)
         picking = self.tool in ("click", "box")
         pc = self.bar.watcher.snapshot()
         # Deselect with nothing changed here: the preview offers a pick instead of a Refresh that cannot read a mask.
@@ -698,7 +808,7 @@ class _Refiner:
         if self.source is None or (self.loading and not self.following) or self.saving or self.picking:
             return None
         w, h = self.source.size
-        x, y = (event.x - (282 - w) // 2) / w, (event.y - (172 - h) // 2) / h
+        x, y = (event.x - (px(PREVIEW[0]) - w) // 2) / w, (event.y - (px(PREVIEW[1]) - h) // 2) / h
         if clamp:
             return max(0, min(1, x)), max(0, min(1, y))
         return (x, y) if 0 <= x < 1 and 0 <= y < 1 else None
@@ -713,7 +823,7 @@ class _Refiner:
             self.target = point if self.tool == "click" else None
         else:
             color = 255 if self.tool in ("paint", "add") else 0
-            self.strokes.append((color, 5 / self.scale, [point]))
+            self.strokes.append((color, px(5) / self.scale, [point]))
         self.draw()
 
     def drag(self, event):

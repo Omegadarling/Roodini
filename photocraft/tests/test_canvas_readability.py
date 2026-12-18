@@ -93,6 +93,24 @@ class ReadabilityTests(unittest.TestCase):
                     self.assertEqual(ui.tip_of(field), hint)
                     text = "Preserve  detail, " * 25 + "keep the far edge"
                     draft.set(text)
+                    if isinstance(field, canvas.tk.Text):
+                        # Generate and Edit (round 3): a box of three to eight lines shows the text itself. The tip
+                        # gives the whole text only when some of it is scrolled out of the box.
+                        field.update_idletasks()
+                        clipped = tuple(field.yview()) != (0.0, 1.0)
+                        if width == 420:
+                            self.assertTrue(clipped, field.yview())
+                        for start in (0, 1):
+                            field.yview_moveto(start)
+                            before = field.yview()
+                            self.assertEqual(ui.tip_of(field), text if clipped else hint)
+                            self.assertEqual(field.yview(), before)
+                        draft.set("Two lines\n  with spaces")
+                        field.update_idletasks()
+                        self.assertEqual(ui.tip_of(field), hint)  # both lines show in the box
+                        draft.set("Cup")
+                        self.assertEqual(ui.tip_of(field), hint)
+                        continue
                     for start in (0, 1):
                         field.xview_moveto(start)
                         before = field.xview()

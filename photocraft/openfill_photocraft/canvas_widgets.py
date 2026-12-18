@@ -8,6 +8,7 @@ from tkinter import ttk
 
 from . import ui
 from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT, WARN, moved  # noqa: F401
+from .scale import px
 from .tips import KEEP_FIRST, NO_PICTURE, NOT_ANSWERING, NOT_CONNECTED, WAIT_EDITOR, WAIT_JOB
 
 FIELD = "#0e171c"
@@ -33,14 +34,20 @@ def blocked(service, pc=None, pending=False):
     return "" if pc.get("documentKey") else NO_PICTURE
 
 
+def spaced(pack):
+    """Pack options with their padding in design pixels turned into screen pixels (scale.px): every card's spacing
+    passes through here (frame, and the controls' _place)."""
+    return {key: px(value) if key in ("padx", "pady", "ipadx", "ipady") else value for key, value in pack.items()}
+
+
 def frame(parent, **pack):
     row = tk.Frame(parent, bg=BG, bd=0)
-    row.pack(**{"fill": "x", **pack})
+    row.pack(**spaced({"fill": "x", **pack}))
     return row
 
 
 def _place(widget, pack):
-    widget.pack(**{"side": "left", "padx": 3, **pack})
+    widget.pack(**spaced({"side": "left", "padx": 3, **pack}))
     return widget
 
 
@@ -60,7 +67,7 @@ class _AquaButton(tk.Button):
     """
 
     def __init__(self, parent, *, text, command, bg, fg, font, enabled):
-        self.face = {"bg": bg, "fg": fg, "font": font, "padx": 11 if text else 7, "pady": 6, "anchor": "center"}
+        self.face = {"bg": bg, "fg": fg, "font": font, "padx": px(11 if text else 7), "pady": px(6), "anchor": "center"}
         self.styles = ttk.Style(parent._root())
         tk.Widget.__init__(self, parent, "ttk::button", {
             "text": text, "command": command, "cursor": "hand2", "takefocus": True,
@@ -200,26 +207,26 @@ def button(parent, text, command, *, tone="", icon="", enabled=True, **pack):
                        activebackground="#b2f8e9" if tone == "go" else HOVER,
                        activeforeground=fg, disabledforeground=DISABLED, highlightthickness=1,
                        highlightbackground=parent["bg"], highlightcolor=MINT, bd=0,
-                       padx=11 if text else 7, pady=6, cursor="hand2", takefocus=1, font=font,
+                       padx=px(11 if text else 7), pady=px(6), cursor="hand2", takefocus=1, font=font,
                        state="normal" if enabled else "disabled")
         # A bright face or a picture must change when the button is switched off. Others keep Tk's own.
         dim = tone in ("go", "active")
         b = _Button(parent, dim=dim, **options) if dim or icon else tk.Button(parent, **options)
     if icon:
-        b.symbol = image = ui.icon(icon, fg, 16, bg)
+        b.symbol = image = ui.icon(icon, fg, px(16), bg)
         if isinstance(b, _AquaButton):
             # Aqua draws a switched-off button dark. Its icon must not keep a bright square.
-            b.symbol_off = ui.icon(icon, DISABLED, 16, FIELD)
+            b.symbol_off = ui.icon(icon, DISABLED, px(16), FIELD)
             image = (b.symbol, "disabled", b.symbol_off)
         b.configure(image=image, compound="left", text=("  " + text) if text else "")
         if isinstance(b, _Button):
-            b.icons = b.symbol, ui.icon(icon, DISABLED, 16, FACE if b.dim else bg)
+            b.icons = b.symbol, ui.icon(icon, DISABLED, px(16), FACE if b.dim else bg)
             b._paint()
         if not text:
             if isinstance(b, _AquaButton):
-                b.configure(padx=7, pady=7)
+                b.configure(padx=px(7), pady=px(7))
             else:
-                b.configure(width=31, height=31)
+                b.configure(width=px(31), height=px(31))
     return _place(b, pack)
 
 
@@ -229,11 +236,11 @@ def symbol_button(parent, text, command, **options):
     # Tk sizes text-only buttons in characters and adds substantial padding on Aqua.
     # A transparent image under the glyph switches width and height to pixels.
     if isinstance(b, _AquaButton):
-        b.symbol = tk.PhotoImage(master=b, width=24, height=26)
+        b.symbol = tk.PhotoImage(master=b, width=px(24), height=px(26))
         b.configure(image=b.symbol, compound="center", padx=0, pady=0)
     else:
         b.symbol = tk.PhotoImage(master=b, width=1, height=1)
-        b.configure(image=b.symbol, compound="center", width=24, height=26, padx=0, pady=0)
+        b.configure(image=b.symbol, compound="center", width=px(24), height=px(26), padx=0, pady=0)
     return b
 
 
@@ -299,7 +306,7 @@ def entry(parent, variable, *, width=16, placeholder="", **pack):
     e = tk.Entry(parent, textvariable=variable, width=width, fg=TEXT, bg=FIELD,
                  insertbackground=MINT, selectbackground=ACTIVE, selectforeground=TEXT,
                  highlightthickness=1, highlightbackground=LINE, highlightcolor=MINT,
-                 relief="flat", bd=5, font=ui.fonts(parent).body)
+                 relief="flat", bd=px(5), font=ui.fonts(parent).body)
     if placeholder:
         _placeholder(e, variable, placeholder)
     return _place(e, pack)
@@ -398,6 +405,324 @@ def number(parent, variable, *, width=6, **pack):
     return field
 
 
+# The prompt box's height in lines: three, growing with the text to eight. Longer text scrolls inside the box.
+PROMPT_LINES = (3, 8)
+# Every edit of a prompt box passes through this Tcl procedure, Tk's own bindings and undo included: it runs the
+# real widget command, and after a change tells Python, which copies the text into the box's variable. A Tcl error
+# stays a Tcl error (a Python callback that raised would surface later, in the main loop).
+_PROXY = "::openfill::prompt_proxy"
+_PROXY_BODY = """namespace eval ::openfill {}
+proc ::openfill::prompt_proxy {real notify op args} {
+    set result [$real $op {*}$args]
+    if {$op in {insert delete replace edit}} {$notify}
+    return $result
+}"""
+
+
+class PromptText(tk.Text):
+    """The prompt on the Generate and Edit cards: a box of three lines that grows to eight with the text.
+
+    Its text is always the value of ``variable`` (a draft in ``Workspace.drafts``), both ways: History, Recent and
+    the job read and set the variable as before. Enter calls ``on_enter`` and never adds a line; Shift+Enter does.
+    Up on the first line and Down on the last call ``on_recall(step)`` (1 for earlier prompts). Ctrl+Z and Ctrl+Y
+    undo and redo (Cmd on a Mac), and a right-click opens the box's own menu: Cut, Copy, Paste and Select all.
+    ``on_lines(count)`` hears when the box grows or shrinks, so its card can be measured again.
+    """
+
+    def __init__(self, parent, variable, *, width=40, lines=PROMPT_LINES, on_enter=None, on_recall=None,
+                 on_lines=None):
+        super().__init__(parent, width=width, height=lines[0], wrap="word", undo=True, autoseparators=True,
+                         maxundo=0, fg=TEXT, bg=FIELD, insertbackground=MINT, selectbackground=ACTIVE,
+                         selectforeground=TEXT, inactiveselectbackground=ACTIVE, highlightthickness=1,
+                         highlightbackground=LINE, highlightcolor=MINT, relief="flat", bd=px(5), padx=0, pady=px(2),
+                         font=ui.fonts(parent).body)
+        self.variable, self.lines = variable, lines
+        self.on_enter, self.on_recall, self.on_lines = on_enter, on_recall, on_lines
+        self._writing = False
+        value = variable.get()
+        if value:
+            super().insert("1.0", value)
+        self.edit_reset()  # the first Ctrl+Z never empties a box that opened with a draft
+        self.mark_set("insert", "end-1c")
+        tcl = self.tk
+        if not tcl.call("info", "commands", _PROXY):
+            tcl.eval(_PROXY_BODY)
+        self._real = self._w + "_text"
+        notify = self.register(self._changed)
+        tcl.call("rename", self._w, self._real)
+        tcl.call("interp", "alias", "", self._w, "", _PROXY, self._real, notify)
+        self._trace = variable.trace_add("write", self._from_variable)
+        self.bind("<Destroy>", self._gone, add="+")
+        self.bind("<Configure>", self.fit, add="+")
+        for key in ("<Return>", "<KP_Enter>"):
+            self.bind(key, self._enter)
+        for key in ("<Shift-Return>", "<Shift-KP_Enter>"):
+            self.bind(key, self._newline)
+        self.bind("<Up>", lambda event: self._arrow(event, 1))
+        self.bind("<Down>", lambda event: self._arrow(event, -1))
+        self.bind("<Tab>", self._next)
+        self.bind("<Shift-Tab>", self._previous)
+        system = tcl.call("tk", "windowingsystem")
+        if system == "x11":
+            self.bind("<ISO_Left_Tab>", self._previous)
+        command = "Command" if system == "aqua" else "Control"
+        for letter in "zZ":
+            self.bind(f"<{command}-Key-{letter}>", self._undo_key)
+        for letter in "yY":
+            self.bind(f"<{command}-Key-{letter}>", lambda _event: self.redo())
+        if system != "aqua":  # Cmd+A already selects all on a Mac
+            for letter in "aA":
+                self.bind(f"<Control-Key-{letter}>", lambda _event: self.select_all())
+        self.bind("<<ContextMenu>>", self.menu)
+        self.fit()
+
+    # The value, as an Entry gives it: ``get()`` is the whole text without Tk's closing newline.
+    def get(self, index1=None, index2=None):
+        if index1 is None:
+            return super().get("1.0", "end-1c")
+        return super().get(index1, index2)
+
+    def set(self, value):
+        """Put ``value`` in the box, as History does: through its variable."""
+        self.variable.set(value)
+
+    def icursor(self, index):
+        """Put the text cursor at ``index``: "end", a count of characters, or a Text index."""
+        self.mark_set("insert", "end-1c" if index == "end" else f"1.0+{index}c" if isinstance(index, int) else index)
+
+    def cursor_to_end(self):
+        """The cursor after the last letter, and the box scrolled so that it shows."""
+        self.mark_set("insert", "end-1c")
+        self.see("insert")
+
+    def edit_state(self):
+        """What a rebuild of the card must keep: the text, the cursor, the selected text and the scroll."""
+        selection = self.tag_ranges("sel")
+        return (self.get(), self.index("insert"), tuple(str(i) for i in selection), self.yview()[0])
+
+    def restore(self, state):
+        _value, cursor, selection, top = state
+        self.mark_set("insert", cursor)
+        if selection:
+            self.tag_add("sel", *selection)
+        self.yview_moveto(top)
+
+    def _gone(self, event):
+        if event.widget is not self:
+            return
+        try:
+            self.variable.trace_remove("write", self._trace)
+        except (tk.TclError, ValueError):
+            pass
+        try:
+            self.tk.call("rename", self._w, "")  # the alias; Tk removes the real widget command itself
+        except tk.TclError:
+            pass
+
+    def _changed(self):
+        """After every edit: the variable takes the text (unless the text came from the variable)."""
+        if not self._writing:
+            value = self.get()
+            if self.variable.get() != value:
+                self._writing = True
+                try:
+                    self.variable.set(value)
+                finally:
+                    self._writing = False
+        self.fit()
+
+    def _from_variable(self, *_):
+        """The variable was set by code (History, Recent, Up): the box shows it, as one step Ctrl+Z takes back."""
+        if self._writing:
+            return
+        try:
+            value = self.variable.get()
+            if value == self.get():
+                return
+        except tk.TclError:
+            return
+        self._writing = True
+        try:
+            self.configure(autoseparators=False)
+            self.edit_separator()
+            self.delete("1.0", "end")
+            self.insert("1.0", value)
+            self.edit_separator()
+        finally:
+            self.configure(autoseparators=True)
+            self._writing = False
+        self.cursor_to_end()
+        self.fit()
+
+    def line_count(self):
+        """How many lines the text takes in the box. Before the box has its width, a guess from its width in
+        characters."""
+        try:
+            if self.winfo_width() > 1:
+                return int(self.tk.call(self._real, "count", "-update", "-displaylines", "1.0", "end") or 1)
+        except (tk.TclError, ValueError):
+            pass
+        room = max(1, int(self.cget("width")))
+        return sum(max(1, -(-len(line) // room)) for line in self.get().split("\n"))
+
+    def fit(self, _event=None):
+        """Three lines at least and eight at most, as many as the text needs."""
+        low, high = self.lines
+        try:
+            want = max(low, min(high, self.line_count()))
+            if want == int(self.cget("height")):
+                return
+            self.configure(height=want)
+        except tk.TclError:
+            return
+        if self.on_lines is not None:
+            self.on_lines(want)
+
+    def _enter(self, _event=None):
+        if self.on_enter is not None:
+            self.on_enter()
+        return "break"
+
+    def _newline(self, _event=None):
+        try:
+            self.tk.call("tk::TextInsert", self._w, "\n")
+        except tk.TclError:
+            self.insert("insert", "\n")
+        self.see("insert")
+        return "break"
+
+    def _arrow(self, event, step):
+        # Shift or Ctrl with an arrow selects or moves as usual.
+        if self.on_recall is None or getattr(event, "state", 0) & 0x5:
+            return None
+        edge = (self.compare("insert display linestart", "<=", "1.0") if step > 0
+                else self.compare("insert display lineend", ">=", "end-1c"))
+        if not edge:
+            return None
+        self.on_recall(step)
+        return "break"
+
+    def _next(self, _event=None):
+        self.tk_focusNext().focus_set()
+        return "break"
+
+    def _previous(self, _event=None):
+        self.tk_focusPrev().focus_set()
+        return "break"
+
+    def _undo_key(self, event):
+        return self.redo() if getattr(event, "state", 0) & 0x1 else self.undo()
+
+    def undo(self):
+        try:
+            self.edit_undo()
+        except tk.TclError:  # nothing to undo
+            pass
+        return "break"
+
+    def redo(self):
+        try:
+            self.edit_redo()
+        except tk.TclError:
+            pass
+        return "break"
+
+    def copy(self):
+        if not self.tag_ranges("sel"):
+            return False
+        text = self.get("sel.first", "sel.last")
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        return True
+
+    def cut(self):
+        if self.copy():
+            self.edit_separator()
+            self.delete("sel.first", "sel.last")
+            self.edit_separator()
+
+    def paste(self):
+        try:
+            text = self.clipboard_get()
+        except tk.TclError:  # nothing, or no text, on the clipboard
+            return
+        if not text:
+            return
+        self.edit_separator()
+        if self.tag_ranges("sel"):
+            self.delete("sel.first", "sel.last")
+        self.insert("insert", text)
+        self.edit_separator()
+        self.see("insert")
+
+    def select_all(self):
+        self.tag_add("sel", "1.0", "end-1c")
+        self.mark_set("insert", "end-1c")
+        self.see("insert")
+        return "break"
+
+    def menu(self, event=None):
+        """The box's own right-click menu, never the card's Reset position menu."""
+        aqua = self.tk.call("tk", "windowingsystem") == "aqua"
+        keys = "⌘" if aqua else "Ctrl+"
+        selected = bool(self.tag_ranges("sel"))
+        menu = tk.Menu(self, tearoff=False, background=BG, foreground=TEXT, activebackground=ACTIVE,
+                       activeforeground=MINT, disabledforeground=DISABLED, font=ui.fonts(self).body)
+        for label, key, command, on in (("Cut", "X", self.cut, selected), ("Copy", "C", self.copy, selected),
+                                        ("Paste", "V", self.paste, True)):
+            menu.add_command(label=label, accelerator=keys + key, command=command,
+                             state="normal" if on else "disabled")
+        menu.add_separator()
+        menu.add_command(label="Select all", accelerator=keys + "A", command=self.select_all,
+                         state="normal" if self.get() else "disabled")
+        self.focus_set()
+        x, y = getattr(event, "x_root", None), getattr(event, "y_root", None)
+        if not isinstance(x, int) or not isinstance(y, int):
+            x, y = self.winfo_rootx() + 12, self.winfo_rooty() + 12
+        popup(self, menu, offset=(x - self.winfo_rootx(), y - self.winfo_rooty()))
+        return "break"
+
+
+def prompt_box(parent, variable, *, width=40, placeholder="", on_enter=None, on_recall=None, on_lines=None,
+               **pack):
+    """A ``PromptText`` with grey example text while it is empty, packed like ``entry``."""
+    box = PromptText(parent, variable, width=width, on_enter=on_enter, on_recall=on_recall, on_lines=on_lines)
+    if placeholder:
+        _placeholder(box, variable, placeholder)
+    return _place(box, pack)
+
+
+def edit_state(field):
+    """What a card rebuild keeps of a text field: its value, cursor, selection and scroll (``restore_edit_state``)."""
+    if isinstance(field, PromptText):
+        return field.edit_state()
+    cursor, anchor, left = (field.index(i) for i in ("insert", "anchor", "@0"))
+    selection = (field.index("sel.first"), field.index("sel.last")) if field.selection_present() else None
+    return field.get(), cursor, anchor, left, selection
+
+
+def restore_edit_state(field, state):
+    if isinstance(field, PromptText):
+        field.restore(state)
+        return
+    _value, cursor, anchor, left, selection = state
+    field.icursor(cursor)
+    field.selection_from(anchor)
+    if selection:
+        field.selection_range(*selection)
+    field.xview(left)
+
+
+def cursor_to_end(field):
+    """The cursor at the end of a text field, scrolled into view: a long draft shows its end, a short one its
+    start."""
+    if isinstance(field, PromptText):
+        field.cursor_to_end()
+    else:
+        field.icursor("end")
+        field.xview_moveto(1.0)
+
+
 def _placeholder(field, variable, text):
     """Grey example text in an empty box. It is drawn over the box and is never part of its value.
 
@@ -411,10 +736,15 @@ def _placeholder(field, variable, text):
     hint.no_drag = True  # A press puts the cursor in the box. It never moves the card.
     hint.examples = examples
     field.placeholder = hint
+    if isinstance(field, tk.Text):  # a box of several lines: the example sits on its first line
+        inset = int(field["bd"]) + int(field["highlightthickness"])
+        spot = {"x": inset, "y": inset + int(field["pady"]), "anchor": "nw", "relwidth": 1, "width": -2 * inset}
+    else:
+        spot = {"x": px(2), "rely": 0.5, "anchor": "w", "relwidth": 1, "width": -px(2)}
 
     def fit(_event=None):
         # The inner width, less a little room at the start, where the text cursor blinks.
-        room = field.winfo_width() - 2 * (int(field["bd"]) + int(field["highlightthickness"])) - 4
+        room = field.winfo_width() - 2 * (int(field["bd"]) + int(field["highlightthickness"])) - px(4)
         if room <= 0:
             hint.configure(text=examples[0])
             return
@@ -428,7 +758,7 @@ def _placeholder(field, variable, text):
         if variable.get():
             hint.place_forget()
         elif not hint.winfo_manager():
-            hint.place(x=2, rely=0.5, anchor="w", relwidth=1, width=-2)
+            hint.place(**spot)
 
     def type_here(_event):
         field.focus_set()
@@ -459,10 +789,15 @@ def _placeholder(field, variable, text):
 
 
 def prompt_tip(field, hint=""):
-    """Show the full draft when clipped. The shared tooltip wraps and positions it."""
+    """Show the full draft when clipped. The shared tooltip wraps and positions it. A prompt box shows lines of its
+    own, so only text scrolled out of it counts as clipped there."""
     def current(_event):
         text = field.get()
-        if text and ("\n" in text or field.xview() != (0.0, 1.0)):
+        if isinstance(field, tk.Text):
+            clipped = tuple(field.yview()) != (0.0, 1.0)
+        else:
+            clipped = "\n" in text or field.xview() != (0.0, 1.0)
+        if text and clipped:
             return text
         return hint
 
@@ -472,16 +807,29 @@ def prompt_tip(field, hint=""):
 def check(parent, text, variable, command=None, **pack):
     b = tk.Checkbutton(parent, text=text, variable=variable, command=command, font=ui.fonts(parent).body,
                        fg=TEXT, bg=parent["bg"], activebackground=parent["bg"], activeforeground=MINT,
-                       selectcolor=FIELD, cursor="hand2", highlightthickness=0, bd=0, pady=4)
+                       selectcolor=FIELD, cursor="hand2", highlightthickness=0, bd=0, pady=px(4))
     if sys.platform == "darwin":
         b.configure(takefocus=1, highlightthickness=1, highlightbackground=parent["bg"], highlightcolor=MINT)
     return _place(b, pack)
 
 
 def line(parent):
-    rule = tk.Frame(parent, height=1, bg=LINE)
-    rule.pack(fill="x", padx=12, pady=4)
+    rule = tk.Frame(parent, height=max(1, px(1)), bg=LINE)
+    rule.pack(fill="x", padx=px(12), pady=px(4))
     return rule
+
+
+KEEP_OPEN = "Keep open when switching tools"  # a panel's pin in its right-click menu (Workspace.keep_choice)
+KEEP_MENU = "Keep open after choosing"
+
+
+def keep_open(card):
+    """The words of the right-click menu's pin for ``card``, or "" when it has none. The pin was a small diamond in
+    the card's title; it is in the menu now, next to Reset position."""
+    name = getattr(card, "name", "").removeprefix("panel:")
+    if not hasattr(card, "pin_toggle"):
+        return ""
+    return KEEP_OPEN if name in PERSISTENT_PANELS else KEEP_MENU if name in ("method", "view") else ""
 
 
 def header(card, title):
@@ -489,11 +837,5 @@ def header(card, title):
     label(head, "⠿", color=DIM)
     label(head, title, bold=True)
     button(head, "", card.close, icon="close", tone="flat", side="right")
-    name = getattr(card, "name", "").removeprefix("panel:")
-    if hasattr(card, "pin_toggle") and (name in PERSISTENT_PANELS or name in ("method", "view")):
-        pin = button(head, "◆" if card.pinned else "◇", card.pin_toggle, tone="flat", side="right")
-        card.pin_button = pin
-        ui.tip(pin, "Keep this panel open when switching tools" if name in PERSISTENT_PANELS
-               else "Keep this menu open after choosing an option")
     line(card.body)
     return head

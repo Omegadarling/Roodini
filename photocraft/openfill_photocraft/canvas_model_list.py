@@ -8,6 +8,7 @@ import tkinter as tk
 
 from . import canvas_widgets as cw
 from . import ui
+from .scale import px
 
 
 def model_label(parent, text, font, **style):
@@ -31,9 +32,9 @@ class ModelList:
         self.card = card
         self.width = 0
         box = cw.frame(body, fill="both", expand=True)
-        self.canvas = view = tk.Canvas(box, bg=cw.BG, width=1, height=116, bd=0, highlightthickness=0,
+        self.canvas = view = tk.Canvas(box, bg=cw.BG, width=1, height=px(116), bd=0, highlightthickness=0,
                                        yscrollincrement=1, takefocus=True)
-        self.scroll = tk.Scrollbar(box, orient="vertical", command=view.yview, width=12)
+        self.scroll = tk.Scrollbar(box, orient="vertical", command=view.yview, width=px(12))
         self.scroll.pack(side="right", fill="y")
         view.pack(side="left", fill="both", expand=True)
         self.content = tk.Frame(view, bg=cw.BG, bd=0)
@@ -86,7 +87,7 @@ class ModelList:
         self.width = width
         self.canvas.itemconfigure(self.item, width=width)
         # Allow room for per-mode checkboxes and download actions in each column.
-        columns = max(1, width // 408)
+        columns = max(1, width // px(408))
         if columns == self.columns:
             return
         # Keep the first visible model in view when the number of columns changes.
@@ -106,7 +107,7 @@ class ModelList:
     def _arrange(self):
         for index, cell in enumerate(self.cells):
             row, col = divmod(index, self.columns)
-            cell.grid(row=row, column=col, sticky="new", padx=5 if self.columns > 1 else 0)
+            cell.grid(row=row, column=col, sticky="new", padx=px(5) if self.columns > 1 else 0)
 
     def invalidate(self, model_id):
         # A failed save must restore the real checkbox state even if the data didn't change.

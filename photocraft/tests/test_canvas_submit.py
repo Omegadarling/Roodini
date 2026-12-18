@@ -64,6 +64,21 @@ class CanvasSeedTests(unittest.TestCase):
                 self.assertEqual(self.seed_sent(), expected)
                 self.assertEqual(self.ws.settings["fill"], options)
 
+    def test_more_keeps_the_batch_prompt_when_a_next_prompt_was_written(self):
+        # Live (round 3): the Next prompt typed while an Edit ran went into + More's results.
+        self.ws.batch_prompt = None
+        submit(self.ws)
+        self.assertEqual(self.service.start.call_args.args[1]["prompt"], "Add blue trim")
+        self.assertEqual(self.ws.batch_prompt, "Add blue trim")
+        self.ws.drafts["fill"].get.return_value = "Add a red door"  # written in Next prompt while the job ran
+        self.service.layers = [object()]
+        self.service.start.reset_mock()
+        submit(self.ws)
+        self.assertEqual(self.service.start.call_args.args[1]["prompt"], "Add blue trim")
+        self.service.layers = []  # after Keep or Discard the next run takes the new words
+        submit(self.ws)
+        self.assertEqual(self.service.start.call_args.args[1]["prompt"], "Add a red door")
+
     def test_more_does_not_submit_over_other_results_or_changed_document(self):
         self.service.layers = [object()]
         self.service._choice_kind = "expand"

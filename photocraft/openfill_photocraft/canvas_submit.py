@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Submit Canvas choices through the guarded job service."""
 
-from . import layer_scope, outcome
+from . import layer_scope, outcome, selection_advice
 from .canvas_cloud import manual as cloud_model
 from .canvas_work import CanvasRequest
 from .edit_plan import AUTO_EDIT
@@ -13,6 +13,22 @@ from .tips import NOT_ANSWERING
 AGAIN = {"expand": "Expand", "fill": "Run edit", "generate": "Generate"}
 # Edit's references and a model that cannot use them: only a press of "Run without references" runs without them.
 SKIP_ENTER = "{who} can't use your references. Press Run without references, or choose a model that can."
+
+
+def selection_id(pc):
+    """The selection as Generate's "Whole picture" remembers it: the picture and the selection's bounds. Unlike the
+    selection key it stays the same across strokes and layer clicks; a new selection, or another picture, is another."""
+    bounds = pc.get("selection")
+    if not bounds:
+        return None
+    return selection_advice.picture_key(pc), tuple(bounds)
+
+
+def whole_picture(ws, pc):
+    """Whether Generate fills the whole picture although there is a selection: the artist chose "Whole picture" for
+    this selection (``ws.whole_for``). A new selection fills only itself again until they choose it once more."""
+    key = selection_id(pc)
+    return key is not None and getattr(ws, "whole_for", None) == key
 
 
 def skip_text(bar):
@@ -27,7 +43,12 @@ def submit(ws, margins=None, *, skip_references=False):
     service = bar.service
     if not ws.active or ws.pending or service.busy():
         return
-    if service.layers and (mode not in ("remove", "fill") or service._choice_kind != "fill"):
+    # + More after an Expand on a shared computer draws the same frame again (Service.expand_more).
+    more_expand = mode == "expand" and bool(service.layers) and service._choice_kind == "expand"
+    if more_expand and service.expand_more():
+        ws.notice(service.expand_more())
+        return
+    if service.layers and not more_expand and (mode not in ("remove", "fill") or service._choice_kind != "fill"):
         ws.notice("Keep or discard the current results first.")
         return
     if bar.tab.get() != ws._tab():
@@ -59,6 +80,10 @@ def submit(ws, margins=None, *, skip_references=False):
         ws.notice("The document changed. Check the current image and try again.")
         return
     prompt = ws.drafts[mode].get().strip()
+    batch_prompt = getattr(ws, "batch_prompt", None)
+    if mode == "fill" and service.layers and isinstance(batch_prompt, str) and batch_prompt:
+        # + More makes more of the same: the batch's own words, not a Next prompt written while it ran (round 3 #23).
+        prompt = batch_prompt
     params = {"model": bar._model(), "prompt": prompt, "variations": bar.variation_count(mode),
               "negative": "", "seed": -1, **ws.settings[mode]}
     manual = str(params["model"]).startswith("cloud:")
@@ -81,6 +106,8 @@ def submit(ws, margins=None, *, skip_references=False):
                 return
         if service.reference_rows(mode):
             params["useReferences"] = True
+        if not request.new_image and whole_picture(ws, pc):
+            params["wholePicture"] = True  # the layer fills the canvas, unmasked, whatever is selected (round 3 #26)
     elif mode == "fill":
         if not pc.get("selection"):
             ws.notice("Make a selection or Select All to edit the whole image.")
@@ -101,6 +128,9 @@ def submit(ws, margins=None, *, skip_references=False):
         if not manual and not service.app_for("fill").settings.remote_fibo:
             params.setdefault("strength", 1.0)
     elif mode == "expand":
+        if more_expand:
+            # The first run's frame, whatever the card shows now.
+            margins = (getattr(service, "_expand_frame", None) or {}).get("margins") or margins
         if not pc.get("document") or not margins or not any(margins):
             ws.notice("Open an image and choose the margins to expand.")
             return
@@ -137,6 +167,7 @@ def submit(ws, margins=None, *, skip_references=False):
         return
     if mode == "fill":
         ws.skipped_references = skipping  # + More then goes on as this batch did (canvas_results._Results.act)
+        ws.batch_prompt = prompt  # and with its words
     if mode != "generate" and not manual:
         bar.settings_view.generation_submitted()
     bar._remember(prompt)

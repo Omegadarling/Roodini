@@ -379,6 +379,19 @@ class LayerPlaceTests(PlacementRig):
             bridge.layer_place(bridge.active_image(), 11, "Photo")
         self.assertEqual(str(caught.exception), layer_scope.LAYER_CHANGED)
 
+    def test_a_layer_inside_openfills_results_folder_is_that_folder_on_the_card_and_in_the_job(self):
+        # Live (round 3): after Keep all and Recent showing picture 2, the active layer was a result inside
+        # OpenFill's folder; the card named the folder (resolve) and every run was refused with LAYER_CHANGED.
+        tree = [folder(1, "Generate: balloon", [pixel(2, "Generate: balloon (1)"), pixel(3, "Generate: balloon (2)")]),
+                pixel(4, "Background")]
+        pc, bridge = self.editor(tree, active=3)
+        bridge._made_groups = {pc.artist["name"]: {1}}
+        place = bridge.layer_place(bridge.active_image(), 1)
+        self.assertIsNotNone(place)
+        with self.assertRaises(RuntimeError) as caught:  # another layer altogether is still refused
+            bridge.layer_place(bridge.active_image(), 4)
+        self.assertEqual(str(caught.exception), layer_scope.LAYER_CHANGED)
+
     def test_a_hidden_layer_is_refused(self):
         _pc, bridge = self.editor([text(10, "Price"), pixel(11, "Photo", visible=False)], active=11)
         with self.assertRaises(RuntimeError) as caught:

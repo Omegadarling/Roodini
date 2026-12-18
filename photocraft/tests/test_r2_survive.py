@@ -267,10 +267,15 @@ class TheCardFollowsTests(Rig):
         pc.redo()
         self.look(svc, pc)
         self.assertEqual((svc.layers, svc.state.variations), (layers, labels))
+        # Redo brought back the very History the batch left (live, round 3): the batch is whole again, so + More can
+        # add to it and Keep makes the batch's own step the kept result, still one step.
+        self.look(svc, pc)
+        self.assertEqual(svc.state.snapshot().get("moreBlocked") or "", "")
         before = list(pc.artist["history"])
         kept = layers[0]
         svc.keep("selected")
-        self.assertEqual(pc.artist["history"], [*before, "Keep result"])
+        self.assertEqual(len(pc.artist["history"]), len(before))
+        self.assertEqual(pc.artist["history"][:-1], before[:-1])
         self.assertEqual(pc.parent(kept.id), None)
         self.assertEqual(pc.row(kept.id)["name"], "Object Removal")
         self.assertFalse({layer.id for layer in layers[1:]} & ids_in(pc.artist))
@@ -297,6 +302,7 @@ class TheCardFollowsTests(Rig):
     def test_all_results_deleted_by_hand(self):
         svc, pc = self.service([pixel(3, "Background")])
         self.job(svc, "fill", REMOVAL)
+        pc.confirm_folders = False  # the artist answered PhotoCraft's Delete Group dialog
         pc.run("layer.delete", layer=svc.layers[0].group)
         self.look(svc, pc)
         self.assertEqual(svc.state.snapshot()["reviewNote"]["text"], RESULTS_GONE)
@@ -397,6 +403,22 @@ class DiscardIsOneStepTests(Rig):
         svc.keep("none")
         self.assertEqual(pc.artist["history"], [*before, "Discard results"])
         self.assertFalse(({layer.id for layer in svc.layers} | {first.id, first.group}) & ids_in(pc.artist))
+
+    def test_a_folder_goes_with_its_layers_without_photocrafts_delete_group_dialog(self):
+        # Live (round 3): layer.delete of a folder alone waits for PhotoCraft's Delete Group dialog and deletes
+        # nothing; the folder selected with all its layers goes at once. Discard (and Discard after Bring back) did the
+        # first and left the results in the picture with the dialog open.
+        svc, pc = self.service()
+        self.job(svc, "fill", REMOVAL)
+        layers = list(svc.layers)
+        group = layers[0].group
+        before = list(pc.artist["history"])
+        svc.keep("none")
+        self.assertEqual(pc.artist["history"], [*before, "Delete Layers"])
+        self.assertFalse(({layer.id for layer in layers} | {group}) & ids_in(pc.artist))
+        self.assertEqual(sorted(pc.artist.get("selected") or []), [])
+        selects = [params["layers"] for command, params in pc.log if command == "layer.select" and "layers" in params]
+        self.assertEqual(set(selects[-1]), {layer.id for layer in layers} | {group})
 
     def test_a_folder_with_an_artists_layer_stays(self):
         svc, pc = self.service()

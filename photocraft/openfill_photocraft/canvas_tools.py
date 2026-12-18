@@ -5,13 +5,36 @@
 import tkinter as tk
 from tkinter import filedialog
 
-from . import canvas_cloud, canvas_dropdown, canvas_say, generate_size, layer_scope, sharpness, ui
+from . import canvas_cloud, canvas_dropdown, canvas_say, generate_size, layer_scope, scale, sharpness, ui
 from . import canvas_widgets as cw
-from .canvas_submit import skip_text
+from .canvas_submit import selection_id, skip_text, whole_picture
 from .edit_plan import AUTO_EDIT
 from .removal_advice import AUTO
+from .scale import px
 from .selection import MAX_GROW_PIXELS
-from .tips import CONTROLS, NO_PICTURE, WAIT_JOB
+from .tips import CONTROLS, NO_PICTURE, WAIT_EDITOR, WAIT_JOB
+
+# Generate with a selection (round 3 #26): said large over the prompt, with the other choice beside it.
+FILLS_SELECTION = "This fills only the selection"
+FILLS_WHOLE = "This fills the whole picture"
+WHOLE_PICTURE = "Whole picture"
+ONLY_SELECTION = "Only the selection"
+WHOLE_TIP = "Make the new layer the size of the whole picture. The selection stays as it is."
+ONLY_TIP = "Make the new layer fill only the selection, masked by it."
+# Settings > Interface size (round 3 #22): the factor every size follows (scale.px), used from the next start.
+INTERFACE_TITLE = "Interface size"
+INTERFACE_TIP = ("The size of OpenFill's toolbars, cards and text. Automatic follows your screen's scale. A new size "
+                 "is used the next time OpenFill starts.")
+INTERFACE_NEXT = "OpenFill uses the new size the next time it starts."
+
+
+def _large(widget):
+    """The cards' title type, larger: for what a run will do that is easy to miss."""
+    fonts = ui.fonts(widget)
+    font = getattr(fonts, "large", None)
+    if font is None:
+        font = fonts.large = fonts.sized(fonts.bold.copy(), 17)
+    return font
 
 
 def _choice(parent, getter, items, apply):
@@ -63,14 +86,14 @@ def scope_row(pad, bar, ws, after):
                 row.pack_forget()
             return view
         _text(button, view.button + "   ▾")
-        room = max(200, min(560, ws.width - 74) - button.winfo_reqwidth() - 12)
+        room = max(px(200), min(px(560), ws.width - px(74)) - button.winfo_reqwidth() - px(12))
         _text(line, _wrap_label(view.line, bar.fonts.small, room) if view.line else "")
         tone = canvas_cloud.PAID if view.warn else cw.DIM
         if line.cget("fg") != tone:
             line.configure(fg=tone)
         cw.enable(button, not bar.service.busy(), WAIT_JOB, ws.notice)
         if not row.winfo_manager():
-            row.pack(fill="x", pady=(5, 0), after=after)
+            row.pack(fill="x", pady=px((5, 0)), after=after)
         return view
 
     return refresh
@@ -163,10 +186,99 @@ def _variation_buttons(row, bar, compact):
     return refresh
 
 
+# The grey examples in an empty prompt box. It shows the first that fits it whole: the compact cards, other fonts and
+# screen scales get a shorter one.
+EXAMPLES = {
+    "generate": ("Describe the picture, for example: a lighthouse at dusk",
+                 "Describe the picture, for example: a lighthouse", "For example: a lighthouse at dusk"),
+    "fill": ("What should change? For example: make the coat blue",
+             "What should change? For example: make it blue", "For example: make it blue"),
+}
+NEXT_PROMPT = "Next prompt"
+NEXT_PROMPT_TIP = "Write your next prompt while this job runs. Run it when the job has finished."
+
+
+def run_from_prompt(ws):
+    """Enter in a prompt box. While a job runs, or PhotoCraft is busy, it only says so: the text stays in the box,
+    and nothing waits to start by itself."""
+    if ws.bar.service.busy():
+        ws.notice(WAIT_JOB)
+    elif getattr(ws, "pending", False):
+        ws.notice(WAIT_EDITOR)
+    else:
+        ws.submit()
+
+
+def recall_prompt(ws, mode, step):
+    """Up on the prompt's first line (``step`` 1) and Down on its last (-1) go through the earlier prompts in History,
+    as the native bar's prompt does (``Bar._recall``). Text History does not hold yet goes to its top first
+    (``Bar.keep_unsent``), so Down brings it back. Where it is in History is kept per tool on the workspace."""
+    bar, var = ws.bar, ws.drafts[mode]
+    places = getattr(ws, "prompt_recall", None)
+    if places is None:
+        places = ws.prompt_recall = {}
+    at, shown = places.get(mode, (-1, ""))
+    past = bar.prefs.get("prompts", [])
+    text = var.get()
+    if text != shown:
+        at = -1  # typed or set since: start again from the text in the box
+    text = text.strip()
+    if text and text != (past[at] if 0 <= at < len(past) else ""):
+        bar.keep_unsent(text)
+        past = bar.prefs.get("prompts", [])
+        at = past.index(text) if text in past else -1
+    if not past:
+        return "break"
+    at = max(-1, min(len(past) - 1, at + step))
+    value = past[at] if at >= 0 else ""
+    var.set(value)
+    places[mode] = (at, value)
+    return "break"
+
+
+def _measure_again(ws):
+    """The prompt box grew or shrank: lay the cards out again once Tk is idle (and not in the middle of a layout)."""
+    if getattr(ws, "_measure_due", False):
+        return
+    ws._measure_due = True
+
+    def again():
+        if getattr(ws, "syncing", False):
+            ws.bar.root.after(50, again)
+            return
+        ws._measure_due = False
+        ws.sync()
+
+    ws.bar.root.after_idle(again)
+
+
+def prompt_field(parent, ws, mode, *, width):
+    """The prompt box of ``mode`` (Generate or Edit), on its card or on the running job's card. Its text is the
+    tool's draft, ``ws.drafts[mode]``, which History, Recent and the job read and set."""
+    return cw.prompt_box(parent, ws.drafts[mode], width=width, placeholder=EXAMPLES[mode],
+                         on_enter=lambda: run_from_prompt(ws), on_recall=lambda step: recall_prompt(ws, mode, step),
+                         on_lines=lambda _count: _measure_again(ws), fill="x", expand=True)
+
+
+def next_prompt(card, width):
+    """The running job's card, for a Generate or an Edit job: the tool's prompt box, so the next prompt can be
+    written while this one runs. Enter there waits for the job (``run_from_prompt``). Returns the box, or None for
+    other jobs."""
+    ws = card.ws
+    mode, drafts = getattr(ws, "mode", ""), getattr(ws, "drafts", None)
+    if mode not in EXAMPLES or not isinstance(drafts, dict) or mode not in drafts:
+        return None
+    pad = cw.frame(card.body, padx=12, pady=(0, 10))
+    cw.label(pad, NEXT_PROMPT, color=cw.DIM, small=True, side="top", pady=(0, 3))
+    field = prompt_field(cw.frame(pad), ws, mode, width=max(20, width // 10))
+    cw.prompt_tip(field, NEXT_PROMPT_TIP)
+    return field
+
+
 def prompt(card):
     bar, ws = card.bar, card.ws
     generate = ws.mode == "generate"
-    compact = ws.width < 800
+    compact = ws.width < px(800)
     var = ws.drafts[ws.mode]
     gap = 4 if compact else 8
     pad = cw.frame(card.body, padx=8 if compact else 10, pady=5 if compact else 10)
@@ -184,15 +296,23 @@ def prompt(card):
     said = canvas_say.Line(pad, ws, local={"again": lambda: ws.submit(),
                                            "model": lambda: canvas_dropdown.show(ws, model)},
                            pack={"fill": "x", "pady": (0, 6), "after": head})
-    # Leave room for the field border, card padding and workspace margins at 800 px. The box shows the first example
-    # that fits it whole: the compact cards, other fonts and screen scales get a shorter one.
-    example = (("Describe the picture, for example: a lighthouse at dusk",
-                "Describe the picture, for example: a lighthouse", "For example: a lighthouse at dusk") if generate
-               else ("What should change? For example: make the coat blue",
-                     "What should change? For example: make it blue", "For example: make it blue"))
-    field = cw.entry(cw.frame(pad), var, width=38 if compact else 80, placeholder=example,
-                     fill="x", expand=True, ipady=3)
-    field.bind("<Return>", lambda _: ws.submit())
+    fills = None
+    if generate:
+        # With a selection, a new layer fills only the selection: said large, with "Whole picture" beside it.
+        fills = cw.frame(pad, pady=(0, 6))
+        fills_text = tk.Label(fills, text="", fg=cw.TEXT, bg=fills["bg"], font=_large(fills), anchor="w", bd=0,
+                              padx=0, pady=0)
+        fills_text.pack(side="left", padx=px(3))
+
+        def toggle():
+            key = selection_id(bar.watcher.snapshot())
+            ws.whole_for = None if key is None or getattr(ws, "whole_for", None) == key else key
+            ws.sync()
+
+        fills_button = cw.button(fills, WHOLE_PICTURE, toggle, side="right")
+        fills.pack_forget()
+    # Leave room for the field border, card padding and workspace margins at 800 px.
+    field = prompt_field(cw.frame(pad), ws, ws.mode, width=38 if compact else 80)
     cw.prompt_tip(field, "Describe a new image" if generate else "Describe the change you want in the selection")
     if generate:
         sizing = cw.frame(pad, pady=(gap, 0))
@@ -211,7 +331,7 @@ def prompt(card):
         crop_row.pack_forget()
     row = cw.frame(pad, pady=(gap, 0))
     model = cw.button(row, "Choose model", lambda: canvas_dropdown.show(ws, model), fill="y")
-    model.configure(justify="left", pady=2 if compact else 6)
+    model.configure(justify="left", pady=px(2 if compact else 6))
     ui.tip(model, lambda _: bar.model_choice.get() or "Choose model")
     model_key = None
     if generate:
@@ -266,7 +386,7 @@ def prompt(card):
         pc = bar.watcher.snapshot()
         doc = pc.get("document")
         # Compact cards put the variation controls on their own row.
-        width = min(318, ws.width - (208 if compact else 584))
+        width = min(px(318), ws.width - px(208 if compact else 584))
         key = bar.model_choice.get(), width
         if key != model_key:
             _text(model, _method_text(bar, width))
@@ -280,7 +400,18 @@ def prompt(card):
         layer_line, shown = "", ""   # a Generate layer's size line, and what it is drawn at where that shows
         if generate:
             layer = bool(doc and ws.target != "image")
-            _text(title, ("Selection layer" if pc.get("selection") else "New layer") if layer else "New image")
+            selected = bool(layer and pc.get("selection"))
+            whole = selected and whole_picture(ws, pc)
+            in_selection = selected and not whole
+            _text(title, ("Selection layer" if in_selection else "New layer") if layer else "New image")
+            if selected:
+                _text(fills_text, FILLS_WHOLE if whole else FILLS_SELECTION)
+                _text(fills_button, ONLY_SELECTION if whole else WHOLE_PICTURE)
+                ui.tip(fills_button, ONLY_TIP if whole else WHOLE_TIP)
+                if not fills.winfo_manager():
+                    fills.pack(fill="x", pady=px((0, 6)), after=head)
+            elif fills.winfo_manager():
+                fills.pack_forget()
             _text(destination, ("New layer" if layer else "New image") + "   ▾")
             cw.enable(destination, bool(doc), "With no picture open, Generate makes a new image.", ws.notice)
             _text(ratio, bar.size_name.get() + "   ▾")
@@ -288,21 +419,21 @@ def prompt(card):
             if layer:
                 for widget in (ratio, mp, unit):
                     widget.pack_forget()
-                w, h = pc["selection"][2:4] if pc.get("selection") else (doc["width"], doc["height"])
+                w, h = pc["selection"][2:4] if in_selection else (doc["width"], doc["height"])
                 size = w, h
                 # What the model draws for the layer, which is then enlarged to fit it: shown when it is noticeably
                 # below the layer's own pixels, and said in the status row when the layer will look soft.
                 drawn = bar.layer_size(var.get().strip(), w, h)
                 share = drawn["share"] if drawn else None
                 shown = sharpness.figure(share)
-                layer_line = f"{w} × {h} px  ·  Matches " + ("selection" if pc.get("selection") else "canvas")
+                layer_line = f"{w} × {h} px  ·  Matches " + ("selection" if in_selection else "canvas")
                 soft = sharpness.generate_line(share)
                 soft_tip = sharpness.generate_tip(drawn) if soft else ""
                 note = bar.crop_note(var.get().strip(), w, h)
             else:
                 if not ratio.winfo_manager():
                     for widget in (ratio, mp, unit):
-                        widget.pack(side="left", padx=3, before=dimensions)
+                        widget.pack(side="left", padx=px(3), before=dimensions)
                 try:
                     plan = bar.creation_size(var.get().strip())
                     size = plan.get("width"), plan.get("height")
@@ -310,9 +441,10 @@ def prompt(card):
                 except ValueError as err:
                     _text(dimensions, "")
                     issue = str(err)
-            _text(crop, _wrap_label(note, bar.fonts.small, max(280, min(670, ws.width - 74))) if note else "")
+            room = max(px(280), min(px(670), ws.width - px(74)))
+            _text(crop, _wrap_label(note, bar.fonts.small, room) if note else "")
             if note and not crop_row.winfo_manager():
-                crop_row.pack(fill="x", pady=(3, 0), after=sizing)
+                crop_row.pack(fill="x", pady=px((3, 0)), after=sizing)
             elif not note and crop_row.winfo_manager():
                 crop_row.pack_forget()
         images = len(bar.references.current_rows())
@@ -366,12 +498,13 @@ def prompt(card):
             soft, soft_tip = bar.edit_drawn(pc, var.get())
         if layer_line:  # the figure is this computer's model's: a paid provider draws at a size of its own
             line = layer_line + (f"  ·  drawn at {shown}" if shown and not paid else "")
-            room = max(280, min(670, ws.width - 74)) - 17  # the status row's room, less this label's padding
+            # the status row's room, less this label's padding
+            room = max(px(280), min(px(670), ws.width - px(74))) - px(17)
             _text(dimensions, line if bar.fonts.small.measure(line) <= room
                   else _wrap_label(line.replace("  ·  drawn", "\nDrawn"), bar.fonts.small, room))
         caution = paid or ("" if off else soft)  # in the cards' amber, wrapped by its sentences where it is long
         message = " ".join(text for text in (caution, issue) if text)
-        _text(status, _status_text(caution, issue, bar.fonts.small, max(280, min(670, ws.width - 74))))
+        _text(status, _status_text(caution, issue, bar.fonts.small, max(px(280), min(px(670), ws.width - px(74)))))
         status_tip[0] = soft_tip if soft and caution == soft else ""
         tone = canvas_cloud.PAID if caution else cw.DIM
         if status.cget("fg") != tone:
@@ -386,8 +519,8 @@ def prompt(card):
             skip["on"] = bool(images and not limit and not cloud and not bar.references.adding and pc.get("selection")
                               and bar.model_choice.get() in bar._model_ids)
             _text(run, "  Run without references" if skip["on"] else "  Run edit")
-            room = max(280, min(670, ws.width - 74)) - pick.winfo_reqwidth() - 12
-            shown = (skip_text(bar), max(120, room)) if skip["on"] else None
+            room = max(px(280), min(px(670), ws.width - px(74))) - pick.winfo_reqwidth() - px(12)
+            shown = (skip_text(bar), max(px(120), room)) if skip["on"] else None
             if shown != skip["shown"]:
                 was, skip["shown"] = skip["shown"], shown
                 if shown:
@@ -395,10 +528,10 @@ def prompt(card):
                     if was is None:
                         above = run_row
                         if run_line is not None:
-                            run_line.pack(fill="x", pady=(5, 0), after=run_row)
+                            run_line.pack(fill="x", pady=px((5, 0)), after=run_row)
                             run.pack_configure(in_=run_line)
                             above = run_line
-                        skip_row.pack(fill="x", pady=(5, 0), after=above)
+                        skip_row.pack(fill="x", pady=px((5, 0)), after=above)
                 else:
                     skip_row.pack_forget()
                     if run_line is not None:
@@ -445,12 +578,12 @@ def method(card):
             tip = "Choose from available methods" if value == AUTO else bar._model_tip(value)
             selected = value == current
             font = bar.fonts.bold if selected else bar.fonts.body
-            name = _wrap_label(("✓ " if selected else "") + value, font, 308)
+            name = _wrap_label(("✓ " if selected else "") + value, font, px(308))
             b = cw.button(rows, name, pick, tone="active" if value == current else "flat",
                           side="top", fill="x", pady=(2, 0))
             b.configure(anchor="w", justify="left")
             if tip:
-                b.configure(text=name + "\n" + ui.ellipsize(tip.splitlines()[0], font, 308))
+                b.configure(text=name + "\n" + ui.ellipsize(tip.splitlines()[0], font, px(308)))
                 ui.tip(b, tip)
 
     cw.button(card.body, "Manage models", lambda: ws.panel("models"), tone="flat", side="bottom", pady=7)
@@ -593,7 +726,7 @@ def history(card):
         cleared.clear()
         row.destroy()
         show_entries()
-        clear_button.pack(side="right", padx=3)
+        clear_button.pack(side="right", padx=px(3))
         refresh()
 
     # In the header row, so a full history still fits the card.
@@ -604,7 +737,7 @@ def history(card):
     def refresh():
         nonlocal last_width
         # Allow for the frame, padding and a vertical scrollbar on a full history.
-        width = min(520, card.ws.width - 90)
+        width = min(px(520), card.ws.width - px(90))
         if width != last_width:
             for button, value in entries:
                 _text(button, _wrap_label(value, card.bar.fonts.body, width))
@@ -621,7 +754,7 @@ def references(card):
     model = cw.button(header, "Model   ▾", lambda: canvas_dropdown.show(card.ws, model), tone="flat", side="right")
     area = cw.frame(card.body, padx=11, pady=9)
     description = cw.label(cw.frame(area), "", color=cw.DIM, small=True)
-    description.configure(wraplength=340, justify="left")
+    description.configure(wraplength=px(340), justify="left")
     rows = cw.frame(area, pady=6)
     controls = cw.frame(area)
 
@@ -656,7 +789,7 @@ def references(card):
         for index, image in enumerate(values):
             row = cw.frame(rows, pady=2)
             label = bar.references.token(index) + "  " + image["name"]
-            ui.tip(cw.label(row, ui.ellipsize(label, bar.fonts.body, 204)), label)
+            ui.tip(cw.label(row, ui.ellipsize(label, bar.fonts.body, px(204))), label)
             remove = cw.symbol_button(row, "×", lambda k=image["id"]: bar.references._remove(k),
                                       side="right", enabled=not busy)
             ui.tip(remove, "Remove this reference")
@@ -680,7 +813,7 @@ def advanced(card):
     manual = tk.BooleanVar(area, "strength" in values)
     line = cw.frame(area, pady=(0, 7))
     cw.label(line, "Model")
-    model = cw.button(line, _method_text(bar, 246), lambda: canvas_dropdown.show(ws, model), side="right")
+    model = cw.button(line, _method_text(bar, px(246)), lambda: canvas_dropdown.show(ws, model), side="right")
     model.configure(justify="left")
     ui.tip(model, lambda _: bar.model_choice.get() or "Choose model")
     model_row = line
@@ -689,12 +822,12 @@ def advanced(card):
         hint += " Leave Change amount off."
     guidance = cw.frame(area, pady=(0, 5))
     note = cw.label(guidance, hint, small=True, color=cw.DIM)
-    note.configure(wraplength=320, justify="left")
+    note.configure(wraplength=px(320), justify="left")
     if mode == "fill":
         line = cw.frame(area, pady=(0, 7))
         cw.check(line, "Change amount", manual)
         tk.Scale(line, from_=0.01, to=1.0, resolution=0.01, orient="horizontal", variable=strength,
-                 command=lambda _: manual.set(True), length=165, highlightthickness=0, bd=0,
+                 command=lambda _: manual.set(True), length=px(165), highlightthickness=0, bd=0,
                  bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT, troughcolor=cw.FIELD).pack(side="right")
     row = cw.frame(area)
     cw.label(row, "Seed")
@@ -719,13 +852,13 @@ def advanced(card):
         if key == last:
             return
         last = key
-        _text(model, _method_text(bar, 246))
+        _text(model, _method_text(bar, px(246)))
         if cloud:
-            guidance.pack(after=model_row, fill="x", pady=(0, 5))
+            guidance.pack(after=model_row, fill="x", pady=px((0, 5)))
         else:
             guidance.pack_forget()
         if show_refs:
-            refs.pack(before=rule, fill="x", pady=(8, 0))
+            refs.pack(before=rule, fill="x", pady=px((8, 0)))
         else:
             refs.pack_forget()
 
@@ -771,6 +904,51 @@ def settings(card):
                          ("Generation", "generation"), ("Toolbar placement", "layout")):
         cw.button(card.body, text + "   ›", lambda k=target: card.ws.panel(k), tone="flat",
                   side="top", fill="x", padx=9, pady=2).configure(width=25, anchor="w")
+    from . import canvas_results
+
+    # Rate results: the stars and note on the results card, for the artist's own records. The next results card
+    # follows it (the panel cannot open while results wait).
+    bar = card.bar
+    cw.line(card.body)
+    area = cw.frame(card.body, padx=10, pady=(0, 8))
+    rate = tk.BooleanVar(area, canvas_results.rating_on(bar))
+
+    def change():
+        bar.prefs[canvas_results.RATE_RESULTS] = bool(rate.get())
+        bar._save_prefs()
+
+    ui.tip(cw.check(cw.frame(area), canvas_results.RATE_TITLE, rate, change), canvas_results.RATE_LINE)
+    line = cw.label(cw.frame(area), canvas_results.RATE_LINE, color=cw.DIM, small=True)
+    line.configure(wraplength=px(240), justify="left")
+    interface_size(card)
+
+
+def interface_size(card):
+    """Settings > Interface size: Automatic (the screen's scale) or a fixed size, kept in bar.json and used from the
+    next start, when the fonts, toolbars and cards are made at that size (scale.setup)."""
+    bar = card.bar
+    cw.line(card.body)
+    row = cw.frame(cw.frame(card.body, padx=10, pady=(0, 8)))
+    cw.label(row, INTERFACE_TITLE)
+    current = {"value": scale.chosen(bar.prefs)}
+
+    def apply(value):
+        if value == current["value"]:
+            return
+        current["value"] = value
+        if value == "auto":
+            bar.prefs.pop(scale.INTERFACE_SIZE, None)
+        else:
+            bar.prefs[scale.INTERFACE_SIZE] = value
+        bar._save_prefs()
+        _text(button, scale.label(value) + "   ▾")
+        card.ws.notice(INTERFACE_NEXT)
+
+    button = _choice(row, lambda: scale.label(current["value"]),
+                     lambda: [(scale.label(v), v) for v in ("auto", *scale.SIZES)], apply)
+    ui.tip(button, INTERFACE_TIP)
+    card.interface_size = button
+    return button
 
 
 def layout(card):

@@ -66,21 +66,22 @@ class TransferTests(unittest.TestCase):
         self.svc._job("generate", {"prompt": "Colors", "model": "test", "variations": 5,
                                   "_canvas_request": CanvasRequest(new_image=new)})
 
-    def test_layer_counter_and_binding_in_return_order(self):
+    def test_layer_counter_and_results_card_in_return_order(self):
         with patch.object(canvas_recents, "record", return_value=True) as record, \
                 patch.object(canvas_recents, "bind_batch", return_value=True, create=True) as bind:
             self.generate()
         state = self.svc.state
         self.assertEqual(state.state, "done", state.message)
         record.assert_called_once_with(self.svc, self.pngs, "Colors")
-        bind.assert_called_once()
-        service, document, ids = bind.call_args.args
-        self.assertIs(service, self.svc)
+        # Round 3 #26: the pictures wait on the results card; Recent switches them only after Keep all.
+        bind.assert_not_called()
+        document, ids = self.svc.image, tuple(layer.id for layer in self.svc.layers)
         self.assertEqual((document.name, document.index, ids), ("New", 0, (7, 12, 13, 14, 15)))
+        self.assertIs(self.svc._made_picture, document)
         self.assertEqual([s["transfer"] for s in self.events], [(i, 5) for i in range(1, 6)])
         self.assertEqual([s["fraction"] for s in self.events], [0, .2, .4, .6, .8])
         self.assertTrue(all(s["committing"] and "PhotoCraft" in s["text"] for s in self.events))
-        self.assertIn("Recent", state.message)
+        self.assertEqual(state.message, "5 pictures made.")
         self.assertEqual(state.snapshot()["fraction"], 1)
         self.assertIsNone(state.snapshot()["transfer"])
         self.assertIsNone(self.bridge.on_transfer)
@@ -131,7 +132,9 @@ class TransferTests(unittest.TestCase):
                 patch.object(canvas_recents, "bind_batch", side_effect=ValueError("stale"), create=True) as bind:
             self.generate(new=False)
         self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
-        bind.assert_called_once_with(self.svc, image, (11, 12, 13, 14, 15))
+        bind.assert_not_called()   # round 3 #26: the results card has them; Keep all links Recent
+        self.assertEqual(tuple(layer.id for layer in self.svc.layers), (11, 12, 13, 14, 15))
+        self.assertIsNone(self.svc._made_picture)   # the artist's picture: Discard deletes layers, never closes it
         self.assertNotIn("Recent", self.svc.state.message)
         self.assertEqual([s["committing"] for s in self.events], [False, True])
         self.assertIn("Preparing", self.events[0]["text"])

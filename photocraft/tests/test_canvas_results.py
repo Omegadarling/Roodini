@@ -56,6 +56,7 @@ class ReviewTests(unittest.TestCase):
             service=self.service, profile=self.profile, fonts=ui.fonts(self.root), go=SimpleNamespace(disabled=False),
             generate=Mock(), tab=SimpleNamespace(get=lambda: "fill"),
             call_soon=lambda fn, *args: self.callbacks.put((fn, args)),
+            prefs={canvas_results.RATE_RESULTS: True},  # the stars and note are behind Rate results (round 3)
         )
         self.ws = SimpleNamespace(width=1440, height=900, mode="fill", panel=Mock(),
                                   sync=Mock(), notice=Mock(), submit=Mock())
@@ -103,13 +104,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(review.page, 2)
         self.assertEqual(len(review.strip.winfo_children()), 3)
         self.service.show_variation.assert_not_called()
-        self.ws.pins, self.ws.pin, self.ws.reset = {}, Mock(), Mock()
-        self.card.point = (832, 502)
-        review.pin.invoke()
-        self.ws.pin.assert_called_once_with(self.card)
-        self.ws.pins["results"] = [0.7, 0.6]
-        review.pin.invoke()
-        self.ws.reset.assert_called_once_with("results")
+        self.assertFalse(hasattr(review, "pin"))  # the pin is in the card's right-click menu (round 3)
         for width in (480, 680):
             card = self.make_card()
             self.ws.width = width
@@ -158,7 +153,7 @@ class ReviewTests(unittest.TestCase):
                 review.stars[2].invoke()
                 self.assertEqual(review.rating, 3)
                 self.assertEqual([b["text"] for b in review.stars], list("★★★☆☆"))
-                for b in [review.pin, *review.stars]:
+                for b in review.stars:
                     check_symbol(b)
                 review.stars[2].invoke()
                 self.assertEqual(review.rating, 0)

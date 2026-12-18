@@ -24,7 +24,7 @@ except ImportError as err:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
 
-from openfill_photocraft import ui  # noqa: E402
+from openfill_photocraft import scale, ui  # noqa: E402
 from openfill_photocraft.bar import Bar  # noqa: E402
 from openfill_photocraft.select_view import AWAY, AWAY_CLICK, pointer_is_followed  # noqa: E402
 from openfill_photocraft.selection import STALE  # noqa: E402
@@ -87,6 +87,7 @@ class LazySelectPreviewTests(unittest.TestCase):
             patch("openfill_photocraft.bar.Refresher", return_value=refresher),
             patch("openfill_photocraft.tether.Tether"),
             patch("openfill_photocraft.ui.make_borderless", return_value=False),
+            patch.object(scale, "screen_aware", return_value=False),
             patch.object(Bar, "_tick", lambda self: None),
             patch.object(Bar, "_drain", lambda self: None),
             patch.object(Bar, "_place", lambda self: self.root.withdraw()),

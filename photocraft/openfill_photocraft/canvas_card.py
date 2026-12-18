@@ -7,6 +7,7 @@ import tkinter as tk
 
 from . import ui
 from .canvas_strip import BG, DIM, LINE, SETTLE, SLACK, moved
+from .scale import px
 
 # Put first in the bind tags of every widget of a card that is settling, so a press
 # reaches neither the button under it nor the card's own drag handling.
@@ -101,8 +102,8 @@ class Card:
         view.pack(padx=1, pady=1, fill="both", expand=True)
         self.body = tk.Frame(view, bg=BG, bd=0)
         self.item = view.create_window(0, 0, anchor="nw", window=self.body)
-        self.vertical = tk.Scrollbar(w, orient="vertical", command=view.yview, width=11)
-        self.horizontal = tk.Scrollbar(w, orient="horizontal", command=view.xview, width=11)
+        self.vertical = tk.Scrollbar(w, orient="vertical", command=view.yview, width=px(11))
+        self.horizontal = tk.Scrollbar(w, orient="horizontal", command=view.xview, width=px(11))
         view.configure(yscrollcommand=self.vertical.set, xscrollcommand=self.horizontal.set)
         # Binding to the toplevel includes descendants, even dynamically inserted rows.
         w.bind("<ButtonPress-1>", self.down, add="+")
@@ -144,10 +145,10 @@ class Card:
         return "break"
 
     def pin_toggle(self):
+        """Keep this panel open when switching tools, or this menu after choosing (its right-click menu)."""
         self.pinned = not self.pinned
         self.bar.prefs["canvasPin_" + self.name] = self.pinned
         self.bar._save_prefs()
-        self.pin_button.configure(text="◆" if self.pinned else "◇")
 
     def close(self):
         if self.ws.side is self:
@@ -210,11 +211,12 @@ class Card:
 
     def _fit(self, preferred=None, footer=0):
         width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
-        max_w, max_h = max(80, self.ws.width - 12), max(80, self.ws.height - 16 - footer)
-        v = 13 if height + 2 > max_h else 0
-        h = 13 if width + v + 2 > max_w else 0
+        max_w, max_h = max(px(80), self.ws.width - px(12)), max(px(80), self.ws.height - px(16) - footer)
+        bar = px(13)  # a scrollbar's room
+        v = bar if height + 2 > max_h else 0
+        h = bar if width + v + 2 > max_w else 0
         if height + h + 2 > max_h:
-            v = 13
+            v = bar
         if preferred:
             width = max(width, min(max_w, preferred[0]) - v - 2)
             height = max(height, min(max_h, preferred[1] - footer) - h - 2)
@@ -336,7 +338,7 @@ class Card:
 class ModelsCard(Card):
     """Resize the model manager without rebuilding its search field or model list."""
 
-    GRIP_HEIGHT = 19
+    GRIP_HEIGHT = 19  # design pixels
 
     @staticmethod
     def saved_size(prefs):
@@ -351,9 +353,9 @@ class ModelsCard(Card):
         # The default position is near the right edge. A left grip lets the window
         # grow into the canvas without first moving the whole panel.
         footer = tk.Frame(self.window, bg=BG, bd=0)
-        footer.place(x=1, rely=1, y=-1, anchor="sw", relwidth=1, width=-2, height=self.GRIP_HEIGHT)
+        footer.place(x=1, rely=1, y=-1, anchor="sw", relwidth=1, width=-2, height=px(self.GRIP_HEIGHT))
         for direction, edge in [(-1, "left"), (1, "right")]:
-            grip = tk.Canvas(footer, bg=BG, width=24, bd=0, highlightthickness=0)
+            grip = tk.Canvas(footer, bg=BG, width=px(24), bd=0, highlightthickness=0)
             try:
                 grip.configure(cursor=f"bottom_{edge}_corner")
             except tk.TclError:
@@ -361,9 +363,9 @@ class ModelsCard(Card):
                 grip.configure(cursor="arrow")
             grip.pack(side=edge, fill="y")
             self.grips[direction] = grip
-            x = 21 if direction > 0 else 3
-            for offset in (4, 8, 12):
-                grip.create_line(x - direction * offset, 15, x, 15 - offset, width=2, fill=DIM)
+            x = px(21 if direction > 0 else 3)
+            for offset in px((4, 8, 12)):
+                grip.create_line(x - direction * offset, px(15), x, px(15) - offset, width=px(2), fill=DIM)
             ui.tip(grip, "Drag either bottom corner to resize Manage models.")
         if self.window.tk.call("tk", "windowingsystem") == "x11":
             self.window.bind("<Button-4>", self.wheel, add="+")
@@ -386,11 +388,11 @@ class ModelsCard(Card):
 
     def measure(self):
         self.body.update_idletasks()
-        preferred = self.ws.models_size or (520, min(950, round(self.ws.height * 0.84)))
+        preferred = self.ws.models_size or (px(520), min(px(950), round(self.ws.height * 0.84)))
         return self._resize(*preferred)
 
     def _resize(self, width, height):
-        return self._fit((max(430, width), max(440, height)), self.GRIP_HEIGHT)
+        return self._fit((max(px(430), width), max(px(440), height)), px(self.GRIP_HEIGHT))
 
     def down(self, event):
         if not self.point or event.widget not in self.grips.values():

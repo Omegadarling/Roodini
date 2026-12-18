@@ -24,13 +24,14 @@ from PIL import Image, ImageDraw
 from openfill.config import model_visible
 from openfill.remote_models import H3_IMAGE_ID
 
-from . import canvas_cloud, edit_plan, engine_link, generate_size, layer_scope, sharpness, ui
+from . import canvas_cloud, edit_plan, engine_link, generate_size, layer_scope, scale, sharpness, ui
 from . import generate as gen
 from .cast import OPTION as CAST_OPTION
 from .edit_plan import AUTO_EDIT
 from .menu import Watcher
 from .modelinfo import choose_card_line, download_card_line, hardware_line, needed_by
 from .removal_advice import AUTO, SCENE_PLACEHOLDER, removal_scenes, selection_hint
+from .scale import px
 from .selection_advice import area_label
 from .service import REMOVE_SELECTION, TEXTURE_LABEL, TEXTURE_REMOVAL, Service
 from .tips import CONTROLS
@@ -488,12 +489,16 @@ class Bar:
         self.refresher = Refresher(service, profile / "bar-models.json")
         self.wrap = CW
         self.colors = {"BG": BG, "OK": OK, "BAD": BAD, "DIM": DIM, "TEXT": TEXT, "WARN": WARN}
+        # The screen's real pixels before the first window (Windows), so OpenFill's letters are as sharp as
+        # PhotoCraft's; every size then follows the screen's scale or the Interface size setting (scale.setup).
+        scale.screen_aware()
         self.root = tk.Tk(className="OpenFill")
         self.root.withdraw()  # Shared controls live here. Only Canvas toplevels are ever mapped.
         self.root.title("OpenFill")
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
+        scale.setup(self.root, self.prefs)
         self.fonts = ui.fonts(self.root)
         self.small = self.fonts.small
         self.bold = self.fonts.bold
@@ -812,19 +817,20 @@ class Bar:
         ui.make_borderless(self.pill, keyboard=True)
         self.pill.attributes("-topmost", True)  # dropped when tied to PhotoCraft (Windows)
         self.pill.withdraw()
+        side = px(42)
         self.pill_canvas = tk.Canvas(
-            self.pill, width=42, height=42, bg=PANEL, bd=0, highlightthickness=0, cursor="hand2"
+            self.pill, width=side, height=side, bg=PANEL, bd=0, highlightthickness=0, cursor="hand2"
         )
         self.pill_canvas.pack()
         self.pill_canvas.bind("<ButtonPress-1>", self._pill_press)
         self.pill_canvas.bind("<B1-Motion>", self._pill_drag)
         self.pill_canvas.bind("<ButtonRelease-1>", self._pill_release)
         self.gui_hidden = self.canvas_waiting = False
-        self._joey_offset = (24, 64)
+        self._joey_offset = px((24, 64))
         self._pill_grab: tuple[int, int, int, int] | None = None
-        self.pill_canvas.create_rectangle(0, 0, 41, 41, outline=LINE, fill=PANEL)
-        self.pill_canvas.create_image(21, 21, image=ui.app_icon(28, PANEL))
-        self._pill_width = 42
+        self.pill_canvas.create_rectangle(0, 0, side - 1, side - 1, outline=LINE, fill=PANEL)
+        self.pill_canvas.create_image(side // 2, side // 2, image=ui.app_icon(px(28), PANEL))
+        self._pill_width = side
         if self.root.tk.call("tk", "windowingsystem") == "aqua":
             try:
                 # Keep a key window, but remove the traffic lights from the tiny tile.
@@ -832,7 +838,7 @@ class Bar:
                 self.pill.attributes("-appearance", "dark")
             except tk.TclError:
                 # Older Aqua needs room for its standard title bar controls.
-                self._pill_width = 100
+                self._pill_width = px(100)
 
     def _pill_press(self, event) -> None:
         self._pill_grab = (event.x_root, event.y_root, self.pill.winfo_x(), self.pill.winfo_y())
@@ -981,9 +987,10 @@ class Bar:
         if point is None:
             dx, dy = self._joey_offset
             point = left + dx, top + dy
-        x, y = clamp(bounds, (self._pill_width, 42), point)
+        side = px(42)
+        x, y = clamp(bounds, (self._pill_width, side), point)
         self._joey_offset = x - left, y - top
-        self.pill.geometry(f"{self._pill_width}x42+{x}+{y}")
+        self.pill.geometry(f"{self._pill_width}x{side}+{x}+{y}")
 
     def _show_joey(self, *, waiting=False):
         """A small editor can recover automatically. A user hide waits for a click or hotkey."""
@@ -995,7 +1002,7 @@ class Bar:
         point = None
         if strip and strip.point is not None:
             x, y = strip.point
-            point = x + 7, y + 6
+            point = x + px(7), y + px(6)
         self._position_joey(point)
         ws.conceal()
         self.pill.deiconify()

@@ -74,6 +74,7 @@ class Editor:
         self.views_in_history = False
         self.cap = None  # PhotoCraft's limit of History states (performance.historyStates): the oldest goes
         self.multi_select = True  # layer.select {"layers": [...]} and layer.delete of every selected layer
+        self.confirm_folders = True  # deleting a folder without its layers waits for the Delete Group dialog
         doc = self._new_doc("photo.pcraft", SIZE, layers, path="C:/art/photo.pcraft")
         doc["active"] = active
         self._step(doc, "Open")
@@ -165,6 +166,18 @@ class Editor:
             new["children"] = [self._clone(child, doc) for child in row["children"]]
             doc["open"][new["id"]] = True  # a new folder comes in open
         return new
+
+    def asks_for_folder(self, doc, chosen):
+        """PhotoCraft (live, round 3): layer.delete of a folder that still holds a layer not deleted with it opens its
+        Delete Group dialog and deletes nothing; the reply says {"confirmationPending": true, "dialog": id}. A folder
+        selected together with every layer in it goes at once. ``confirm_folders`` False: the artist answered."""
+        if not self.confirm_folders:
+            return False
+        for layer_id in chosen:
+            row = self.row(layer_id, doc)
+            if any(child["id"] not in chosen for child, _, _ in self.rows(row.get("children") or [])):
+                return True
+        return False
 
     def _remove(self, doc, layer_id):
         siblings, k, _ = self.find(doc, layer_id)
@@ -269,14 +282,22 @@ class Editor:
             return {}
         if command == "layer.delete" and "layer" not in p:  # every selected layer, one step
             assert self.multi_select
-            for layer_id in doc.get("selected") or [doc["active"]]:
-                self._remove(doc, layer_id)
+            chosen = list(doc.get("selected") or [doc["active"]])
+            if self.asks_for_folder(doc, chosen):
+                return {"confirmationPending": True, "dialog": 1}
+            inside = {child["id"] for layer_id in chosen
+                      for child, _, _ in self.rows(self.row(layer_id, doc).get("children") or [])}
+            for layer_id in chosen:
+                if layer_id not in inside:  # a layer in a chosen folder goes with it
+                    self._remove(doc, layer_id)
             doc["selected"] = []
             if doc["active"] not in {row["id"] for row, _, _ in self.rows(doc["layers"])}:
                 doc["active"] = doc["layers"][0]["id"]
             self._step(doc, "Delete Layers")
             return {}
         if command == "layer.delete":
+            if self.asks_for_folder(doc, [p["layer"]]):
+                return {"confirmationPending": True, "dialog": 1}
             self._remove(doc, p["layer"])
             if doc["active"] not in {row["id"] for row, _, _ in self.rows(doc["layers"])}:
                 doc["active"] = doc["layers"][0]["id"]

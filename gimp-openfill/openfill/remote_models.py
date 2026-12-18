@@ -730,11 +730,16 @@ def discover(
         # Start the longest check first but keep the published preference order.
         order = sorted(families, key=lambda pair: pair[1] is not _discover_ideogram46)
         checks = {family: pool.submit(lookup, scan, source_label) for family, lookup in order}
-        for family, _lookup in families:
-            try:
-                entries.extend(checks[family].result())
-            except Exception as err:
-                problems.append(f"{family}: {err}")
+        try:
+            for family, _lookup in families:
+                try:
+                    entries.extend(checks[family].result())
+                except Exception as err:
+                    problems.append(f"{family}: {err}")
+        finally:
+            # A failed family's error stays in its future, and its traceback holds this frame and every caller's
+            # (a job's pictures, through f_back): a cycle only the garbage collector frees. Drop the futures here.
+            checks.clear()
     if not entries:
         details = (
             "; ".join(problems) or "No verified FIBO, SDXL, or Qwen Image 2.1 checkpoint is visible to this server."

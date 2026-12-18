@@ -27,32 +27,30 @@ class LongDraftTests(words.Fixture):
         ws = self.ws
         ws.drafts["fill"].set(LONG)
         strip = ws.strips["operations"]
-        with patch.object(tk.Entry, "focus_force", autospec=True):
+        with patch.object(tk.Text, "focus_force", autospec=True):
             strip._down(words.event(words.TOOLS["fill"], 27))
             strip._up(words.event(words.TOOLS["fill"], 27))
         field = ws.main.field
-        self.assertEqual(field.index("insert"), len(LONG))
+        # Edit's prompt is a box of lines since round 3: the cursor after the last letter, and in view.
+        self.assertEqual(field.index("insert"), field.index("end-1c"))
+        self.assertEqual(field.get(), LONG)
         # The test windows are never mapped, but the card body sits in a canvas window item, which gives the box
         # its real laid-out width.
         field.update_idletasks()
         self.assertGreater(field.winfo_width(), 100)
-        inset = int(field["bd"]) + int(field["highlightthickness"])
-        last_in_view = field.index(f"@{field.winfo_width() - inset - 1}")
-        self.assertGreaterEqual(last_in_view + 1, field.index("insert"),
-                                f"cursor at {field.index('insert')}, box shows up to {last_in_view}, "
-                                f"xview {field.xview()}")
+        self.assertIsNotNone(field.bbox("insert"), f"cursor at {field.index('insert')}, yview {field.yview()}")
 
     def test_a_short_draft_still_starts_at_the_left_edge(self):
         ws = self.ws
         ws.drafts["fill"].set("a red coat")
         strip = ws.strips["operations"]
-        with patch.object(tk.Entry, "focus_force", autospec=True):
+        with patch.object(tk.Text, "focus_force", autospec=True):
             strip._down(words.event(words.TOOLS["fill"], 27))
             strip._up(words.event(words.TOOLS["fill"], 27))
         field = ws.main.field
         field.update_idletasks()
-        self.assertEqual(field.xview()[0], 0.0)
-        self.assertEqual(field.index("insert"), len("a red coat"))
+        self.assertEqual(field.yview()[0], 0.0)
+        self.assertEqual(field.index("insert"), "1.10")
 
 
 class NumberPasteTests(unittest.TestCase):

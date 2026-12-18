@@ -365,6 +365,11 @@ class ViewTests(unittest.TestCase):
         del missing["window"]
         for broken in (rotated, pending, missing):
             self.assertIsNone(menu.view_of(broken, active, broken["session"]["documents"]))
+        # The current PhotoCraft (live, round 3) sends no "arrange": its view is read. Floating in a window it sends no
+        # "canvas.0" (refused above as rects=False).
+        current = inspect_reply()
+        del current["view"]["arrange"]
+        self.assertEqual(menu.view_of(current, active, current["session"]["documents"])["zoom"], 0.5)
         # Two pictures of one size: the view at the tab's place.
         twins = inspect_reply()
         twins["session"]["documents"][0].update(width=4000, height=3000)
@@ -414,8 +419,8 @@ class ViewTests(unittest.TestCase):
 
 class LayoutTests(unittest.TestCase):
     bounds = (0, 0, 1920, 1080)
-    sizes = {"operations": (520, 54), "engine": (230, 48), "document": (246, 40), "tools": (186, 40),
-             "results": (760, 150)}
+    # The one bar (round 3 #20): no file-name or Undo bar.
+    sizes = {"operations": (520, 54), "engine": (230, 48), "results": (760, 150)}
 
     def test_a_spot_over_the_usual_place_puts_the_card_at_the_top(self):
         usual = canvas_layout.positions(self.bounds, self.sizes)["results"]

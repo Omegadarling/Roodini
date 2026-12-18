@@ -589,7 +589,9 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(len(doc.layers), 2)
         self.assertEqual(doc.history, [*base, "Generate"])
         self.assertEqual(svc.app.pictures[0][1], "generate")
-        self.assertEqual(svc.layers, [])  # no picker: the layer simply goes in
+        # Round 3 #26: the new layer waits on the results card, as an edit does.
+        self.assertEqual([layer.id for layer in svc.layers], [doc.layers[-1]["id"]])
+        self.assertEqual(svc._choice_kind, "generate")
 
     def test_a_change_while_it_generates_puts_the_layer_on_top_without_a_question(self):
         for change in ("move_layer", "draw_selection", "undo_and_paint_again"):

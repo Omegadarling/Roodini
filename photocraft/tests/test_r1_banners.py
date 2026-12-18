@@ -403,7 +403,7 @@ class GenerateCardTests(unittest.TestCase):
     """The Canvas Generate card on a withdrawn Tk window, with a pretend editor."""
 
     def setUp(self):
-        from openfill_photocraft import ui
+        from openfill_photocraft import scale, ui
         from openfill_photocraft.bar import Bar
         from openfill_photocraft.engine_routes import EngineRoutes
         from openfill_photocraft.references import ReferenceImages
@@ -476,7 +476,8 @@ class GenerateCardTests(unittest.TestCase):
         self.tether.available, self.tether.hwnd = True, 123
         self.tether.attach.return_value = True
         self.tether.rect.return_value = (0, 0, 1920, 1080)
-        self.bar = Bar(service, watcher, "", folder)
+        with patch.object(scale, "screen_aware", return_value=False):  # sizes as at 100% on any screen: a Bar would make the process see a 125% screen's pixels
+            self.bar = Bar(service, watcher, "", folder)
         self.canvas = self.bar.canvas_bars
 
     def free_widgets(self):

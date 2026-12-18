@@ -10,6 +10,7 @@ worker thread and keeps the variations of the last job for the picker.
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import re
 import threading
@@ -35,6 +36,7 @@ from . import (
     engine_link,
     generate,
     generate_size,
+    keep_order,
     layer_scope,
     outcome,
     outpaint,
@@ -160,9 +162,49 @@ MORE_ELSEWHERE = "Go back to {name} to add more results."
 TWO_ALIKE = "Two open pictures look the same, so OpenFill changed neither. Close one of them and try again."
 TWO_ALIKE_JOB = "Two open pictures look the same, so OpenFill added the results to neither."
 CANVAS_STAYS = "The canvas keeps its new size, because the picture changed after Expand."
+# + More after an Expand is greyed with this where it cannot add to the results (Service.expand_more).
+EXPAND_ONE = "This Expand cannot make more results. To try again, press Discard, then Expand."
 LAYERS_CHANGED = "The result layers changed. Check the Layers panel in PhotoCraft."
+# Generate's results card for a new picture it made (round 3 #26): Discard closes that picture without saving, unless
+# it changed since; a picture PhotoCraft would not delete stays as a hidden layer.
+MADE_CLOSED = "Discarded. The new picture was closed without saving."
+MADE_STAYS = ("The new picture changed after it was made, so it stays open. "
+              "Close it in PhotoCraft if you do not want it.")
+MADE_HIDDEN = "Kept. PhotoCraft would not delete the other pictures, so they stay as hidden layers."
+# Change this one: Keep the picture, select all of it, then Edit. When the Select All did not happen.
+CHANGE_SELECT = "Kept. Choose Select All in PhotoCraft, then describe the change."
+CHANGE_NONE = "There is no generated picture to change."
 NOTE_LEVELS = ("warn", "done", "info")
 TOOLS = ("generate", "fill", "select", "remove", "expand")
+# Results that Discard or Keep took out stay in OpenFill's memory until the next run starts, for Bring back
+# (Service.bring_back): the last set only, and only while its pixels, masks and selection come to at most this many
+# bytes. The set was already in memory while its card was open, and it goes when the next run starts, before that run
+# reads the picture, so keeping it never raises the companion's peak. 512 MiB holds the largest batch OpenFill makes of
+# a 24-megapixel photo (five whole-picture results of 96 MB each and their 24 MB selection); a larger set is let go.
+# Nothing is kept on ComfyUI, which deletes a job's discarded results on this computer when the job ends.
+SET_ASIDE_LIMIT = 512 * 1024 * 1024
+# A run that let go of this many bytes of results, or made as many, asks for one garbage collection on the Tk thread at
+# the next quiet moment (Service._mark_collect): a whole-picture result of a 12-megapixel photo is 48 MiB.
+COLLECT_AFTER = 64 * 1024 * 1024
+NOTHING_TO_BRING = "There is nothing to bring back. Results are kept only until you run again."
+BRING_CLOSED = "The picture these results were made in is closed, so they cannot come back."
+BRING_RESIZED = "The picture changed size since these results were made, so they cannot come back."
+BRING_FIRST = "Keep or discard the current results first."
+BRING_WAIT = "Wait for the current job to finish."
+# Stop and use this one: Automatic stops the candidates it has not finished and offers the ones it has.
+NOTHING_FINISHED = "No result is finished yet. Cancel stops the job."
+
+
+def STOPPED_EARLY(n):  # noqa: N802 - a sentence, as the constants around it
+    return ("You stopped Automatic early. " + _plural(n, "This is the result it had finished.",
+                                                      "These are the results it had finished."))
+
+
+def ASIDE_WORDS(how, n):  # noqa: N802 - a sentence
+    """The line a Discard or a Keep leaves when the results it took out can come back (Bring back)."""
+    head = {"kept": _plural(n, "The other result was taken out.", "The other results were taken out."),
+            "held": DISCARDED}.get(how, _plural(n, "Result discarded.", "Results discarded."))
+    return f"{head} You can bring {_plural(n, 'it', 'them')} back until you run again."
 
 
 class Busy(RuntimeError):
@@ -187,6 +229,10 @@ class JobState:
     preview_seq: int = 0
     preview_rect: tuple[int, int, int, int] | None = None  # the region a preview frame shows (job's first canvas)
     candidate_at: float | None = None  # hold the first finished candidate while alternatives render
+    # How many of an Automatic job's candidates are finished while it works on more, and whether the artist asked to
+    # stop there and use them (Service.use_finished, the progress card's Stop and use this one).
+    candidates_done: int = 0
+    use_finished: bool = False
     cancel_requested: bool = False
     local_removal: bool = False
     engine_lost: bool = False  # the job ended because its computer stopped answering
@@ -208,6 +254,9 @@ class JobState:
     review_note_seq: int = 0
     review_where: str = ""
     more_blocked: str = ""
+    # A Discard left Generate's new picture open because it changed (MADE_STAYS): true until that picture is closed,
+    # so the tool's line that says so goes with it (Service._look_made_left).
+    made_stays: bool = False
     # The results are finished (``Service._mark_ready``): from then on Cancel and Esc never throw them away, only a
     # Discard does. ``held``: what the waiting card asks or waits for (a key of CHOICES, "" while nothing is held),
     # about ``held_count`` results in the picture ``held_name``.
@@ -263,11 +312,14 @@ class JobState:
                 "removalSummary": self.removal_summary,
                 "notices": list(self.notices[-5:]),
                 "committing": self.committing,
+                "candidatesDone": self.candidates_done,
+                "usingFinished": self.use_finished,
                 "engineLost": self.engine_lost,
                 "finished": self.finished,
                 "reviewNote": {"seq": self.review_note_seq, "text": self.review_note},
                 "reviewWhere": self.review_where,
                 "moreBlocked": self.more_blocked,
+                "madeStays": self.made_stays,
                 "ready": self.ready,
                 "held": self.held,
                 "heldCount": self.held_count,
@@ -324,7 +376,8 @@ class WebRunner:
             self.state.preview_seq += 1
 
     def _cancelled(self) -> bool:
-        return self.state.cancel_requested
+        # Stop and use this one stops the candidate being made the way Cancel does; the finished ones are kept.
+        return self.state.cancel_requested or getattr(self.state, "use_finished", False)
 
     def next_round(self) -> None:
         pass
@@ -398,6 +451,17 @@ class Service:
         self._review_len: int | None = None
         self._last_batch: dict[str, Any] | None = None
         self._redo_looks = 0
+        # + More's results an Undo took off the card while the first ones stayed, newest last, for Redo to bring back
+        # (_drop_results, _look_for_part_redo), and the looks in a row that saw the newest back.
+        self._undone_parts: list[dict[str, Any]] = []
+        self._part_looks = 0
+        # Generate's new picture a Discard left open (MADE_STAYS), until the watcher sees it closed (_look_made_left).
+        self._made_left: PCImage | None = None
+        self._made_looks = 0
+        # Runs ``fn`` on the Tk thread (Bar.call_soon), set by the launcher; None without OpenFill's windows. A run that
+        # let go of a large batch asks for one garbage collection there at a quiet moment (_collect_when_quiet).
+        self.ui_call = None
+        self._collect_due = False
         # The waiting batch's changed spot and its original, from memory (spot.Review): thumbnails, Compare and Hold.
         self.review = None
         # The selection outline OpenFill hides while results wait, and puts back (uncover.Uncover).
@@ -859,6 +923,7 @@ class Service:
             self._cloud_active = manual  # Cancel must not interrupt an unrelated ComfyUI job.
             self.state.fraction, self.state.started, self.state.finished = 0.0, time.time(), 0.0
             self.state.cancel_requested = False
+            self.state.candidates_done, self.state.use_finished = 0, False
             self.state.committing = False
             self.state.transfer = None
             self.state.ready, self.state.held, self.state.held_count, self.state.held_name = False, "", 0, ""
@@ -879,8 +944,8 @@ class Service:
         stopped, on OpenFill's own engine too: never another person's job, never a model download. Finished results
         are never thrown away here: once they are ready, only Discard on the waiting card does that (``decide``)."""
         with self.state.lock:
-            if self.state.ready:
-                return
+            if self.state.ready or getattr(self.state, "use_finished", False):
+                return  # finished, or Stop and use this one: the finished candidates are kept
             committing = self.state.committing
             local_removal = self.state.local_removal
             selecting = self.state.kind == "select"
@@ -899,6 +964,37 @@ class Service:
             return  # nothing was sent to a computer, or the job has already ended
         self._stopping = threading.Thread(target=self._stop, args=(backend,), name="openfill-cancel", daemon=True)
         self._stopping.start()
+
+    def use_finished(self) -> None:
+        """Stop and use this one: while Automatic still works on more candidates, stop the ones it has not finished and
+        offer the finished ones on the usual results card. The candidate being made is stopped on its computer as
+        Cancel stops it (the job's own wait sees ``WebRunner._cancelled``; the computer is told in the background), and
+        the finished candidates go in as if Automatic had planned no more (``_remove_auto``, ``_edit_auto``)."""
+        with self.state.lock:
+            if self.state.state != "running" or self.state.ready or self.state.committing:
+                return
+            if self.state.cancel_requested or self.state.use_finished:
+                return
+            if getattr(self.state, "candidates_done", 0) < 1:
+                raise RuntimeError(NOTHING_FINISHED)
+            self.state.use_finished = True
+            self.state.clear_preview_locked()
+        if getattr(self.state, "local_removal", False) or getattr(self, "_cloud_active", False):
+            return
+        backend = getattr(getattr(self, "_job_app", self.app), "_active_backend", None)
+        job = getattr(self, "_thread", None)
+        if backend is not None and job is not None and job.is_alive():
+            threading.Thread(target=self._stop, args=(backend,), name="openfill-use-finished", daemon=True).start()
+
+    def _using_finished(self) -> bool:
+        """The artist pressed Stop and use this one (``use_finished``), and no Cancel since."""
+        state = self.state
+        return bool(getattr(state, "use_finished", False)) and not state.cancel_requested
+
+    def _candidates(self, count: int) -> None:
+        """How many of an Automatic job's candidates are finished: from one on, Stop and use this one is offered."""
+        with self.state.lock:
+            self.state.candidates_done = int(count)
 
     @staticmethod
     def _stop(backend) -> None:
@@ -924,8 +1020,17 @@ class Service:
         draft = None
         image = None
         made = None  # a new picture the results opened in (_as_new_picture)
+        layers = previous = None  # read by the held Discard below (_set_aside) once the results were finished
+        let_go = self._held_bytes((getattr(self, "_aside", None) or {}).get("layers") or [])
+        self._aside = None  # the next run: results Discard or Keep took out can no longer be brought back
+        self._made_left = None  # a run clears the tool's line that said Generate's new picture stays open
+        with self.state.lock:
+            self.state.made_stays = False
         if kind != "select":
+            let_go += self._held_bytes((getattr(self, "_last_batch", None) or {}).get("layers") or [])
             self._last_batch = None  # a run in PhotoCraft: Redo of results an Undo took away no longer brings them back
+            self._undone_parts = []  # nor + More's results an Undo took off the card
+            self._order_kind = ""  # the kind of edit an Automatic run of this job orders its results by (keep_order)
         app = getattr(self, "_job_app", self.app)
         use_document = not new_image and (kind != "txt2img" or p.get("target") == "layer")
         warming = (
@@ -982,7 +1087,7 @@ class Service:
                 from .selection import active
                 active(self.client, request.document)
             generated_count = 0
-            batch_bound = False
+            generated_in = None  # the picture Generate's pictures went into: their results card's (round 3 #26)
             if kind == generate.KIND:
                 from . import canvas_recents
 
@@ -991,21 +1096,23 @@ class Service:
                         self.state.transfer = label, current, count
 
                 def created(images, document=None, layer_ids=()):
-                    nonlocal generated_count, batch_bound
+                    # Recent keeps the batch's thumbnails. They switch pictures again only after Keep all
+                    # (_link_recent): until then the results card switches them, and Keep may delete some.
+                    nonlocal generated_count, generated_in
                     generated_count = len(images)
+                    generated_in = document
                     if request:
                         try:
-                            complete = canvas_recents.record(self, images, p["prompt"])
-                            if (complete and document is not None and generated_count == len(layer_ids) > 1
-                                    and all(type(key) is int for key in layer_ids)
-                                    and len(set(layer_ids)) == generated_count):
-                                batch_bound = canvas_recents.bind_batch(self, document, layer_ids)
+                            canvas_recents.record(self, images, p["prompt"])
                         except Exception:  # The document was delivered even if a preview failed.
                             self.app.log.debug("Could not attach recent generation previews.", exc_info=True)
 
                 self.bridge.on_transfer = transfer
                 self.bridge.on_canvas_image = created
             image = self.bridge.active_image() if use_document else None
+            first_image = image
+            if kind == generate.KIND and image is not None and p.get("wholePicture") is True:
+                image.whole = True  # "Whole picture" with a selection: the layer fills the canvas, unmasked
             if kind not in ("txt2img", generate.KIND) and image is None:
                 raise RuntimeError(NO_PICTURE)
             if image is not None and isinstance(getattr(image, "name", None), str):
@@ -1026,10 +1133,13 @@ class Service:
             if more and self._follow_now() == "alike":
                 raise RuntimeError(TWO_ALIKE)
             previous = list(getattr(self, "layers", []))
-            if previous and expanding:
+            # + More after an Expand on a shared computer: more results of the frame the first run drew, on top of
+            # them in the grown canvas (expand_more).
+            frame = getattr(self, "_expand_frame", None) if previous and expanding else None
+            if previous and expanding and (self.expand_more() or tuple(request.margins) != frame["margins"]):
                 raise RuntimeError("Keep or discard the current choices before expanding.")
             if previous:
-                if kind != "fill" or self._choice_kind != "fill" or image is None:
+                if kind != "fill" or self._choice_kind != ("expand" if frame else "fill") or image is None:
                     raise RuntimeError("Keep or discard the current choices before starting a different tool.")
                 if (image.index, image.name) != (self.image.index, self.image.name):
                     raise RuntimeError("Keep or discard the current choices before generating on another document.")
@@ -1057,8 +1167,31 @@ class Service:
             seed = int(p.get("seed", -1))
             variations = int(p.get("variations", 1))
             model = str(p.get("model") or "active")
+            expanded = None
+            new_frame = None
             if expanding:
-                draft = canvas_work.render(self, image, app, p, seed, variations, model, request)
+                draft = canvas_work.render(self, image, app, p, seed, variations, model, request, frame=frame,
+                                           first=len(previous))
+                expanded = list(draft.pending)
+                if frame is not None:
+                    # The canvas grew with the first results: these go into the picture as it is, above them.
+                    image.layers.extend(draft.pending)
+                    image.pending, image.pending_group = draft.pending, draft.pending_group
+                    image.rgb_profile = draft.rgb_profile or getattr(image, "rgb_profile", None)
+                    source = frame.get("source")
+                    if isinstance(source, tuple) and len(source) == 2 and getattr(image, "source", None) is None:
+                        # The first run's read of the picture, which now lies at the margins in this grown canvas:
+                        # the card's thumbnails and Compare then show every result of the batch (_make_review).
+                        picture, at = source
+                        shift = tuple(getattr(image, "shift", (0, 0)) or (0, 0))
+                        image.source = (picture, (at[0] + shift[0] - frame["margins"][0],
+                                                  at[1] + shift[1] - frame["margins"][1]))
+                    draft = None
+                elif not manual:
+                    read = draft._snapshot
+                    new_frame = {"full": read[1], "chosen": read[2], "margins": tuple(request.margins),
+                                 "profile": draft.rgb_profile, "picture": (image.index, image.name),
+                                 "source": getattr(image, "source", None)}
             cloud_generated = False
             cloud_layers = None
             if kind == generate.KIND and (manual or (model == generate.AUTO and not p.get("_reference_images"))):
@@ -1074,8 +1207,8 @@ class Service:
                 cloud_layers = cloud_jobs.fill(self, app, image, p, seed, variations)
                 if manual and not cloud_layers:
                     raise RuntimeError("The selected cloud model did not produce an edit.")
-            if draft is not None:
-                layers = draft.pending
+            if expanded is not None:
+                layers = expanded
             elif cloud_generated:
                 layers = []
             elif cloud_layers is not None:
@@ -1216,12 +1349,23 @@ class Service:
                         created(results, image, tuple(getattr(layer, "id", None) for layer in results))
                 if made is not None:
                     draft = None  # the results went into a picture of their own: no expand of the closed one
+            reviewed = []
+            if kind == generate.KIND and not previous:
+                # Generate's pictures go to the same results card as Edit's and Remove's (round 3 #26): the new layers
+                # in the picture, or the pictures of a new one, each kept or discarded there.
+                picture = image if image is not None else generated_in
+                reviewed = self._generated_layers(picture, generated_count)
+                self._made_picture = self._made_revision = None
+                if reviewed:
+                    if image is None:
+                        job_image = picture
+                    image, layers = picture, reviewed
+                    self._made_picture = picture if picture is not first_image else None
+                    self._made_revision = self._revision_or_none(picture) if self._made_picture is not None else None
             if kind == generate.KIND and variations > 1 and generated_count:
                 done_text = (f"{generated_count} pictures made." if generated_count == variations
                              else f"{generated_count} of {variations} pictures made.")
-                if batch_bound:
-                    done_text += " Choose a thumbnail in Recent, or switch layers in PhotoCraft."
-                elif generated_count > 1:
+                if generated_count > 1 and not reviewed:
                     done_text += " Switch layers in PhotoCraft to see them."
                 self._notice(done_text)
             if previous and image is not None and self.image is not None and self.image is not image:
@@ -1233,8 +1377,10 @@ class Service:
                 self._make_review(image, job_image, previous, made is not None and expanding)
             elif not self.layers:
                 self.review = None
-            choice_kind = "expand" if draft is not None else kind
+            choice_kind = "expand" if draft is not None or (frame is not None and made is None) else kind
             self._choice_kind = choice_kind if self.layers else ""
+            if not previous:
+                self._expand_frame = new_frame if self._choice_kind == "expand" and draft is not None else None
             if kind == "fill" and p.get("remove") and not previous:
                 # Repairs Automatic left to the older advice's method (_remove_auto) are not Automatic's in this log.
                 self._choice_info = {"automatic": p.get("removal") == AUTO_REMOVAL and not getattr(self, "_removal_older", ""),
@@ -1242,11 +1388,16 @@ class Service:
             elif kind == "fill" and not previous:
                 self._choice_info = {"edit": True, "automatic": model == AUTO_EDIT,
                                      "share": getattr(self, "_edit_share", None) if model == AUTO_EDIT else None}
+            elif kind == "expand" and not previous:
+                self._choice_info = {"edit": True, "automatic": False, "share": None}   # this computer's own Expand
             elif kind == "fill" and p.get("remove") and p.get("removal") != AUTO_REMOVAL:
                 # A repair added with a method the artist picked (+ More): the log must not credit it to Automatic.
                 info = getattr(self, "_choice_info", None)
                 if isinstance(info, dict):
                     info.setdefault("by_hand", []).extend(range(len(previous), len(self.layers)))
+            info = getattr(self, "_choice_info", None)
+            if not previous and getattr(self, "_order_kind", "") and isinstance(info, dict):
+                info["kind"] = self._order_kind   # what keep_order reads back for this kind of edit
             if kind == "fill" and not previous and self._choice_info.get("automatic") and self.state.started:
                 # Keep only aggregate timings for this batch. Never store preview bytes or the request.
                 # Measured when the results were finished: the time the artist took to answer a question is not in it.
@@ -1306,6 +1457,11 @@ class Service:
                     self.state.message = told.text
                 else:
                     self.state.message = describe_error(err)
+            if (isinstance(err, ResultsDiscarded) and kind == "fill" and draft is None and not previous
+                    and image is not None and isinstance(layers, list) and getattr(image, "landed", None) is None
+                    and all(getattr(layer, "id", 0) is None for layer in layers)):
+                # Discard on the waiting card: results that never went in can be brought back, as an Add.
+                self._set_aside_held(image, layers, p)
         finally:
             self._cloud_active = False
             self._ready_at = None
@@ -1323,6 +1479,44 @@ class Service:
                 self.state.held_name, self.state.held_choices = "", ()
             engine_files.end(files_token)
             self._clean_engine_files(job_files)
+            if kind != "select":
+                self._undone_parts = []  # a + More that ran after an Undo: Redo has nothing to bring back
+                # The run's own reads of the picture went with it, and the set it let go of at its start.
+                self._mark_collect(let_go + self._held_bytes(getattr(self, "layers", None) or []))
+
+    # Memory after a large run (round 3, mind 9) ---------------------------------------------------------------------
+
+    def _mark_collect(self, size: int) -> None:
+        """A run ended that let go of ``size`` bytes of results, or made that many: when that is COLLECT_AFTER or more,
+        one garbage collection is due at the next quiet moment (``_collect_when_quiet``). The batch's own buffers go
+        by reference counting; this is for what a library or a stored exception may still hold in a reference cycle."""
+        if size >= COLLECT_AFTER:
+            self._collect_due = True
+
+    def _collect_when_quiet(self) -> None:
+        """On the watcher's thread after a look: with a collection due, no job running and no Keep, Discard or switch
+        under way, ask the Tk thread to run it (``_collect_now``). Never here: an object of Tk freed off its own
+        thread ends the companion (Tcl_AsyncDelete)."""
+        call = getattr(self, "ui_call", None)
+        if not getattr(self, "_collect_due", False) or call is None or self.busy() or self._operation_lock.locked():
+            return
+        self._collect_due = False
+        try:
+            call(self._collect_now)
+        except Exception:  # noqa: BLE001 - the windows are closing: nothing to collect for
+            pass
+
+    def _collect_now(self) -> None:
+        """On the Tk thread (``Bar.call_soon``): one full collection, unless a job or a Keep started meanwhile; then
+        it waits for the next quiet look."""
+        if self.busy() or self._operation_lock.locked():
+            self._collect_due = True
+            return
+        found = gc.collect()
+        log = getattr(getattr(self, "app", None), "log", None)
+        if log is not None:  # how much a cycle still held after the run: the live check reads it
+            log.info("after a large run: %d unreachable objects collected on %s", found,
+                     threading.current_thread().name)
 
     def _clean_engine_files(self, job: engine_files.Job) -> None:
         """Delete what the job left in ComfyUI's folders on this computer (``engine_files.clean_up``): its uploads in
@@ -1965,6 +2159,16 @@ class Service:
 
     @reuse_inputs()
     def _remove_auto(self, image: PCImage, app, seed: int, variations: int) -> list:
+        """Automatic Remove (``_remove_candidates``). A method that failed is kept for its reason in ``failures``, and
+        its traceback holds the frames of the job with the picture and the repairs: the list is emptied on the way out,
+        so they go when the job lets go of them, not at a garbage collection (round 3, memory after a large run)."""
+        failures: list[BaseException] = []
+        try:
+            return self._remove_candidates(image, app, seed, variations, failures)
+        finally:
+            failures.clear()
+
+    def _remove_candidates(self, image: PCImage, app, seed: int, variations: int, failures: list) -> list:
         """Two repairs from the methods that rated best for a selection this size, or as many as the ones installed
         here make, and one more from an extra method tried for it (``removal_plan.EXTRAS``). A repair that leaves the
         object in place or kept the grey it was shown the selection in, or a method that fails, gives way to the next one. Nothing
@@ -2011,7 +2215,6 @@ class Service:
         kept_methods: list[str] = []
         doubtful: list[PCLayer] = []
         notes: list[str] = []
-        failure: BaseException | None = None
         # Where the surroundings are smooth (a studio backdrop, a wall, a clear sky) Local can interpolate them,
         # and that repair is shown beside the rated ones: there they tend to leave a ghost or a blob.
         smooth: list[PCLayer] = []
@@ -2040,8 +2243,9 @@ class Service:
         image.layers = [layer for layer in image.layers if layer not in rejected]
         if matched and smooth:
             offer_preview(self.state, visible, selection, smooth[0])
+        self._candidates(len(smooth))
         for position, (method, count) in enumerate(plan):
-            if len(kept) >= wanted:
+            if len(kept) >= wanted or self._using_finished():
                 break
             self._check_document()
             label = removal_plan.short_label(method, names.get(method, ""))
@@ -2060,11 +2264,16 @@ class Service:
                     # two different methods failed to produce an accepted repair.
                     plan.insert(2, plan[0])
             except GenerationCancelled:
+                if self._using_finished():
+                    break  # Stop and use this one: the repairs already made are the result
                 raise
             except Exception as err:  # the next method still gets its turn
+                if self._using_finished():
+                    break
                 if self.state.cancel_requested or self._engine_lost(app, err):
                     raise  # a computer that stopped answering stops the job: no Local-only hand-back
-                staged, failure = [], failure or err
+                staged = []
+                failures.append(err)
                 app.log.info("auto remove: %s failed: %s", label, err)
                 notes.append(f"{label} could not make a repair ({outcome.reason(err, app)}). "
                              + (LAST_METHOD if last else "Automatic went on to the next method."))
@@ -2084,8 +2293,11 @@ class Service:
             accepted = [layer for layer in staged if layer not in left and layer not in grey]
             kept.extend(accepted)
             kept_methods.extend([method] * len(accepted))
+            self._candidates(len(kept) + len(smooth))
             if accepted and not last and len(kept) < wanted:
                 offer_preview(self.state, visible, selection, accepted[0])
+        stopped = self._using_finished()
+        image.pending, image.pending_group = [], ""  # a stopped method may have left nothing, or something, staged
         if not older and share >= 0.01:
             kept = checks.preferred_order(kept, kept_methods, original_selection=original_selection)
             # Use the ranked order for indices. Only method independence is
@@ -2109,9 +2321,15 @@ class Service:
             kept.extend(smooth)
         if not kept:
             # Nothing to show: the first method's own reason (no selection, no background left) says why.
-            raise failure or RuntimeError("No removal method made a repair. Choose a Method and try again.")
+            raise failures[0] if failures else RuntimeError(
+                "No removal method made a repair. Choose a Method and try again.")
+        if stopped:
+            notes.append(STOPPED_EARLY(len(kept)))
         for note in [told, *notes] if told else notes:
             self._noted(note, _note_level(note))
+        if not older:
+            # The artist's own record of what they kept for a selection this size outranks the order above.
+            kept = self._kept_first(kept, keep_order.removal_kind(share))
         image.layers = [layer for layer in image.layers
                         if layer in kept or (layer not in doubtful and layer not in discarded)]
         for index, layer in enumerate(kept):
@@ -2136,12 +2354,17 @@ class Service:
             return None
         return picked if picked in outpaint.MODELS and picked in shown else None
 
-    def _outpaint(self, image: PCImage, app, p: dict[str, Any], seed: int, variations: int, model: str) -> list | None:
+    def _outpaint(self, image: PCImage, app, p: dict[str, Any], seed: int, variations: int, model: str, *,
+                  both: bool = False, first: int = 0) -> list | None:
         """An edit of empty canvas (the area beside the picture after the canvas was grown): the picture carried on
         into it, as many results as were asked for, each band painted with the picture beside it at the picture's own
         resolution and in parts where it is long (``outpaint``). FIBO's results alternate between a wide view of the
         picture, drawn as a draft and redrawn at full resolution, and a close one. None when the edit is not one of
-        empty canvas, has reference images or no model for it is shown here: it then runs as any other edit."""
+        empty canvas, has reference images or no model for it is shown here: it then runs as any other edit.
+
+        ``both``: the Expand tool's run, which makes one result with each view where the model gives both (at least
+        ``variations``). ``first``: how many results the batch has already (+ More after an Expand), so the views and
+        seeds go on from there. An Automatic run is shown in the order of the artist's record (``_kept_first``)."""
         if p.get("remove") or p.get("_reference_images"):
             return None
         how = self._outpaint_model(app, model)
@@ -2169,7 +2392,9 @@ class Service:
         selected = chosen.histogram()[255]
         if model == AUTO_EDIT:
             self._edit_share = round(selected / (chosen.width * chosen.height), 5)
-        views = outpaint.views(how, variations) if two else [outpaint.CLOSE] * variations
+        if both:
+            variations = max(variations, 2 if two else 1)
+        views = outpaint.views(how, variations, first) if two else [outpaint.CLOSE] * variations
         drafts = outpaint.plan(found, megapixel, draft=True, sized=sized) if two else []
         self.app.log.info("outpaint: %d band(s) %s with %s, views %s; %d part(s), crops %s; draft in %d part(s), crops %s",
                           len(found.bands), [(band.side, band.depth) for band in found.bands], how, views, len(parts),
@@ -2196,7 +2421,7 @@ class Service:
                 with _choices(app, **settings, context_rect=part.context):
                     # A negative seed is the panel's "random": each result then draws its own.
                     staged = app.generative_fill(image, words, negative, 1, strength,
-                                                 seed + number if seed >= 0 else seed, how, remove=False)
+                                                 seed + first + number if seed >= 0 else seed, how, remove=False)
                 image.pending, image.pending_group = [], ""   # held here until every result is whole
                 image.layers = [layer for layer in image.layers if layer not in staged]
                 canvas = outpaint.painted(canvas, staged[0], chosen)
@@ -2227,8 +2452,8 @@ class Service:
                     if self.state.cancel_requested or not kept:
                         raise
                     app.log.info("outpaint: %s failed: %s", label, err)
-                    notes.append(f"{label} could not make result {number + 1} ({outcome.reason(err, app)}), so the job "
-                                 "stopped there.")
+                    notes.append(f"{label} could not make result {first + number + 1} ({outcome.reason(err, app)}), "
+                                 "so the job stopped there.")
                     break
                 result = outpaint.merged(made, name, outpaint.view_label(how, view, named) if two else label)
                 # As sharp as its coarsest part, as the engine drew it (a wide result's redraw is the close plan's
@@ -2251,6 +2476,9 @@ class Service:
             told += " " + sharpness.expand_notice(low)
         for note in [told, *notes]:
             self._noted(note, _note_level(note))
+        if model == AUTO_EDIT and two and not first:
+            # The artist's own record of the view they kept outranks the order above (Wide first).
+            kept = self._kept_first(kept, keep_order.EXPAND)
         for index, layer in enumerate(kept):
             layer.name = name if len(kept) == 1 else f"{name} ({index + 1})"
             layer.visible = index == 0
@@ -2263,6 +2491,18 @@ class Service:
     @reuse_inputs()
     def _edit_auto(self, image: PCImage, app, prompt: str, negative: str, strength, seed: int, variations: int,
                    *, local_alternative: bool = True) -> list:
+        """Automatic Edit (``_edit_candidates``). A model that failed is kept for its reason in ``failures``, and its
+        traceback holds the frames of the job with the picture and the edits: the list is emptied on the way out, so
+        they go when the job lets go of them, not at a garbage collection (round 3, memory after a large run)."""
+        failures: list[BaseException] = []
+        try:
+            return self._edit_candidates(image, app, prompt, negative, strength, seed, variations, failures,
+                                         local_alternative=local_alternative)
+        finally:
+            failures.clear()
+
+    def _edit_candidates(self, image: PCImage, app, prompt: str, negative: str, strength, seed: int, variations: int,
+                         failures: list, *, local_alternative: bool = True) -> list:
         """Edits from the models that rated best together for this kind of edit, the likelier one first, and FIBO in
         both its modes, each with the settings it was rated with (``edit_plan.plan``). A model that fails gives way
         to the next. Nothing reaches the document until every edit is staged, so each model sees the original picture."""
@@ -2289,7 +2529,6 @@ class Service:
         wanted = max(len(plan), variations) if len(plan) > 1 else variations
         kept: list[PCLayer] = []
         notes: list[str] = []
-        failure: BaseException | None = None
         local = None
         local_first = False
         color_preview = False
@@ -2330,6 +2569,7 @@ class Service:
                 notes.append(edit_plan.ROOM_NOTICE)
         with self.state.lock:
             self.state.stage_word = "Edit"
+        self._candidates(1 if local is not None else 0)
         # Render adjacent passes with the same weights together on a standard three-choice run.
         # Rank and seeds still belong to the original steps. Explicit extra batches retain their allocation.
         order = list(range(len(plan)))
@@ -2345,7 +2585,7 @@ class Service:
             # The results are shared out in order: three wanted from two steps is two and one.
             left = len(order) - position
             count = (wanted - len(kept) + left - 1) // left
-            if count < 1:
+            if count < 1 or self._using_finished():
                 break
             label = step.label or edit_plan.short_label(step.model, names.get(step.model, ""))
             self._check_document()
@@ -2359,12 +2599,19 @@ class Service:
                     offset = step.seed + (1 if position == len(plan) else 0)
                     staged = app.generative_fill(image, step.prompt or prompt, negative, count, strength,
                                                  seed + offset if seed >= 0 else seed, step.model, remove=False)
-            except (GenerationCancelled, NothingSelected):
+            except GenerationCancelled:
+                if self._using_finished():
+                    break  # Stop and use this one: the edits already made are the result
+                raise
+            except NothingSelected:
                 raise
             except Exception as err:  # the next model still gets its turn
+                if self._using_finished():
+                    break
                 if self.state.cancel_requested or self._engine_lost(app, err):
                     raise  # a computer that stopped answering stops the job
-                staged, failure = [], failure or err
+                staged = []
+                failures.append(err)
                 if position == 2 and order == [0, 2, 1] and ranks == [0, 2]:
                     # In the ranked order the last step would have received two seeds.
                     order.append(2)
@@ -2376,13 +2623,18 @@ class Service:
                 layer.label = label
                 ranks.append(order[position])
             kept.extend(staged)
+            self._candidates(len(kept) + (local is not None))
             if staged and position + 1 < len(order) and len(kept) < wanted:
                 offer_preview(self.state, visible, selection, staged[0])
+        image.pending, image.pending_group = [], ""  # a stopped model may have left nothing staged
         if not kept and local is None:
-            raise failure or RuntimeError("No edit model made a result. Choose a Model and try again.")
+            raise failures[0] if failures else RuntimeError(
+                "No edit model made a result. Choose a Model and try again.")
+        if self._using_finished():
+            notes.append(STOPPED_EARLY(len(kept) + (local is not None)))
         kept = [layer for _, layer in sorted(zip(ranks, kept, strict=True), key=lambda pair: pair[0])]
         if (found == "swap" and local_alternative and not negative.strip() and variations == 1
-                and local is None and failure is None and strength in (None, 1.0) and share < 0.50):
+                and local is None and not failures and strength in (None, 1.0) and share < 0.50):
             from . import edit_check
 
             try:
@@ -2398,7 +2650,7 @@ class Service:
             except Exception as err:  # noqa: BLE001 - a failed check must never cost a rendered edit
                 app.log.info("auto edit: kept planned swap order (%s)", err)
         if local is not None:
-            if (kept and failure is None and not words and variations == 1 and strength in (None, 1.0)
+            if (kept and not failures and not words and variations == 1 and strength in (None, 1.0)
                     and (color_preview or recolor.request(prompt))):
                 try:
                     local_first = recolor.corrects_mapping(prompt, visible, local, kept[0], selection=selection)
@@ -2408,6 +2660,8 @@ class Service:
             kept.insert(0 if local_first else len(kept), local)
         for note in notes:
             self._noted(note, _note_level(note))
+        # The artist's own record of what they kept for this kind of edit outranks the order above.
+        kept = self._kept_first(kept, keep_order.edit_kind(prompt, work_share))
         base = re.sub(r" \(\d+\)$", "", kept[0].name)
         for index, layer in enumerate(kept):
             layer.name = base if len(kept) == 1 else f"{base} ({index + 1})"
@@ -2644,7 +2898,12 @@ class Service:
                         self._switch_result(self.image, index, steps)
                 else:
                     unchanged = self._unchanged_since_job()
+                    made = getattr(self, "_made_picture", None) is self.image
+                    # A new picture Generate made, as it was made: OpenFill's own switch leaves it so for Discard.
+                    untouched = made and self._revision_or_none(self.image) == self._made_revision
                     self.bridge.show_variation(self.image, self.layers, index)
+                    if untouched:
+                        self._made_revision = self._revision_or_none(self.image)
                     if unchanged:
                         self._remember_history()
                     else:
@@ -2796,10 +3055,16 @@ class Service:
                 "base": list(getattr(self, "_job_base", [])), "expected": list(getattr(self, "_expected_history", [])),
                 "revision": getattr(self, "_expected_revision", None), "collapsed": getattr(self, "_collapsed", False),
                 "review_len": getattr(self, "_review_len", None), "review": getattr(self, "review", None),
+                "made": (getattr(self, "_made_picture", None), getattr(self, "_made_revision", None)),
+                "expand_frame": getattr(self, "_expand_frame", None),
+                "parts": list(getattr(self, "_undone_parts", [])),  # + More's results an earlier Undo took off
             }
             self._redo_looks = 0
+        self._undone_parts, self._part_looks = [], 0
         self.review = None
+        self._made_picture = self._made_revision = None
         self.layers, self.image, self._choice_kind = [], None, ""
+        self._expand_frame = None
         self._job_base, self._expected_history, self._collapsed = [], [], False
         self._expected_revision = None
         self._suspect = 0
@@ -2876,17 +3141,29 @@ class Service:
         if missing == ids:
             self._end_review(self._why_gone(history))
             return "ended"
-        self._drop_results(missing)
+        self._drop_results(missing, undone=self._why_gone(history) == "undone")
         return ""
 
-    def _drop_results(self, missing: set) -> None:
-        """Results the artist deleted by hand leave the card; the others stay in review, the shown one still shown."""
+    def _drop_results(self, missing: set, *, undone: bool = False) -> None:
+        """Results the artist deleted by hand leave the card; the others stay in review, the shown one still shown.
+        ``undone``: an Undo took them (the History got shorter), as it takes + More's step alone: the card remembers
+        them as they were, so Redo brings them back to it (``_look_for_part_redo``)."""
         old = list(self.layers)
         with self.state.lock:
             shown = self.state.shown
+            labels, figures = list(self.state.variation_labels), list(self.state.variation_figures)
         current = old[shown] if 0 <= shown < len(old) else None
-        self.layers = [layer for layer in old if layer.id not in missing]
         info = getattr(self, "_choice_info", None)
+        if undone:
+            self._undone_parts = [*getattr(self, "_undone_parts", []), {
+                "image": self.image, "layers": old, "missing": set(missing), "labels": labels, "figures": figures,
+                "by_hand": list(info["by_hand"]) if isinstance(info, dict) and "by_hand" in info else None,
+                "expected": list(getattr(self, "_expected_history", [])),
+                "revision": getattr(self, "_expected_revision", None)}]
+        else:
+            self._undone_parts = []  # deleted by hand: the card's results are no longer what an Undo left
+        self._part_looks = 0
+        self.layers = [layer for layer in old if layer.id not in missing]
         if isinstance(info, dict) and info.get("by_hand"):
             place = {old.index(layer): i for i, layer in enumerate(self.layers)}
             info["by_hand"] = [place[i] for i in info["by_hand"] if i in place]
@@ -2916,8 +3193,14 @@ class Service:
             raise RuntimeError(TWO_ALIKE)
         if which == "all":
             self._log_choice(which)
+            ids = tuple(layer.id for layer in self.layers)
+            batch = (self.image, ids, self.state.shown) if self._choice_kind == generate.KIND else None
             self._clear_choices("kept_all")
+            if batch is not None:
+                self._link_recent(*batch)
             return ""
+        if self._choice_kind == generate.KIND and getattr(self, "_made_picture", None) is self.image:
+            return self._keep_made(which)
         shown, note = self.state.shown, ""
         # Unchanged since the job: the document is as OpenFill's own confirmed switch left it, so the result on
         # screen is the selected one. A result switched in the Layers panel moves the revision: the branch below.
@@ -2930,7 +3213,8 @@ class Service:
                 self.bridge.tidy(image, self.layers)  # one step that one Undo takes back, all results at once
             elif which == "none":
                 self.bridge.rewind(image, len(base))  # an expand: as if it had not run, its canvas too
-            elif self._choice_kind != "expand" and (not self._collapsed or self._choice_kind == "fill"):
+            elif self._choice_kind != "expand" and (
+                    not self._collapsed or self._choice_kind in ("fill", generate.KIND)):
                 chosen = self.layers[shown]
                 try:
                     self.bridge.keep_one(image, len(base), self.layers, chosen, re.sub(r" \(\d+\)$", "", chosen.name))
@@ -2964,8 +3248,309 @@ class Service:
             if which == "none" and self._choice_kind == "expand":
                 note = CANVAS_STAYS
         self._log_choice(which)
+        # What this Discard or Keep took out stays in memory until the next run, for Bring back. Never fails a Keep.
+        taken = [i for i in range(len(self.layers)) if which == "none" or i != shown]
+        self._set_aside(taken, "discarded" if which == "none" else "kept", shown if which == "none" else 0)
         self._clear_choices("kept" if which == "selected" else "discarded")
         return note
+
+    # Generate's pictures on the results card (round 3 #26) ----------------------------------------------------------
+
+    @staticmethod
+    def _generated_layers(picture, count: int) -> list:
+        """The pictures one Generate run put into ``picture`` (``PCImage.layers``: the new layers in the open picture,
+        or the layers of the new picture), for its results card: only when each is one of OpenFill's layers with its
+        own id in PhotoCraft, one per picture made. Else [] and the pictures simply stay, as before."""
+        found = [layer for layer in getattr(picture, "layers", None) or () if isinstance(layer, PCLayer)]
+        ids = [layer.id for layer in found]
+        if not found or len(found) != count or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids):
+            return []
+        return found
+
+    def _revision_or_none(self, image) -> int | None:
+        try:
+            return self._revision_now(image)
+        except Exception:  # noqa: BLE001 - not known: a Discard then leaves the new picture open
+            return None
+
+    def _keep_made(self, which: str) -> str:
+        """Keep or Discard for the pictures of a new picture Generate made. Discard closes it without saving while it
+        is as Generate (and the card's own switches) left it; once it changed it stays open and the card ends. Keep
+        deletes the other pictures' layers; one PhotoCraft will not delete (the first may be a background) stays,
+        hidden."""
+        image = self.image
+        if which == "none":
+            unchanged = getattr(self, "_made_revision", None) is not None and (
+                self._revision_or_none(image) == self._made_revision)
+            note = MADE_STAYS
+            if unchanged and getattr(type(self.bridge), "close_picture", None) is not None:
+                self.bridge.close_picture(image)
+                note = MADE_CLOSED
+            self._clear_choices("discarded")
+            if note == MADE_STAYS:  # the line says so until the artist closes it (_look_made_left)
+                self._made_left, self._made_looks = image, 0
+                with self.state.lock:
+                    self.state.made_stays = True
+            return note
+        live = {layer["id"]: layer for layer in self.bridge._flat_layers(image)}
+        if not {layer.id for layer in self.layers} & set(live):
+            return self._end_review(self._why_gone(self.bridge.history(image)), tell=False)
+        shown, note = self._visible_result(live, self.state.shown)
+        chosen = self.layers[shown]
+        if chosen.id not in live:
+            raise RuntimeError("The selected variation is no longer in the document.")
+        if len(self.layers) > 1:
+            try:
+                self.bridge.tidy(image, self.layers, chosen, re.sub(r" \(\d+\)$", "", chosen.name))
+            except ControlError as err:
+                self.app.log.info("Generate's other pictures stay hidden: %s", err)
+                self.bridge.show_variation(image, self.layers, shown)
+                note = MADE_HIDDEN
+        self._clear_choices("kept")
+        return note
+
+    def _link_recent(self, image, ids: tuple, shown: int | None = None) -> None:
+        """After Keep all of Generate's pictures: Recent's thumbnails switch between them again (canvas_recents)."""
+        if image is None or not 2 <= len(ids) <= 5:
+            return
+        if shown is not None and 0 <= shown < len(ids):
+            # Recent links only while the shown picture is PhotoCraft's active layer (canvas_batch._read); after the
+            # card the active layer can be the results' folder (live, round 3). Selecting a layer is no History step.
+            try:
+                self.client.run("layer.select", layer=ids[shown])
+            except Exception as err:  # noqa: BLE001 - the link below then says whether it holds
+                log = getattr(getattr(self, "app", None), "log", None)
+                if log is not None:
+                    log.debug("Recent: the shown picture was not selected: %s", err)
+        try:
+            from . import canvas_recents
+
+            canvas_recents.bind_batch(self, image, ids)
+        except Exception as err:  # noqa: BLE001 - Recent then only offers the prompts
+            log = getattr(getattr(self, "app", None), "log", None)
+            if log is not None:
+                log.debug("Recent does not switch these pictures: %s", err)
+
+    def change_this_one(self) -> tuple[str, bool]:
+        """Change this one: Keep the generated picture the card shows, then select all of its picture, for Edit. Returns
+        what Keep had to say and whether the Select All was made."""
+        with self._operation_lock:
+            if self.busy():
+                raise RuntimeError("Wait for generation to finish before keeping or discarding choices.")
+            if self._choice_kind != generate.KIND or not self.layers or self.image is None:
+                raise RuntimeError(CHANGE_NONE)
+            if self._dialog_open():
+                raise RuntimeError(DIALOG_FIRST)
+            image = self.image
+            note = self._keep("selected")
+            if self.layers or getattr(type(self.bridge), "select_all", None) is None:
+                return note, False
+            try:
+                self.bridge.select_all(image)
+            except Exception as err:  # noqa: BLE001 - kept all the same; the artist selects by hand
+                self.app.log.info("Change this one: no Select All: %s", err)
+                return note, False
+            return note, True
+
+    # Bring back: the last results Discard or Keep took out, from OpenFill's memory --------------------------------
+
+    @staticmethod
+    def _held_bytes(layers: list) -> int:
+        """What ``layers`` hold in memory: their pixels and masks, and each selection they share once."""
+        total, seen = 0, set()
+        for layer in layers:
+            total += len(getattr(layer, "rgba", b"") or b"") + len(getattr(layer, "mask", b"") or b"")
+            selection = getattr(layer, "selection", None)
+            if selection is not None and id(selection) not in seen:
+                seen.add(id(selection))
+                total += len(selection)
+        return total
+
+    def _keep_aside(self, image, layers: list, how: str, shown: int, labels: list, figures: list, info, review) -> None:
+        """Remember ``layers`` (copies, so nothing that follows changes them) as the one set Bring back puts back;
+        any earlier set goes. Only Edit and Remove results with their pixels, and only within SET_ASIDE_LIMIT."""
+        self._aside = None
+        if image is None or not layers or not all(isinstance(layer, PCLayer) and layer.rgba for layer in layers):
+            return
+        size = self._held_bytes(layers)
+        if size > SET_ASIDE_LIMIT:
+            log = getattr(getattr(self, "app", None), "log", None)
+            if log is not None:
+                log.info("results not kept for Bring back: %d MB is over the limit", size // (1024 * 1024))
+            return
+        from dataclasses import replace
+
+        canvas = self._canvas_now(image)
+        if canvas is None and isinstance(review, spot.Review):
+            canvas = review.canvas
+        self._aside = {"image": image, "layers": [replace(layer) for layer in layers], "how": how,
+                       "shown": shown if 0 <= shown < len(layers) else 0, "labels": list(labels),
+                       "figures": list(figures), "info": info, "review": review, "canvas": canvas}
+
+    def _canvas_now(self, image) -> tuple[int, int] | None:
+        """The size of ``image``'s canvas from its tab (one read), or None when it is not known."""
+        if getattr(type(self.bridge), "_find", None) is None:
+            return None
+        try:
+            row = self.bridge._find(image)
+        except Exception:  # noqa: BLE001 - not known: Bring back then checks the selection alone
+            return None
+        width, height = row.get("width"), row.get("height")
+        return (width, height) if type(width) is int and type(height) is int else None
+
+    def _set_aside(self, taken: list[int], how: str, shown: int) -> None:
+        """After a Discard (``how`` "discarded") or a Keep ("kept"): the results at positions ``taken``."""
+        try:
+            if self._choice_kind != "fill" or not taken:
+                self._aside = None
+                return
+            with self.state.lock:
+                labels, figures = list(self.state.variation_labels), list(self.state.variation_figures)
+            info = getattr(self, "_choice_info", None)
+            if isinstance(info, dict):
+                place = {old: new for new, old in enumerate(taken)}
+                info = {**info, "by_hand": [place[i] for i in info.get("by_hand", []) if i in place]}
+                if not info["by_hand"]:
+                    del info["by_hand"]
+            first = taken.index(shown) if shown in taken else 0
+            self._keep_aside(self.image, [self.layers[i] for i in taken], how, first,
+                             [labels[i] if i < len(labels) else "" for i in taken],
+                             [figures[i] if i < len(figures) else "" for i in taken], info,
+                             getattr(self, "review", None))
+        except Exception as err:  # noqa: BLE001 - a Keep or Discard that worked never fails here
+            self._aside = None
+            log = getattr(getattr(self, "app", None), "log", None)
+            if log is not None:
+                log.warning("results not kept for Bring back: %s", err)
+
+    def _set_aside_held(self, image: PCImage, layers: list, p: dict[str, Any]) -> None:
+        """Discard on the waiting card (``ResultsDiscarded``): results that never went into the picture."""
+        try:
+            if p.get("remove"):
+                info = {"automatic": p.get("removal") == AUTO_REMOVAL and not getattr(self, "_removal_older", ""),
+                        "share": getattr(self, "_removal_share", None), "cast": getattr(self, "_cast_words", "")}
+            else:
+                automatic = str(p.get("model") or "") == AUTO_EDIT
+                info = {"edit": True, "automatic": automatic,
+                        "share": getattr(self, "_edit_share", None) if automatic else None}
+            review = None
+            source = getattr(image, "source", None)
+            place = getattr(image, "place", None)
+            if isinstance(source, tuple) and len(source) == 2 and not (place is not None and tuple(
+                    getattr(place, "hide", ()) or ())):
+                picture, at = source
+                shift = tuple(getattr(image, "shift", (0, 0)) or (0, 0))
+                review = spot.Review.build(picture, (shift[0] - at[0], shift[1] - at[1]), layers)
+            self._keep_aside(image, list(layers), "held", 0, [layer.label for layer in layers],
+                             [sharpness.figure(getattr(layer, "drawn", None)) for layer in layers], info, review)
+        except Exception as err:  # noqa: BLE001 - the Discard itself worked
+            self._aside = None
+            self.app.log.warning("discarded results not kept for Bring back: %s", err)
+
+    def aside_words(self) -> str:
+        """The line under the tool after a Discard or a Keep that took results out, when they can come back (Bring
+        back); "" when nothing is kept (none taken out, or too large)."""
+        aside = getattr(self, "_aside", None)
+        return ASIDE_WORDS(aside["how"], len(aside["layers"])) if aside else ""
+
+    @staticmethod
+    def _fits(layers: list, size: tuple, canvas) -> bool:
+        """Whether results made for a canvas fit the picture as it is now (``size``): the canvas they were made on,
+        where it is known, and the selection their masks are made from."""
+        width, height = size
+        if canvas is not None and tuple(canvas) != (width, height):
+            return False
+        return all(not (layer.mask_kind == "selection" and layer.selection is not None
+                        and len(layer.selection) != width * height) for layer in layers)
+
+    def bring_back(self) -> None:
+        """Bring back: put the last set Discard or Keep took out (``_aside``) into its picture again, as layers with
+        a results card that works as it did: Keep, Keep all, Discard, the thumbnails and + More. Results an Undo of
+        the Discard already put back are taken as they are; the others are copied in from memory as one History
+        step, so Discard is again one step. Refused, with the reason, when the picture was closed or changed size."""
+        with self._operation_lock:
+            if self.busy():
+                raise RuntimeError(BRING_WAIT)
+            if self.layers:
+                raise RuntimeError(BRING_FIRST)
+            aside = getattr(self, "_aside", None)
+            if not aside:
+                raise RuntimeError(NOTHING_TO_BRING)
+            if self._dialog_open():
+                raise RuntimeError(DIALOG_FIRST)
+            image, layers = aside["image"], list(aside["layers"])
+            try:
+                self._bring(image, layers, aside)
+            except PictureGone:
+                self._aside = None
+                raise RuntimeError(BRING_CLOSED) from None
+            except PicturesAlike:
+                raise RuntimeError(TWO_ALIKE) from None
+            except ControlError as err:
+                if PhotoCraftBridge.modal(err):
+                    raise RuntimeError(DIALOG_FIRST) from None
+                raise
+
+    def _bring(self, image: PCImage, layers: list, aside: dict) -> None:
+        found = self.bridge.picture_state(image) if getattr(type(self.bridge), "picture_state", None) else None
+        where = found.get("where") if isinstance(found, dict) else self._presence(image)
+        if where == "gone":
+            raise PictureGone("the picture of the results was closed")
+        if where == "alike":
+            raise PicturesAlike("two open pictures look the same")
+        if isinstance(found, dict) and not self._fits(layers, (found.get("width"), found.get("height")),
+                                                      aside.get("canvas")):
+            raise RuntimeError(BRING_RESIZED)
+        if getattr(image, "landed", None) is not None:
+            self.bridge.commit(image)  # copied by a try that failed after the copy: only the ids are left to take
+        seen = self._rows_of(image)
+        present = set(seen[0]) if seen else set()
+        back = [layer for layer in layers if layer.id is not None and layer.id in present]
+        missing = [layer for layer in layers if layer not in back]
+        shown = aside["shown"]
+        base = self.bridge.history(image)
+        if missing:
+            label = re.sub(r" \(\d+\)$", "", missing[0].name)
+            for i, layer in enumerate(layers):
+                if layer in missing:
+                    layer.id, layer.group, layer.parent = None, None, None
+                    layer.visible = not back and i == shown
+                    if not back:
+                        layer.name = label if len(layers) == 1 else f"{label} ({i + 1})"
+            image.steps = 0
+            image.pending, image.pending_group = list(missing), label if len(missing) > 1 else ""
+            image.layers = list(layers)
+            try:
+                self.bridge.commit(image)
+            except BaseException:
+                image.pending, image.pending_group = [], ""
+                raise
+        self._aside, self._last_batch, self._undone_parts = None, None, []
+        self.image, self.layers, self._choice_kind = image, layers, "fill"
+        if isinstance(aside.get("info"), dict):
+            self._choice_info = dict(aside["info"])
+        self.review = aside.get("review")
+        self._job_base, self._expected_history, self._collapsed = [], [], False
+        self._expected_revision = None
+        self._suspect = 0
+        if missing:
+            self._hide_outline(image)
+        if missing and not back:
+            self._one_step(image, base)  # the copy is the batch's one step: Discard takes it back, + More adds to it
+        else:
+            self._review_len = len(self.bridge.history(image))  # Keep and Discard work by layer
+        labels = aside["labels"] if len(aside["labels"]) == len(layers) else [layer.label for layer in layers]
+        figures = aside["figures"] if len(aside["figures"]) == len(layers) else [""] * len(layers)
+        with self.state.lock:
+            self.state.variations = [layer.name for layer in layers]
+            self.state.variation_labels, self.state.variation_figures = list(labels), list(figures)
+            self.state.shown = shown if 0 <= shown < len(layers) else 0
+            self.state.variation_set += 1
+            self.state.review_where = self.state.more_blocked = ""
+            self.state.spot = self.review.spot if isinstance(self.review, spot.Review) else None
+        log = getattr(getattr(self, "app", None), "log", None)
+        if log is not None:
+            log.info("results brought back: %d (%d were back already)", len(layers), len(back))
 
     # The results card follows its picture (menu.Watcher.on_view) ---------------------------------------------------
 
@@ -2980,16 +3565,20 @@ class Service:
             log = getattr(getattr(self, "app", None), "log", None)
             if log is not None:
                 log.debug("results card: look skipped: %s", err)
+        self._collect_when_quiet()
 
     def _follow_look(self, view: dict) -> None:
         if self.busy() or not isinstance(view, dict):
             return
+        self._look_made_left(view)
         if not self.layers or self.image is None:
             self._suspect = 0
             self._look_for_redo(view)
             return
         self._redo_looks = 0
         odd = self._look(view)
+        if not odd:
+            self._look_for_part_redo(view)
         self._suspect = getattr(self, "_suspect", 0) + 1 if odd else 0
         # Gone or closed must be seen on two looks in a row (about 0.4 s apart), then checked with fresh reads.
         if self._suspect < 2 or not self._operation_lock.acquire(blocking=False):
@@ -3047,7 +3636,8 @@ class Service:
     def _more_blocked(self, image: PCImage, history: list, revision) -> str:
         """Why + More cannot add to these results now ("" when it can): the picture changed after them. A step a
         pick of OpenFill's menu entry left, which the watcher takes out, does not count."""
-        if self._choice_kind != "fill" or type(revision) is not int:
+        if (self._choice_kind != "fill" and (self._choice_kind != "expand" or self.expand_more())) \
+                or type(revision) is not int:
             return ""
         from .menu import LABEL_ACTION
 
@@ -3100,16 +3690,101 @@ class Service:
                 self._choice_info = last["info"]
             self._job_base, self._expected_history = last["base"], last["expected"]
             self._expected_revision, self._collapsed = last["revision"], last["collapsed"]
+            revision = doc.get("revision")
+            if last["expected"] and doc.get("history") == last["expected"] and type(revision) is int:
+                # Undo and Redo move PhotoCraft's revision but bring back the very History the batch left: nothing
+                # else was done since, so the batch is whole again and + More, Keep and Discard work by its steps
+                # (live, round 3: + More stayed dark after Redo). Read net of menu picks, as _revision_now does.
+                watcher = getattr(self, "watcher", None)
+                own = watcher.own_revisions(image.index, image.name) if watcher is not None else 0
+                self._expected_revision = revision - own if own else revision
             self._review_len, self._suspect = last["review_len"], 0
             self.review = last.get("review")
+            self._made_picture, self._made_revision = last.get("made", (None, None))
+            self._expand_frame = last.get("expand_frame")
+            self._undone_parts, self._part_looks = list(last.get("parts") or []), 0
             with self.state.lock:
                 self.state.spot = self.review.spot if isinstance(self.review, spot.Review) else None
                 self.state.variations = [layer.name for layer in self.layers]
                 self.state.variation_labels, self.state.variation_figures = last["labels"], last["figures"]
                 self.state.shown = last["shown"] if 0 <= last["shown"] < len(self.layers) else 0
                 self.state.variation_set += 1
+                if self.state.review_note == RESULTS_UNDONE:
+                    # The card is back: the notice that it was undone no longer holds (live, round 3). An empty note
+                    # with a new seq takes it off the toolbars (canvas_bar.Workspace._review_ended).
+                    self.state.review_note_seq += 1
+                    self.state.review_note = ""
         finally:
             self._operation_lock.release()
+
+    def _look_for_part_redo(self, view: dict) -> None:
+        """Redo brought back + More's results an Undo took off the card (``_drop_results``): the newest set's ids are
+        in the picture in front again, with the card's results as that Undo left them, on two looks in a row. They
+        come back on the card in their places, with their labels; when Redo also brought back the very History the
+        batch had, + More, Keep and Discard work by its steps again, else by layer. Nothing is left orphaned."""
+        from .bridge import layer_ids
+
+        parts = getattr(self, "_undone_parts", None)
+        part = parts[-1] if parts else None
+        if part is None or part["image"] is not self.image:
+            self._part_looks = 0
+            return
+        image = self.image
+        session, doc = view.get("session") or {}, view.get("document")
+        rest = [layer for layer in part["layers"] if layer.id not in part["missing"]]
+        back = (session.get("active") == image.index and isinstance(doc, dict) and doc.get("name") == image.name
+                and isinstance(doc.get("layers"), list) and part["missing"] <= layer_ids(doc["layers"])
+                and len(rest) == len(self.layers) and all(a is b for a, b in zip(rest, self.layers, strict=True)))
+        self._part_looks = getattr(self, "_part_looks", 0) + 1 if back else 0
+        if self._part_looks < 2 or not self._operation_lock.acquire(blocking=False):
+            return
+        try:
+            if self.busy() or self.image is not image or not self._undone_parts or self._undone_parts[-1] is not part:
+                return
+            self._undone_parts, self._part_looks = self._undone_parts[:-1], 0
+            with self.state.lock:
+                shown = self.state.shown
+            current = self.layers[shown] if 0 <= shown < len(self.layers) else None
+            self.layers = list(part["layers"])
+            info = getattr(self, "_choice_info", None)
+            if isinstance(info, dict):
+                info.pop("by_hand", None)
+                if part["by_hand"] is not None:
+                    info["by_hand"] = list(part["by_hand"])
+            self._expected_history, self._expected_revision = [], None
+            revision = doc.get("revision")
+            if part["expected"] and doc.get("history") == part["expected"] and type(revision) is int:
+                watcher = getattr(self, "watcher", None)
+                own = watcher.own_revisions(image.index, image.name) if watcher is not None else 0
+                self._expected_history, self._expected_revision = list(part["expected"]), revision - own
+                self._review_len = len(part["expected"])
+            with self.state.lock:
+                self.state.variations = [layer.name for layer in self.layers]
+                self.state.variation_labels, self.state.variation_figures = part["labels"], part["figures"]
+                self.state.shown = self.layers.index(current) if current in self.layers else 0
+                self.state.variation_set += 1
+                self.state.more_blocked = ""
+            log = getattr(getattr(self, "app", None), "log", None)
+            if log is not None:
+                log.info("results card: Redo brought back %d result(s)", len(part["missing"]))
+        finally:
+            self._operation_lock.release()
+
+    def _look_made_left(self, view: dict) -> None:
+        """The new picture a Discard left open because it changed (MADE_STAYS): once the artist closed it, seen on
+        two looks in a row, the tool's line that says it stays open goes (``JobState.made_stays``)."""
+        image = getattr(self, "_made_left", None)
+        docs = (view.get("session") or {}).get("documents")
+        if image is None or not isinstance(docs, list):
+            self._made_looks = 0
+            return
+        # Closing another tab moves this one: found by its name and file, wherever it is now.
+        gone = not any(d.get("name") == image.name and _same_file(image, d) for d in docs if isinstance(d, dict))
+        self._made_looks = getattr(self, "_made_looks", 0) + 1 if gone else 0
+        if self._made_looks >= 2 and self._made_left is image:
+            self._made_left, self._made_looks = None, 0
+            with self.state.lock:
+                self.state.made_stays = False
 
     def _visible_result(self, live: dict[int, dict], shown: int) -> tuple[int, str]:
         """Which result Keep keeps once the document changed, read from the live flat ``layer.list`` rows ``live`` (by
@@ -3145,12 +3820,45 @@ class Service:
             row = rows.get(row.get("parent"))
         return True
 
+    def expand_more(self) -> str:
+        """Why + More cannot add to the Expand results waiting now, "" when it can: after an Expand on a shared
+        computer, whose frame (the picture with its empty new area, as the first run drew it) is kept with its results.
+        Not after this computer's own Expand, a cloud model's, or results opened as a new picture. Whether the picture
+        changed since is ``_more_blocked``'s, as for an edit."""
+        frame, image = getattr(self, "_expand_frame", None), getattr(self, "image", None)
+        if (getattr(self, "_choice_kind", "") != "expand" or not getattr(self, "layers", None) or frame is None
+                or image is None or frame.get("picture") != (image.index, image.name)):
+            return EXPAND_ONE
+        return ""
+
+    def _kept_first(self, kept: list, kind: str) -> list:
+        """An Automatic run's results ``kept`` in the order of the artist's record for this ``kind`` of edit
+        (``keep_order``): their stars first, then what they kept most often. Only a fresh run is ordered; + More's
+        results go after the earlier ones as before. Nothing is dropped, and the artist is told when the first result
+        changed. Any trouble reading the record leaves Automatic's own order."""
+        self._order_kind = kind
+        if getattr(self, "layers", None) or len(kept) < 2:
+            return kept
+        try:
+            offer = keep_order.offer([str(getattr(layer, "label", "") or "") for layer in kept],
+                                     getattr(self.bridge, "profile", None), kind)
+        except Exception as err:  # noqa: BLE001 - a hint about the order is never worth a finished run
+            log = getattr(getattr(self, "app", None), "log", None)
+            if log is not None:
+                log.info("keep order: Automatic's own order kept (%s)", err)
+            return kept
+        if sorted(offer.order) != list(range(len(kept))):
+            return kept
+        if offer.note:
+            self._noted(offer.note, "info")   # how the results got their order
+        return [kept[index] for index in offer.order]
+
     def _log_choice(self, which: str) -> None:
         """One line per removal or automatic edit the artist kept or discarded: the methods offered and
         the one kept. It stays in this profile and holds no pixels or prompts; the ratings behind
         Automatic can grow from it."""
         labels = [layer.label for layer in self.layers]
-        if self._choice_kind != "fill" or not any(labels):
+        if self._choice_kind not in ("fill", "expand") or not any(labels):
             return
         info = getattr(self, "_choice_info", None) or {}
         shown = self.state.shown
@@ -3164,6 +3872,8 @@ class Service:
                 row[key] = info[key]
         if info.get("cast"):
             row["cast"] = info["cast"]  # the shadow or reflection Remove took along with the object
+        if isinstance(info.get("kind"), str) and info["kind"]:
+            row["kind"] = info["kind"]  # the kind of edit keep_order orders the next Automatic run of by this line
         drawn = [sharpness.known(getattr(layer, "drawn", None)) for layer in self.layers]
         if any(value is not None for value in drawn):
             # The share of the picture's resolution each was drawn at: whether a soft result was passed over.

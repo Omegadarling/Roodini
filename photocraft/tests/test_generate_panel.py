@@ -18,7 +18,7 @@ except ImportError as err:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
 
-from openfill_photocraft import generate, tips, ui  # noqa: E402
+from openfill_photocraft import generate, scale, tips, ui  # noqa: E402
 from openfill_photocraft.bar import NO_MODELS, Bar  # noqa: E402
 
 from openfill.config import Settings  # noqa: E402
@@ -120,6 +120,7 @@ class GeneratePanelTests(unittest.TestCase):
             patch("openfill_photocraft.bar.Refresher", return_value=self.refresher),
             patch("openfill_photocraft.tether.Tether"),
             patch("openfill_photocraft.ui.make_borderless", return_value=False),
+            patch.object(scale, "screen_aware", return_value=False),
             patch.object(Bar, "_tick", lambda self: None),
             patch.object(Bar, "_drain", lambda self: None),
             patch.object(Bar, "_place", lambda self: self.root.withdraw()),

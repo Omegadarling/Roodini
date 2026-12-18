@@ -175,7 +175,8 @@ class SelectCards(unittest.TestCase):
         refresh = select.build(self.card)
         self.root.update_idletasks()
         self.assertLessEqual(self.card.body.winfo_reqwidth(), 725)
-        self.assertLessEqual(self.card.body.winfo_reqheight(), 120)
+        # Round 3 #19 adds one row: Select what is inside my selection, and Brush on the picture.
+        self.assertLessEqual(self.card.body.winfo_reqheight(), 160)
         refresh()
         select._submit(self.card, "describe", "k")
         self.service.start.assert_called_once_with("select", {

@@ -22,19 +22,34 @@ from . import (
     layer_scope,
     outcome,
     removal_plan,
+    scale,
     ui,
     uncover,
 )
 from . import canvas_widgets as cw
 from .bridge import CONVERTED
 from .canvas_card import Card, ModelsCard
-from .canvas_strip import COMPACT_PAID, COMPACT_REMOVE, SCOPE_ROW, SETTLE, SIZES, SLACK, Display, Strip
+from .canvas_strip import (
+    COMPACT_PAID,
+    COMPACT_REMOVE,
+    COMPACT_TOOLS,
+    COMPACT_WORDS,
+    SCOPE_ROW,
+    SETTLE,
+    SIZES,
+    SLACK,
+    WORDS,
+    WORDS_MODES,
+    Display,
+    Strip,
+)
 from .cloud_settings import PROVIDERS
 from .engine_routes import mode_for
 from .removal_advice import AUTO
+from .scale import px
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
-from .service import DISCARDED, HELD_FIRST, selection_share
+from .service import DISCARDED, HELD_FIRST, MADE_STAYS, selection_share
 from .tips import NO_SELECTION
 
 CANCELLED = outcome.CANCELLED
@@ -48,6 +63,12 @@ QUEUE_LIMIT = 10
 # Clicks made this soon after OpenFill's own command may still carry the document as it was before it.
 SETTLING_KEYS = 1.0
 TOOL_MODES = ("generate", "select", "fill", "remove", "expand")
+# The results card's pin in its right-click menu: it stays where it is instead of its usual place.
+KEEP_HERE = "Keep the results here"
+# The selection outline, in the right-click menu since the Undo bar and its eye are gone (PhotoCraft has Undo, Redo,
+# Fit and screen modes of its own). While OpenFill hides the outline for the results it says how to bring it back.
+EDGES_MENU = "Show or hide the selection outline"
+EDGES_BACK = "Show the selection outline again"
 
 
 def work_area(rect):
@@ -72,12 +93,38 @@ def work_area(rect):
 
 
 def visible_sizes(pc):
+    """The toolbars to show, in screen pixels: the tools' row and the computer, and with a picture the Remove bar
+    (the one bar, round 3 #20: no file-name or Undo bar)."""
     names = ["operations", "engine"]
     if pc.get("document"):
-        names.extend(("document", "tools", "remove"))
-        if pc.get("selection"):
-            names.append("selection")
-    return {key: SIZES[key] for key in names}
+        names.append("remove")
+    return {key: px(SIZES[key]) for key in names}
+
+
+def _percent(share):
+    """A share of the picture as the bar writes it: "4.6%", "<0.1%" or ">99.9%" (selection_advice.remember_area)."""
+    label = f"{share:.1%}"
+    if label == "0.0%":
+        return "<0.1%"
+    return ">99.9%" if label == "100.0%" and share < 1 else label
+
+
+def selection_words(bar, pc):
+    """(words, short words, tooltip) for the selection on the Remove bar, or ("", "", "") without one. The share is
+    measured (soft edges by opacity) once OpenFill has read the selection; until then it is the share of its bounds,
+    the most it can cover, said as "up to". Never reads the editor (selection_advice.area_label)."""
+    bounds, share = pc.get("selection"), selection_share(pc)
+    if not bounds or share is None:
+        return "", "", ""
+    size = f"{bounds[2]} × {bounds[3]}"
+    area = area_label(bar.service.bridge, pc)
+    if area:
+        return (f"Selected: {area} of the picture", f"Selected: {area}",
+                f"Selection bounds {size} px. The percentage counts soft edges by opacity. Click to refine the mask.")
+    most = _percent(share)
+    return (f"Selected: up to {most} of the picture", f"Selected: up to {most}",
+            f"Selection bounds {size} px, {most} of the picture. The selected pixels inside are not measured yet. "
+            "Click to measure them and refine the mask.")
 
 
 def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False):
@@ -95,11 +142,8 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
     method = AUTO if bar.remove_scene == AUTO else bar.model_choice.get()
     share = selection_share(pc)
     bounds = pc.get("selection")
-    label = ""
-    if bounds and share is not None:
-        # The bounds remain a cheap planning estimate, never a measured area.
-        area = area_label(service.bridge, pc)
-        label = f"{bounds[2]} × {bounds[3]} · {area or 'Measure'}"
+    # The size of the selection is said on the Remove bar only, never on the picture.
+    words, short_words, words_tip = selection_words(bar, pc)
     tip = bar._advice.get("tip", "") if method == AUTO else method
     can_remove = bool(have_selection and not busy and not bar.go.disabled)
     computer = bar.computer(mode_for(mode) if mode in TOOL_MODES else None)
@@ -158,7 +202,7 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
         why_not = "Checking the selection…"
     else:
         why_not = "Choose a removal method first."
-    return Display((pc.get("document") or {}).get("name", ""), label, source,
+    return Display((pc.get("document") or {}).get("name", ""), words, source,
                    status, method or "Choose method", tip or count, count, pixels,
                    bar.remove_cast.get(), editable, can_remove, have_selection, busy, mode, locked,
                    reason=reason, remove_reason=why_not, paid=bool(short) and count == short,
@@ -166,7 +210,8 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
                    scope=scope.button if scope is not None and scope.show else "",
                    scope_tip=scope.tip if scope is not None else "", scope_line=scope.line if scope is not None else "",
                    scope_warn=bool(scope is not None and scope.warn),
-                   viewable=viewable, outline_hidden=uncover.outline_hidden(service))
+                   viewable=viewable, outline_hidden=uncover.outline_hidden(service),
+                   selection_short=short_words, selection_tip=words_tip, paid_row=bool(short))
 
 
 def _waits(bar, computer, method):
@@ -231,11 +276,10 @@ def _settle_focus(field):
 def _reflow_prompt(card):
     """Keep the native window active and preserve the edit position across a resize."""
     focus = card.window.focus_get()
-    states = []
-    for field in (card.field, *card.numeric_fields):
-        cursor, anchor, left = (field.index(i) for i in ("insert", "anchor", "@0"))
-        selection = (field.index("sel.first"), field.index("sel.last")) if field.selection_present() else None
-        states.append((field.get(), cursor, anchor, left, selection, focus is field))
+    # The prompt (a box of lines on Generate, Edit and the running job's card, a field on Expand and Select) and
+    # the number fields: value, cursor, selection and scroll (canvas_widgets.edit_state).
+    states = [(cw.edit_state(field), focus is field)
+              for field in (card.field, *getattr(card, "numeric_fields", ()))]
 
     if card.cleanup:
         card.cleanup()
@@ -243,15 +287,10 @@ def _reflow_prompt(card):
     for child in card.body.winfo_children():
         child.destroy()
     card.refresh = builder(card.name)(card)
-    for field, state in zip((card.field, *card.numeric_fields), states, strict=True):
-        value, cursor, anchor, left, selection, focused = state
-        if value != field.get():  # A document switch can reset Expand during reflow.
+    for field, (state, focused) in zip((card.field, *getattr(card, "numeric_fields", ())), states, strict=True):
+        if state[0] != field.get():  # A document switch can reset Expand during reflow.
             continue
-        field.icursor(cursor)
-        field.selection_from(anchor)
-        if selection:
-            field.selection_range(*selection)
-        field.xview(left)
+        cw.restore_edit_state(field, state)
         if focused:
             field.focus_set()
 
@@ -314,6 +353,10 @@ class Workspace:
         # ((variationSet, fractions)), and the batch whose card the artist moved themselves.
         self._spot = None
         self._spot_pinned = None
+        # Select's pick arrow on the picture itself (canvas_pick.PicturePicker), made the first time it is needed.
+        self.picker = None
+        # Why the toolbars and cards stand aside for PhotoCraft now ("dialog", "tab"), or None (``aside``).
+        self.aside = None
 
     def open(self):
         """Resume this workspace, including any job or review already in progress."""
@@ -344,6 +387,8 @@ class Workspace:
                 self._drop(slot)
             for strip in self.strips.values():
                 strip.hide()
+            if self.picker is not None:
+                self.picker.hide()
 
     def fold(self):
         self.bar.hide()
@@ -367,7 +412,8 @@ class Workspace:
         if (x, y) == (-1, -1):  # the pointer is on another screen
             return False
         left, top, width, height = rect
-        return left - SLACK <= x < left + width + SLACK and top - SLACK <= y < top + height + SLACK
+        slack = px(SLACK)
+        return left - slack <= x < left + width + slack and top - slack <= y < top + height + slack
 
     def _retire_main(self):
         """Take the work card away. If it lies under the pointer, a second click meant for it would
@@ -444,8 +490,7 @@ class Workspace:
             return False
         field = getattr(self.main, "field", None)
         if field is not None and field.winfo_exists() and self.main.point is not None:
-            field.icursor("end")
-            field.xview_moveto(1.0)  # a long draft shows its end, where the cursor is; a short one starts at the left
+            cw.cursor_to_end(field)  # a long draft shows its end, where the cursor is; a short one its start
             field.focus_force()
             field._root().after_idle(_settle_focus, field)
         elif mode == "remove":
@@ -503,7 +548,8 @@ class Workspace:
             def message(card):
                 row = cw.frame(card.body, padx=9, pady=6)
                 color = cw.MINT if tone == "ok" else cw.WARN
-                cw.label(row, str(text), color=color).configure(wraplength=max(160, min(460, self.width - 105)))
+                cw.label(row, str(text), color=color).configure(
+                    wraplength=max(px(160), min(px(460), self.width - px(105))))
                 cw.button(row, "", card.close, icon="close", tone="flat")
             self.toast = Card(self, "panel:notice", message)
             words = len(str(text).split())
@@ -572,6 +618,28 @@ class Workspace:
             return  # the Refine card says under its preview what went wrong
         self.told = canvas_say.after(st, self.mode)
 
+    def _review_ended(self, st):
+        """Why the results card ended by itself (Service._end_review: undone, deleted, picture closed), once. A
+        workspace that opens later starts at the current note and says nothing old. A later empty note means the card
+        came back (Redo, Service._look_for_redo): the notice that said it ended goes if it still shows."""
+        ended = st.get("reviewNote") or {}
+        if getattr(self, "_review_note_seq", None) is None:
+            self._review_note_seq = ended.get("seq", 0)
+        elif ended.get("seq", 0) != self._review_note_seq:
+            self._review_note_seq = ended.get("seq", 0)
+            if ended.get("text"):
+                self.notice(ended["text"])
+                self._review_toast = self.toast
+            elif self.toast is not None and self.toast is getattr(self, "_review_toast", None):
+                self._drop("toast")
+
+    def _made_line(self, st):
+        """The tool's line that says Generate's new picture stayed open (MADE_STAYS) goes once that picture is closed
+        (Service._look_made_left)."""
+        if (getattr(self, "told", None) or {}).get("text") == MADE_STAYS and not st.get("madeStays"):
+            self.told = None
+            self.last_layout = None
+
     def _cancelled(self, st, pc):
         """Say what a stopped run left behind: the service's own words never reach the toolbars. Cancel does not take
         back a request already sent to a paid provider, so the notice then names who may still charge for it."""
@@ -589,7 +657,12 @@ class Workspace:
         kind, size, picture = run
         doc = pc.get("document") or {}
         if st.get("message") == DISCARDED:  # finished results the artist let go on their card
-            self.notice(DISCARDED)
+            words = getattr(self.bar.service, "aside_words", None)
+            words = words() if callable(words) else ""
+            if isinstance(words, str) and words:  # they can still be added until the next run: Bring back
+                self.tell(words, actions=("bring",))
+            else:
+                self.notice(DISCARDED)
             return
         if self.bar.service.layers:
             text = "Cancelled. Your earlier results are still here."
@@ -621,15 +694,7 @@ class Workspace:
         self._told = notes  # the next run starts without them
         if fresh:
             self.notice(fresh[-1])
-        # Why the results card ended by itself (Service._end_review: undone, deleted, picture closed), once. A workspace
-        # that opens later starts at the current note and says nothing old.
-        ended = st.get("reviewNote") or {}
-        if getattr(self, "_review_note_seq", None) is None:
-            self._review_note_seq = ended.get("seq", 0)
-        elif ended.get("seq", 0) != self._review_note_seq:
-            self._review_note_seq = ended.get("seq", 0)
-            if ended.get("text"):
-                self.notice(ended["text"])
+        self._review_ended(st)
         computer = self.bar.computer(mode_for(self.mode) if self.mode in TOOL_MODES else None)
         down = canvas_engine.unavailable(self.bar, computer)
         outage = (computer.key, computer.episode)
@@ -642,6 +707,7 @@ class Workspace:
         else:
             self.last_error = None
         self._follow_job(st, own_pick)
+        self._made_line(st)
         self._cancelled(st, pc)
         task = self._job_view(st)
         job = task is not None
@@ -679,7 +745,7 @@ class Workspace:
             self._drop("toast")
         # Results and the editing tools switch layouts at different widths.
         thresholds = (560, 900, 1800) if task == "results" else (800,)
-        version = task, tuple(self.width < w for w in thresholds)
+        version = task, tuple(self.width < px(w) for w in thresholds)
         if self.main and self.main_version != version:
             if self.main.name == task and hasattr(self.main, "field"):
                 _reflow_prompt(self.main)
@@ -689,22 +755,24 @@ class Workspace:
             self.main = Card(self, task, builder(task))
         self.main_version = version
         sizes = visible_sizes(pc)
-        if job and st.get("kind") != "select":
-            # The size label would sit near the changed spot: gone while a job runs and its results wait (a Select
-            # job changes the selection itself, so it stays), back when the card closes.
-            sizes.pop("selection", None)
+        # Edit and Expand: the tools' row also says how much is selected (Strip._paint_operations).
+        words = self.mode in WORDS_MODES and bool(pc.get("document"))
         if self.compact:
-            sizes["operations"] = (264, 54)
-            if "remove" in sizes:
-                # Before a removal that may be paid, a third row says so (Strip._small_remove).
-                paid = not self.main and canvas_cloud.paid_line(self.bar, "remove", pc, short=True)
-                sizes["remove"] = COMPACT_PAID if paid else COMPACT_REMOVE
+            sizes["operations"] = px(COMPACT_WORDS if words else COMPACT_TOOLS)
+        elif words:
+            sizes["operations"] = px((SIZES["operations"][0] + WORDS, SIZES["operations"][1]))
+        if self.compact and "remove" in sizes:
+            # Before a removal that may be paid a third row says so, and with a selection it says how much of the
+            # picture is selected (Strip._small_remove): the size is said on the bar, never on the picture.
+            paid = not self.main and canvas_cloud.paid_line(self.bar, "remove", pc, short=True)
+            selected = not self.main and selection_share(pc) is not None
+            sizes["remove"] = px(COMPACT_PAID if paid or selected else COMPACT_REMOVE)
         if "remove" in sizes and not self.main:
             # The layer choice is a row of its own under the Remove bar, for a picture of several layers.
             scope = layer_scope.view(pc, "remove", layer_scope.on_layer(self.bar))
             if scope.show and not service.layers:
                 width, height = sizes["remove"]
-                sizes["remove"] = (width, height + (SCOPE_ROW[1] if self.compact else SCOPE_ROW[0]))
+                sizes["remove"] = (width, height + px(SCOPE_ROW[1] if self.compact else SCOPE_ROW[0]))
         if self.main:
             sizes.pop("remove", None)
         # The Remove bar's line, in a panel docked just above it, so the bar stays usable.
@@ -745,8 +813,11 @@ class Workspace:
         if rect is None:
             view = pc.get("view") or {}
             try:
-                scale = float(view.get("ppp") or 1) if sys.platform.startswith("linux") else 1.0
-                width, height = (float(n) * scale for n in view.get("window") or ())
+                # PhotoCraft's window is in points; the screen in pixels, which are its points times ppp where OpenFill
+                # sees real pixels (Linux, and Windows once aware: scale.screen_aware), else its points.
+                real = sys.platform.startswith("linux") or (sys.platform == "win32" and scale.aware())
+                factor = float(view.get("ppp") or 1) if real else 1.0
+                width, height = (float(n) * factor for n in view.get("window") or ())
                 screen = self.bar.root.winfo_screenwidth(), self.bar.root.winfo_screenheight()
             except (TypeError, ValueError, tk.TclError):
                 return None
@@ -755,8 +826,42 @@ class Workspace:
             rect = 0, 0, screen[0], screen[1]
         return canvas_layout.spot_on_screen(fractions, rect)
 
+    @staticmethod
+    def stand_aside(pc):
+        """Why OpenFill's toolbars and cards make way for PhotoCraft now, or None: a PhotoCraft dialog is open (its
+        OK and Cancel must never be covered), or Tab has hidden PhotoCraft's panels (a clear screen means a clear
+        screen). Read from the watcher's ``chrome`` (menu.chrome_of); unknown counts as no."""
+        chrome = pc.get("chrome") if isinstance(pc, dict) else None
+        if not isinstance(chrome, dict):
+            return None
+        if chrome.get("dialog") is True:
+            return "dialog"
+        if chrome.get("tab") is True:
+            return "tab"
+        return None
+
+    def _canvas_area(self, pc):
+        """(PhotoCraft's canvas area on screen, what must stay clickable over it) where the watcher reports them and
+        OpenFill is tied to PhotoCraft's window; else (None, []), and the toolbars keep their usual margins."""
+        from .canvas_pick import photocraft_on_screen
+
+        chrome = pc.get("chrome") if isinstance(pc, dict) else None
+        if not isinstance(chrome, dict) or not self.bar.tied:
+            return None, []
+        client = photocraft_on_screen(self.bar)
+        return canvas_layout.area_on_screen(chrome, client), canvas_layout.holes_on_screen(chrome, client)
+
     def _layout(self, pc):
         bar = self.bar
+        aside = self.stand_aside(pc)
+        if aside:
+            if getattr(self, "aside", None) != aside:
+                self.aside = aside
+                self.conceal()  # nothing is lost: everything comes back where it was once PhotoCraft is done
+            return True
+        if getattr(self, "aside", None):
+            self.aside = None
+            self.last_layout = None
         rect = None
         if bar.tied:
             rect = bar.tether.rect()
@@ -770,9 +875,10 @@ class Workspace:
             return True
         self.bounds = bounds
         self.width, self.height = bounds[2] - bounds[0], bounds[3] - bounds[1]
-        if self.width < 420 or self.height < 320:
+        if self.width < px(420) or self.height < px(320):
             return False
-        self.compact = bool(bar.prefs.get("canvasCompact")) or self.width < 1160 or self.height < 675
+        self.compact = (bool(bar.prefs.get("canvasCompact")) or self.width < px(1160)
+                        or self.height < px(675))
         sizes, job = self._surfaces(pc)
         for card in (self.main, self.side, self.toast, self.said):
             if card and card.settling():
@@ -781,18 +887,21 @@ class Workspace:
         popups = {card.name: card.measure() for card in extras}
         spot = self._spot_box(pc, rect)
         batch = self.bar.service.state.snapshot().get("variationSet") if spot is not None else None
+        area, avoid = self._canvas_area(pc)
         key = (bounds, tuple(sizes.items()), tuple(popups.items()), bar.tether.hwnd, tuple(sorted(self._linger)),
-               spot, self._spot_pinned == batch)
+               spot, self._spot_pinned == batch, area, tuple(avoid))
         state = describe(bar, pc, self.pixels, self.pending, self.mode, job, quick=self._quick or self.growing)
         self.document_key = pc.get("documentKey") or ""
         self.selection_key = pc.get("selectionKey")
         if key != self.last_layout:
-            insets = None if bar.tied else (20, 32, 20, 64)
+            # Inside PhotoCraft's canvas where it reports it (off its menus, panels and task bar), else fixed margins.
+            insets = (canvas_layout.insets_for(bounds, area) if area is not None
+                      else None if bar.tied else px((20, 32, 20, 64)))
             points = canvas_layout.positions(bounds, sizes, self.pins, insets=insets, spot=spot,
-                                             yield_pins=self._spot_pinned != batch)
+                                             yield_pins=self._spot_pinned != batch, avoid=avoid)
             if spot is not None and not canvas_layout.fits(bounds, sizes, points):
                 spot = None  # no room off the spot (a small window): the usual places
-                points = canvas_layout.positions(bounds, sizes, self.pins, insets=insets)
+                points = canvas_layout.positions(bounds, sizes, self.pins, insets=insets, avoid=avoid)
             if not canvas_layout.fits(bounds, sizes, points):
                 return False
             for name, strip in self.strips.items():
@@ -839,6 +948,8 @@ class Workspace:
         self._settled(everything=True)
         for strip in self.strips.values():
             strip.hide()
+        if self.picker is not None:
+            self.picker.hide()  # the picture takes PhotoCraft's clicks again while OpenFill is hidden
         for card in (self.main, self.side, self.toast, self.said):
             if card:
                 card.cancel_drag()
@@ -852,17 +963,34 @@ class Workspace:
         try:
             self._settled()
             self._pump()
-            if not self._layout(self.bar.watcher.snapshot()):
+            laid_out = self._layout(self.bar.watcher.snapshot())
+            if not laid_out:
                 if not self.bar.canvas_waiting:
                     self.bar._show_joey(waiting=True)
             elif self.bar.canvas_waiting:
                 self.bar._dismiss_joey()
+            self._follow_pick(laid_out)
         except Exception:  # noqa: BLE001 - retain a retry target if a native window is lost
             traceback.print_exc()
             self.close()
             self.bar._show_joey()
         finally:
             self.syncing = False
+
+    def _follow_pick(self, laid_out):
+        """Select's pick arrow on the picture itself (canvas_pick): its windows lie over the canvas only while the
+        Refine card picks and PhotoCraft reports where the picture is. Without that, the card's preview alone picks."""
+        from . import canvas_pick
+
+        if not laid_out or not self.active or self.bar.gui_hidden or getattr(self, "aside", None):
+            if self.picker is not None:
+                self.picker.hide()
+            return
+        if self.picker is None:
+            if canvas_pick.ready(self, self.bar.watcher.snapshot()) is None:
+                return
+            self.picker = canvas_pick.PicturePicker(self)
+        self.picker.update()
 
     def drag(self, strip, point):
         size = strip.size if isinstance(strip, Card) else (strip.width, strip.height)
@@ -1012,12 +1140,46 @@ class Workspace:
         self.sync()
         return True
 
+    def _card(self, name):
+        """The open card called ``name`` (a work card, a panel or the Remove bar's line), or None."""
+        return next((card for card in (self.main, self.side, self.said, self.toast)
+                     if card is not None and not card.closed and card.name == name), None)
+
+    def keep_choice(self, name):
+        """(label, on, change) for the right-click menu's pin of the card ``name``, or None: the choice its title's
+        small diamond made before. A panel stays open when switching tools (cw.PERSISTENT_PANELS) or after choosing
+        (Method, View); the results card stays where it is instead of its usual place (canvas_layout.pin)."""
+        card = self._card(name)
+        if card is None:
+            return None
+        if name == "results":
+            def keep_here():
+                if "results" in self.pins:
+                    self.reset("results")
+                elif card.point:
+                    self.pin(card)
+            return KEEP_HERE, "results" in self.pins, keep_here
+        label = cw.keep_open(card)
+        return (label, bool(card.pinned), card.pin_toggle) if label else None
+
     def context_menu(self, name, widget, event):
-        """Right-click on a toolbar or card: put it, or every toolbar and card, back in its default place."""
+        """Right-click on a toolbar or card: keep a card open or in its place (keep_choice), or put it, or every
+        toolbar and card, back in its default place."""
         if not self.active or self.bar.gui_hidden or not widget.winfo_exists():
             return
         menu = tk.Menu(widget, tearoff=False, background=cw.BG, foreground=cw.TEXT, font=self.bar.fonts.body,
-                       activebackground=cw.ACTIVE, activeforeground=cw.MINT)
+                       activebackground=cw.ACTIVE, activeforeground=cw.MINT, selectcolor=cw.MINT)
+        keep = self.keep_choice(name)
+        if keep is not None:
+            label, on, change = keep
+            menu.keep = tk.BooleanVar(menu, on)  # the menu owns its tick
+            menu.add_checkbutton(label=label, variable=menu.keep, command=change)
+            menu.add_separator()
+        if self.document_key and name in self.strips:  # on the toolbars
+            hidden = uncover.outline_hidden(self.bar.service)
+            menu.add_command(label=EDGES_BACK if hidden else EDGES_MENU,
+                             command=lambda: self.invoke("edges", None, None))
+            menu.add_separator()
         placed = name in self.pins or (name == "panel:models" and self.models_size)
         menu.add_command(label="Reset position", command=lambda: self.reset(name),
                          state="normal" if placed else "disabled")
@@ -1051,7 +1213,7 @@ class Workspace:
             # Anchor to the actual hit, including compact strips and the repair-count link.
             for x, y, width, height, name, _ in strip.hits:
                 if name == action and x <= event.x < x + width and y <= event.y < y + height:
-                    canvas_dropdown.show(self, strip.cv, action, (x, y + height))
+                    canvas_dropdown.show(self, strip.cv, action, (px(x), px(y + height)))  # hits: design pixels
                     break
         elif action in ("settings", "layout"):
             self.panel(action)

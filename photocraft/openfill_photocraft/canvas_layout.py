@@ -1,20 +1,26 @@
 # OpenFill for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
-"""Placement of the floating Canvas bars, in screen pixels like Tether.rect()."""
+"""Placement of the floating Canvas bars, in screen pixels like Tether.rect(). Sizes and positions come in screen
+pixels; the margins and gaps here are design pixels, turned into screen pixels with scale.px."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .scale import px
+
 Point = tuple[int, int]
 Bounds = tuple[int, int, int, int]  # left, top, right, bottom
 Sizes = Mapping[str, Point]
-# Place the large, hard-to-fit bars first. The compact selection label can move around them.
+# Place the large, hard-to-fit bars first.
 WORKFLOWS = ("generate", "select", "fill", "expand", "results", "progress", "held")
 PANELS = ("method", "pixels", "view", "engine", "models", "cloud", "settings", "reconnect",
           "advanced", "references", "history", "layout", "compare", "refine", "notice", "generation", "local_engine",
           "said")
-NAMES = (*WORKFLOWS, "remove", "operations", "engine", "document", "tools", "selection")
+NAMES = (*WORKFLOWS, "remove", "operations", "engine")
+# The one bar (round 3 #20): the tools' row (operations, then the computer at its right) over the work of the chosen
+# tool (its card, or the Remove bar), together at the lower edge of the canvas.
+ROW = ("operations", "engine")
 INSETS = (80, 124, 350, 56)  # tool rail, menus, layers dock, status bar
 GAP = 10
 
@@ -28,7 +34,8 @@ def clamp(bounds: Bounds, size: Point, point: Point) -> Point:
 
 
 def pin(bounds: Bounds, size: Point, point: Point, *, snap: int = 10) -> list[float]:
-    """Save the top left as fractions of the available travel, snapping near an edge."""
+    """Save the top left as fractions of the available travel, snapping near an edge (``snap`` design pixels)."""
+    snap = px(snap)
     left, top, right, bottom = bounds
     w, h = size
     x, y = clamp(bounds, size, point)
@@ -108,24 +115,67 @@ def _canvas(bounds: Bounds, sizes: Sizes, insets: Bounds) -> Bounds:
     rail = min(rail, spare // 2)
     dock = min(dock, spare - rail)
     width = right - left - rail - dock
-    needed = sum(h + GAP for _, h in sizes.values()) - GAP
+    gap = px(GAP)
+    needed = sum(h + gap for _, h in sizes.values()) - gap
     for a, b in (("operations", "engine"), ("document", "tools")):
-        if a in sizes and b in sizes and sizes[a][0] + GAP + sizes[b][0] <= width:
-            needed -= min(sizes[a][1], sizes[b][1]) + GAP
+        if a in sizes and b in sizes and sizes[a][0] + gap + sizes[b][0] <= width:
+            needed -= min(sizes[a][1], sizes[b][1]) + gap
     spare = max(0, bottom - top - needed)
     status = min(status, spare // 2)
     menus = min(menus, spare - status)
     return left + rail, top + menus, right - dock, bottom - status
 
 
-SPOT_PAD = 24  # room kept clear around the changed spot, in screen pixels
+SPOT_PAD = 24  # room kept clear around the changed spot, in design pixels
+# A canvas wider than WIDE keeps the toolbars in its middle BAND, so they stay together (design pixels).
+WIDE, BAND = 1800, 1600
+
+
+def _points_to_screen(box, window, client) -> Bounds:
+    sx, sy = (client[2] - client[0]) / window[0], (client[3] - client[1]) / window[1]
+    return (round(client[0] + box[0] * sx), round(client[1] + box[1] * sy),
+            round(client[0] + box[2] * sx), round(client[1] + box[3] * sy))
+
+
+def area_on_screen(chrome: Mapping | None, client: Bounds | None) -> Bounds | None:
+    """PhotoCraft's canvas area (``menu.chrome_of``, window points) in screen pixels, for its client area at ``client``:
+    each point is its share of the window laid over the client area, so the screen's scale never enters. None when
+    either is unknown."""
+    try:
+        box, window = chrome["canvas"], chrome["window"]
+        if not box or not window or client is None or min(window) <= 0:
+            return None
+        area = _points_to_screen(box, window, client)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return area if area[2] > area[0] and area[3] > area[1] else None
+
+
+def holes_on_screen(chrome: Mapping | None, client: Bounds | None) -> list[Bounds]:
+    """What PhotoCraft shows over its canvas that must stay clickable (its floating task bar), in screen pixels."""
+    try:
+        window = chrome["window"]
+        if not window or client is None or min(window) <= 0:
+            return []
+        return [_points_to_screen(box, window, client) for box in chrome.get("holes") or ()]
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
+def insets_for(bounds: Bounds, area: Bounds) -> Bounds:
+    """The ``insets`` of ``positions`` that keep the toolbars inside ``area`` (the canvas on screen), a gap from its
+    edges: off PhotoCraft's menus, options bar, tool rail, Layers panel and status bar, however large they are."""
+    gap = px(GAP)
+    return (max(0, area[0] - bounds[0] + gap), max(0, area[1] - bounds[1] + gap),
+            max(0, bounds[2] - area[2] + gap), max(0, bounds[3] - area[3] + gap))
 
 
 def _cover(box: Bounds, spot: Bounds | None) -> int:
     """How much of ``box`` lies over the changed spot with its room around it."""
     if spot is None:
         return 0
-    x1, y1, x2, y2 = spot[0] - SPOT_PAD, spot[1] - SPOT_PAD, spot[2] + SPOT_PAD, spot[3] + SPOT_PAD
+    pad = px(SPOT_PAD)
+    x1, y1, x2, y2 = spot[0] - pad, spot[1] - pad, spot[2] + pad, spot[3] + pad
     return max(0, min(box[2], x2) - max(box[0], x1)) * max(0, min(box[3], y2) - max(box[1], y1))
 
 
@@ -162,15 +212,72 @@ def spot_on_screen(fractions, window: Bounds) -> Bounds | None:
             left + round(fractions[2] * w), top + round(fractions[3] * h))
 
 
+def _group(canvas: Bounds, bounds: Bounds, sizes: Sizes, saved: Mapping, spot: Bounds | None, gap: int,
+           avoid=()) -> dict:
+    """Where the one bar's parts go by default: {name: (x, y)} for the tools' row and the work below it.
+
+    At the lower edge of the canvas, centred, the work under the row, left-aligned with it. When the waiting results'
+    changed ``spot`` lies there and the upper edge covers less of it, the whole bar goes to the upper edge (the row on
+    top, the work under it). A pinned work card keeps its pin and the row goes just above it (below where there is no
+    room); a pinned row keeps its pin and the work goes just below it (above where there is no room)."""
+    work = next((n for n in (*WORKFLOWS, "remove") if n in sizes), None)
+    left, top, right, bottom = canvas
+    ow, oh = sizes.get("operations", (0, 0))
+    ew, eh = sizes.get("engine", (0, 0))
+    row_w = ow + ew + (gap if ow and ew else 0)
+    row_h = max(oh, eh)
+    ww, wh = sizes[work] if work else (0, 0)
+    width = max(row_w, ww)
+    under = wh + gap if work else 0  # the work's room under the row
+
+    def pinned(name):
+        u, v = saved[name]
+        w, h = sizes[name]
+        return bounds[0] + round(u * (bounds[2] - bounds[0] - w)), bounds[1] + round(v * (bounds[3] - bounds[1] - h))
+
+    if work in saved:
+        x0, y_work = pinned(work)
+        y_row = y_work - gap - row_h
+        if y_row < bounds[1]:
+            y_row = y_work + wh + gap
+    elif "operations" in saved:
+        x0, y_row = pinned("operations")
+        y_work = y_row + row_h + gap
+        if y_work + wh > bounds[3]:
+            y_work = y_row - gap - wh
+    else:
+        x0 = max(left, left + (right - left - width) // 2)
+        y_row = max(top, bottom - under - row_h)
+        # Over PhotoCraft's floating task bar (``avoid``): the whole bar moves up, to just above it.
+        for hole in sorted(avoid, key=lambda box: -box[3]):
+            if not _clear((x0, y_row, x0 + width, y_row + row_h + under), [hole], gap):
+                y_row = max(top, hole[1] - gap - under - row_h)
+        if spot is not None:
+            high = top
+            box_low = (x0, y_row, x0 + width, bottom)
+            box_high = (x0, high, x0 + width, high + row_h + under)
+            if high + row_h + under <= bottom and _cover(box_high, spot) < _cover(box_low, spot):
+                y_row = high
+        y_work = y_row + row_h + gap
+    targets = {"operations": (x0, y_row + (row_h - oh) // 2),
+               "engine": (x0 + max(row_w, width) - ew, y_row + (row_h - eh) // 2)}
+    if work:
+        targets[work] = (x0, y_work)
+    return targets
+
+
 def positions(
     bounds: Bounds, sizes: Sizes, pins: object = None, *, insets: Bounds | None = None, spot: Bounds | None = None,
-    yield_pins: bool = True,
+    yield_pins: bool = True, avoid: list[Bounds] | None = None,
 ) -> dict[str, Point]:
     """Lay out visible bars. A resize can displace a pinned bar without altering its saved position.
 
-    ``spot``: where waiting results changed the picture, in screen pixels. A job card then goes to the top of the
-    canvas when that covers less of it than its usual place, and with ``yield_pins`` a pinned one that would cover it
-    takes its usual places for this layout; its saved pin is never changed."""
+    The tools' row, the computer and the chosen tool's work make one bar (``_group``). ``spot``: where waiting
+    results changed the picture, in screen pixels. The bar then goes to the top of the canvas when that covers less of
+    it than its usual place, and with ``yield_pins`` a pinned job card that would cover it takes its usual places for
+    this layout; its saved pin is never changed. ``avoid``: what no bar may cover where
+    there is room elsewhere (PhotoCraft's floating task bar, ``holes_on_screen``). On a canvas wider than WIDE the bars
+    keep to its middle BAND."""
     if not sizes:
         return {}
     saved = clean_pins(pins)
@@ -182,12 +289,14 @@ def positions(
             y = bounds[1] + round(v * (bounds[3] - bounds[1] - h))
             if _cover(_box((x, y), (w, h)), spot):
                 del saved[name]
-    canvas = _canvas(bounds, sizes, insets if insets is not None else INSETS)
-    left, top, right, bottom = canvas
-    width, height = right - left, bottom - top
-    footer = max((sizes[k][1] + GAP for k in ("document", "tools") if k in sizes), default=0)
+    canvas = _canvas(bounds, sizes, insets if insets is not None else px(INSETS))
+    gap = px(GAP)
+    if canvas[2] - canvas[0] > px(WIDE):
+        spare = (canvas[2] - canvas[0] - px(BAND)) // 2
+        canvas = canvas[0] + spare, canvas[1], canvas[2] - spare, canvas[3]
+    group = _group(canvas, bounds, sizes, saved, spot, gap, avoid or ())
     result: dict[str, Point] = {}
-    used = []
+    used = list(avoid or ())
     for name in sorted(NAMES, key=lambda k: k not in saved):
         if name not in sizes:
             continue
@@ -198,42 +307,23 @@ def positions(
             u, v = saved[name]
             x = bounds[0] + round(u * (bounds[2] - bounds[0] - w))
             y = bounds[1] + round(v * (bounds[3] - bounds[1] - h))
-        elif name in WORKFLOWS:
-            x = left + (width - w) // 2
-            y = bottom - h - max(footer, height // 10)
-            if spot is not None:
-                # Off the changed spot: the top of the canvas, below the OpenFill and Computer bars, when that covers
-                # less of it (the usual place wins a tie).
-                header = max((sizes[k][1] for k in ("operations", "engine") if k in sizes), default=0)
-                high = top + (header + GAP if header else 0)
-                if high + h <= bottom and _cover(_box((x, high), (w, h)), spot) < _cover(_box((x, y), (w, h)), spot):
-                    y = high
-        elif name == "remove":
-            x = right - w - min(width // 16, (width - w) // 2)
-            # Keep Remove near the footer. A proportional gap used to push
-            # it farther over the subject as the editor grew taller.
-            y = bottom - h - max(footer, GAP)
-        elif name == "selection":
-            # Selection bounds are in document pixels. Keep this label near the
-            # removal controls until the editor supplies a screen transform.
-            anchor = next((n for n in WORKFLOWS if n in sizes), "remove")
-            rx, ry = result.get(anchor, (right - w, bottom - footer))
-            x = rx + round(0.85 * (sizes.get(anchor, (w, h))[0] - w))
-            y = ry - h - (GAP if anchor == "remove" else max(GAP, height // 10))
         else:
-            x = left if name in ("operations", "document") else right - w
-            y = top if name in ("operations", "engine") else bottom - h
-        point = _slot(area, (w, h), (x, y), used, GAP)
+            x, y = group[name]  # the one bar (_group)
+            if any(n in saved and n in sizes for n in (*ROW, *WORKFLOWS, "remove")):
+                area = bounds  # beside a pinned part, wherever that is
+        point = _slot(area, (w, h), (x, y), used, gap)
         if point is None and area != bounds:
-            point = _slot(bounds, (w, h), (x, y), used, GAP)
+            point = _slot(bounds, (w, h), (x, y), used, gap)
+        if point is None and avoid:
+            point = _slot(bounds, (w, h), (x, y), used[len(avoid):], gap)  # no room beside the task bar: over it
         if point is None:
-            point = _slot(bounds, (w, h), (x, y), used, 0) or clamp(bounds, (w, h), (x, y))
+            point = _slot(bounds, (w, h), (x, y), used[len(avoid or ()):], 0) or clamp(bounds, (w, h), (x, y))
         result[name] = point
         used.append(_box(point, (w, h)))
     if saved and not fits(bounds, sizes, result):
         # A pin in the middle of a shrunken window can block both sides of a wide
         # bar. Reflow with defaults for this size only. The pins remain intact.
-        return positions(bounds, sizes, insets=insets, spot=spot, yield_pins=yield_pins)
+        return positions(bounds, sizes, insets=insets, spot=spot, yield_pins=yield_pins, avoid=avoid)
     return result
 
 
@@ -246,37 +336,50 @@ def floating(bounds, size, key, pins, sizes, points, spot=None):
         u, v = pins[key]
         return clamp(bounds, size, (left + round(u * (r - left - w)), t + round(v * (b - t - h))))
     name = key.removeprefix("panel:")
-    target = (r - w - 28, t + max(10, (b - t - h) // 2))
+    gap = px(GAP)
+    target = (r - w - px(28), t + max(px(10), (b - t - h) // 2))
     job = next((n for n in WORKFLOWS if n in points and n in sizes), None)
+    # The one bar's edge away from the work: just above the tools' row when the row is over the work (the bar at the
+    # lower edge), just below the work when the row is at the top. Panels open there, beside the bar, not on it.
+    work = job or ("remove" if "remove" in points and "remove" in sizes else None)
+    parts = [n for n in (*ROW, work) if n and n in points and n in sizes]
+    row = next((n for n in ROW if n in points and n in sizes), None)
+    upward = work is None or row is None or points[row][1] <= points[work][1]
+    edge = (min(points[n][1] for n in parts) if upward else max(points[n][1] + sizes[n][1] for n in parts)) \
+        if parts else None
+
+    def beside(x):
+        return x, (edge - h - gap if upward else edge + gap)
+
     if name == "compare" and job is not None:
-        # Beside the results card it compares: right above it when it is in the lower half, else right below it.
-        jx, jy = points[job]
-        jw, jh = sizes[job]
-        lower = jy + jh / 2 > (t + b) / 2
-        target = (jx + (jw - w) // 2, jy - h - GAP if lower else jy + jh + GAP)
+        # Beside the results card it compares, on the bar's open side.
+        target = beside(points[job][0] + (sizes[job][0] - w) // 2)
     elif name in {"method", "view", "pixels", "history", "references"}:
-        anchor = "document" if name == "view" else next((n for n in WORKFLOWS if n in points), "remove")
-        x, y = points.get(anchor, (left + 22, b - 80))
-        target = (x + (320 if name == "pixels" else 0), y - h - GAP)
+        anchor = next((n for n in WORKFLOWS if n in points), "remove")
+        x, _y = points.get(anchor, (left + px(22), b - px(80)))
+        target = beside(x + (px(320) if name == "pixels" else 0)) if edge is not None else (x, b - px(80) - h - gap)
+    elif name == "advanced" and job is not None and edge is not None:
+        # The work card's settings, beside its right end where their button is (live, round 3: at the window's right
+        # edge they opened 200 to 370 px away from the bar on a 1920 px window, further on a wider one).
+        target = beside(points[job][0] + sizes[job][0] - w)
     elif name == "layout":
         x, y = points["operations"]
-        target = x, y + sizes["operations"][1] + GAP
+        target = beside(x) if edge is not None else (x, y + sizes["operations"][1] + gap)
     elif name == "said" and "remove" in points:
-        # The Remove bar's line, just above the bar (canvas_say.dock), its right edge on the bar's.
-        x, y = points["remove"]
-        target = x + sizes["remove"][0] - w, y - h - GAP
+        # The Remove bar's line, beside the bar (canvas_say.dock), its right edge on the bar's.
+        target = beside(points["remove"][0] + sizes["remove"][0] - w)
     elif name == "notice":
-        # Beside the card in use, just above it, where the eye already is; else at the top.
-        anchor = next((n for n in WORKFLOWS if n in points), "remove" if "remove" in points else None)
-        if anchor is not None:
-            x, y = points[anchor]
-            target = x + (sizes[anchor][0] - w) // 2, y - h - GAP
+        # Beside the bar in use, where the eye already is; else at the top.
+        if parts:
+            x = min(points[n][0] for n in parts)
+            target = beside(x + (max(points[n][0] + sizes[n][0] for n in parts) - x - w) // 2)
         else:
-            target = left + (r - left - w) // 2, t + 86
+            target = left + (r - left - w) // 2, t + px(86)
     used = [_box(point, sizes[n]) for n, point in points.items()]
     if spot is not None:
-        padded = (spot[0] - SPOT_PAD, spot[1] - SPOT_PAD, spot[2] + SPOT_PAD, spot[3] + SPOT_PAD)
-        point = _slot(bounds, size, target, [*used, padded], GAP)
+        pad = px(SPOT_PAD)
+        padded = (spot[0] - pad, spot[1] - pad, spot[2] + pad, spot[3] + pad)
+        point = _slot(bounds, size, target, [*used, padded], gap)
         if point is not None:
             return point
-    return _slot(bounds, size, target, used, GAP) or clamp(bounds, size, target)
+    return _slot(bounds, size, target, used, gap) or clamp(bounds, size, target)

@@ -465,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
 
                 editor_pid = attached_editor_pid(args.port, command)
             bar = holder["bar"] = Bar(service, watcher, url, profile, api=api, editor_pid=editor_pid)
+            service.ui_call = bar.call_soon  # a garbage collection after a large run runs on the Tk thread
         except Exception as err:  # noqa: BLE001 - no Tk or no display: use the page
             import traceback
 

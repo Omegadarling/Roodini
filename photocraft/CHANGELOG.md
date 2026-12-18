@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.47.0
+
+- OpenFill is one bar. The five tools sit on top, the chosen tool's work sits below them, and the computer is on the right. The bar stays inside the picture area that PhotoCraft reports. It steps aside while a PhotoCraft dialog is open and moves to the other side when results need the room. The file-name bar and the Undo bar are gone, because PhotoCraft has both. Show or hide the selection outline from the toolbar's right-click menu.
+- On a screen scaled to 125% or 150%, OpenFill's letters are as sharp as PhotoCraft's. Settings > Interface size makes the toolbars, cards and text larger or smaller. A new size is used the next time OpenFill starts.
+- While Select's arrow is on, click or drag a box on the picture itself, at your zoom. A miss says where the click landed and keeps the picker open. Select what is inside my selection turns a rough marquee or lasso into the exact object. Brush on the picture refines the selection with PhotoCraft's Selection Brush.
+- Generate's results use the same results card as Edit and Remove. Change this one keeps a picture and opens Edit with the whole picture selected. When something is selected, the Generate card says This fills only the selection and offers Whole picture.
+- The prompt box shows three lines and grows to eight. Enter runs and Shift+Enter starts a new line. It has Undo and a right-click menu with Cut, Copy and Paste. While a job runs, you can write the next prompt.
+- Results you used to keep are shown first, with a line that says why. Expand makes one Wide and one Close result where the computer offers both, and + More works there too.
+- Discarded results can be brought back until you run again. While Automatic is still working, Stop and use this one keeps the results it has finished. Discard moved to the left, away from + More.
+- The size label on the picture is gone. The Remove, Edit and Expand bars say Selected: 4.6% of the picture instead. Pin this card moved to the right-click menu, and stars and notes on results appear only with Settings > Rate results.
+- A large edit no longer keeps its pictures in memory afterwards. Undo and Redo of + More bring back the right results, and old notices go away when they no longer apply.
+
 ### 0.46.1
 
 - OpenFill says what happened in plain words and leaves it there. Each tool's card has a line for its last run: what was done, what was not, and why. A failed removal says so in a panel above the Remove bar, which stays usable, and the message comes back when you return to the tool until you close it or run again.

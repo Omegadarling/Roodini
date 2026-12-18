@@ -233,3 +233,20 @@ class Tether:
         if not self.user32.GetWindowRect(hwnd, self.ctypes.byref(rect)):
             return None
         return rect.left, rect.top, rect.right, rect.bottom
+
+    def client_rect(self) -> tuple[int, int, int, int] | None:
+        """PhotoCraft's client area (left, top, right, bottom) in screen pixels: its window without the frame and
+        title bar, the part ui.inspect's window points describe (canvas_pick). None when minimized or gone."""
+        if not self.available:
+            return None
+        hwnd = self.find()
+        if not hwnd or self.user32.IsIconic(hwnd):
+            return None
+        rect, origin = self.wintypes.RECT(), self.wintypes.POINT(0, 0)
+        if not self.user32.GetClientRect(hwnd, self.ctypes.byref(rect)):
+            return None
+        if not self.user32.ClientToScreen(hwnd, self.ctypes.byref(origin)):
+            return None
+        if rect.right <= rect.left or rect.bottom <= rect.top:
+            return None
+        return origin.x, origin.y, origin.x + rect.right - rect.left, origin.y + rect.bottom - rect.top

@@ -14,6 +14,7 @@ from openfill import ui_expand as geometry
 from . import canvas_cloud, canvas_dropdown, canvas_say, sharpness, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
+from .scale import px
 from .selection_advice import picture_key
 from .tips import CONTROLS, NO_PICTURE
 
@@ -113,7 +114,7 @@ class _Expand:
         # The new area's plan (``_plan_later``): what it was asked for (picture, size, margins, model) and its timer.
         self.plan_key = self.plan_timer = None
         self.values = [tk.StringVar(card.body, "0") for _ in EDGES]
-        compact = self.ws.width < 800
+        compact = self.ws.width < px(800)
         area = cw.frame(card.body, padx=11, pady=7)
         row = cw.frame(area)
         cw.label(row, "⠿", color=cw.DIM)
@@ -128,10 +129,10 @@ class _Expand:
             row = cw.frame(area)
         self.size_label = cw.label(row, "", color=cw.MINT, padx=6)
         self.size_label.configure(width=34)
-        self.area = (320, 98) if compact else (680, 145)
+        self.area = px((320, 98) if compact else (680, 145))
         self.canvas = c = tk.Canvas(area, bg=cw.FIELD, width=self.area[0], height=self.area[1],
                                     bd=0, highlightthickness=0)
-        c.pack(pady=4)
+        c.pack(pady=px(4))
         c.bind("<ButtonPress-1>", self.press)
         c.bind("<B1-Motion>", self.move)
         c.bind("<ButtonRelease-1>", self.release)
@@ -278,7 +279,7 @@ class _Expand:
         choices = getattr(self.bar, "_model_ids", {})
         if any(map(canvas_cloud.manual, choices.values())) or "outpaint" in getattr(self.bar, "_cloud_picks", {}):
             if not self.model_row.winfo_manager():
-                self.model_row.pack(fill="x", after=self.prompt_row, pady=(0, 4))
+                self.model_row.pack(fill="x", after=self.prompt_row, pady=px((0, 4)))
             choice = self.bar.model_choice.get()
             manual = canvas_cloud.manual(self.bar._model())
             # A cloud model picked by hand: who gets paid, and that the picture is sent.
@@ -286,7 +287,7 @@ class _Expand:
             if manual and canvas_cloud.pending_settings(self.ws):
                 message = "Reset Advanced settings to use this model."
                 ready, why = False, why or message
-            label = ui.ellipsize(choice or "Choose model", self.bar.fonts.body, 257)
+            label = ui.ellipsize(choice or "Choose model", self.bar.fonts.body, px(257))
             if label + "   ▾" != self.model.cget("text"):
                 self.model.configure(text=label + "   ▾")
             tone = canvas_cloud.PAID if manual and message.startswith("This") else cw.DIM
@@ -394,7 +395,7 @@ class _Expand:
             frozen = self.drag[0]
             v = geometry.view_at(frozen.scale, frozen.ix, frozen.iy, *self.size, margins)
         else:
-            v = geometry.fit_view(*self.area, *self.size, margins, thumb_px=self.area[0], pad=17)
+            v = geometry.fit_view(*self.area, *self.size, margins, thumb_px=self.area[0], pad=px(17))
         self.view = v
         right, bottom = v.fx + v.fw, v.fy + v.fh
         w = max(1, min(self.area[0], round(right)) - max(0, round(v.fx)))
@@ -421,8 +422,8 @@ class _Expand:
         c.create_rectangle(*edges, outline=cw.DIM, dash=(4, 4))
         c.create_rectangle(v.fx, v.fy, right, bottom, outline=cw.MINT)
         for name, (x, y) in geometry.handle_points(v).items():
-            dx = 7 if name in ("top", "bottom") else 3
-            dy = 7 if name in ("left", "right") else 3
+            dx = px(7 if name in ("top", "bottom") else 3)
+            dy = px(7 if name in ("left", "right") else 3)
             c.create_rectangle(x - dx, y - dy, x + dx, y + dy, fill=cw.MINT, outline=cw.DARK)
 
     def hover(self, event):
