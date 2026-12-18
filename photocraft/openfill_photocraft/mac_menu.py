@@ -6,7 +6,7 @@ import tkinter as tk
 
 from .tips import TOGGLE_KEYS
 
-TOOLS = {"generate": "Generate", "select": "Select", "fill": "Edit", "remove": "Remove", "expand": "Expand"}
+TOOLS = {"generate": "Generate", "select": "Select", "fill": "Edit", "expand": "Expand", "remove": "Remove"}
 PANELS = {"engine": "Computer", "models": "Models", "settings": "Settings"}
 
 
@@ -68,7 +68,7 @@ def install(bar):
         for key, label in section.items():
             action(label, key)
             if key == "engine":
-                action("Add Server…", "server")
+                action("Add a Computer…", "server")
     windows = tk.Menu(menu, name="window", tearoff=False)
     menu.add_cascade(label="Window", menu=windows)
     root.configure(menu=menu)

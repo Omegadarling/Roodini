@@ -4,7 +4,7 @@
 
 import tkinter as tk
 
-from . import canvas_cloud, canvas_engine, engine_link, layer_scope, removal_plan
+from . import canvas_cloud, canvas_engine, engine_link, layer_scope, names, removal_plan
 from . import canvas_widgets as cw
 from .removal_advice import AUTO
 
@@ -12,7 +12,7 @@ GROW_AMOUNTS = (1, 2, 4, 6, 8, 12)
 VIEW_ACTIONS = (("Fit on screen", "fit"), ("Actual pixels (100%)", "actual"),
                 ("Zoom in", "zoom_in"), ("Zoom out", "zoom_out"))
 # + More after an Automatic removal, when every method of the Remove menu made a repair that would only come again.
-NO_OTHER_METHOD = "No other method can add a repair here. Keep or discard these repairs."
+NO_OTHER_METHOD = "No other method can add a result here. Keep or discard these results."
 
 
 def _models(ws, menu, choose):
@@ -37,6 +37,8 @@ def _models(ws, menu, choose):
             bar._model_picked(label)
             ws.sync()
 
+    # A few plain words per model (round 4 #29); the full name stays the value, so a pick is the same model.
+    shown = names.menu(values, ws.mode, names.computers(bar))
     local = False
     for label, model_id in values.items():
         if canvas_cloud.manual(model_id):
@@ -45,7 +47,7 @@ def _models(ws, menu, choose):
                 local = False
         else:
             local = True
-        menu.add_radiobutton(label=label, variable=menu.selected, value=label,
+        menu.add_radiobutton(label=shown.get(label, label), variable=menu.selected, value=label,
                              command=choose(lambda name=label, key=model_id: pick(name, key)))
     if values:
         menu.add_separator()
@@ -74,8 +76,10 @@ def _reference_models(ws, menu, choose):
         bar._model_picked(label)
         ws.sync()
 
+    shown = names.menu(dict(able), ws.mode, names.computers(bar))
     for label, key in able:
-        menu.add_command(label=label, command=choose(lambda name=label, model_id=key: pick(name, model_id)))
+        menu.add_command(label=shown.get(label, label),
+                         command=choose(lambda name=label, model_id=key: pick(name, model_id)))
     if not able:
         menu.add_command(label="No model here can use references", state="disabled")
     menu.add_separator()
@@ -141,11 +145,12 @@ def more_methods(ws, button):
         return
     menu = tk.Menu(button, tearoff=False, background=cw.BG, foreground=cw.TEXT, font=bar.fonts.body,
                    activebackground=cw.ACTIVE, activeforeground=cw.MINT)
-    menu.add_command(label="Add one repair with", state="disabled")
+    menu.add_command(label="Add one result with", state="disabled")
+    shown = names.menu({label: method for label, method, _again in offers}, "remove", names.computers(bar))
     for position, (label, method, again) in enumerate(offers):
         if again and position and not offers[position - 1][2]:
             menu.add_separator()  # the methods already among the results come last
-        menu.add_command(label=f"{label}  (again)" if again else label,
+        menu.add_command(label=f"{shown.get(label, label)}  (again)" if again else shown.get(label, label),
                          command=choose(lambda name=label, key=method: pick(name, key)))
     cw.popup(button, menu)
 

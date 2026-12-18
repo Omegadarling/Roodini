@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 ARCH_NAMES = {"sdxl": "SDXL", "sd15": "SD 1.5", "flux": "FLUX", "qwen_image": "Qwen Image"}
+SELECT_JOB = "Select · finds the object you click, box or describe"
 
 
 def hardware_line(hw: Any) -> str:
@@ -42,6 +43,9 @@ def model_detail(row: dict[str, Any], needed_by: str = "") -> str:
 
     # A server's model that also makes a picture from a description alone is offered in Generate.
     also = " · also in Generate" if "txt2img" in (row.get("capabilities") or ()) else ""
+    if "select" in (row.get("capabilities") or ()):
+        # The model of the Select tool (WeVisOne-VL): it finds what is clicked, boxed or described.
+        return " · ".join(x for x in (SELECT_JOB, row.get("size") or "", row.get("amd_note") or "") if x)
     if row.get("template") == "h3_image_edit":
         return "Six steps · instruction editing · selected area or whole image" + also
     if row.get("template") == "moss_anypaint":

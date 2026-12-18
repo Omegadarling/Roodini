@@ -271,9 +271,10 @@ def _reasons(widget, explain):
     def press(event):
         widget.why_press = (event.x_root, event.y_root) if event.num == 1 else None
 
-    def release(event):
+    def release(event, dx=0, dy=0):
         start, widget.why_press = widget.why_press, None
-        inside = 0 <= event.x < widget.winfo_width() and 0 <= event.y < widget.winfo_height()
+        x, y = event.x + dx, event.y + dy
+        inside = 0 <= x < widget.winfo_width() and 0 <= y < widget.winfo_height()
         if explain and start and inside and not moved(start, (event.x_root, event.y_root)) and off():
             # After the card has seen the release, so the notice is placed at once.
             widget._root().after_idle(explain, widget.why)
@@ -281,6 +282,10 @@ def _reasons(widget, explain):
     ui.tip(widget, tip)
     widget.bind("<ButtonPress>", press, add="+")
     widget.bind("<ButtonRelease-1>", release, add="+")
+    hint = getattr(widget, "placeholder", None)  # an empty box's example text covers most of it: a click there too
+    if hint is not None:
+        hint.bind("<ButtonPress-1>", press, add="+")  # beside its own <Button-1>, which a <ButtonPress> would lose to
+        hint.bind("<ButtonRelease-1>", lambda event: release(event, hint.winfo_x(), hint.winfo_y()), add="+")
 
 
 def popup(button, menu, *, offset=None):

@@ -628,7 +628,7 @@ class GenerateTests(unittest.TestCase):
         layers = list(svc.layers)
         svc._job("generate", GENERATE)
         self.assertEqual(svc.state.state, "error")
-        self.assertIn("Keep or discard the current choices", svc.state.message)
+        self.assertIn("Keep or discard the results", svc.state.message)
         self.assertEqual(svc.layers, layers)
 
 

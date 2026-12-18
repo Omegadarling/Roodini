@@ -131,16 +131,26 @@ class EngineBusy(BackendUnavailable):
     """The engine takes connections but did not answer for ``PATIENCE`` seconds: it is running, busy elsewhere."""
 
 
+# The first ComfyUI release with the WeVisOne-VL Detect node (comfy_extras/nodes_wevisone.py, pull request 17632).
+FIRST_VERSION = "0.45"
+ENGINE, MODEL_FILE = "engine", "model"  # what a computer that cannot run Select lacks (SelectModelMissing.need)
+
+
 class SelectModelMissing(ValueError):
     """This ComfyUI cannot run Select at all: no Detect node, no encoder or no way to return answers in words.
-    Still a ValueError, as these always were, so every handler of one still catches it."""
+    Still a ValueError, as these always were, so every handler of one still catches it. ``need`` says what is
+    missing: ENGINE (a ComfyUI older than FIRST_VERSION), MODEL_FILE (no WeVisOne-VL model), or "" (not said)."""
+
+    def __init__(self, message="", need=""):
+        super().__init__(message)
+        self.need = need
 
 
 def encoder(client):
     if "WeVisOneDetect" not in client.object_info("WeVisOneDetect"):
         raise SelectModelMissing(
-            "This ComfyUI needs the WeVisOne-VL Detect node. Update ComfyUI or choose a compatible source."
-        )
+            f"This ComfyUI is too old for Select: it needs version {FIRST_VERSION} or newer, which has the "
+            "WeVisOne-VL Detect node.", ENGINE)
     choices = []
     for name in client.combo_options("CLIPLoader", "clip_name"):
         match = MODEL.fullmatch(name.replace("\\", "/").split("/")[-1])
@@ -148,7 +158,8 @@ def encoder(client):
             choices.append((int(match[1]), match[2].lower() == "bf16", name))
     if not choices:
         raise SelectModelMissing(
-            "Install a Comfy-Org WeVisOne-VL encoder in ComfyUI/models/text_encoders, then try again.")
+            "Select's model is not installed: get it in Manage models, or put a Comfy-Org WeVisOne-VL encoder in "
+            "ComfyUI/models/text_encoders.", MODEL_FILE)
     return max(choices)[2]  # pass the loader's exact path back, including its separators
 
 
@@ -222,7 +233,7 @@ def questions(client, name, cancel=lambda: False, seconds=60.0, *, answers=None)
     them together: this is a courtesy to a removal, which goes ahead without it rather than wait
     behind somebody else's render."""
     if "PreviewAny" not in client.object_info("PreviewAny"):
-        raise SelectModelMissing("This ComfyUI cannot return the selection model's answers in words.")
+        raise SelectModelMissing("This ComfyUI cannot return the selection model's answers in words.", ENGINE)
     uploaded = {}
     until = time.monotonic() + seconds
 

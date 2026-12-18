@@ -110,11 +110,14 @@ def missed(why: str, computer: str) -> str:
     if why == "model":
         return f"No shadow was looked for: {computer} cannot run Select. " + ADD_IT
     if why == "off":
+        if computer.lower() == "this computer":
+            # Not "This computer is not answering" (live, round 4 follow-up): it is the AI engine on it that is off.
+            return "The AI engine on this computer is not running, so no shadow was looked for. " + ADD_IT
         return f"{name} is not answering, so no shadow was looked for. " + ADD_IT
     return f"{name} was too busy to look for a shadow. " + ADD_IT
 
 
-BUSY = missed("busy", "the selection engine")
+BUSY = missed("busy", "the computer Select uses")
 
 
 @dataclass(frozen=True)

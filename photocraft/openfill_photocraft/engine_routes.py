@@ -27,6 +27,7 @@ MODES = ("generate", "select", "edit", "remove")
 SHARED = "shared"
 HELPER = "selection-helper"
 MANAGED = "managed"
+HELPER_NAME = "This computer, for Select"  # Select's own engine ("Local WeVisOne") in the computer lists
 
 
 def mode_for(tool, removing=False):
@@ -255,14 +256,14 @@ class EngineRoutes:
         with self.lock:
             registered = self.sources
             shared_id = self.shared_id
-            shared = "Managed ComfyUI" if shared_id == MANAGED else registered[shared_id].label
+            shared = "This computer" if shared_id == MANAGED else registered[shared_id].label
             servers = [{"id": s.id, "name": s.label, "address": s.address} for s in registered.values()]
             if not self.base.settings.remote_fibo:
-                servers.insert(0, {"id": MANAGED, "name": "Managed ComfyUI", "address": ""})
+                servers.insert(0, {"id": MANAGED, "name": "This computer", "address": ""})
             choices = [{"id": SHARED, "name": f"Shared · {shared}", "modes": MODES}]
             choices.extend({"id": s.id, "name": s.label, "modes": MODES} for s in registered.values())
             if self.helper_config.is_file():
-                choices.append({"id": HELPER, "name": "Local WeVisOne", "modes": ["select"]})
+                choices.append({"id": HELPER, "name": HELPER_NAME, "modes": ["select"]})
             for key in dict.fromkeys(self.routes.values()):
                 if key not in (*registered, HELPER, SHARED):
                     choices.append({"id": key, "name": custom_source(key).label, "modes": MODES})

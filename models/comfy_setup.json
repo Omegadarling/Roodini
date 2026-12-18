@@ -2,40 +2,43 @@
   "version": 1,
   "notes": [
     "What 'Download ComfyUI' fetches. Everything is pinned: the portable archive by size and SHA-256 (the digest GitHub publishes for the release asset), the custom node by full commit id, the pip package by exact version.",
-    "The archive is a .7z; Windows' built-in tar.exe (bsdtar) unpacks it, so no extra extractor is downloaded."
+    "The archive is a .7z; Windows' built-in tar.exe (bsdtar) unpacks it, so no extra extractor is downloaded.",
+    "v0.45.0 (published 2026-11-10) is the first release with the WeVisOne-VL Detect node (comfy_extras/nodes_wevisone.py, pull request 17632) that Select uses. The repository moved to Comfy-Org/ComfyUI; the old comfyanonymous addresses redirect there.",
+    "unpacked_bytes of the main (nvidia) build is measured: on a test PC (2026-12-18) OpenFill's own download of v0.45.0 left ComfyUI_windows_portable at 4671545606 bytes (63232 files) with comfyui-inpaint-nodes and opencv-python-headless installed; 4900000000 is that plus about 5% margin. The cu126 build uses the same figure. The AMD figure is still an estimate (the v0.39.0 figure scaled by the larger archive, 1621312076 -> 1688825308 bytes, plus about 5%). They only set the free space checked before the download and the unpacking progress bar.",
+    "comfyui-inpaint-nodes stays at 5b76817 (its version 1.4.4, 2026-10-04): the only later commit (c080194, 2026-12-10) adds a Krea 2 AnyPaint node and fixes nothing for newer ComfyUI. The pack declares no requirements file; opencv-python-headless stays at 5.0.0.93 (its wheels are abi3, so the build's Python 3.13, or 3.12 for the cu126 and AMD builds, takes them)."
   ],
   "comfyui": {
-    "version": "v0.39.0",
-    "release_page": "https://github.com/comfyanonymous/ComfyUI/releases/tag/v0.39.0",
+    "version": "v0.45.0",
+    "release_page": "https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.45.0",
     "folder": "ComfyUI_windows_portable",
-    "unpacked_bytes": 6700000000,
+    "unpacked_bytes": 4900000000,
     "asset": {
       "name": "ComfyUI_windows_portable_nvidia.7z",
-      "url": "https://github.com/comfyanonymous/ComfyUI/releases/download/v0.39.0/ComfyUI_windows_portable_nvidia.7z",
-      "size": 2003629308,
-      "sha256": "3dca347842ed1c6c833105fafb1669284685a3e54df41578d5f94bcc898ae039"
+      "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.45.0/ComfyUI_windows_portable_nvidia.7z",
+      "size": 2071479423,
+      "sha256": "60c12e8c7af778047ad0413722dd3dc0f6ca773a41cbf5cb229ee9bc92c44a6f"
     },
     "older_gpus": {
-      "note": "The main build's PyTorch (CUDA 13) runs on NVIDIA cards from compute capability 7.5 (RTX 20 / GTX 16) up. Older cards (GTX 10 and earlier) get the CUDA 12.6 build of the same release, whose PyTorch is built for 5.0 to 9.0.",
+      "note": "The main build's PyTorch (CUDA 13, the release's cu130 build) runs on NVIDIA cards from compute capability 7.5 (RTX 20 / GTX 16) up. Older cards (GTX 10 and earlier) get the CUDA 12.6 build of the same release, whose PyTorch is built for 5.0 to 9.0.",
       "below_compute": 7.5,
       "asset": {
         "name": "ComfyUI_windows_portable_nvidia_cu126.7z",
-        "url": "https://github.com/comfyanonymous/ComfyUI/releases/download/v0.39.0/ComfyUI_windows_portable_nvidia_cu126.7z",
-        "size": 1895335518,
-        "sha256": "c42e7d5f6a5e931f6551dcf102d739a55c5f4a4df921f748e1de9de9f648d6a2"
+        "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.45.0/ComfyUI_windows_portable_nvidia_cu126.7z",
+        "size": 1962803660,
+        "sha256": "e7d1be2bd81deec3f46a89e29b8c6826f45c05609f29d6681d7876f687d69d29"
       }
     },
     "amd": {
-      "note": "ComfyUI's build for AMD cards from the same release (PyTorch 2.9.1 with ROCm 7.2.1). It carries code for gfx1100-1102 (RX 7000), gfx1150-1151 (Ryzen AI 300 and Ryzen AI Max) and gfx1200-1201 (RX 9000) only; older Radeons need ComfyUI's manual install (amd_instructions).",
-      "unpacked_bytes": 6153559583,
+      "note": "ComfyUI's build for AMD cards from the same release (PyTorch with ROCm 7.2, the release's rocm72 build). The v0.39.0 build carried code for gfx1100-1102 (RX 7000), gfx1150-1151 (Ryzen AI 300 and Ryzen AI Max) and gfx1200-1201 (RX 9000) only; that this one covers the same cards is assumed, not checked. Older Radeons need ComfyUI's manual install (amd_instructions).",
+      "unpacked_bytes": 6750000000,
       "asset": {
         "name": "ComfyUI_windows_portable_amd.7z",
-        "url": "https://github.com/comfyanonymous/ComfyUI/releases/download/v0.39.0/ComfyUI_windows_portable_amd.7z",
-        "size": 1621312076,
-        "sha256": "19be1e3c8690c4f9eeefb0f2ee8f835a98e2fbf33cd9b80d0ca309f4c86d37c1"
+        "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.45.0/ComfyUI_windows_portable_amd.7z",
+        "size": 1688825308,
+        "sha256": "636f41a1975ad40cf226868ae06a62f7f5bb157532cc10cf3475ff54547e063e"
       }
     },
-    "amd_instructions": "https://github.com/comfyanonymous/ComfyUI#amd-gpus-windows-rocm-100"
+    "amd_instructions": "https://github.com/Comfy-Org/ComfyUI#amd-gpus-windows-rocm-100"
   },
   "nodes": [
     {"repo": "https://github.com/Acly/comfyui-inpaint-nodes", "folder": "comfyui-inpaint-nodes", "commit": "5b7681746fe19e563113d27366ba85236bc1ba5b", "license": "GPL-3.0"}

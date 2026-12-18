@@ -45,6 +45,7 @@ from . import (
     sharpness,
     spot,
 )
+from . import names as vocabulary
 from .bridge import (
     BridgeError,
     PCImage,
@@ -72,7 +73,10 @@ from .tips import NO_PICTURE
 from .uncover import Uncover
 
 NO_SELECTION = "Select an area first: Marquee, Lasso or Object Selection. Select > All works on the whole image."
-TEXTURE_LABEL = "Local background repair"
+TEXTURE_LABEL = "Local background repair"  # the saved key of the patch without AI (names.RESULTS shows its name)
+# Round 4's words where the results are told (names.RESULTS for their labels): a patch, not a repair; no "Local".
+PATCHED = "Background patched."
+LETTERING_NOTE = "Lettering without AI fits the new word across the spaces between the original letters."
 REMOVE_SELECTION = "Select the object and its shadow, leaving some background outside the selection."
 # How long a job's check waits once for the menu watcher (menu.Watcher.interval 0.4 s) to take out the step a pick of
 # OpenFill's entry left, before it calls a changed revision a change.
@@ -147,7 +151,7 @@ LAST_METHOD = "No other method suits a selection this size."
 # The Computer card's Delete them while a job runs, and a job asked for while the old pictures are being deleted.
 PICTURES_BUSY = "Finish the current job first."
 PICTURES_DELETING = "Wait for the old pictures to be deleted."
-BUSY = "A source change or connection check is already running."
+BUSY = "A computer change or connection check is already running."
 # A job is refused on a computer that has not answered within this many seconds of trying (the toolbars look every 4 s).
 REFUSE_WITHIN = 15.0
 # The results card ends by itself when its results leave the picture (Service.follow_results, Service._end_review).
@@ -243,7 +247,7 @@ class JobState:
     # How sharp each is where that shows: "58%" for one drawn at 58% of the picture's resolution (sharpness.figure)
     variation_figures: list[str] = field(default_factory=list)
     stage: tuple[int, int] = (0, 1)  # which of several results an automatic removal or edit is making
-    stage_word: str = "Repair"  # what one of those results is called in the progress line
+    stage_word: str = "Result"  # what one of those results is called in the progress line
     shown: int = 0
     removal_summary: str = ""
     variation_set: int = 0
@@ -595,7 +599,7 @@ class Service:
         if self.busy() or self.layers:
             return {
                 "status": "paused",
-                "tip": "Choose a Method to compare another repair, or keep or discard the current result.",
+                "tip": "Choose a Method to compare another result, or keep or discard the current result.",
             }
         snapshot = self.photocraft()
         app = self.app_for("remove")
@@ -649,7 +653,7 @@ class Service:
         """Select's preview of ``key``. With ``read`` False nothing is read in PhotoCraft (``Selection.capture``)."""
         with self._operation_lock:
             if self.busy() or self.layers:
-                raise RuntimeError("Finish the current job and keep or discard its choices before selecting.")
+                raise RuntimeError("Finish the current job and keep or discard its results before selecting.")
             return self.selection.capture(key, show_mask=show_mask, read=read)
 
     # jobs -------------------------------------------------------------------------------
@@ -671,10 +675,10 @@ class Service:
 
     def configure_engines(self, enabled, routes):
         if not self._operation_lock.acquire(blocking=False):
-            raise RuntimeError("OpenFill is reading the canvas or checking an engine. Try again in a moment.")
+            raise RuntimeError("OpenFill is reading the canvas or checking a computer. Try again in a moment.")
         try:
             if self.busy():
-                raise RuntimeError("Wait for the current job to finish before changing its engines.")
+                raise RuntimeError("Wait for the current job to finish before changing its computers.")
             return self.routes.save(enabled, routes)
         finally:
             self._operation_lock.release()
@@ -712,7 +716,7 @@ class Service:
         self._hold(wait)
         try:
             if self.busy():
-                raise RuntimeError("Wait for the current edit to finish before changing its source.")
+                raise RuntimeError("Wait for the current job to finish before changing its computer.")
             self._switching = True
             routes = getattr(self, "routes", None)
             if self.app.settings.remote_fibo:
@@ -756,7 +760,7 @@ class Service:
         self._hold(wait)
         try:
             if self.busy():
-                raise RuntimeError("Wait for the current edit to finish before checking its source.")
+                raise RuntimeError("Wait for the current job to finish before checking its computer.")
             self._switching = True
             app = self.app_for(mode)
             link = engine_link.for_app(app)
@@ -790,7 +794,7 @@ class Service:
             if getattr(self, "_deleting", False):
                 raise RuntimeError(PICTURES_DELETING)
             if self._switching:
-                raise RuntimeError("Wait for the source connection check to finish.")
+                raise RuntimeError("Wait for the connection check to finish.")
             raise RuntimeError("OpenFill is reading the canvas. Try again in a moment.")
         try:
             self._start(kind, params)
@@ -824,7 +828,7 @@ class Service:
         app = self.app_for(mode_for(kind, removing))
         expected = params.pop("engineSource", None)
         if expected is not None and expected != (app.settings.fibo_source if app.settings.remote_fibo else ""):
-            raise ValueError("The engine changed. Review the current mode and try again.")
+            raise ValueError("The computer changed. Check the tool and try again.")
         if kind == generate.KIND and not str(params.get("prompt", "")).strip():
             raise RuntimeError(generate.PROMPT_NEEDED)
         if kind == generate.KIND:
@@ -835,7 +839,7 @@ class Service:
                 generate_size.parse(params.get("ratio"), params.get("megapixels"))
         if not manual and app.settings.remote_fibo and kind not in ("select", generate.KIND):
             if kind != "fill":
-                raise RuntimeError("Choose Generate, Select, Edit, or Remove for this ComfyUI source.")
+                raise RuntimeError("Choose Generate, Select, Edit, or Remove for this computer.")
             if removing and params.get("removal", "default") in ("", "default", None):
                 shown = {e.id for e in app.installed_models("remove") if model_visible(app.settings, e.id, "remove")}
                 params["removal"] = TEXTURE_REMOVAL
@@ -853,7 +857,7 @@ class Service:
         self._sweep()
         if kind == "select":
             if self.layers:
-                raise RuntimeError("Keep or discard the current choices before changing the selection.")
+                raise RuntimeError("Keep or discard the results before changing the selection.")
             self.selection.validate(params)
             params = {
                 k: params[k] for k in ("action", "key", "pixels", "query", "point", "box", "operation", "whole") if k in params
@@ -891,7 +895,7 @@ class Service:
         if removing and (local_removal or app.settings.remote_fibo):
             params.pop("generation_settings", None)
         if removing and not 1 <= int(params.get("variations", 1)) <= 5:
-            raise ValueError("Choose between one and five removal variations.")
+            raise ValueError("Choose between one and five results.")
         if "generation_settings" in params:
             values = validate_generation_settings(params.pop("generation_settings"))
             settings = self.app.settings
@@ -917,7 +921,7 @@ class Service:
             self.state.model = "WeVisOne-VL" if kind == "select" and params.get("action") != "grow" else ""
             self.state.removal_summary = ""
             self.state.notices = []  # a note about one job says nothing about the next
-            self.state.stage, self.state.stage_word = (0, 1), "Repair"
+            self.state.stage, self.state.stage_word = (0, 1), "Result"
             self.state.local_removal = local_removal
             self.state.engine_lost = False
             self._cloud_active = manual  # Cancel must not interrupt an unrelated ComfyUI job.
@@ -1137,12 +1141,12 @@ class Service:
             # them in the grown canvas (expand_more).
             frame = getattr(self, "_expand_frame", None) if previous and expanding else None
             if previous and expanding and (self.expand_more() or tuple(request.margins) != frame["margins"]):
-                raise RuntimeError("Keep or discard the current choices before expanding.")
+                raise RuntimeError("Keep or discard the results before expanding.")
             if previous:
                 if kind != "fill" or self._choice_kind != ("expand" if frame else "fill") or image is None:
-                    raise RuntimeError("Keep or discard the current choices before starting a different tool.")
+                    raise RuntimeError("Keep or discard the results before starting a different tool.")
                 if (image.index, image.name) != (self.image.index, self.image.name):
-                    raise RuntimeError("Keep or discard the current choices before generating on another document.")
+                    raise RuntimeError("Keep or discard the results before generating on another picture.")
                 image.excluded_layers = tuple(layer.id for layer in previous if layer.id is not None)
             if image is not None and kind in ("fill", "expand", generate.KIND):
                 # "This layer and what is below it": fixed here, before any engine time. + More goes on with the first
@@ -1214,14 +1218,14 @@ class Service:
             elif cloud_layers is not None:
                 layers = cloud_layers
                 with self.state.lock:
-                    self.state.removal_summary = _joined([layer.label for layer in layers], "edits")
+                    self.state.removal_summary = _joined([layer.label for layer in layers])
             elif kind == "fill" and p.get("remove"):
                 layers = self._remove(image, p, seed, variations, more=more)
                 if p.get("removal") == AUTO_REMOVAL and not getattr(self, "_removal_older", ""):
                     with self.state.lock:
                         self.state.removal_summary = _joined([layer.label for layer in layers])
                 elif 0 < len(layers) < variations:
-                    label = "repair" if len(layers) == 1 else "repairs"
+                    label = "result" if len(layers) == 1 else "results"
                     with self.state.lock:
                         self.state.removal_summary = (
                             f"{variations} requested; {len(layers)} distinct {label} for this selection."
@@ -1240,7 +1244,7 @@ class Service:
                     local_alternative=not previous and not p.get("_reference_images"),
                 )
                 with self.state.lock:
-                    self.state.removal_summary = _joined([layer.label for layer in layers], "edits")
+                    self.state.removal_summary = _joined([layer.label for layer in layers])
             elif kind == "fill":
                 references = p.get("_reference_images", ())
                 layers = app.generative_fill(
@@ -1547,7 +1551,7 @@ class Service:
         from . import engine_pictures
 
         if not self._operation_lock.acquire(blocking=False):
-            raise RuntimeError("OpenFill is reading the canvas or checking an engine. Try again in a moment.")
+            raise RuntimeError("OpenFill is reading the canvas or checking a computer. Try again in a moment.")
         try:
             if self.busy():
                 raise RuntimeError(PICTURES_BUSY)
@@ -1970,7 +1974,7 @@ class Service:
 
             layers = cloud_jobs.fill(self, app, image, p, seed, variations, removing=True)
             if not layers:
-                raise RuntimeError("The selected cloud model did not produce a repair.")
+                raise RuntimeError("The selected cloud model did not produce a result.")
         elif how == AUTO_REMOVAL:
             from . import cloud_jobs
 
@@ -2134,7 +2138,7 @@ class Service:
                 )
             )
             if layers or not smooth_only:
-                runner.done("Background repaired.")
+                runner.done(PATCHED)
         else:
             if how.startswith("refine:") or how == "default":
                 how = "active"
@@ -2197,7 +2201,7 @@ class Service:
             how = self._removal_older = _older_method(app, available, visible, selection)
             told = (f"This selection covers {removal_plan.percent(share)} of the picture, and none of the methods that "
                     "rated best for one that size is installed here, so Automatic used "
-                    f"{removal_plan.short_label(how, names.get(how, ''))}")
+                    f"{vocabulary.result(removal_plan.short_label(how, names.get(how, '')))}")
             if not plan:
                 layers = self._remove_with(image, app, how, seed, variations)
                 self._notice(told + ".")
@@ -2249,6 +2253,7 @@ class Service:
                 break
             self._check_document()
             label = removal_plan.short_label(method, names.get(method, ""))
+            said = vocabulary.result(label)  # the notes' words for it; the log keeps the label
             last = position == len(plan) - 1   # its note then promises no next method
             with self.state.lock:
                 self.state.stage = (len(kept), planned)
@@ -2275,7 +2280,7 @@ class Service:
                 staged = []
                 failures.append(err)
                 app.log.info("auto remove: %s failed: %s", label, err)
-                notes.append(f"{label} could not make a repair ({outcome.reason(err, app)}). "
+                notes.append(f"{said} could not make a result ({outcome.reason(err, app)}). "
                              + (LAST_METHOD if last else "Automatic went on to the next method."))
             image.pending, image.pending_group = [], ""  # held here until every repair is ready
             # A partially unchanged object can also contain the flat guide. Never put
@@ -2283,11 +2288,11 @@ class Service:
             grey = [layer for layer in staged if removal_plan.greyed(method) and checks.guide_left(layer)]
             left = [layer for layer in staged if layer not in grey and checks.object_remains(layer)]
             if left:
-                notes.append(f"{label} left the object in place. {LAST_METHOD}" if last
-                             else f"{label} left the object in place, so Automatic went on to the next method.")
+                notes.append(f"{said} left the object in place. {LAST_METHOD}" if last
+                             else f"{said} left the object in place, so Automatic went on to the next method.")
             if grey:
-                notes.append(f"{label} left the selection grey. {LAST_METHOD}" if last
-                             else f"{label} left the selection grey, so Automatic went on to the next method.")
+                notes.append(f"{said} left the selection grey. {LAST_METHOD}" if last
+                             else f"{said} left the selection grey, so Automatic went on to the next method.")
             discarded.extend(grey)
             doubtful.extend(left)
             accepted = [layer for layer in staged if layer not in left and layer not in grey]
@@ -2308,10 +2313,10 @@ class Service:
                 kept = [layer for i, layer in enumerate(kept) if i not in suspect]
                 if len(kept) >= max(2, variations):
                     discarded.extend(extra)
-                    notes.append("Automatic skipped a repair that appeared to add an object.")
+                    notes.append("Automatic skipped a result that appeared to add an object.")
                 else:
                     kept.extend(extra)
-                    notes.append("The last repair may contain a replacement object.")
+                    notes.append("The last result may contain a replacement object.")
         if not kept and doubtful and not smooth:
             kept = doubtful[:wanted]
             notes.append("Every method left part of the object. Try a wider selection, or pick a Method.")
@@ -2322,7 +2327,7 @@ class Service:
         if not kept:
             # Nothing to show: the first method's own reason (no selection, no background left) says why.
             raise failures[0] if failures else RuntimeError(
-                "No removal method made a repair. Choose a Method and try again.")
+                "No removal method made a result. Choose a Method and try again.")
         if stopped:
             notes.append(STOPPED_EARLY(len(kept)))
         for note in [told, *notes] if told else notes:
@@ -2525,7 +2530,8 @@ class Service:
         names = {e.id: e.name for e in app.installed_models("fill") if model_visible(app.settings, e.id, "edit")}
         plan = edit_plan.plan(prompt, work_share, set(names), working)
         if not plan:
-            raise RuntimeError("None of Automatic's edit models is installed on this engine. Choose a Model and try again.")
+            raise RuntimeError("None of Automatic's edit models is installed on this computer. Choose a Model and try "
+                               "again.")
         wanted = max(len(plan), variations) if len(plan) > 1 else variations
         kept: list[PCLayer] = []
         notes: list[str] = []
@@ -2553,7 +2559,7 @@ class Service:
             if working is not selection:
                 notes.append(word_line.NOTICE)
             elif words and local is not None:
-                notes.append("Local text fits the new word across the spaces between the original letters.")
+                notes.append(LETTERING_NOTE)
         found = ""
         if selection is not None and share > 0:
             # Room for the edit: the feather off the object's own rim, and a hull for a different object.
@@ -2884,9 +2890,9 @@ class Service:
     def show_variation(self, index: int) -> None:
         with self._operation_lock:
             if self.busy():
-                raise RuntimeError("Wait for generation to finish before picking a choice.")
+                raise RuntimeError("Wait for the job to finish before picking a result.")
             if not self.image or not (0 <= index < len(self.layers)):
-                raise RuntimeError("No variations to pick from.")
+                raise RuntimeError("No results to pick from.")
             if self._dialog_open():  # a switch refused halfway would leave the eyes mixed
                 raise RuntimeError(DIALOG_FIRST)
             try:
@@ -3036,7 +3042,7 @@ class Service:
         (``_end_review``), else ""."""
         with self._operation_lock:
             if self.busy():
-                raise RuntimeError("Wait for generation to finish before keeping or discarding choices.")
+                raise RuntimeError("Wait for the job to finish before keeping or discarding results.")
             if self.layers and self._dialog_open():  # Keep takes the results back before it copies the kept one
                 raise RuntimeError(DIALOG_FIRST)
             return self._keep(which)
@@ -3236,7 +3242,7 @@ class Service:
             if which == "selected":
                 shown, note = self._visible_result(live, shown)
             if which == "selected" and self.layers[shown].id not in live:
-                raise RuntimeError("The selected variation is no longer in the document.")
+                raise RuntimeError("The selected result is no longer in the picture.")
             if self._tidy_here():  # one History step, whatever was done since, and no empty folder left behind
                 chosen = self.layers[shown] if which == "selected" else None
                 self.bridge.tidy(self.image, self.layers, chosen,
@@ -3298,7 +3304,7 @@ class Service:
         shown, note = self._visible_result(live, self.state.shown)
         chosen = self.layers[shown]
         if chosen.id not in live:
-            raise RuntimeError("The selected variation is no longer in the document.")
+            raise RuntimeError("The selected result is no longer in the picture.")
         if len(self.layers) > 1:
             try:
                 self.bridge.tidy(image, self.layers, chosen, re.sub(r" \(\d+\)$", "", chosen.name))
@@ -3336,7 +3342,7 @@ class Service:
         what Keep had to say and whether the Select All was made."""
         with self._operation_lock:
             if self.busy():
-                raise RuntimeError("Wait for generation to finish before keeping or discarding choices.")
+                raise RuntimeError("Wait for the job to finish before keeping or discarding results.")
             if self._choice_kind != generate.KIND or not self.layers or self.image is None:
                 raise RuntimeError(CHANGE_NONE)
             if self._dialog_open():
@@ -3942,7 +3948,7 @@ RIM_ONLY_WORDS = "edge and contact shadow"
 RIM_TOLD = 0.03   # the share of the selection the rim step adds before the artist is told; under it, a texture line or two
 # Why a removal went ahead without looking for the object's shadow and reflection, when the artist should know. The
 # notes name the computer Select uses (cast.missed); these are the same words for an unnamed engine.
-CAST_MISSED = {why: cast.missed(why, "the selection engine") for why in ("off", "busy", "model")}
+CAST_MISSED = {why: cast.missed(why, "the computer Select uses") for why in ("off", "busy", "model")}
 # A find that adds less than this share of the selection beyond it was already selected (Service._take_cast_along).
 COVERED = 0.01
 
@@ -4067,9 +4073,10 @@ def _older_method(app, available, visible, selection) -> str:
     return recommend(features, available, app.settings.remote_fibo)["method"]
 
 
-def _joined(labels: list[str], noun: str = "repairs") -> str:
-    """The panel's done line after an automatic removal or edit: which methods made the results."""
-    names = [label for label in labels if label]
+def _joined(labels: list[str], noun: str = "results") -> str:
+    """The panel's done line after an automatic removal or edit: which methods made the results, in the words the
+    results card shows (names.result: "Patch without AI", never the logs' "Local")."""
+    names = [vocabulary.result(label) for label in labels if label]
     if len(names) < 2:
         return ""
     count = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}.get(len(names), str(len(names)))

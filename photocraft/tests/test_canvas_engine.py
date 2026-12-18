@@ -116,7 +116,7 @@ class EngineCardTests(unittest.TestCase):
     def test_cloud_local_only(self):
         self.service.cloud_status.return_value.update(enabled=True, allow_images=True)
         ce.cloud(self.card)
-        self.find("Local engines only").invoke()
+        self.find("Your computers only").invoke()
         self.find("Save settings").invoke()
         self.service.configure_cloud.assert_called_once_with({"enabled": False, "allow_images": False})
 
@@ -205,14 +205,14 @@ class EngineCardTests(unittest.TestCase):
         with patch.object(ce, "_pick", wraps=ce._pick) as pick, patch.object(ce.threading, "Thread") as thread:
             refresh = ce.engine(self.card)
             with patch.object(tk.Entry, "focus_set", autospec=True) as focus:
-                self.find("Add server").invoke()
+                self.find("Add a computer").invoke()
                 host, name = [w for w in widgets(self.card.body) if isinstance(w, tk.Entry)]
                 focus.assert_called_once_with(host)
             self.measure()
             host.insert(0, " studio-b:8188 ")
             name.insert(0, " Studio B ")
             refresh()
-            save = self.find("Save server")
+            save = self.find("Save computer")
             save.invoke()
             save.invoke()
             thread.assert_called_once()
@@ -237,10 +237,10 @@ class EngineCardTests(unittest.TestCase):
     def test_add_server_busy_errors_and_cancel_keep_assignments(self):
         self.data["enabled"] = True
         ce.engine(self.card)
-        self.find("Add server").invoke()
+        self.find("Add a computer").invoke()
         self.measure()
         host, name = [w for w in widgets(self.card.body) if isinstance(w, tk.Entry)]
-        button = self.find("Save server")
+        button = self.find("Save computer")
         with patch.object(ce.threading, "Thread") as thread:
             button.invoke()
             self.find("Enter a ComfyUI address.", tk.Label)
@@ -264,24 +264,24 @@ class EngineCardTests(unittest.TestCase):
                 self.assertNotIn("private-path", child["text"])
         self.find("Cancel").invoke()
         self.assertFalse(host.winfo_exists())
-        self.find("Add server")
+        self.find("Add a computer")
         self.service.configure_engines.assert_not_called()
         self.service.select_source.assert_not_called()
 
     def test_add_server_escape_keeps_panel_and_completion_after_close_is_safe(self):
         ce.engine(self.card)
         with patch.object(tk.Entry, "bind", autospec=True) as bind:
-            self.find("Add server").invoke()
+            self.find("Add a computer").invoke()
         escape = next(call.args[2] for call in bind.call_args_list if call.args[1] == "<Escape>")
         self.assertEqual(escape(None), "break")
         self.service.add_server.assert_not_called()
         self.card.close.assert_not_called()
-        self.find("Add server").invoke()
+        self.find("Add a computer").invoke()
         address = next(w for w in widgets(self.card.body) if isinstance(w, tk.Entry))
         address.insert(0, "studio:8188")
         self.service.add_server.return_value = {"id": "studio", "name": "Studio"}
         with patch.object(ce.threading, "Thread") as thread:
-            self.find("Save server").invoke()
+            self.find("Save computer").invoke()
             self.card.body.destroy()
             thread.call_args.kwargs["target"]()
         self.service.add_server.assert_called_once_with("", "studio:8188")
@@ -291,7 +291,7 @@ class EngineCardTests(unittest.TestCase):
         self.card.window = Mock()
         with patch.object(tk.Button, "bind", autospec=True) as bind:
             refresh = ce.engine(self.card)
-            add = self.find("Add server")
+            add = self.find("Add a computer")
             event = next(c.args[2] for c in bind.call_args_list if c.args[:2] == (add, "<Return>"))
             self.assertEqual(event(None), "break")
             self.assertEqual(event(None), "break")
@@ -321,7 +321,7 @@ class EngineCardTests(unittest.TestCase):
     def test_empty_address_return_refocuses_and_respects_later_tab(self):
         ce.engine(self.card)
         with patch.object(tk.Entry, "bind", autospec=True) as bind:
-            self.find("Add server").invoke()
+            self.find("Add a computer").invoke()
         host, name = [w for w in widgets(self.card.body) if isinstance(w, tk.Entry)]
         self.root.update_idletasks()
         name.insert(0, "Draft")
@@ -333,7 +333,7 @@ class EngineCardTests(unittest.TestCase):
             self.root.update_idletasks()
             self.assertEqual(focus.call_count, 2)
             self.find("Enter a ComfyUI address.", tk.Label)
-            self.find("Save server").invoke()
+            self.find("Save computer").invoke()
             self.root.update_idletasks()
             self.assertEqual(focus.call_count, 3)
         self.assertEqual(name.get(), "Draft")
@@ -386,7 +386,7 @@ class EngineCardTests(unittest.TestCase):
             self.find("Check").invoke()
             thread.call_args.kwargs["target"]()
         self.measure()
-        self.find("Add server").invoke()
+        self.find("Add a computer").invoke()
         address, name = [w for w in widgets(self.card.body) if isinstance(w, tk.Entry)]
         address.insert(0, "http://example.invalid/" + "long" * 500)
         name.insert(0, title)

@@ -684,13 +684,13 @@ class AmdBuildTests(unittest.TestCase):
     def test_manifest_has_the_pinned_amd_build(self):
         amd = self.m.for_amd()
         self.assertEqual(amd.archive_name, "ComfyUI_windows_portable_amd.7z")
-        self.assertEqual(amd.archive_size, 1621312076)
-        self.assertEqual(amd.archive_sha256, "19be1e3c8690c4f9eeefb0f2ee8f835a98e2fbf33cd9b80d0ca309f4c86d37c1")
+        self.assertEqual(amd.archive_size, 1688825308)
+        self.assertEqual(amd.archive_sha256, "636f41a1975ad40cf226868ae06a62f7f5bb157532cc10cf3475ff54547e063e")
         self.assertTrue(amd.archive_url.endswith(f"/{self.m.version}/ComfyUI_windows_portable_amd.7z"))
         self.assertEqual(amd.folder, self.m.folder)
         self.assertEqual((amd.nodes, amd.pip), (self.m.nodes, self.m.pip))
-        self.assertEqual(amd.unpacked_bytes, 6153559583)
-        self.assertTrue(comfy_setup.download_notice(amd).startswith("about 1.5"))
+        self.assertEqual(amd.unpacked_bytes, 6750000000)
+        self.assertTrue(comfy_setup.download_notice(amd).startswith("about 1.6"))
 
     def test_chosen(self):
         self.assertEqual(self.m.chosen().archive_name, self.m.archive_name)
@@ -749,7 +749,7 @@ class OlderGpuBuildTests(unittest.TestCase):
     def test_manifest_has_the_pinned_build_for_older_cards(self):
         older = self.m.for_older_gpus()
         self.assertEqual(older.archive_name, "ComfyUI_windows_portable_nvidia_cu126.7z")
-        self.assertEqual(older.archive_size, 1895335518)
+        self.assertEqual(older.archive_size, 1962803660)
         self.assertEqual(older.folder, self.m.folder)
         self.assertEqual((older.nodes, older.pip), (self.m.nodes, self.m.pip))
 

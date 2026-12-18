@@ -51,10 +51,10 @@ there.
 
 | Item | Value |
 |---|---|
-| Version | ComfyUI 0.39.0 (release 2026-10-05) |
-| Source | https://github.com/Comfy-Org/ComfyUI/releases/download/v0.39.0/ComfyUI_windows_portable_nvidia.7z (2,003,629,308 bytes) |
+| Version | ComfyUI 0.45.0 (release 2026-11-10), the first with the WeVisOne-VL Detect node Select uses |
+| Source | https://github.com/Comfy-Org/ComfyUI/releases/download/v0.45.0/ComfyUI_windows_portable_nvidia.7z (2,071,479,423 bytes; about 4.7 GB unpacked) |
 | Installed at | `C:\AI\ComfyUI\ComfyUI_windows_portable\` |
-| Interpreter | `C:\AI\ComfyUI\ComfyUI_windows_portable\python_embeded\python.exe` (Python 3.13.14, torch 2.14.0+cu130) |
+| Interpreter | `C:\AI\ComfyUI\ComfyUI_windows_portable\python_embeded\python.exe` (Python 3.13, the release's CUDA 13 PyTorch) |
 | Start command (what the plug-in runs) | `python_embeded\python.exe -s ComfyUI\main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch --dont-print-server` |
 | Port | 8188 (ComfyUI address in Settings > General > Connection and troubleshooting) |
 | Logs | `%APPDATA%\GIMP\3.2\openfill\comfyui.log` (server), `openfill.log` (plug-in and supervisor) |

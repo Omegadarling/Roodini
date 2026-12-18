@@ -179,7 +179,7 @@ class ApiTests(unittest.TestCase):
 
         rows = [self.row("edit-only", ("fill",))]
         self.assertEqual(self.models(rows)["generateNone"], [generate.NO_MODELS_TITLE, generate.NO_MODELS_SERVER])
-        self.assertIn("server", generate.NO_MODELS_SERVER)  # an existing server: the model is added there
+        self.assertIn("that computer's ComfyUI", generate.NO_MODELS_SERVER)  # another computer: the model goes there
         with patch("openfill.hardware.detect", side_effect=RuntimeError("no hardware in a test")):
             local = self.models(rows, remote=False)
         self.assertEqual(local["generateNone"], [generate.NO_MODELS_TITLE, generate.NO_MODELS])

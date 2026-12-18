@@ -12,6 +12,7 @@ else:
     import test_canvas_bar as canvas
 
 from openfill_photocraft import canvas_widgets as cw
+from openfill_photocraft import names
 
 
 class DropdownTests(unittest.TestCase):
@@ -72,7 +73,7 @@ class DropdownTests(unittest.TestCase):
             self.ws.sync()
             name = next(n for n, key in self.bar._model_ids.items() if key == canvas.TEXTURE_REMOVAL)
             menu = self.strip_menu("remove", "method")
-            menu.invoke(name)
+            menu.invoke(names.shown_model(self.bar, name, "remove"))  # its plain words (round 4 #29)
             self.dismiss(menu)
             self.assertEqual(self.bar._model(), canvas.TEXTURE_REMOVAL)
             self.assertFalse(self.bar.remove_scene)

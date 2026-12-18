@@ -37,14 +37,17 @@ from typing import Any
 from .backend import ModelSpec
 from .downloads import safe_relative_path, validate_node_spec
 
-TIERS = ("fast", "quality", "edit", "removal")
-CAPABILITIES = ("fill", "expand", "txt2img", "remove", "edit", "patch")
+TIERS = ("fast", "quality", "edit", "removal", "select")
+# "select": the model ComfyUI's WeVisOne-VL Detect node loads for the PhotoCraft companion's Select tool. Such an
+# entry has no template: it never generates and is never the active model, but Manage models downloads it.
+CAPABILITIES = ("fill", "expand", "txt2img", "remove", "edit", "patch", "select")
 SOURCE_TYPES = ("first-party", "community-quantization")
 TEMPLATES = ("sd15_inpaint", "sdxl_fooocus", "flux_fill", "qwen_edit", "inpaint_model", "sdxl_eraser", "flux_eraser")
 # Erase-trained diffusion models: they run Remove object with their own prompt and
 # settings (RORem on SDXL inpainting; an object-removal LoRA on FLUX.1 Fill).
 ERASER_TEMPLATES = ("sdxl_eraser", "flux_eraser")
-ARCHS = {"sd15": "sd15", "sdxl": "sdxl", "flux": "flux", "qwen_image": "qwen_image", "inpaint_model": "inpaint_model"}
+ARCHS = {"sd15": "sd15", "sdxl": "sdxl", "flux": "flux", "qwen_image": "qwen_image", "inpaint_model": "inpaint_model",
+         "wevisone": "wevisone"}
 SOURCES = ("bundled", "huggingface", "civitai")
 
 # Model families the plug-in can drive (one workflow template each), in display order.

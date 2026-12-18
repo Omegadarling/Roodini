@@ -265,7 +265,7 @@ class PlanTests(unittest.TestCase):
 
     def test_the_advice_says_from_which_size_its_repair_is_added(self):
         have = EVERYTHING | {IDEOGRAM46_INT8_ID}
-        note = " From 1% of the picture Automatic adds a repair with Ideogram."
+        note = " From 1% of the picture Automatic adds a result with Ideogram."
         self.assertEqual(removal_plan.extra_note(have), note)
         self.assertEqual(removal_plan.tip(have), removal_plan.TIP + note)
         sparse = {QWEN21_LIGHTNING_ID, LAMA_ID, IDEOGRAM46_INT8_ID}  # a server without FLUX 3 or RORem
@@ -441,7 +441,7 @@ class AutomaticTests(unittest.TestCase):
     def test_the_advice_names_it_with_and_without_a_selection_size(self):
         svc = service(self.profile, {})
         available = [ROREM_ID, LAMA_ID, QWEN21_LIGHTNING_ID, IDEOGRAM46_INT8_ID]
-        note = "From 1% of the picture Automatic adds a repair with Ideogram."
+        note = "From 1% of the picture Automatic adds a result with Ideogram."
         for share in (None, 0.03):
             with (
                 self.subTest(share=share),
@@ -550,7 +550,7 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         _image, layers = self.remove(svc)
         self.assertEqual((svc.bridge.textures, svc.calls), ([(1, False)], [(IDEOGRAM46_INT8_ID, 1)]))
         self.assertEqual([layer.label for layer in layers], ["Local", "Ideogram"])
-        self.assertEqual(svc.state.notices, [self.told(svc, "Local")])
+        self.assertEqual(svc.state.notices, [self.told(svc, "Patch without AI")])  # the label stays "Local" (round 4)
         svc = self.greying(plan.service({IDEOGRAM46_INT8_ID}, plan.BOXES[0.03]))
         _image, layers = self.remove(svc)
         self.assertEqual([layer.label for layer in layers], ["Local"])
@@ -561,7 +561,7 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         _image, layers = self.remove(svc)
         self.assertEqual([layer.label for layer in layers], ["Ideogram"])
         self.assertEqual(svc.state.notices[0], self.told(svc, "H3"))
-        self.assertTrue(svc.state.notices[1].startswith("H3 could not make a repair ("))
+        self.assertTrue(svc.state.notices[1].startswith("H3 could not make a result ("))
         self.assertTrue(svc.state.notices[1].endswith("Automatic went on to the next method."))
 
     def test_under_one_percent_the_older_advice_is_all_there_is(self):
@@ -575,7 +575,7 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         self.assertEqual(svc.removal_advice(sorted(self.H3_AND_IDEOGRAM)), plan.older_advice(svc, self.H3_AND_IDEOGRAM))
 
     def test_the_advice_names_the_older_method_and_the_repair_beside_it(self):
-        added = " From 1% of the picture Automatic adds a repair with Ideogram."
+        added = " From 1% of the picture Automatic adds a result with Ideogram."
         svc = plan.service(self.H3_AND_IDEOGRAM, plan.BOXES[0.03])
         advice = svc.removal_advice(sorted(self.H3_AND_IDEOGRAM))
         self.assertEqual(

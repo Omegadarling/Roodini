@@ -52,7 +52,7 @@ def manual_id(params):
 
 def _manual_controls(params):
     if type(params.get("variations", 1)) is not int or params.get("variations", 1) != 1:
-        raise ValueError("Choose one variation for a manual cloud model.")
+        raise ValueError("Choose one result for a cloud model you picked.")
     if params.get("useReferences") or params.get("_reference_images"):
         raise ValueError("Remove the reference images or choose a model that supports them.")
     if params.get("generation_settings"):
@@ -105,7 +105,7 @@ def _ready(service, p, seed, variations, *, images):
     if model:
         _manual_controls(p)
         if seed != -1 or variations != 1:
-            raise ValueError("Choose one variation and a random seed for cloud models.")
+            raise ValueError("Choose one result and a random seed for cloud models.")
         if config is None:
             raise ValueError("Set up the selected cloud provider first.")
         revision, keys = config.snapshot(images)
@@ -230,7 +230,7 @@ class _Session:
             svc._check_document()
             label = PROVIDERS[self.provider][0] if self.provider else "Cloud"
             detail = f" {exc}" if type(exc) is cloud_http.CloudError else ""
-            svc._notice(f"{label} unavailable.{detail} Using the existing Automatic engine.")
+            svc._notice(f"{label} unavailable.{detail} Automatic runs on your computer instead.")
             return None
         finally:
             svc._cloud_active = False
@@ -442,7 +442,7 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
     if not ImageChops.multiply(change, mask.crop(box)).getbbox() or (found and _bad_expansion(result, source, found)):
         if manual:
             raise RuntimeError(f"{name} left the selected area unfilled. No other model was run.")
-        svc._notice("Cloud result left the selection unfilled. Using the existing Automatic engine.")
+        svc._notice("The cloud result left the selection unfilled. Automatic runs on your computer instead.")
         return None
     # The results card's title: who made it and that it was paid.
     label = f"{name} · {model} · paid" if manual else f"Made by {name} · paid"
@@ -461,9 +461,9 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
         checks = RemovalChecks(source, mask)
         if checks.object_remains(layer) or checks.guide_left(layer):
             if not manual:
-                svc._notice("Cloud repair left part of the object. Using the existing Automatic engine.")
+                svc._notice("The cloud result left part of the object. Automatic runs on your computer instead.")
                 return None
-            remains = "Part of the object may remain. Check the repair before keeping it."
+            remains = "Part of the object may remain. Check the result before keeping it."
             getattr(svc, "_noted", lambda text, _level: svc._notice(text))(remains, "warn")
         svc._removal_share = round(area, 5)
     else:

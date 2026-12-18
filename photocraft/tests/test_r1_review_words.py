@@ -367,7 +367,7 @@ class ConversionNote(Fixture):
         self.assertEqual(self.ws.told["text"], "The engine stopped.")
 
     def test_other_notes_stay_where_they_were(self):
-        self.snapshot(notices=["Part of the object may remain. Check the repair before keeping it."])
+        self.snapshot(notices=["Part of the object may remain. Check the result before keeping it."])
         self.assertIsNone(self.ws.toast)
 
 

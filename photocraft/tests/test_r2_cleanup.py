@@ -686,7 +686,7 @@ class DeleteTests(TempCase):
         with self.assertRaisesRegex(RuntimeError, PICTURES_BUSY):
             svc.delete_old_pictures()
         svc._thread = None
-        with svc._operation_lock, self.assertRaisesRegex(RuntimeError, "reading the canvas or checking an engine"):
+        with svc._operation_lock, self.assertRaisesRegex(RuntimeError, "reading the canvas or checking a computer"):
             svc.delete_old_pictures()
         seen = []
 

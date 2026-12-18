@@ -91,7 +91,7 @@ def supported_modes(capabilities, *, remote: bool = True) -> list[str]:
     if not remote and caps.intersection({"fill", "remove"}):
         caps.update(("fill", "remove"))
     return [mode for mode, ops in (("generate", {"txt2img"}), ("edit", {"fill", "expand"}),
-                                   ("remove", {"remove"})) if ops.intersection(caps)]
+                                   ("remove", {"remove"}), ("select", {"select"})) if ops.intersection(caps)]
 
 
 def row_visible(row: dict, mode: str) -> bool:

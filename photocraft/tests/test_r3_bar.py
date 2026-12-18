@@ -473,7 +473,7 @@ class OneBar(Rig):
         self.ws.sync()
         strip = self.ws.strips["operations"]
         actions = [hit[4] for hit in strip.hits if hit[4] in canvas_bar.TOOL_MODES]
-        self.assertEqual(actions, ["generate", "select", "fill", "remove", "expand"])
+        self.assertEqual(actions, ["generate", "select", "fill", "expand", "remove"])  # Expand after Edit (round 4 #28)
         x, y, w, h, *_ = next(hit for hit in strip.hits if hit[4] == "expand")
         strip._down(event(x + w // 2, y + h // 2))
         strip._up(event(x + w // 2, y + h // 2))

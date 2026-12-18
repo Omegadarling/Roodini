@@ -28,15 +28,19 @@ from . import comfy_connection
 
 READY, CONNECTING, NOT_ANSWERING = "ready", "connecting", "not answering"
 STARTING, NOT_INSTALLED, CLOUD = "starting", "not installed", "cloud"
+# OpenFill's own engine between "installed" and "ready" (live, round 4: "ready" with no model, and with ComfyUI not
+# running while Start the AI engine with PhotoCraft was off): no model for the tool, or nothing that starts it.
+NO_MODELS, NOT_RUNNING = "no models", "not running"
 # The second line of the Computer bar.
 WORDS = {READY: "ready", CONNECTING: "connecting…", NOT_ANSWERING: "not answering", STARTING: "starting…",
-         NOT_INSTALLED: "not installed", CLOUD: "cloud service"}
+         NOT_INSTALLED: "not installed", CLOUD: "cloud service", NO_MODELS: "no model yet",
+         NOT_RUNNING: "not running"}
 DEAD_AFTER = 10.0  # seconds of failing requests, with no answer in between
 REFUSED_AFTER = 3.0  # two refused or closed connections at least this far apart
 EPISODE_GAP = 60.0  # a new outage, and a new reconnect card, only after being ready this long
 CLEAR_STOP = ("refused", "closed")
 PROBE_TIMEOUT = 3.0
-OWN = "Local"  # the name OpenFill's own engine goes by on the toolbars
+OWN = "This computer"  # the name OpenFill's own engine goes by on the toolbars (names.THIS_COMPUTER)
 # Why a computer does not answer, always naming it ("connects by itself" only where that is true).
 SENTENCES = {
     "comfyui-off": "ComfyUI is not running on {name}. Start it there, and OpenFill connects by itself.",
@@ -52,7 +56,18 @@ OWN_SENTENCES = {
     STARTING: "The AI engine on this computer is starting. The first start takes about a minute.",
     NOT_INSTALLED: "No AI engine is installed on this computer yet.",
     NOT_ANSWERING: "The AI engine on this computer did not start. See Computer settings.",
+    NO_MODELS: "The AI engine on this computer has no model yet. Get one in Settings > Manage models.",
+    # outcome's words for the same failure, so the bar and a failed job say one thing
+    NOT_RUNNING: "The AI engine on this computer is not running. Start ComfyUI, or let OpenFill start it in Computer "
+                 "settings.",
 }
+OWN_NO_TOOL_MODEL = ("The AI engine on this computer has no model for this tool yet. Get one in Settings > Manage "
+                     "models.")
+# The models of each tool on OpenFill's own engine (bar.Refresher.look's "models", by capability): Edit's list also
+# offers the removal models (bar.fill_choices), and Edit's computer is Expand's.
+TOOL_MODELS = {"generate": ("txt2img",), "edit": ("fill", "expand", "edit", "remove"), "remove": ("remove",)}
+# Before the toolbars' first look at OpenFill's own engine: OpenFill is starting, nothing is known yet.
+OWN_LOOKING = "OpenFill is starting. It is looking for the AI engine on this computer."
 
 
 class EngineLink:
@@ -327,13 +342,15 @@ class Computer:
 
 def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = "") -> Computer:
     """The computer of one tool. ``mode`` is generate, select, edit (also Expand) or remove; ``facts`` the toolbars'
-    facts of that tool (bar.Refresher); ``cloud`` a provider's name when a cloud model is picked."""
+    facts of that tool (bar.Refresher), ``{}`` before its first look and None when not known; ``cloud`` a provider's
+    name when a cloud model is picked."""
     if cloud:
         return Computer(CLOUD, WORDS[CLOUD], f"{cloud} runs this tool in the cloud.", cloud, "cloud:" + cloud)
     try:
         app = service.app_for(mode)
     except Exception:  # noqa: BLE001 - a service without routes
         app = getattr(service, "app", None)
+    unread = isinstance(facts, dict) and not facts  # the toolbars have not looked yet (bar.Refresher.get)
     facts = facts if isinstance(facts, dict) else {}
     link = for_app(app)
     if link is None and facts.get("remote") and mode != "select":
@@ -348,7 +365,7 @@ def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = ""
         sentence = SENTENCES["slow"].format(name=name) if down else f"{name} is ready."
         return Computer(state, WORDS[state], sentence, name, "remote:" + name, live=not down, remote=True)
     if link is None:
-        return _own(service, app, mode, facts)
+        return _own(service, app, mode, facts, unread=unread)
     state = link.state()
     error = bool(facts.get("error") or facts.get("stale"))
     fresh = bool(facts) and not facts.get("cached") and not error and facts.get("comfy_ok") is not False
@@ -369,14 +386,31 @@ def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = ""
                     link.quiet() if state == NOT_ANSWERING else 0.0, live, True)
 
 
-def _own(service, app, mode: str, facts: dict) -> Computer:
-    """OpenFill's own engine, or Select's local engine: its state from the warm-up, never a network look."""
+def _no_model(facts: dict, mode: str) -> str:
+    """Why OpenFill's own engine cannot run ``mode`` for want of a model, from the toolbars' facts, or "" (it has
+    one, or its models were not read)."""
+    models = facts.get("models")
+    if facts.get("comfy_ok") is not True or not isinstance(models, dict) or mode not in TOOL_MODELS:
+        return ""
+    if not any(models.values()):
+        # Select's model is never among the tools' models: with it installed, the engine has a model, not one for
+        # this tool (live, round 4 follow-up: "has no model yet" with Select's model there).
+        selects = any(isinstance(row, dict) and row.get("installed") and "select" in (row.get("capabilities") or ())
+                      for row in facts.get("rows") or ())
+        return OWN_NO_TOOL_MODEL if selects else OWN_SENTENCES[NO_MODELS]
+    return "" if any(models.get(kind) for kind in TOOL_MODELS[mode]) else OWN_NO_TOOL_MODEL
+
+
+def _own(service, app, mode: str, facts: dict, *, unread: bool = False) -> Computer:
+    """OpenFill's own engine, or Select's local engine: its state from the warm-up, never a network look. ``unread``:
+    the toolbars have not looked at it yet, so it says that OpenFill is starting rather than "ready". "Ready" only for
+    an engine that has a model for the tool and runs, or that OpenFill starts when a job needs it: NO_MODELS without
+    one (a job may still run a patch without AI), NOT_RUNNING when the toolbars found it stopped where OpenFill does not
+    start it (the facts' "running", bar.Refresher.look)."""
     if getattr(app, "selection_helper", False) is True:
-        try:
-            name = app.source_label()
-        except Exception:  # noqa: BLE001
-            name = "Local WeVisOne"
-        return Computer(READY, WORDS[READY], f"{name} starts when Select needs it.", name, "helper")
+        # One name for each thing (round 4 #29): it is this computer, as the computer lists say.
+        return Computer(READY, WORDS[READY], "Select's AI engine on this computer starts when Select needs it.", OWN,
+                        "helper")
     engine = getattr(service, "engine", "")
     engine = engine if isinstance(engine, str) else ""
     if mode != "select" and facts.get("comfy_ok") is False:
@@ -385,9 +419,17 @@ def _own(service, app, mode: str, facts: dict) -> Computer:
         state = STARTING
     elif engine not in ("", "ready"):
         state = NOT_ANSWERING  # the warm-up failed; a job tries to start it again
+    elif unread and engine == "" and mode != "select":
+        # The first look (which may take some seconds where no engine is installed) has not ended: never "ready".
+        return Computer(STARTING, WORDS[STARTING], OWN_LOOKING, OWN, "own")
+    elif mode != "select" and (missing := _no_model(facts, mode)):
+        return Computer(NO_MODELS, WORDS[NO_MODELS], missing, OWN, "own")
+    elif facts.get("running") is False:
+        state = NOT_RUNNING  # a job would fail at once: it waits, as for a computer that does not answer
     else:
         state = READY
-    return Computer(state, WORDS[state], OWN_SENTENCES[state], OWN, "own", live=state != NOT_INSTALLED)
+    return Computer(state, WORDS[state], OWN_SENTENCES[state], OWN, "own",
+                    live=state not in (NOT_INSTALLED, NOT_RUNNING))
 
 
 def _reset() -> None:

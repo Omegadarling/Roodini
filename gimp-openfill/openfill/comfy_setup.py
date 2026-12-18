@@ -50,6 +50,12 @@ STATE_SPAN = {
 }
 _PIP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*==[0-9][A-Za-z0-9.+!_-]*$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+# Where the ComfyUI archive may come from: ComfyUI's official GitHub releases. The repository moved to Comfy-Org
+# (from v0.45.0 on the manifest uses that address); the old one redirects there and is still accepted.
+RELEASE_PREFIXES = (
+    "https://github.com/Comfy-Org/ComfyUI/releases/download/",
+    "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+)
 
 
 class SetupError(RuntimeError):
@@ -146,7 +152,7 @@ def parse_manifest(raw: Mapping[str, Any]) -> SetupManifest:
     except (KeyError, TypeError, ValueError) as err:
         raise SetupError(f"comfy_setup.json is incomplete: {err!r}") from err
     for u in (url, older_asset[1] if older_asset else url, amd_asset[1] if amd_asset else url):
-        if not u.startswith("https://github.com/comfyanonymous/ComfyUI/releases/download/"):
+        if not u.startswith(RELEASE_PREFIXES):
             raise SetupError(f"the ComfyUI archive must come from the official GitHub releases: {u}")
     if older_asset and (
         not downloads.is_safe_name(older_asset[0]) or not _SHA_RE.match(older_asset[3]) or older_asset[2] <= 0
@@ -331,9 +337,9 @@ def detect_comfy(
 # ----------------------------------------------------------------- preflight ----
 
 # Where to read how to install ComfyUI by hand where Download ComfyUI cannot help.
-MANUAL_INSTALL_MAC = "https://github.com/comfyanonymous/ComfyUI#apple-mac-silicon"
-MANUAL_INSTALL_LINUX = "https://github.com/comfyanonymous/ComfyUI#manual-install-windows-linux"
-MANUAL_INSTALL_LINUX_AMD = "https://github.com/comfyanonymous/ComfyUI#amd-gpus-linux"
+MANUAL_INSTALL_MAC = "https://github.com/Comfy-Org/ComfyUI#apple-mac-silicon"
+MANUAL_INSTALL_LINUX = "https://github.com/Comfy-Org/ComfyUI#manual-install-windows-linux"
+MANUAL_INSTALL_LINUX_AMD = "https://github.com/Comfy-Org/ComfyUI#amd-gpus-linux"
 # Which cards ComfyUI's build for AMD cards runs on, in plain words.
 AMD_BUILD_CARDS = "Radeon RX 7000 and RX 9000 cards and Ryzen AI 300 and Ryzen AI Max chips"
 

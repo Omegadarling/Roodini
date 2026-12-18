@@ -196,7 +196,7 @@ class InlinePanelTests(unittest.TestCase):
         bar._model_ids = {"RORem · Engine": ROREM_ID}
         self.assertEqual(bar.model_box.item_tip("RORem · Engine"), tips.MODELS[ROREM_ID])
         self.assertEqual(bar.model_box.item_tip(ui.MANAGE), tips.MANAGE)
-        self.assertIn("two repairs", bar.remove_scene_box.item_tip("Automatic"))
+        self.assertIn("two results", bar.remove_scene_box.item_tip("Automatic"))
         for key in ("engine", "generation"):
             self.assertEqual(ui.tip_of(bar.sections.toggles[key]), tips.CONTROLS["section"])
 

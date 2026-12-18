@@ -5,8 +5,21 @@
 import tkinter as tk
 from tkinter import filedialog
 
-from . import canvas_cloud, canvas_dropdown, canvas_say, generate_size, layer_scope, scale, sharpness, ui
+from . import (
+    canvas_cloud,
+    canvas_dropdown,
+    canvas_reach,
+    canvas_say,
+    canvas_start,
+    generate_size,
+    layer_scope,
+    names,
+    scale,
+    sharpness,
+    ui,
+)
 from . import canvas_widgets as cw
+from .canvas_help import HELP_TITLE
 from .canvas_submit import selection_id, skip_text, whole_picture
 from .edit_plan import AUTO_EDIT
 from .removal_advice import AUTO
@@ -26,6 +39,9 @@ INTERFACE_TITLE = "Interface size"
 INTERFACE_TIP = ("The size of OpenFill's toolbars, cards and text. Automatic follows your screen's scale. A new size "
                  "is used the next time OpenFill starts.")
 INTERFACE_NEXT = "OpenFill uses the new size the next time it starts."
+# The Edit card's count with Automatic (live, round 4: "Request 1" was unexplained): what the number is, plainly.
+AUTOMATIC_COUNT = ("Make at least {n}. Automatic tries more than one model and keeps a result from each, so you may "
+                   "get more to compare.")
 
 
 def _large(widget):
@@ -137,13 +153,14 @@ def _status_text(paid, issue, font, width):
 
 
 def _method_text(bar, width):
-    label = bar.model_choice.get() or "Choose model"
+    # A few plain words for the model; its full name, with its codes and its computer, is the button's tooltip.
+    label = names.shown_model(bar, bar.model_choice.get()) or "Choose model"
     return _wrap_label(label, bar.fonts.body, width) + "   ▾"
 
 
 def _variation_buttons(row, bar, compact):
     """Keep the whole choice on the card, including on Aqua with native menus."""
-    cw.label(row, "Count" if compact else "Variations", small=True, color=cw.DIM, padx=(6, 3))
+    cw.label(row, "Count" if compact else "Results", small=True, color=cw.DIM, padx=(6, 3))
     buttons = {}
 
     def refresh():
@@ -160,8 +177,8 @@ def _variation_buttons(row, bar, compact):
         if bar.single_result_edit(bar.tab.get()):
             return "This method makes one result. Your count is saved for other methods."
         if bar.tab.get() == "fill" and bar._model() == AUTO_EDIT:
-            return f"Request {n}. Automatic may include extra results to compare methods."
-        return "Make one picture" if n == 1 else f"Make {n} variations as separate layers"
+            return AUTOMATIC_COUNT.format(n=f"{n} result" + ("s" if n != 1 else ""))
+        return "Make one result" if n == 1 else f"Make {n} results as separate layers"
 
     def choose(n):
         if bar.single_result_edit(bar.tab.get()):
@@ -195,6 +212,8 @@ EXAMPLES = {
              "What should change? For example: make it blue", "For example: make it blue"),
 }
 NEXT_PROMPT = "Next prompt"
+# Automatic in the Model details card (review: "Choose from available methods" read as an instruction).
+AUTOMATIC_TIP = "Tries the models that suit your request. You keep the best result."
 NEXT_PROMPT_TIP = "Write your next prompt while this job runs. Run it when the job has finished."
 
 
@@ -379,9 +398,13 @@ def prompt(card):
     # The soft line's tooltip says what each result is drawn at. ui.tip keeps no empty text, so it reads this instead.
     status_tip = [""]
     ui.tip(status, lambda _event: status_tip[0])
+    # A fixed seed, Avoid text or Change amount that every run uses, with Reset (round 4 #30).
+    every_run = canvas_reach.row(pad, ws, ws.mode, bar)
+    card.settings_line = every_run
 
     def refresh():
         nonlocal model_key
+        every_run()
         said.show(canvas_say.here(ws))
         pc = bar.watcher.snapshot()
         doc = pc.get("document")
@@ -471,15 +494,16 @@ def prompt(card):
         elif cloud and canvas_cloud.pending_settings(ws):
             issue = "Reset Advanced settings to use this cloud model."
         elif bar.model_choice.get() == canvas_cloud.UNAVAILABLE:
-            issue = "Select a model or check Cloud setup in Manage models."
+            issue = "Select a model or check Cloud services in Manage models."
         elif not cloud and bar.needs_computer() and not (computer := bar.computer()).live:
             issue = computer.sentence  # connecting, or why the computer does not answer: never "waiting for models"
         elif bar._model_ids and not bar.model_choice.get():
             issue = "Choose a model to continue. Charges may apply to cloud models."
         elif not bar._model_ids:
+            # Never "waiting" for models that are not coming: still looking, none installed yet, or none there.
             issue = ("No models shown. Check visibility in Manage models."
                      if bar.model_box.get() == "No models shown"
-                     else "Waiting for models. Check the engine or choose another computer.")
+                     else canvas_start.no_models_line(bar, bar.computer()))
         busy = bar.service.busy()
         # Edit, and Generate on a layer: which layers the run reads and where its result goes. + More goes on with its
         # first run's layer, so the choice is not shown then.
@@ -493,7 +517,8 @@ def prompt(card):
         # Run is on, also beside an issue that does not stop the run, and first. References an Edit's model cannot use
         # have a line of their own, under Run.
         paid = "" if off else canvas_cloud.paid_line(bar, ws.mode, pc, prompt=var.get(), size=size,
-                                                      values=ws.settings[ws.mode], references=bool(images))
+                                                      values=canvas_reach.sent(bar, ws.mode, ws.settings[ws.mode]),
+                                                      references=bool(images))
         if not generate and not off and not paid:
             soft, soft_tip = bar.edit_drawn(pc, var.get())
         if layer_line:  # the figure is this computer's model's: a paid provider draws at a size of its own
@@ -559,6 +584,7 @@ def method(card):
         values = list(bar._model_ids)
         if remove and AUTO not in values:
             values.insert(0, AUTO)
+        shown = names.shown_models(bar, ws.mode)
         key = tuple(values), current
         if key == last:
             return
@@ -575,15 +601,19 @@ def method(card):
                     card.close()
                 ws.sync()
 
-            tip = "Choose from available methods" if value == AUTO else bar._model_tip(value)
+            tip = AUTOMATIC_TIP if value == AUTO else bar._model_tip(value)
+            if value != AUTO:  # the details: its full name, with its codes and its computer
+                tip = "\n".join(part for part in (f"Full name: {value.strip()}", tip) if part)
             selected = value == current
             font = bar.fonts.bold if selected else bar.fonts.body
-            name = _wrap_label(("✓ " if selected else "") + value, font, px(308))
+            name = _wrap_label(("✓ " if selected else "") + shown.get(value, value), font, px(308))
             b = cw.button(rows, name, pick, tone="active" if value == current else "flat",
                           side="top", fill="x", pady=(2, 0))
             b.configure(anchor="w", justify="left")
             if tip:
-                b.configure(text=name + "\n" + ui.ellipsize(tip.splitlines()[0], font, px(308)))
+                about = next((line for line in tip.splitlines() if not line.startswith("Full name: ")), "")
+                if about:
+                    b.configure(text=name + "\n" + ui.ellipsize(about, font, px(308)))
                 ui.tip(b, tip)
 
     cw.button(card.body, "Manage models", lambda: ws.panel("models"), tone="flat", side="bottom", pady=7)
@@ -823,19 +853,30 @@ def advanced(card):
     guidance = cw.frame(area, pady=(0, 5))
     note = cw.label(guidance, hint, small=True, color=cw.DIM)
     note.configure(wraplength=px(320), justify="left")
+    # What the model in use leaves out (canvas_reach): its line here, and those settings greyed (round 4 #30).
+    unused_row = cw.frame(area, pady=(0, 5))
+    unused = cw.label(unused_row, "", small=True, color=cw.WARN)
+    unused.configure(wraplength=px(320), justify="left")
+    unused_row.pack_forget()
+    amount = []  # Change amount's tick and slider
     if mode == "fill":
         line = cw.frame(area, pady=(0, 7))
-        cw.check(line, "Change amount", manual)
-        tk.Scale(line, from_=0.01, to=1.0, resolution=0.01, orient="horizontal", variable=strength,
-                 command=lambda _: manual.set(True), length=px(165), highlightthickness=0, bd=0,
-                 bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT, troughcolor=cw.FIELD).pack(side="right")
+        amount.append(cw.check(line, "Change amount", manual))
+        scale_bar = tk.Scale(line, from_=0.01, to=1.0, resolution=0.01, orient="horizontal", variable=strength,
+                             command=lambda _: manual.set(True), length=px(165), highlightthickness=0, bd=0,
+                             bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT, troughcolor=cw.FIELD)
+        scale_bar.pack(side="right")
+        amount.append(scale_bar)
     row = cw.frame(area)
     cw.label(row, "Seed")
     cw.button(row, "Random", lambda: seed.set("Random"), side="right")
     cw.number(row, seed, width=15, side="right")
-    cw.label(cw.frame(area, pady=(10, 4)), "Avoid")
-    cw.prompt_tip(cw.entry(cw.frame(area), avoid, width=39, placeholder="Optional. For example: text, people",
-                           fill="x", expand=True))
+    avoid_title = cw.label(cw.frame(area, pady=(10, 4)), "Avoid")
+    avoid_field = cw.entry(cw.frame(area), avoid, width=39, placeholder="Optional. For example: text, people",
+                           fill="x", expand=True)
+    avoid_field.configure(disabledbackground=cw.FIELD, disabledforeground=cw.DISABLED)
+    cw.prompt_tip(avoid_field)
+    card.avoid_field, card.amount_controls, card.unused_line = avoid_field, amount, unused
     refs = cw.frame(area, pady=(8, 0))
     cw.button(refs, "Reference images   +", lambda: ws.panel("references"), tone="flat")
     rule = cw.line(area)
@@ -848,7 +889,8 @@ def advanced(card):
         nonlocal last
         cloud = canvas_cloud.manual(bar._model())
         show_refs = mode in ("fill", "generate") and (not cloud or bool(bar.references.current_rows()))
-        key = bar.model_choice.get(), cloud, show_refs
+        reach = canvas_reach.reach(bar, mode)
+        key = bar.model_choice.get(), cloud, show_refs, reach
         if key == last:
             return
         last = key
@@ -857,6 +899,18 @@ def advanced(card):
             guidance.pack(after=model_row, fill="x", pady=px((0, 5)))
         else:
             guidance.pack_forget()
+        _text(unused, reach.line)
+        if reach.line:
+            unused_row.pack(after=model_row, fill="x", pady=px((0, 5)))
+        else:
+            unused_row.pack_forget()
+        why = reach.line or ""
+        cw.enable(avoid_field, reach.negative, why, ws.notice)
+        avoid_title.configure(fg=cw.TEXT if reach.negative else cw.DISABLED)
+        for control in amount:
+            cw.enable(control, reach.strength, why, ws.notice)
+            if isinstance(control, tk.Scale):  # its value stays bright otherwise, as if it still counted
+                control.configure(fg=cw.TEXT if reach.strength else cw.DISABLED)
         if show_refs:
             refs.pack(before=rule, fill="x", pady=px((8, 0)))
         else:
@@ -901,7 +955,8 @@ def advanced(card):
 def settings(card):
     cw.header(card, "Settings")
     for text, target in (("Computer", "engine"), ("Cloud services", "cloud"), ("Manage models", "models"),
-                         ("Generation", "generation"), ("Toolbar placement", "layout")):
+                         ("Generation", "generation"), ("Toolbar placement", "layout"),
+                         (HELP_TITLE, "help")):
         cw.button(card.body, text + "   ›", lambda k=target: card.ws.panel(k), tone="flat",
                   side="top", fill="x", padx=9, pady=2).configure(width=25, anchor="w")
     from . import canvas_results

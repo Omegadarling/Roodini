@@ -28,6 +28,13 @@ SIZES = {"operations": (666, 54), "engine": (234, 48), "remove": (622, 116)}
 WORDS = 234
 COMPACT_TOOLS, COMPACT_WORDS = (305, 54), (305, 84)
 WORDS_MODES = ("fill", "expand")
+# The tools' buttons in order, (action, words, icon, x, width) in design pixels: Expand is a tool of its own right
+# after Edit (round 4 #28), where people who know generative expand look for it.
+TOOLBAR = (
+    ("generate", "Generate", "canvas-create", 131, 119), ("select", "Select", "selection", 251, 99),
+    ("fill", "Edit", "canvas-pencil", 351, 86), ("expand", "Expand", "canvas-expand", 439, 104),
+    ("remove", "Remove", "canvas-erase", 545, 112),
+)
 # The compact Remove bar has two rows. Before a run that may be paid, or with a selection, it gets a third for the
 # line the full bar shows beside its shadow switch: who may get the picture, and how much of it is selected.
 COMPACT_REMOVE, COMPACT_PAID = (401, 102), (401, 126)
@@ -347,12 +354,8 @@ class Strip:
             self.hits.append((48, 6, 74, 42, "visibility", f"Hide OpenFill controls ({TOGGLE_KEYS})"))
             self._label(48, 27, "OpenFill", TEXT, self.brand)
             self._line(123, 13, 123, 41)
-        # The five tools. Expand has a button of its own (it was reached through Edit).
-        for i, (action, text, icon, x, width) in enumerate((
-            ("generate", "Generate", "canvas-create", 131, 119), ("select", "Select", "selection", 251, 99),
-            ("fill", "Edit", "canvas-pencil", 351, 86), ("remove", "Remove", "canvas-erase", 439, 112),
-            ("expand", "Expand", "canvas-expand", 553, 104),
-        )):
+        # The five tools. Expand has a button of its own, right after Edit (round 4 #28: it was reached through Edit).
+        for i, (action, text, icon, x, width) in enumerate(TOOLBAR):
             if compact:
                 x, width = 49 + i * 41, 39
             self._button((x, 8, width, 38), action, CONTROLS.get("mode." + action) or CONTROLS["tool." + action],
@@ -389,7 +392,8 @@ class Strip:
                     self.tiny)
         self._image(x + w - 23, y + h // 2 - 7, _icon("chevron", DIM, 14, fill))
         self._line(156, 10, 156, 38)
-        self._button((160, 6, 34, 36), "settings", "Engine, toolbar layout and models", icon="canvas-sliders")
+        self._button((160, 6, 34, 36), "settings", "Settings: computer, toolbar layout and models",
+                     icon="canvas-sliders")
         self._button((194, 6, 34, 36), "fold", f"Hide OpenFill controls ({TOGGLE_KEYS})", icon="close")
 
     def _share_and_count(self, state, middle, top, left, right, count=""):

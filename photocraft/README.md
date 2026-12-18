@@ -1,5 +1,68 @@
 # OpenFill's Baby for PhotoCraft
 
+OpenFill adds AI tools to the [PhotoCraft](https://github.com/storytold/photocraft) image editor: **Remove**, **Select**, **Edit**, **Expand** and **Generate**. They sit in one toolbar at the bottom of the picture. The AI runs on your own computer, or on another computer of yours in your network.
+
+This first page is for getting started. Everything technical is further down, under [Technical details](#technical-details).
+
+## Before you start
+
+1. Install OpenFill: download the `openfill-photocraft-*.zip` from the [latest release](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest) and unzip it. On Windows, double-click **Install OpenFill for PhotoCraft.cmd**; on Linux or macOS, run `sh install.sh`. It needs PhotoCraft and Python 3.10 or newer with Pillow (ComfyUI's own Python will do; see [What you need](#what-you-need)). Then open **PhotoCraft with OpenFill** from the Start menu or the desktop (on Linux, PhotoCraft's own icon; on macOS, **PhotoCraft with OpenFill** in Applications).
+2. OpenFill needs an AI engine, ComfyUI. It is free and runs on this computer. If OpenFill has none yet, the **Set up OpenFill** card opens by itself: on Windows, click **Download the AI engine**, or **I already have ComfyUI**; on Linux and macOS, the card says how to install ComfyUI. Then the card suggests one or two models that suit your computer, and **Get both** downloads them. To use a computer in your network instead, open **Settings › Computer**.
+3. Open a picture in PhotoCraft. The OpenFill toolbar appears on it. The light on the right of the toolbar shows the computer that does the work: green when it is ready.
+
+## Your first removal
+
+1. Pick **Remove** in the toolbar.
+2. In PhotoCraft, draw a selection around the thing you want gone, a little larger than the thing itself. Or use **Select** (below) to select it for you.
+3. Click **Remove**. OpenFill paints in the background where the thing was.
+4. Results appear on the picture and in a card with thumbnails. Click a thumbnail to see another result, then click **Keep**, or **Discard** to throw them all away.
+
+Leave **Include shadows and reflections** on, and the object's shadow goes with it.
+
+## Your first edit
+
+1. Select the area to change, or the whole picture with **Select › All** in PhotoCraft.
+2. Pick **Edit**, write what should change, for example *make the coat blue*, and press **Enter** (or click **Run edit**).
+3. Choose a result and click **Keep**, as for a removal.
+
+**Expand** works the same way: type how many pixels to add on each side, optionally what the new area should show, and click **Expand**.
+
+## Your first picture
+
+1. Pick **Generate** and describe the picture, for example *a lighthouse at dusk*.
+2. Choose **New image** for a picture of its own, or **New layer** to add it to the picture that is open. Pick the shape and size if you like.
+3. Click **Generate**. With a selection, the new layer fills only the selection.
+
+## Select
+
+Pick **Select**, then click an object on the picture, drag a box around it, or type its name. OpenFill makes it a PhotoCraft selection, ready for Remove or Edit. **Include attached parts** also takes what the object holds or is attached to. Select needs its own model: on this computer, get it in **Manage models** (2.7 GB, or 4.6 GB for cards with 8 GB or more); the setup card offers it too. The AI engine OpenFill downloads (ComfyUI 0.45) can run it; an older ComfyUI cannot, and Select then says how to update it.
+
+## Where results go
+
+Results come in as new layers directly above the layer you work on, so text and logos above it stay on top. Nothing is changed for good until you click **Keep**. **Discard** is one step in PhotoCraft's History: **Ctrl+Z** brings the results back.
+
+## Settings
+
+The **Settings** button on the toolbar holds **Settings › Computer** (which computer does the work), **Settings › Cloud services** (paid services, off until you turn them on), **Manage models**, **Settings › Generation**, **Settings › Toolbar placement**, **Settings › Interface size** (larger or smaller toolbars and text) and **Settings › Help and shortcuts**.
+
+## Help, shortcuts and versions
+
+**Settings › Help and shortcuts** lists what each tool does and the shortcuts, and shows the version. After an update, the first start shows three lines of what is new. The installer here keeps no earlier version, so **Go back to the previous version** stays greyed and says so; to go back, install the previous release again.
+
+| Keys | What they do |
+| --- | --- |
+| **Ctrl+Alt+O** (Control+Option+O on a Mac) | Hide OpenFill or show it again |
+| **Enter** / **Shift+Enter** | Run / start a new line in a prompt |
+| **Up**, **Down** in a prompt | Bring back earlier prompts |
+| **Esc** | Stop a running job, or close a card |
+| **Ctrl+Z** in PhotoCraft | Bring back results you discarded |
+
+Right-click a toolbar or card to reset its position. **Settings › Toolbar placement** docks the toolbar or switches to the compact one.
+
+---
+
+# Technical details
+
 In **Automatic**, removal compares the surface inside and alongside the selection to catch halos and excessive smoothing. Replacement edits check the immediate edge as well as the wider background. For a two-color change, name both colors and the parts to recolor. Single-color edits keep the smaller coverage limit.
 
 In **Generate**, choose **New image** to set an aspect ratio and a target in megapixels. You can pick from 21 ratios, including 1:1, 3:2, 4:5, 16:9, 9:16 and 2.39:1. Enter a decimal such as 2.25. The preview shows the pixel dimensions and actual MP after fitting the chosen model. Generate on a layer still uses the canvas or selection.
@@ -10,7 +73,7 @@ Use the dropdown arrows to pick a model, computer, zoom action or Grow amount. S
 
 Press **Ctrl+Alt+O** on Windows or Linux, or **Control+Option+O** on macOS. On Windows use the left Alt key. On Windows and macOS the shortcut also works from the PhotoCraft window launched by OpenFill. On Linux focus OpenFill first. The browser view remains available separately.
 
-Open **Settings → Generation** for generation options. Use **Settings → Computer** to choose an engine. **Local setup** appears there for a managed local engine. If PhotoCraft is too small for Canvas, only Joey appears until the window is enlarged. Deliberately hidden controls stay hidden when you resize the editor.
+Open **Settings → Generation** for generation options. Use **Settings → Computer** to choose an engine. **Set up this computer** appears there for OpenFill's own AI engine. If PhotoCraft is too small for Canvas, only Joey appears until the window is enlarged. Deliberately hidden controls stay hidden when you resize the editor.
 
 Generate pictures, and select, edit, and remove objects in [PhotoCraft](https://github.com/storytold/photocraft), using [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 
@@ -26,7 +89,7 @@ In the desktop **Manage models** panel, drag either bottom corner to resize. Pul
 
 1. Open **Manage models** from the model menu. Choose a provider and browse its catalog. **No cloud models are added by default.** You can browse with cloud services off and without a key.
 2. Search by model name or ID. Choose **All tools** to add it everywhere it works, or filter by tool before pressing **Add**. Use **Added** to change individual tools later or **Remove** to take a model out of the menus.
-3. Use **Cloud setup** on the desktop or **Cloud settings** in the browser. Enable cloud services and the provider, then set its API key. Edit, Remove and Expand also require permission to send the full image and mask.
+3. Use **Cloud services** on the desktop or **Cloud settings** in the browser. Enable cloud services and the provider, then set its API key. Edit, Remove and Expand also require permission to send the full image and mask.
 4. Pick the provider and model in the tool’s usual model menu. Use one variation, a random seed, default strength and no negative prompt or references. For Remove, include shadows in your selection. A request can incur a charge. A failed manual request stops without substituting a different model or retrying with another provider.
 
 The menu lists supported integrations. OpenRouter starts with a short offline list. Use **Refresh** to fetch its public image catalog without sending a key, prompt or picture. The other providers use lists bundled with OpenFill. Anthropic is available for text advice to Automatic. Select uses your existing engine.
@@ -91,7 +154,7 @@ A short description of a garment on its own, a specified group like “the two l
 
 Open **Engine → Find servers** to check this computer and the nearby IPv4 LAN for running ComfyUI servers on ports 8188 and 8000. The finder also checks each saved address on its configured port. Choose **Add** beside a result, give it a name, and click **Save server**. Choose it from **Shared engine**, or use **Multi-engine** to assign it to one mode. The native and browser panels share the saved list.
 
-**Engine → Add server** also accepts a hostname and port, a full HTTP(S) address, or an existing SSH alias such as `ssh://studio:8188`. For SSH, use an alias that already connects with your key and whose host key you trust. The port in the address is the ComfyUI port on that computer. An offline server can be saved and checked when it comes online. On a managed installation, choosing **Managed ComfyUI** returns to the previous local setup.
+**Add a computer** also accepts a hostname and port, a full HTTP(S) address, or an existing SSH alias such as `ssh://studio:8188`. For SSH, use an alias that already connects with your key and whose host key you trust. The port in the address is the ComfyUI port on that computer. An offline server can be saved and checked when it comes online. On a managed installation, choosing **Managed ComfyUI** returns to the previous local setup.
 
 ## Use a different engine for each mode
 
@@ -104,7 +167,7 @@ An existing `selection-engine.json` adds **Local WeVisOne** to the Select picker
 ## Edit with an existing ComfyUI
 
 1. Start ComfyUI on the computer with the [compatible model files](#existing-server-models).
-2. Open **Engine** in PhotoCraft with OpenFill and select your server under **Shared engine**. If it is missing, use **Find servers** or **Add server**. Click **Check** in Edit.
+2. Open **Engine** in PhotoCraft with OpenFill and select your server under **Shared engine**. If it is missing, use **Find servers** or **Add a computer**. Click **Check** in Edit.
 3. Select the area to edit and choose a model in **Edit**. Use **Select All** to edit the whole image. If a model is missing, check its files and nodes on that server and its visibility in **Manage Models**.
 
 ### Automatic Edit
@@ -130,7 +193,7 @@ An area counts as empty canvas by what its pixels show: one flat colour, or noth
 ### Remove an object
 
 1. Lasso the whole object and a narrow margin of background. Leave some unselected background for OpenFill to sample. With **With its shadow and reflection** ticked (it is by default), the object's own shadow and reflection are found and removed with it; otherwise include them in the selection.
-2. Open **Remove** and choose **Automatic** under **Kind of removal**. When the models are available, the usual two repairs for a selection under 1% of the picture come from RORem and LaMa. Without LaMa, Automatic can use two RORem variations. For larger selections the usual pair is FLUX 3 and RORem, with [Ideogram 4.6 Dev](#ideogram-46-dev) as a third when available. A broad subject can put Ideogram first. A thin object crossing a quiet background can put RORem first. The engine skips a repair that kept the grey guide and tries other methods if an object remains. If only some models are available, **Kind of removal** explains the choices. When none of the usual methods is available, Automatic can use H3 or choose a method based on the surrounding picture.
+2. Open **Remove** and choose **Automatic** under **Kind of removal**. When the models are available, the usual two results for a selection under 1% of the picture come from RORem and LaMa. Without LaMa, Automatic can use two RORem variations. For larger selections the usual pair is FLUX 3 and RORem, with [Ideogram 4.6 Dev](#ideogram-46-dev) as a third when available. A broad subject can put Ideogram first. A thin object crossing a quiet background can put RORem first. The engine skips a repair that kept the grey guide and tries other methods if an object remains. If only some models are available, **Kind of removal** explains the choices. When none of the usual methods is available, Automatic can use H3 or choose a method based on the surrounding picture.
 
    For large objects on a graded backdrop, stripes or a repeating print, Automatic can show a Local preview early. It checks the proposed repair against the visible background and needs enough exposed pattern to confirm a repeat. The model alternatives still run. Leave **With its shadow and reflection** on to catch a dark contact shadow under the object. Turn it off if a neighbouring detail needs to stay outside the repair.
 3. Choose **Variations** (1–5), press **Remove**, then click each result thumbnail to compare it on the canvas. You can also run another method on the same selection to add alternatives.
@@ -164,9 +227,9 @@ Qwen removal uses the four-step Lightning model described above with the origina
 
 ### Connect to ComfyUI on your LAN
 
-For a server that already accepts LAN connections, enter its address in **Engine → Add server**. For a server bound to its own loopback interface, enter an existing SSH alias such as `ssh://studio:8188`. OpenFill opens the local forward when you connect. Each saved SSH server gets its own local port.
+For a server that already accepts LAN connections, enter its address in **Add a computer**. For a server bound to its own loopback interface, enter an existing SSH alias such as `ssh://studio:8188`. OpenFill opens the local forward when you connect. Each saved SSH server gets its own local port.
 
-If you already maintain an SSH tunnel yourself, save its local HTTP address in **Add server**. The ComfyUI server you choose processes the image, mask, prompt and references for the job. [OpenSSH port forwarding](https://man.openbsd.org/ssh#L) · [ComfyUI server routes](https://docs.comfy.org/development/comfyui-server/comms_routes)
+If you already maintain an SSH tunnel yourself, save its local HTTP address in **Add a computer**. The ComfyUI server you choose processes the image, mask, prompt and references for the job. [OpenSSH port forwarding](https://man.openbsd.org/ssh#L) · [ComfyUI server routes](https://docs.comfy.org/development/comfyui-server/comms_routes)
 
 ## Existing-server models
 
@@ -285,7 +348,7 @@ Open **Settings → Generation** and click **Save settings** to change the defau
 - **PhotoCraft** from its [releases page](https://github.com/storytold/photocraft/releases). The upstream companion documented compatibility with PhotoCraft 0.12 to 0.16.
 - **Windows 10 or 11, Linux, or macOS on Apple Silicon.**
 - **A GPU supported by ComfyUI**. 8 GB is enough for many standard SDXL and FLUX workflows. LaMa (Remove) and SD 1.5 can use less. The Qwen 2.1 and FIBO weights have higher memory and disk requirements. [AMD graphics cards](https://github.com/beckettharriman/openfill/blob/main/docs/install.md#amd-graphics-cards)
-- **ComfyUI.** On Windows the OpenFill panel downloads it for you the first time (a 1.9 GB download, 6.7 GB unpacked; the version for AMD cards is 1.6 GB). If you use OpenFill for GIMP, the same ComfyUI is found by itself.
+- **ComfyUI.** On Windows the OpenFill panel downloads it for you the first time (ComfyUI 0.45: a 1.9 GB download, about 4.9 GB unpacked; the version for AMD cards is 1.6 GB). If you use OpenFill for GIMP, the same ComfyUI is found by itself.
 - **Python 3.10 or newer with Pillow.** You can use ComfyUI's existing Python on Windows, macOS or Linux without installing another one. Tk is optional: with it, you get a separate OpenFill panel; without it, you get a tab in your default browser.
 - **Disk space** for the models. LaMa is about 0.2 GB. The largest checkpoints and their encoders can need tens of gigabytes.
 
@@ -295,8 +358,8 @@ Open **Settings → Generation** and click **Save settings** to change the defau
 2. If you already have ComfyUI, you can use its Python without installing another one; see [using ComfyUI's Python](#use-comfyuis-python). Otherwise, install Python from [python.org](https://www.python.org/downloads/windows/).
 3. Unzip the [fork installer](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest) and double-click **Install OpenFill for PhotoCraft.cmd**. It adds **PhotoCraft with OpenFill** to the Start menu and the desktop.
 4. Open **PhotoCraft with OpenFill**. The Canvas controls appear over PhotoCraft.
-5. For the managed engine, open **Settings → Computer → Local setup**.
-   - **AI engine not found**: press **Download ComfyUI**. It downloads and unpacks in the background (a few minutes) into `%LOCALAPPDATA%\OpenFill\ComfyUI`. With an AMD card it gets ComfyUI's version for AMD cards. If you already have ComfyUI, press **Browse** and pick the folder that has `main.py` in it (or the portable folder).
+5. For OpenFill's own AI engine, the **Set up OpenFill** card opens by itself the first time (later: **Settings → Computer → Set up this computer**).
+   - **AI engine not found**: press **Download the AI engine**. It downloads and unpacks in the background (a few minutes) into `%LOCALAPPDATA%\OpenFill\ComfyUI`. With an AMD card it gets ComfyUI's version for AMD cards. If you already have ComfyUI, press **I already have ComfyUI** (or **Browse**) and pick the folder that has `main.py` in it (or the portable folder).
    - **No models installed**: open **Settings → Manage models**. LaMa (removing things, 0.2 GB) and DreamShaper 8 Inpainting (fill, expand and create, 2 GB) cover every tool.
 
 If the selected Python has no Tk, the OpenFill panel opens in a tab in your default browser. PhotoCraft stays in its own window. No browser is installed or chosen for you. See [using ComfyUI's Python](#use-comfyuis-python).
@@ -414,7 +477,7 @@ Local texture synthesis and managed native LaMa work at the crop's own resolutio
 - **Generate** draws at the model's own size and fits the picture to the layer, so a layer much larger than the model's size looks soft; on the managed engine it draws at Create's sizes. With a server's model, a canvas or selection narrower than 1:4 or wider than 4:1 is drawn at 4:1 and stretched. Variations have no picker: they all go in as layers. The job stops if the document changes while it runs.
 - **Select's preview** is not read while you work in PhotoCraft, so it can be out of date until the pointer is back over the panel. With two open documents of the same size that also look the same at every checked point (two nearly empty canvases, two versions of one picture), the preview cannot tell which one PhotoCraft copied.
 - **Variations** of a Remove with LaMa or MAT are all the same, so Remove makes one.
-- **Shadows and reflections** are found by the selection model and can be wrong: a metal rail under a glass table can be taken as an object's reflection, and a shadow that does not touch the object, or a reflection in a mirror beside it, is not found. FLUX 3 and RORem can paint a removed object's outline back on a plain backdrop; Local's repair, shown third there, usually does not.
+- **Shadows and reflections** are found by the selection model and can be wrong: a metal rail under a glass table can be taken as an object's reflection, and a shadow that does not touch the object, or a reflection in a mirror beside it, is not found. FLUX 3 and RORem can paint a removed object's outline back on a plain backdrop; the patch without AI, shown third there, usually does not.
 - **Attached parts** can include a small patch of the object's own shadow, and very fine lines (painted rigging, power lines) are often left out.
 - **ComfyUI's picture loader** can run out of address space after a few hundred different pictures in one session (ComfyUI 0.46). OpenFill then clears the server's picture cache, keeping models loaded, and repeats the job once.
 

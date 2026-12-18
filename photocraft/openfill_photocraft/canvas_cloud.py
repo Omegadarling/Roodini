@@ -201,7 +201,7 @@ def manage(card, body, local, pick, hint):
             refresh_page = _catalog(card, page, provider, pick, hint)
 
     selector = pick(strip, "", [(v, k) for k, v in providers.items()], choose, expand=True, fill="x")
-    cw.button(strip, "Cloud setup", lambda: card.ws.panel("cloud"), tone="flat", side="right")
+    cw.button(strip, "Cloud services", lambda: card.ws.panel("cloud"), tone="flat", side="right")
     model = bar._cloud_picks.get(task(bar))
     choose(model.split(":", 2)[1] if manual(model) else "local")
 
@@ -222,9 +222,9 @@ def _prerequisites(data, provider):
     if not item["configured"]:
         missing.append("add an API key")
     if missing:
-        return "Cloud setup · " + ", ".join(missing) + "."
+        return "Cloud services · " + ", ".join(missing) + "."
     if not data["allow_images"]:
-        return "Generate only. Allow image uploads in Cloud setup for other tools."
+        return "Generate only. Allow image uploads in Cloud services for other tools."
     return "Choose which tools show each model. Changes save immediately."
 
 
@@ -253,7 +253,7 @@ def _catalog(card, body, provider, pick, hint):
         except (OSError, ValueError, RuntimeError):
             inventory.invalidate(row["id"])
             draw()
-            info.configure(text="Could not save. Check Cloud setup and try again.")
+            info.configure(text="Could not save. Check Cloud services and try again.")
             return
         bar._fill_models()
         draw()
@@ -322,7 +322,7 @@ def _catalog(card, body, provider, pick, hint):
             refresh()
             bar._fill_models()
         else:
-            info.configure(text="Could not refresh the public catalog. Saved choices are unchanged.")
+            info.configure(text="Could not refresh the public catalog. Your saved settings are unchanged.")
 
     def discover():
         def fetch():

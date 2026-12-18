@@ -16,7 +16,7 @@ from openfill.config import (
     validate_generation_settings,
 )
 
-from . import canvas_cloud, engine_link, ui
+from . import canvas_cloud, canvas_start, engine_link, names, ui
 from . import canvas_widgets as cw
 from .canvas_model_list import ModelList, model_label
 from .canvas_pictures import Pictures
@@ -28,6 +28,15 @@ from .scale import px
 from .tips import CONTROLS
 
 WARNING = "#ffbd86"
+# Settings > Generation (round 4 #30): which runs its settings reach, and the ones that reach none.
+GENERATION_SHARED = ("Only Edit with a model you pick uses these. Automatic, Generate, Expand and Remove use their own "
+                     "settings.")
+# Under the setup's own progress line (download, unpacking, packages): true for each of those steps (live, round 4:
+# "Downloading the AI engine…" stayed while it unpacked and installed).
+SETTING_UP = "Setting up the AI engine…"
+EVERY_TOOL = "Computer for every tool"  # the computer menu's and Computer card's heading while one computer runs all tools
+FEATHER_UNUSED = "The models on this computer do not use Auto-feather."
+FIBO_ONLY = "For FIBO models only:"
 CHECK_WAIT = 10.0  # a check waits this long for a canvas read to end before it says OpenFill is busy
 GENERIC = "Could not connect. Check the computer and try again."
 BUSY_TEXT = "OpenFill is busy with the picture. Try again in a moment. Still using {name}."
@@ -40,8 +49,22 @@ JOB_LINES = {
     "generate": "Generate stopped. Nothing was changed, and your prompt is still there.",
 }
 AUTOMATIC = "Let Automatic use paid services"
-FILTERS = {"All tools": None, "Generate": "txt2img", "Edit": "fill", "Remove": "remove", "Expand": "expand"}
+FILTERS = {"All tools": None, "Generate": "txt2img", "Edit": "fill", "Remove": "remove", "Expand": "expand",
+           "Select": "select"}
+# Manage models in Select on a computer whose models OpenFill does not manage (Select's rows are its own engine's).
+SELECT_ELSEWHERE = "Select runs on another computer. Add its model on that computer."
+# Manage models' Installed tab with nothing in it, for every tool or for the filter's.
+NONE_INSTALLED = "No models installed yet."
+NONE_FOR_TOOL = "No models for {tool} are installed yet."
 ROLES = {"openrouter": "Advise or render", "anthropic": "Advise"}
+# One name for each thing (round 4 #29): a computer, never an engine or a server; "the AI engine" is only the program
+# OpenFill installs on this computer.
+ADD_COMPUTER = "Add a computer"
+SAVE_COMPUTER = "Save computer"
+SETUP_HERE = "Set up this computer"
+OWN_TITLE = "AI engine on this computer"
+STOP_ENGINE = "Stop the AI engine"
+YOUR_COMPUTERS = "Your computers only"
 
 
 def _hint(body, text, color=cw.DIM):
@@ -123,6 +146,26 @@ def _marked(service, font, name, key, width):
     return _short_label(name, font, width - (font.measure(mark) if mark else 0)) + mark
 
 
+def _place(service, key):
+    """Where the computer of a menu entry is (names.PLACES): OpenFill's own engine and Select's local engine are on
+    this computer; a saved computer is where its address is (an SSH connection reaches another computer)."""
+    from .engine_routes import HELPER
+
+    try:
+        settings = service.app.settings
+        if key == HELPER or (key in ("shared", "managed") and settings.remote_fibo is not True):
+            return names.THIS_COMPUTER
+        if key == "shared":
+            key = settings.fibo_source
+        source = service.routes.sources.get(key)
+        url = getattr(source, "url", None)
+        if url is None and isinstance(key, str) and key.startswith(("http://", "https://")):
+            url = key
+        return names.place_of(url, getattr(source, "ssh_alias", None))
+    except Exception:  # noqa: BLE001 - a place is never worth a broken menu
+        return names.NETWORK
+
+
 def _computers(service, data):
     if "servers" in data:
         return [(row["name"], row["id"]) for row in data["servers"]]
@@ -154,7 +197,7 @@ def _connect(card, status, *, source=None, retry=False):
             return
         if found.ok and retry:
             card.close()
-            card.ws.notice(f"Connected to {found.name}.")
+            card.ws.notice(f"Connected to {names.inline(found.name)}.")
         else:
             # OpenFill's own engine keeps telling its setup in its own words; a computer gets OpenFill's sentence.
             text = (f"Connected to {found.name}." if found.ok and found.remote
@@ -214,11 +257,19 @@ def engine_menu(ws, menu, choose):
     service = bar.service
     data = service.routes.describe()
     routed = data["enabled"]
-    scope = f"{mode.title()} computer" if routed else "Shared computer"
+    # "Remove computer" read as an action and "Shared computer" as one shared with others (live, round 4).
+    scope = f"Computer for {mode.title()}" if routed else EVERY_TOOL
     model = bar._model() if mode != "select" else None
     cloud = f" · {canvas_cloud.provider_name(model)} stays selected" if canvas_cloud.manual(model) else ""
-    if unavailable(bar, computer_of(bar, mode)):
+    now = computer_of(bar, mode)
+    if unavailable(bar, now):
         menu.add_command(label="Reconnect…", command=choose(lambda: ws.panel("reconnect")))
+    elif now.state == engine_link.NOT_INSTALLED:  # this computer has no engine yet: the way to one comes first
+        menu.add_command(label=canvas_start.MENU, command=choose(lambda: ws.panel("local_engine")))
+    elif now.state == engine_link.NO_MODELS:  # an engine without a model for the tool: Manage models
+        menu.add_command(label=canvas_start.GET_MODEL, command=choose(lambda: ws.panel("models")))
+    elif now.state == engine_link.NOT_RUNNING:  # stopped, and OpenFill does not start it: its own settings
+        menu.add_command(label=canvas_start.ENGINE_SETTINGS, command=choose(lambda: ws.panel("local_engine")))
     menu.add_command(label=scope + cloud, state="disabled")
     if routed:
         choices, current = _routes(data, mode), data["routes"][mode]
@@ -230,7 +281,7 @@ def engine_menu(ws, menu, choose):
         def finish(found):
             # Keep server URLs and backend error details out of the floating notice.
             if found.ok:
-                ws.notice(f"Connected to {found.name}.")
+                ws.notice(f"Connected to {names.inline(found.name)}.")
             elif found.answered and source is not None:
                 ws.notice(f"Now set to {found.name}, but it is not answering.")
             else:
@@ -259,11 +310,23 @@ def engine_menu(ws, menu, choose):
 
     if choices:
         menu.engine_choice = tk.StringVar(menu, current)
+        # Where each computer is (round 4 #29): this computer first, then the ones in your network, each with
+        # whether it is on.
+        placed = {}
         for name, key in choices:
-            menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, px(340)), value=key,
-                                 variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
+            placed.setdefault(_place(service, key), []).append((name, key))
+        for place in names.PLACES:
+            if not placed.get(place):
+                continue
+            menu.add_command(label=place, state="disabled")
+            for name, key in placed[place]:
+                menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, px(340)), value=key,
+                                     variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
     else:
         menu.add_command(label=data["shared"], state="disabled")
+    if cloud:
+        menu.add_command(label=names.CLOUD, state="disabled")
+        menu.add_command(label=f"{canvas_cloud.provider_name(model)} · runs this tool", state="disabled")
     menu.add_separator()
     menu.add_command(label="Check connection", command=choose(check))
     menu.add_command(label="Computer settings…", command=choose(lambda: ws.panel("engine")))
@@ -272,7 +335,8 @@ def engine_menu(ws, menu, choose):
 def _assign(card, status, enabled, mode=None, choice=None):
     service = card.bar.service
     if choice == "other":
-        choice = simpledialog.askstring("ComfyUI", "Server URL without credentials", parent=card.body.winfo_toplevel())
+        choice = simpledialog.askstring("Other computer", "ComfyUI address, without a user name or password",
+                                        parent=card.body.winfo_toplevel())
         if not choice:
             return False
     routes = dict(service.routes.describe()["routes"])
@@ -329,7 +393,7 @@ def _server_form(card, parent, done):
     bar = card.bar
     service = bar.service
     form = cw.frame(parent)
-    cw.label(cw.frame(form, pady=(0, 7)), "Add server", bold=True)
+    cw.label(cw.frame(form, pady=(0, 7)), ADD_COMPUTER, bold=True)
     _hint(form, "ComfyUI address")
     address = tk.StringVar(form)
     host = cw.entry(cw.frame(form, pady=4), address, expand=True, fill="x")
@@ -337,7 +401,7 @@ def _server_form(card, parent, done):
     _hint(cw.frame(form, pady=(12, 0)), "Name (optional)")
     name = tk.StringVar(form)
     label = cw.entry(cw.frame(form, pady=4), name, expand=True, fill="x")
-    status = _hint(form, "Save now, then choose the server when you want to use it.")
+    status = _hint(form, "Save now, then choose the computer when you want to use it.")
     saving = False
 
     def cancel(_event=None):
@@ -376,7 +440,7 @@ def _server_form(card, parent, done):
         saving = True
         for item in fields:
             item.configure(state="disabled")
-        status.configure(text="Saving server…", fg=cw.DIM)
+        status.configure(text="Saving…", fg=cw.DIM)
 
         def work():
             row = None
@@ -389,9 +453,9 @@ def _server_form(card, parent, done):
                 message = (str(exc) if str(exc).startswith(("That name ", "Use a server name "))
                            else "Check the host and port. Leave out credentials, queries and fragments.")
             except RuntimeError:
-                message = "The engine is busy. Wait a moment and save again."
+                message = "OpenFill is busy. Wait a moment and save again."
             except Exception:  # noqa: BLE001 - keep account details, paths and addresses out of the card
-                message = "Could not save the server. Check that OpenFill can write its settings."
+                message = "Could not save the computer. Check that OpenFill can write its settings."
             bar.call_soon(finish, row, message)
 
         threading.Thread(target=work, name="OpenFill save server", daemon=True).start()
@@ -399,7 +463,7 @@ def _server_form(card, parent, done):
 
     actions = cw.frame(form, pady=(9, 0))
     dismiss = cw.button(actions, "Cancel", cancel, tone="flat")
-    save = cw.button(actions, "Save server", submit, tone="go", expand=True, fill="x")
+    save = cw.button(actions, SAVE_COMPUTER, submit, tone="go", expand=True, fill="x")
     fields = host, label, dismiss, save
     for item in fields:
         item.bind("<Escape>", cancel)
@@ -413,7 +477,7 @@ def _server_form(card, parent, done):
 
 
 def engine(card):
-    body = _body(card, "Engine", "engine")
+    body = _body(card, "Computer", "engine")
     service = card.bar.service
     selector = cw.frame(body)
     area = cw.frame(selector)
@@ -450,7 +514,7 @@ def engine(card):
         cancel_form = _server_form(card, body, done)
 
     card.open_server_form = add
-    add_button = cw.button(cw.frame(selector, pady=(0, 6)), "Add server", add, expand=True, fill="x")
+    add_button = cw.button(cw.frame(selector, pady=(0, 6)), ADD_COMPUTER, add, expand=True, fill="x")
     # While the tool's computer is not ready, the card starts by saying so (its cause, or that it connects).
     now = computer_of(card.bar, mode_for(card.ws.mode))
     waiting = now.remote and now.state != engine_link.READY
@@ -498,14 +562,14 @@ def engine(card):
                       lambda k, m=mode: _assign(card, status, True, m, k) and refresh(), expand=True, fill="x")
         else:
             choices = _computers(service, data)
-            _hint(area, "Shared computer")
+            _hint(area, EVERY_TOOL)
             if choices:
                 _pick(cw.frame(area, pady=5), _short_label(data["shared"], card.bar.fonts.body, px(280)), choices,
                       lambda key: _connect(card, status, source=key), expand=True, fill="x")
             else:
                 cw.label(cw.frame(area, pady=6), _short_label(data["shared"], card.bar.fonts.bold, px(320)), bold=True)
         if _managed(card):
-            cw.button(cw.frame(area, pady=4), "Local setup", lambda: card.ws.panel("local_engine"),
+            cw.button(cw.frame(area, pady=4), SETUP_HERE, lambda: card.ws.panel("local_engine"),
                       fill="x", expand=True)
         cw.line(area)
 
@@ -539,6 +603,7 @@ def generation(card):
     def toggle(key, label):
         box = cw.check(cw.frame(body, pady=3), label, field(key, tk.BooleanVar))
         ui.tip(box, CONTROLS["gen." + key])
+        return box
 
     def slider(key, label, low, high):
         row = cw.frame(body)
@@ -566,6 +631,11 @@ def generation(card):
         button = _pick(row, options[selected.get()], [(name, k) for k, name in options.items()], choose, side="right")
         ui.tip(button, CONTROLS["gen." + key])
 
+    # Which jobs these settings reach, said once at the top (round 4 #30): on a shared computer only an Edit with a
+    # model picked by hand (Automatic, Expand, Remove and Generate run with their own, edit_plan.SETTINGS,
+    # outpaint.SETTINGS, removal_plan.SETTINGS, App.generative_fill's removal branch, App.text_to_image).
+    if remote:
+        _hint(body, GENERATION_SHARED)
     if not remote:
         for key, label, _ in controls:
             row = cw.frame(body, pady=3)
@@ -574,10 +644,17 @@ def generation(card):
             ui.tip(entry, CONTROLS["gen." + key])
         cw.line(body)
 
-    toggle("auto_feather", "Auto-feather selection")
+    feathering = toggle("auto_feather", "Auto-feather selection")
     feather = slider("auto_feather_percent", "Feather area (%)", 0, 100)
+    if not remote:
+        # Auto-feather works only in the selection edits of shared computers' models
+        # (workflow.SELECTION_EDIT_TEMPLATES, App.generative_fill); OpenFill installs none of them.
+        _hint(body, FEATHER_UNUSED)
+        cw.enable(feathering, False, FEATHER_UNUSED, getattr(card.ws, "notice", None))
+        cw.enable(feather, False, FEATHER_UNUSED, getattr(card.ws, "notice", None))
     if remote:
         cw.line(body)
+        _hint(body, FIBO_ONLY)
         picker("fibo_edit_mode", "FIBO edit", FIBO_EDIT_MODES)
         picker("fibo_context_mode", "Image context", FIBO_CONTEXT_MODES)
         context = slider("fibo_context_percent", "Context margin (%)", 25, 200)
@@ -587,10 +664,13 @@ def generation(card):
     status = _hint(body, "Changes apply to future jobs when saved.")
 
     def refresh():
-        feather.configure(state="normal" if fields["auto_feather"].get() else "disabled")
+        feather.configure(state="normal" if remote and fields["auto_feather"].get() else "disabled")
         if remote:
             context.configure(state="disabled" if fields["fibo_context_mode"].get() == "full" else "normal")
             strength.configure(state="normal" if fields["fibo_boundary_match"].get() else "disabled")
+        for scale_bar in (feather, context, strength) if remote else (feather,):
+            # A switched-off slider's value is greyed too: bright, it reads as if it still counted.
+            scale_bar.configure(fg=cw.TEXT if str(scale_bar.cget("state")) == "normal" else cw.DISABLED)
 
     def save():
         if service.busy():
@@ -628,12 +708,15 @@ def generation(card):
 
 
 def local_engine(card):
-    """Setup for OpenFill's managed ComfyUI only. Remote computers manage their own installation."""
-    body = _body(card, "Local ComfyUI")
+    """Setup for OpenFill's managed ComfyUI only. Remote computers manage their own installation. Where OpenFill
+    still lacks its engine or every model, it opens by itself once (canvas_start.offer) and leads: the engine first,
+    then one button for the models that suit this computer (canvas_start.block)."""
     bar = card.bar
+    newcomer = bool(canvas_start.needs_setup(bar))
+    body = _body(card, canvas_start.TITLE if newcomer else OWN_TITLE)
     service = bar.service
     if not _managed(card):
-        _hint(body, "Manage this engine on its own computer.")
+        _hint(body, "This tool runs on another computer. Set up its ComfyUI on that computer.")
         return
     app = service.app
     settings = app.settings
@@ -641,18 +724,25 @@ def local_engine(card):
     autostart = tk.BooleanVar(body, settings.autostart)
     idle = tk.StringVar(body, settings.idle_timeout_minutes)
     extra = tk.StringVar(body, settings.extra_server_args or "")
+    start = canvas_start.block(card, body)  # the models to start with, once the engine is there
+    setup = cw.frame(body)  # no engine yet: what it is and how to get it, at the top
 
     def browse():
         chosen = filedialog.askdirectory(title="Choose your ComfyUI folder", mustexist=True,
                                          parent=body.winfo_toplevel())
         if chosen:
             folder.set(chosen)
+        return bool(chosen)
+
+    def existing():
+        """I already have ComfyUI: its folder, used at once."""
+        if browse():
+            save()
 
     cw.label(cw.frame(body), "ComfyUI folder")
     row = cw.frame(body, pady=4)
     cw.button(row, "Browse", browse, side="right")
     cw.entry(row, folder, expand=True, fill="x")
-    setup = cw.frame(body)
     cw.check(cw.frame(body, pady=4), "Start the AI engine with PhotoCraft", autostart)
     row = cw.frame(body, pady=4)
     cw.label(row, "Stop after idle (minutes, 0 keeps running)")
@@ -660,7 +750,7 @@ def local_engine(card):
     cw.label(cw.frame(body, pady=(6, 0)), "Extra ComfyUI options")
     cw.entry(cw.frame(body, pady=4), extra, fill="x", expand=True)
     cw.line(body)
-    status = _hint(body, "Only applies to the managed local engine.")
+    status = _hint(body, "These settings are for the AI engine on this computer.")
     current = None
 
     def ready():
@@ -677,8 +767,8 @@ def local_engine(card):
         if ready():
             def finish(ok):
                 if status.winfo_exists():
-                    status.configure(text="Downloading ComfyUI…" if ok else "Setup stopped. Check the logs and try again.",
-                                     fg=cw.DIM if ok else WARNING)
+                    status.configure(text=SETTING_UP if ok
+                                     else "Setup stopped. Check the logs and try again.", fg=cw.DIM if ok else WARNING)
                     if not ok and download is not None and download.winfo_exists():
                         download.configure(state="normal")
 
@@ -692,11 +782,12 @@ def local_engine(card):
                 bar.refresher.wake.set()
 
             download.configure(state="disabled")
-            status.configure(text="Starting the ComfyUI download…", fg=cw.DIM)
+            status.configure(text="Starting the AI engine download…", fg=cw.DIM)
             threading.Thread(target=work, name="OpenFill setup", daemon=True).start()
 
     def refresh():
         nonlocal current, download
+        start()
         facts = bar.refresher.get()
         pre, progress = facts.get("preflight") or {}, facts.get("setup") or {}
         key = facts.get("comfy_ok"), pre, progress, settings.comfy_dir
@@ -709,20 +800,29 @@ def local_engine(card):
             child.destroy()
         if facts.get("comfy_ok") is not False:
             if progress == {} and download is not None:
-                status.configure(text="ComfyUI ready.", fg=cw.MINT)
+                status.configure(text="The AI engine is ready.", fg=cw.MINT)
                 download = None
             return
         if progress and "error" not in progress:
-            _hint(setup, progress.get("text") or "Setting up ComfyUI…")
+            _hint(setup, progress.get("text") or "Setting up the AI engine…")
             return
+        cw.label(cw.frame(setup, pady=(0, 4)), canvas_start.HEADLINE, bold=True).configure(
+            wraplength=px(352), justify="left")
         if progress.get("error"):
             _hint(setup, "Setup stopped. Check the logs and try again.", WARNING)
         if pre and not pre.get("blocked"):
             _hint(setup, download_card_line(pre))
-            download = cw.button(cw.frame(setup, pady=4), "Download ComfyUI", install)
+            _hint(setup, canvas_start.THEN_MODELS)
+            size = pre.get("size") or ""
+            download = cw.button(cw.frame(setup, pady=(4, 0)), canvas_start.DOWNLOAD + (f" ({size})" if size else ""),
+                                 install, tone="go", fill="x", expand=True)
+            cw.button(cw.frame(setup, pady=(2, 4)), canvas_start.EXISTING, existing, tone="flat", side="right")
         else:
             _hint(setup, pre.get("text") or "Choose an existing installation or follow the setup guide.")
-            cw.button(cw.frame(setup, pady=4), "How to install", bar._comfy_help, tone="flat")
+            buttons = cw.frame(setup, pady=4)
+            cw.button(buttons, "How to install", bar._comfy_help, tone="flat")
+            cw.button(buttons, canvas_start.EXISTING, existing, tone="go", side="right", fill="x", expand=True)
+        cw.line(setup)
 
     def save():
         if not ready():
@@ -756,14 +856,34 @@ def local_engine(card):
                 status.configure(text=app.stop_backend(), fg=cw.DIM)
                 service.engine = ""
             except (OSError, RuntimeError):
-                status.configure(text="Could not stop the local engine. Check the logs.", fg=WARNING)
+                status.configure(text="Could not stop the AI engine. Check the logs.", fg=WARNING)
 
     actions = cw.frame(body, pady=(8, 0))
-    cw.button(actions, "Stop engine", stop, tone="flat")
-    cw.button(actions, "Save settings", save, tone="go", fill="x", expand=True)
+    shown = None
+
+    def buttons():
+        """Stop the AI engine only once there is one; one bright button per state: the download without an engine,
+        Get both while the engine has no model (canvas_start.block), else Save (live, round 4: Stop showed with no
+        engine, and Save was as bright as Get both)."""
+        nonlocal shown
+        missing = bar.refresher.get().get("comfy_ok") is False
+        state = missing, canvas_start.needs_setup(bar) == canvas_start.MODELS
+        if state == shown:
+            return
+        shown = state
+        for child in actions.winfo_children():
+            child.destroy()
+        if not missing:
+            cw.button(actions, STOP_ENGINE, stop, tone="flat")
+        cw.button(actions, "Save settings", save, tone="" if any(state) else "go", fill="x", expand=True)
+
+    def update():
+        buttons()
+        refresh()
+
     download = None
-    refresh()
-    return refresh
+    update()
+    return update
 
 
 def _job_line(service, tool):
@@ -875,7 +995,7 @@ def reconnect(card):
 
 
 def cloud(card):
-    body = _body(card, "Engine", "cloud")
+    body = _body(card, "Cloud services", "cloud")
     service = card.bar.service
     try:
         data = service.cloud_status()
@@ -974,8 +1094,14 @@ def cloud(card):
         status.configure(text="Save to keep Automatic on your existing computers.")
 
     footer = cw.frame(body, pady=(7, 0))
-    cw.button(footer, "Local engines only", local_only, tone="flat")
+    cw.button(footer, YOUR_COMPUTERS, local_only, tone="flat")
     cw.button(footer, "Save settings", save, tone="go", icon="check", fill="x", expand=True, side="right")
+
+
+def _selects(row):
+    """A model the Select tool uses (catalog capability "select"): not runnable, as it never generates, but a model
+    of its own that Manage models offers, downloads and removes like the others."""
+    return "select" in (row.get("capabilities") or ())
 
 
 def _visible_rows(rows, installed, tool, query):
@@ -983,7 +1109,7 @@ def _visible_rows(rows, installed, tool, query):
     query = query.strip().casefold()
     result = []
     for row in rows:
-        if bool(row.get("installed")) != installed or not (installed or row.get("runnable")):
+        if bool(row.get("installed")) != installed or not (installed or row.get("runnable") or _selects(row)):
             continue
         caps = row.get("capabilities") or ()
         if wanted:
@@ -1047,7 +1173,7 @@ def _local_models(card, body):
 
     def token():
         if not _managed(card) or bar.service.busy():
-            status.configure(text="Select the local computer and wait for any running job.", fg=WARNING)
+            status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
             return
         value = simpledialog.askstring("Hugging Face", "Enter a token for gated model downloads.",
                                        parent=body.winfo_toplevel(), show="*")
@@ -1063,7 +1189,7 @@ def _local_models(card, body):
 
     def remove(row):
         if not _managed(card) or bar.service.busy():
-            status.configure(text="Select the local computer and wait for any running job.", fg=WARNING)
+            status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
             return
         if messagebox.askyesno("Uninstall model", f"Uninstall {row['name']}?\n\nOnly files unique to this model "
                                "will be deleted. You can download it again later.", default="no",
@@ -1074,7 +1200,7 @@ def _local_models(card, body):
         service = bar.service
         target = service.app_for(card.ws.mode)
         if target is not service.app or target.settings.remote_fibo:
-            status.configure(text="Manage remote models on their computer.", fg=WARNING)
+            status.configure(text="Manage another computer's models on that computer.", fg=WARNING)
             return
 
         def work():
@@ -1136,7 +1262,8 @@ def _local_models(card, body):
             action = "Install"
         elif not installed or row.get("missing_models"):
             action = "Resume" if row.get("partial") else "Download"
-        removable = (_managed(card) and not row.get("remote") and installed and row.get("runnable")
+        removable = (_managed(card) and not row.get("remote") and installed
+                     and (row.get("runnable") or _selects(row))
                      and not action and not progress.startswith(("Installing", "Working", "Removing")))
         if removable:
             button = cw.button(line, "", lambda: remove(row), icon="trash", tone="flat", side="right")
@@ -1148,7 +1275,9 @@ def _local_models(card, body):
                 name, detail, parent=body.winfo_toplevel()), tone="flat", side="right")
             ui.tip(button, name + "\n" + detail)
         column = cw.frame(line, side="left", expand=True)
-        title = model_label(column, name, bar.fonts.bold, bold=True, color=cw.TEXT if visible else cw.DIM)
+        # A few plain words (round 4 #29); the full name with its codes is the tooltip and the ⓘ.
+        plain_name = names.model(name, row.get("id", ""), "", names.computers(bar))
+        title = model_label(column, plain_name, bar.fonts.bold, bold=True, color=cw.TEXT if visible else cw.DIM)
         ui.tip(title, name + "\n" + detail)
         model_label(column, detail, bar.fonts.small, small=True, color=cw.DIM)
         if installed and row.get("runnable"):
@@ -1157,6 +1286,8 @@ def _local_models(card, body):
 
     def refresh():
         nonlocal last, targets
+        if start is not None:
+            start()
         facts = bar.refresher.get()
         rows = facts.get("rows") or []
         hidden = visibility_key(bar.service.app.settings)
@@ -1189,11 +1320,15 @@ def _local_models(card, body):
             hint = f"{custom} of {len(targets)} use Per mode."
         if not matches:
             hint = "No matching models." if query.get() else "No models available for this filter."
+            if installed and not query.get():
+                # The Installed tab says what is installed; "available" is the other tab's word (live, round 4).
+                some = bool(_visible_rows(rows, True, "All tools", ""))
+                hint = NONE_FOR_TOOL.format(tool=tool) if some and tool != "All tools" else NONE_INSTALLED
             if not rows:
                 if card.ws.mode == "select":
-                    hint = "Switch to Generate, Edit or Remove to manage its models."
+                    hint = "Looking for Select's model…" if _managed(card) else SELECT_ELSEWHERE
                 else:
-                    hint = "The engine is unavailable." if facts.get("error") else "No inventory for this tool."
+                    hint = "The computer is not available." if facts.get("error") else "No inventory for this tool."
             elif not installed and tool == "All tools":
                 hint = "No additional models available on this computer."
         status.configure(text=hint, fg=cw.DIM)
@@ -1208,16 +1343,23 @@ def _local_models(card, body):
     summary = cw.frame(body)
     scope_button = cw.check(summary, "Per mode for all", scope_state, toggle_all)
     scope_button.configure(onvalue="all", offvalue="none", tristatevalue="mixed")
-    ui.tip(scope_button, "Apply to all installed models on this engine, including filtered results. "
-           "Turn off for Global. Turn on again to restore each model’s tool choices.")
+    ui.tip(scope_button, "Apply to all installed models on this computer, including filtered results. "
+           "Turn off for Global. Turn on again to restore each model’s tools.")
     status = _hint(summary, "")
     token_row = cw.frame(body)
     cw.button(token_row, "Hugging Face key…", token, tone="flat")
+    # While nothing is installed on OpenFill's own engine: one or two models to start with, above the full list.
+    start = canvas_start.block(card, body) if _managed(card) else None
     cw.line(body)
     inventory = ModelList(card, body)
     nav = cw.frame(body, pady=(8, 0))
     cw.button(nav, "Refresh", bar.refresher.wake.set, tone="flat")
     inventory.navigation(nav)
     cw.button(nav, "Done", card.close, tone="go", icon="check", side="right", fill="x", expand=True)
-    change(True, tool)
+    if card.ws.mode == "select":
+        # Select's model: shown by itself, and where it can be got while none is installed.
+        have = any(r.get("installed") and _selects(r) for r in bar.refresher.get().get("rows") or [])
+        change(have, "Select")
+    else:
+        change(True, tool)
     return refresh

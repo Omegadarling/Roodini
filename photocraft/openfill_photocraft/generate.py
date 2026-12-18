@@ -40,10 +40,10 @@ AUTO_TIP = (
 PROMPT_NEEDED = "Describe the picture first."
 # The setup card when the engine has models but none that can start from a description.
 NO_MODELS_TITLE = "No model for Generate"
-_NO_MODELS = "No model on this engine makes a picture from a description alone."
+_NO_MODELS = "No model on this computer makes a picture from a description alone."
 NO_MODELS = _NO_MODELS + " Install one in Manage Models, such as DreamShaper 8."
 # On an existing ComfyUI server OpenFill installs nothing: the model has to be added there.
-NO_MODELS_SERVER = _NO_MODELS + " Add one to that server's ComfyUI, for example FLUX 3 Klein or Qwen Image 2.1."
+NO_MODELS_SERVER = _NO_MODELS + " Add one to that computer's ComfyUI, for example FLUX 3 Klein or Qwen Image 2.1."
 # The first model Generate offers: the quicker ones that draw well come before the slower ones.
 # A model the artist picked stays picked while the engine still offers it.
 # Ideogram 4.6 comes last: it is a model to pick for lettering and layout, and its licence is the narrowest.

@@ -647,7 +647,7 @@ if tk is not None:
             ce.cloud(self.card)
             box = self.find(ce.AUTOMATIC, tk.Checkbutton)
             self.assertTrue(self.ticked(box))
-            self.find("Local engines only", tk.Button).invoke()
+            self.find("Your computers only", tk.Button).invoke()
             self.find("Save settings", tk.Button).invoke()
             self.service.configure_cloud.assert_called_once_with(
                 {"enabled": False, "allow_images": False, "allow_automatic": False})

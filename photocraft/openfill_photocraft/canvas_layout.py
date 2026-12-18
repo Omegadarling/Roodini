@@ -16,7 +16,7 @@ Sizes = Mapping[str, Point]
 WORKFLOWS = ("generate", "select", "fill", "expand", "results", "progress", "held")
 PANELS = ("method", "pixels", "view", "engine", "models", "cloud", "settings", "reconnect",
           "advanced", "references", "history", "layout", "compare", "refine", "notice", "generation", "local_engine",
-          "said")
+          "said", "help", "news")
 NAMES = (*WORKFLOWS, "remove", "operations", "engine")
 # The one bar (round 3 #20): the tools' row (operations, then the computer at its right) over the work of the chosen
 # tool (its card, or the Remove bar), together at the lower edge of the canvas.
@@ -382,4 +382,32 @@ def floating(bounds, size, key, pins, sizes, points, spot=None):
         point = _slot(bounds, size, target, [*used, padded], gap)
         if point is not None:
             return point
-    return _slot(bounds, size, target, used, gap) or clamp(bounds, size, target)
+    point = _slot(bounds, size, target, used, gap)
+    if point is None:
+        # No free place: the card may cover the work card, never the tools' row with the Computer bar and its
+        # Settings button (live, round 4). A card too tall for that is made shorter first (``room``).
+        kept = _row_boxes(sizes, points)
+        point = _slot(bounds, size, target, kept, gap) if kept else None
+    return point or clamp(bounds, size, target)
+
+
+def _row_boxes(sizes, points) -> list[Bounds]:
+    return [_box(points[n], sizes[n]) for n in ROW if n in points and n in sizes]
+
+
+ROOM_LEAST = 240  # design pixels: a card is never made shorter than this to stay off the tools' row
+
+
+def room(bounds: Bounds, size: Point, point: Point, sizes: Sizes, points: Mapping[str, Point]) -> int | None:
+    """How tall a card placed at ``point`` may be to stay off the tools' row (the tools and the Computer bar with its
+    Settings button), where it covers that row now: the taller of the bands above and below the row, less a gap. None
+    where it covers nothing of the row, or where that band is too short to be of use (ROOM_LEAST). Only a card as tall
+    as the window, at a large Interface size, ever covers the row (live, round 4: the setup card and Manage models at
+    150% in a 1440 x 900 window); at 100% nothing moves."""
+    row = _row_boxes(sizes, points)
+    if not row or _clear(_box(point, size), row, 0):
+        return None
+    gap = px(GAP)
+    top, bottom = min(box[1] for box in row), max(box[3] for box in row)
+    band = max(top - gap - bounds[1], bounds[3] - bottom - gap)
+    return band if px(ROOM_LEAST) <= band < size[1] else None

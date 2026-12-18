@@ -271,6 +271,9 @@ def hand_over(info: dict, files: list[str], command: list[str] | None) -> int:
 
 def tell(title: str, text: str, ask: bool = False) -> bool:
     """A message box when there is no terminal to print to (started from the app menu)."""
+    from openfill_photocraft import starting
+
+    starting.close()  # the start's own window never stands beside a message
     print(f"{title}: {text}", file=sys.stderr)
     if sys.stderr and sys.stderr.isatty() and not ask:
         return False
@@ -348,13 +351,26 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout = sys.stderr = log
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "OpenFill for PhotoCraft starting", sys.argv[1:])
 
-    command = find_photocraft(args.photocraft)
-    running = running_companion(profile)
-    if running:
-        print("OpenFill is already running; handing over.")
-        return hand_over(running, args.files, command)
+    from openfill_photocraft import starting
 
+    if not args.no_bar:
+        starting.show()  # at once: PhotoCraft and the toolbars take some seconds
+    try:
+        command = find_photocraft(args.photocraft)
+        running = running_companion(profile)
+        if running:
+            starting.close()  # the running OpenFill comes to the front instead
+            print("OpenFill is already running; handing over.")
+            return hand_over(running, args.files, command)
+        return _start(args, profile, exchange, command)
+    finally:
+        starting.close()
+
+
+def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: list[str] | None) -> int:
+    """The start after ``main`` found no running OpenFill: PhotoCraft, the companion, the toolbars."""
     from openfill.config import Paths, Settings
+    from openfill_photocraft import starting
 
     startup_settings = Settings.load(Paths.for_profile(profile).config)
 
@@ -422,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"PhotoCraft closed right away (code {process.returncode}). See {profile / 'photocraft.log'}.",
                 )
                 return 2
-            time.sleep(0.25)
+            starting.wait(0.25)  # the start's window keeps drawing
         else:
             tell("OpenFill", "PhotoCraft did not start its control channel within a minute.")
             return 2
@@ -464,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
                 from openfill_photocraft.mac_shortcut import attached_editor_pid
 
                 editor_pid = attached_editor_pid(args.port, command)
+            starting.close()  # the toolbars' own window comes now
             bar = holder["bar"] = Bar(service, watcher, url, profile, api=api, editor_pid=editor_pid)
             service.ui_call = bar.call_soon  # a garbage collection after a large run runs on the Tk thread
         except Exception as err:  # noqa: BLE001 - no Tk or no display: use the page

@@ -40,7 +40,7 @@ def render(service, image, app, params, seed, variations, model, request, *, fra
     if frame is not None and (manual or tuple(margins) != frame["margins"]):
         raise ValueError("Check the expansion margins.")
     if not manual and not service._outpaint_model(app, model):
-        raise RuntimeError("No enabled outpainting model is available. Check the Edit engine and models.")
+        raise RuntimeError("No model that can expand is shown. Check Edit's computer and its models.")
     service._check_document()
     if frame is not None:
         full, chosen = frame["full"], frame["chosen"]

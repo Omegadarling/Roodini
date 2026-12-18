@@ -168,6 +168,8 @@ class Refresher:
         self._vendor: str | None = self.facts.get("gpu_vendor") or None  # nvidia, amd, intel, apple, none
         self._saved = ""
         self._preflight: dict[str, Any] | None = None  # what a ComfyUI download would be (Windows)
+        self.hw = None  # openfill.hardware.Hardware once detected (look), for the models suggested at a first start
+        self._hw_tried = False  # hardware.detect ran in this run (look), also when the cache had the hardware line
         self._tried: set[str] = set()  # computers whose tunnel this toolbar opened once (_first_connection)
         self._down: dict[str, bool] = {}  # whether each computer did not answer at its last look
         self.lock = threading.Lock()
@@ -214,7 +216,12 @@ class Refresher:
             if key in self.inventories:
                 return dict(self.inventories[key])
             if self.mode == "select":
-                return {"comfy_ok": True, "source": key[1], "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
+                facts = {"comfy_ok": True, "source": key[1], "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
+                if not app.settings.remote_fibo and "running" in self.facts and self.facts.get("source", "") == key[1]:
+                    # Before Select's first look: whether OpenFill's own engine runs, as the other tools found it
+                    # (live, round 4 follow-up: the bar said "ready" for a second, then "not running").
+                    facts["running"] = self.facts["running"]
+                return facts
             if self.facts.get("source", "") != key[1]:
                 return {
                     "comfy_ok": app.settings.remote_fibo,
@@ -240,7 +247,7 @@ class Refresher:
                 continue
             try:
                 if mode == "select":
-                    facts = {"comfy_ok": True, "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
+                    facts = self.select_look(app)
                 elif answered:
                     facts = self.look(app)
                 else:
@@ -257,14 +264,38 @@ class Refresher:
                 app.settings.fibo_source if app.settings.remote_fibo else ""
             ):
                 continue  # a reply from the former source cannot repaint the new source's UI
-            facts["source"] = source
-            with self.lock:
-                self.facts = facts
-                self.inventories[mode, source] = facts
-            if not (facts.get("error") or facts.get("stale")):
-                self._save_cache(facts)  # only what was read from the computer just now
+            self._store(mode, source, facts)
             self.wake.wait(4.0)
             self.wake.clear()
+
+    def _store(self, mode: str, source: str, facts: dict[str, Any]) -> None:
+        """Keep one look's facts: the tool's own, and (not Select's) the last facts that stand in for a tool not looked
+        at yet (get). Select's facts hold only its own model rows: standing in for Remove or Edit after a switch, they
+        said "no model" and opened the setup card on a computer with models (live, round 4 follow-up)."""
+        facts["source"] = source
+        with self.lock:
+            if mode != "select":
+                self.facts = facts
+            self.inventories[mode, source] = facts
+        if mode != "select" and not (facts.get("error") or facts.get("stale")):
+            self._save_cache(facts)  # only what was read from the computer just now; Select's are only its own
+
+    def select_look(self, app) -> dict[str, Any]:
+        """Select's facts. Select has no model list on the bars, so no models; on OpenFill's own engine the rows of the
+        models Select can use (capability "select"), with the downloads under way, so Manage models offers them and
+        shows how far they are. Never the other tools' rows: nothing else reads them as Select's."""
+        facts: dict[str, Any] = {"comfy_ok": True, "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
+        if app is not self.service.app or app.settings.remote_fibo or getattr(app, "selection_helper", False):
+            return facts
+        try:
+            found = self.look(app)
+        except Exception:  # noqa: BLE001 - Select itself says what is wrong when it runs, as it always did
+            return facts
+        if not found.get("comfy_ok"):
+            return facts
+        facts["rows"] = [row for row in found.get("rows") or [] if "select" in (row.get("capabilities") or ())]
+        facts.update({key: found[key] for key in ("current", "pending", "download", "running") if key in found})
+        return facts
 
     def _kept(self, mode: str, source: str, failure: dict[str, Any]) -> dict[str, Any]:
         """The last good facts of this tool's computer, marked stale, with why they could not be read now: its models,
@@ -420,14 +451,22 @@ class Refresher:
             if not row["runnable"]:
                 row["neededBy"] = needed_by(list(app.catalog), row["id"])
         facts["rows"] = rows
+        if not app.settings.remote_fibo and getattr(app.settings, "autostart", True) is False:
+            # Nothing starts this computer's engine for a job (Start the AI engine with PhotoCraft is off): whether it
+            # runs now, so the Computer bar never says "ready" for one that is stopped (engine_link._own).
+            facts["running"] = self._running(app)
         if app.settings.remote_fibo:
             self._hardware, self._vendor = f"{app.source_label()} · ComfyUI", ""
-        elif self._hardware is None or self._vendor is None:
+        elif self._hardware is None or self._vendor is None or not getattr(self, "_hw_tried", False):
+            # Detected once per run even when the last run's facts (bar-models.json) already name the hardware: the
+            # suggested models and Select's model size need the graphics card itself (self.hw), not its line.
+            self._hw_tried = True
             try:
                 from openfill import hardware
 
                 hw = hardware.detect(app.models_root, app.server.url())
                 self._hardware, self._vendor = hardware_line(hw), hw.gpu_vendor
+                self.hw = hw  # which models suit this computer (canvas_start.starters)
             except Exception:  # noqa: BLE001 - only shown in the Models view
                 self._hardware, self._vendor = "", ""
         facts["hardware"] = self._hardware
@@ -435,6 +474,14 @@ class Refresher:
         if self._vendor == "amd":
             cat.add_amd_notes(rows, app.catalog)  # what may not work on an AMD card
         return facts
+
+    @staticmethod
+    def _running(app) -> bool:
+        """Whether OpenFill's own ComfyUI answers now (a closed port answers at once). Never raises."""
+        try:
+            return bool(app.server.is_healthy())
+        except Exception:  # noqa: BLE001 - not answering is what the bar says
+            return False
 
     def _gpu_vendor(self) -> str:
         """Who made the graphics card (``Hardware.gpu_vendor``), detected once."""
@@ -1768,7 +1815,7 @@ class Bar:
             return "Open a picture in PhotoCraft.", DIM, "image"
         if tab == "select":
             if self.service.layers:
-                return "Keep or discard the current choices before changing the selection.", WARN, "info"
+                return "Keep or discard the results before changing the selection.", WARN, "info"
             detail = f"selection {sel[2]} × {sel[3]} px" if sel else "no selection"
             return f"{doc['name']} · {detail}", DIM, "selection"
         if tab in ("fill", "remove"):
@@ -1839,7 +1886,11 @@ class Bar:
         if tab == "select" or canvas_cloud.manual(model):
             return False
         if tab == "remove" and self.remove_scene == AUTO:
-            return self.computer().remote
+            # On OpenFill's own engine Automatic may pick a patch without AI; but where that engine is stopped and
+            # nothing starts it, Automatic picks the removal model it has there and fails (live, round 4 follow-up):
+            # Remove waits as it does for that model, and says that Patch without AI still works.
+            computer = self.computer()
+            return computer.remote or computer.state == engine_link.NOT_RUNNING
         return not (tab == "remove" and model == TEXTURE_REMOVAL)
 
     def _update(self) -> None:

@@ -195,6 +195,39 @@ def _answering(name: str, app, tool: str) -> Told:
     return Told(text, actions=("computer", "again"))
 
 
+# A computer that cannot run Select (wevisone.SelectModelMissing), by what it lacks and where it is.
+SELECT_NO_MODEL = "Select needs its model on this computer. Get it in Settings > Manage models."
+SELECT_TOO_OLD = ("The AI engine on this computer is too old for Select: it needs ComfyUI {version} or newer. To "
+                  "update it, close OpenFill, run update_comfyui_stable.bat in the update folder of ComfyUI, then "
+                  "start OpenFill again. Or choose another computer for Select.")
+SELECT_TOO_OLD_THERE = ("{name} cannot run Select: its ComfyUI is too old. Update it there to version {version} or "
+                        "newer, or choose another computer for Select.")
+SELECT_NO_MODEL_THERE = ("{name} cannot run Select: its model for Select is missing. Add it on {name}, or choose "
+                         "another computer for Select.")
+SELECT_CANNOT = ("{name} cannot run Select: its ComfyUI is too old or Select's model is missing. Choose another "
+                 "computer for Select.")
+
+
+def _no_select(err: BaseException, name: str, app) -> tuple:
+    """What a computer that cannot run Select says, and the button that helps: on OpenFill's own engine, where to get
+    the model or how to update the engine; on another computer, what to do there."""
+    from .wevisone import ENGINE, FIRST_VERSION, MODEL_FILE
+
+    need = getattr(err, "need", "")
+    helper = getattr(app, "selection_helper", False) is True  # the local selection engine: managed by its installer
+    if _local(name) and not helper:
+        if need == MODEL_FILE:
+            return SELECT_NO_MODEL, "models"
+        if need == ENGINE:
+            return SELECT_TOO_OLD.format(version=FIRST_VERSION), "computer"
+    who = "The local selection engine" if helper else _upper(name)
+    if need == ENGINE:
+        return SELECT_TOO_OLD_THERE.format(name=who, version=FIRST_VERSION), "computer"
+    if need == MODEL_FILE:
+        return SELECT_NO_MODEL_THERE.format(name=who), "computer"
+    return SELECT_CANNOT.format(name=who), "computer"
+
+
 def explain(err: BaseException, *, tool: str = "", app=None, committing: bool = False) -> Told:
     """A failed job in plain words. ``tool`` is the Canvas tool (generate, fill, select, remove, expand), ``app`` the
     job's App (its computer), ``committing``: the result was already being added to the picture."""
@@ -272,8 +305,7 @@ def explain(err: BaseException, *, tool: str = "", app=None, committing: bool = 
     from .wevisone import NothingFound, SelectModelMissing
 
     if isinstance(err, SelectModelMissing):
-        return told(f"{_upper(name)} cannot run Select: its ComfyUI is too old or Select's model is missing. Choose "
-                    "another computer for Select.", "computer")
+        return told(*_no_select(err, name, app))
     if isinstance(err, NothingFound) and _sentence(text):
         return told(text, *(() if "box" in low else ("box",)), level="warn")
     if _own(err) and _sentence(text):

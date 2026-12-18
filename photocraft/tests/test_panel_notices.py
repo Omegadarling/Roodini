@@ -98,10 +98,10 @@ class NativeNoticeTests(unittest.TestCase):
         return notes.cget("text") if notes.winfo_manager() else None
 
     def test_a_removal_says_under_its_done_line_that_the_shadow_went_too_and_how_to_keep_it(self):
-        self.finish(removal_summary="Two repairs: FLUX 3 and RORem. Keep the better one.",
+        self.finish(removal_summary="Two results: FLUX 3 and RORem. Keep the better one.",
                     notices=[cast.notice("shadow")])
         bar = self.bar
-        self.assertEqual(bar.job_text.cget("text"), "Two repairs: FLUX 3 and RORem. Keep the better one.")
+        self.assertEqual(bar.job_text.cget("text"), "Two results: FLUX 3 and RORem. Keep the better one.")
         self.assertEqual(self.shown(), cast.notice("shadow"))
         self.assertEqual(bar.job_notes.cget("fg"), ui.WARN)
         slaves = bar.job.inner.pack_slaves()

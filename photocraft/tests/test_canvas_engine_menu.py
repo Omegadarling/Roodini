@@ -82,7 +82,7 @@ class EngineMenuTests(unittest.TestCase):
         self.ws.bar._model.return_value = "cloud:openai:example"
         self.data.update(sharedId="managed", servers=[{"id": "managed", "name": "Managed ComfyUI"}])
         self.populate()
-        self.assertIn("Shared computer · OpenAI stays selected", self.commands)
+        self.assertIn("Computer for every tool · OpenAI stays selected", self.commands)
         self.assertEqual(self.current, "managed")
         self.assertIn("Managed ComfyUI", self.commands)
         self.assertNotIn("Laptop", self.commands)

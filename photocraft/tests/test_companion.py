@@ -1497,7 +1497,7 @@ class ServiceSetupTests(unittest.TestCase):
             self.assertEqual(info["amd"], amd)
             self.assertEqual(info["url"], want.archive_url)
             self.assertEqual(info["bytes"], want.archive_size)
-            self.assertTrue(info["url"].startswith("https://github.com/comfyanonymous/ComfyUI/releases/download/"))
+            self.assertTrue(info["url"].startswith("https://github.com/Comfy-Org/ComfyUI/releases/download/"))
 
 
 class PageTests(unittest.TestCase):

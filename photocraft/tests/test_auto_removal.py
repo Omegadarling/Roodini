@@ -232,7 +232,7 @@ class AutomaticTests(unittest.TestCase):
         )
         _image, layers = self.run_auto(svc)
         self.assertEqual([layer.label for layer in layers], ["Qwen", "LaMa"])
-        self.assertIn("RORem could not make a repair", svc.state.notices[0])
+        self.assertIn("RORem could not make a result", svc.state.notices[0])
 
     def test_a_remaining_object_cannot_hide_a_grey_guide_even_as_a_last_resort(self):
         from openfill.remote_models import IDEOGRAM46_INT8_ID
@@ -300,7 +300,9 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual((image.pending, image.pending_group), (layers, "Object Removal"))
         self.assertEqual(asked, [(1, True)])   # one repair, and only where it can interpolate
         self.assertEqual(svc.calls, [(ROREM_ID, 1), (QWEN21_LIGHTNING_ID, 1)])   # the rated methods are not cut short
-        self.assertEqual(_joined([layer.label for layer in layers]), "Three repairs: RORem, Qwen and Local. Keep the best one.")
+        # The labels stay "Local" for the logs; the sentence says the round 4 words (names.result).
+        self.assertEqual(_joined([layer.label for layer in layers]),
+                         "Three results: RORem, Qwen and Patch without AI. Keep the best one.")
 
     def test_textured_surroundings_or_a_failing_local_repair_leave_the_two(self):
         for outcome in (None, RuntimeError("no scratch document")):
@@ -413,7 +415,7 @@ class AutomaticTests(unittest.TestCase):
         state.stage = (0, 1)
         runner._progress(0.5, "Removing object...")
         self.assertEqual((state.fraction, state.text), (0.5, "Removing object…"))
-        self.assertEqual(_joined(["RORem", "Qwen"]), "Two repairs: RORem and Qwen. Keep the better one.")
+        self.assertEqual(_joined(["RORem", "Qwen"]), "Two results: RORem and Qwen. Keep the better one.")
         self.assertEqual(_joined(["RORem"]), "")
         self.assertEqual(state.snapshot()["variationLabels"], [])
 

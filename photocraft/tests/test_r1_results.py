@@ -931,7 +931,7 @@ class KeepButtonTests(unittest.TestCase):
         fn(*args)
 
     def test_one_result_says_keep_and_several_name_the_one_kept(self):
-        for mode, single in (("remove", "Keep repair"), ("fill", "Keep edit")):
+        for mode, single in (("remove", "Keep result"), ("fill", "Keep edit")):
             for width in (420, 559, 560, 899, 900, 1440):
                 with self.subTest(mode=mode, width=width):
                     self.service.layers, self.service.state.variations = [], []

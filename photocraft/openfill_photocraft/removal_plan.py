@@ -61,8 +61,8 @@ SHORT = {
 # than RORem's two.
 EXTRAS = (("ideogram", 0.01),)
 TIP = (
-    "Automatic makes two repairs with the methods that rated best for a selection this size, and a third with "
-    "Local where the surroundings are plain. Keep the best one."
+    "Automatic makes two results with the methods that rated best for a selection this size, and a third, a patch "
+    "without AI, where the surroundings are plain. Keep the best one."
 )
 NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
 
@@ -95,7 +95,7 @@ def extras(share: float, available) -> list[str]:
 def extra_note(available) -> str:
     """What the advice adds where an extra method is installed: from which size of selection its repair is shown."""
     return "".join(
-        f" From {percent(least)} of the picture Automatic adds a repair with {short_label(method)}."
+        f" From {percent(least)} of the picture Automatic adds a result with {short_label(method)}."
         for family, least in EXTRAS
         for method in (_resolve(family, available),)
         if method is not None
@@ -243,8 +243,8 @@ def _table_tip(available, older: str = "") -> str:
         one = len(methods) == 1
         return (
             f"Of the methods that rated best, only {_listed(methods)} {'is' if one else 'are'} installed here. Automatic makes "
-            f"{_repairs(count)} with {'it' if one else 'them'}, and Local one more where the surroundings are plain. Keep the "
-            "best one."
+            f"{_repairs(count)} with {'it' if one else 'them'}, and a patch without AI where the surroundings are "
+            "plain. Keep the best one."
         )
     clauses = [
         f"{_repairs(count) if not index else NUMBERS.get(count, str(count))}, with {_listed(methods)}, for a selection "
@@ -252,7 +252,7 @@ def _table_tip(available, older: str = "") -> str:
         for index, (low, high, methods, count) in enumerate(rated_sizes)
     ]
     joined = " and ".join(clauses) if len(clauses) < 3 else "; ".join(clauses[:-1]) + "; and " + clauses[-1]
-    text = f"Automatic makes {joined}. Local makes one more where the surroundings are plain. Keep the best one."
+    text = f"Automatic makes {joined}. A patch without AI is one more where the surroundings are plain. Keep the best one."
     missing = " or ".join(_span(low, high) for low, high, _methods, count in groups if not count)
     if missing:
         text += (
@@ -275,7 +275,7 @@ def size_notice(share: float, available) -> str:
 
 
 def _repairs(count: int) -> str:
-    return f"{NUMBERS.get(count, str(count))} repair{'' if count == 1 else 's'}"
+    return f"{NUMBERS.get(count, str(count))} result{'' if count == 1 else 's'}"
 
 
 def _listed(methods) -> str:

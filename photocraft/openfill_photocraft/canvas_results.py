@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import canvas_say, engine_link, keep_order, sharpness, spot, ui
+from . import canvas_say, engine_link, keep_order, names, sharpness, spot, ui
 from . import canvas_widgets as cw
 from .bar import rounded
 from .scale import px, unpx
@@ -27,7 +27,7 @@ CHANGE_TIP = "Keep this picture and open Edit with the whole picture selected, t
 GENERATE_DISCARD_TIP = "Discard these pictures. A new picture OpenFill made closes without saving."
 
 # Stop and use this one (Service.use_finished): on the progress card while Automatic works on more candidates.
-STOPPING_REST = "Stopping the other candidates…"
+STOPPING_REST = "Stopping the other results…"
 
 
 def use_label(n):
@@ -35,7 +35,7 @@ def use_label(n):
 
 
 def use_tip(n):
-    return (f"Stop the candidates still being made and review the {n} finished "
+    return (f"Stop the results still being made and review the {n} finished "
             f"{'result' if n == 1 else 'results'}.")
 
 
@@ -178,7 +178,7 @@ def progress(card):
             message = f"{quiet.label} is not answering"
         title.configure(text=ui.ellipsize(message, card.bar.fonts.bold, width - px(87)))
         ui.tip(title, "\n".join([message, *st.get("notices", [])]))
-        detail = st.get("model") or ""
+        detail = names.result(st.get("model") or "")  # the patch without AI by its name, not "Local background repair"
         if candidates > 1 and not (stopping or transfer or st.get("committing")):
             detail = f"Automatic · {candidates} results to compare" + (f"  |  {detail}" if detail else "")
         if quiet is not None:
@@ -547,7 +547,7 @@ def _thumb(parent, layer, index, width, chosen, command, picture=None, height=83
         cv.create_text(width / 2, height / 2 + px(3), text="Preview\nunavailable", font=ui.fonts(cv).small, fill=cw.DIM)
     cv.create_rectangle(px(7), px(7), px(28), px(27), fill=cw.MINT if chosen else cw.BG, width=0)
     cv.create_text(px(18), px(17), text=str(index + 1), font=ui.fonts(cv).bold, fill=cw.DARK if chosen else cw.TEXT)
-    label = getattr(layer, "label", "")
+    label = names.result(getattr(layer, "label", ""))  # "Patch without AI", never the log's "Local"
     shown = sharpness.figure(getattr(layer, "drawn", None))
     if shown:
         # How much of the picture's resolution it was drawn at, in the corner over the picture, on the card's own
@@ -660,7 +660,7 @@ class _Results:
         add("Keep all", lambda: self.act("all"), "Keep every result. Only the selected one stays visible.")
         if self.generated:
             self.change = add(CHANGE, lambda: self.act("change"), CHANGE_TIP)
-        caption = {"fill": "Keep edit", "remove": "Keep repair"}.get(self.card.ws.mode, "Keep")
+        caption = {"fill": "Keep edit", "remove": "Keep result"}.get(self.card.ws.mode, "Keep")
         # With several results the button names the one it keeps (refresh): "Keep only 2".
         self.keep_text = "Keep" if self.small else caption
         self.keep_button = add(self.keep_text, lambda: self.act("selected"), "Keep only this result.", "go")
@@ -675,7 +675,7 @@ class _Results:
         from . import canvas_cloud
 
         if _automatic_removal(self.card):
-            return "Add one repair with a method you choose."
+            return "Add one result with a method you choose."
         if getattr(getattr(self.card, "ws", None), "mode", "") == "expand":
             return EXPAND_MORE_TIP
         text = "Make more results with the same settings."
@@ -933,9 +933,10 @@ class _Results:
             # plain method (self.method).
             drawn = getattr(layers[i], "drawn", None)
             shown = sharpness.figure(drawn)
-            self.title.configure(text=sharpness.caption(self.method or f"Result {i + 1}", drawn), wraplength=width,
+            said = names.result(self.method)  # shown in the round 4 words; the rating files self.method as it is
+            self.title.configure(text=sharpness.caption(said or f"Result {i + 1}", drawn), wraplength=width,
                                  justify="left")
-            ui.tip(self.title, "\n".join([self.method, *([sharpness.DRAWN.format(shown)] if shown else [])]))
+            ui.tip(self.title, "\n".join([said, *([sharpness.DRAWN.format(shown)] if shown else [])]))
         # Where the results are when another picture is in front: "2 of 3 · in Lake.pcraft". Keep, Discard and the
         # thumbnails still work there, on that picture.
         where = st.get("reviewWhere") or ""

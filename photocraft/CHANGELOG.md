@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.48.0
+
+- Expand has its own button on the toolbar, right after Edit. The Edit card still links to it.
+- Settings > Help and shortcuts lists what each tool does, the shortcuts and where results go, with the version and Go back to the previous version. After an update, a short card says what is new.
+- The same thing has one name everywhere: computer, model, result. Model lists say what each model is good for, such as FLUX 3 · medium and large objects, and the codes and the computer's name moved into the details. The computer menu groups computers under This computer and In your network.
+- On a computer without an AI engine, the Set up OpenFill card opens by itself. It explains that the engine is free and runs on this computer, and offers it with one button. Once the engine is there, it suggests two free models that suit the computer, with one button for both. A small window says OpenFill is starting as soon as you open it.
+- OpenFill's own AI engine is now ComfyUI 0.45, which can run Select. Select's model is in Manage models and on the setup card, in a smaller size for cards under 8 GB and a more exact one for 8 GB or more. An older ComfyUI says how to update it.
+- Settings that a job does not use are greyed out with one line that says why, such as Automatic uses its own settings. A fixed seed, Avoid text or Change amount shows on the card as Set for every run, with Reset.
+- The Computer bar says no model yet or not running instead of ready when nothing can run, with what to do. Expand says when no model is installed.
+- Results made without AI are called Patch without AI and Colour without AI.
+- The README starts with a page for newcomers: your first removal, your first edit and your first picture.
+
 ### 0.47.0
 
 - OpenFill is one bar. The five tools sit on top, the chosen tool's work sits below them, and the computer is on the right. The bar stays inside the picture area that PhotoCraft reports. It steps aside while a PhotoCraft dialog is open and moves to the other side when results need the room. The file-name bar and the Undo bar are gone, because PhotoCraft has both. Show or hide the selection outline from the toolbar's right-click menu.

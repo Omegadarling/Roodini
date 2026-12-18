@@ -771,7 +771,7 @@ class CanvasTests(unittest.TestCase):
         for method in (name, "Automatic"):
             ws._method(method)
             self.service.start.reset_mock()
-            self.assertEqual(canvas_bar.describe(bar, self.pc, ws.pixels, False).count, "1 variation")
+            self.assertEqual(canvas_bar.describe(bar, self.pc, ws.pixels, False).count, "1 result")
             ws.submit()
             self.service.start.assert_called_once()
             body = self.service.start.call_args.args[1]

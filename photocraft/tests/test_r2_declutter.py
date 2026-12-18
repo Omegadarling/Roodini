@@ -118,7 +118,7 @@ class SizeOnTheBar(Fixture):
         self.ws.sync()
         bar = self.ws.strips["remove"]
         state = bar.state
-        for count, expect in (("≈ 2 repairs", (state.selection, state.selection_short)),
+        for count, expect in (("≈ 2 results", (state.selection, state.selection_short)),
                               ("Sends the whole picture to a paid provider for every repair it tries",
                                (state.selection_short, None)),
                               ("x" * 200, (None,))):

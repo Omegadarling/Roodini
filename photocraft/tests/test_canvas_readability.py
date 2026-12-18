@@ -12,7 +12,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import canvas_recents, ui
+from openfill_photocraft import canvas_recents, names, ui
 
 
 class ReadabilityTests(unittest.TestCase):
@@ -65,15 +65,19 @@ class ReadabilityTests(unittest.TestCase):
                     self.resize(width)
                     self.assert_fits(ws.main)
                     model = next(b for b in self.buttons(ws.main) if b["text"].startswith(name.split()[0]))
-                    self.assertEqual(model.tip_text(None), name)
-                    self.assertEqual(model["text"].replace("\n", "").replace(" ", ""), name.replace(" ", "") + "▾")
+                    self.assertEqual(model.tip_text(None), name)  # the full name, with its codes and computer
+                    # The button shows the model's plain words in full (round 4 #29): no codes, no computer.
+                    shown = names.shown_model(bar, name)
+                    self.assertNotIn("· Studio", shown)
+                    self.assertNotIn("NVFP4", shown)
+                    self.assertEqual(model["text"].replace("\n", "").replace(" ", ""), shown.replace(" ", "") + "▾")
                     if width == 1440:
-                        self.assertIn(label, model["text"])
+                        self.assertIn(names.shown_model(bar, label), model["text"])
                     for key in ("method", "advanced"):
                         ws.panel(key)
                         self.assert_fits(ws.side)
                         text = "".join(b["text"] for b in self.buttons(ws.side))
-                        self.assertIn("".join(name.split()), "".join(text.split()))
+                        self.assertIn("".join(shown.split()), "".join(text.split()))
                         ws.side.close()
         self.fixture.service.start.assert_not_called()
 

@@ -565,5 +565,5 @@ class Selection:
         if unused:
             message += " Nothing there matched the description, so it was not used."
         if missed:
-            message += " The engine was too busy to look for attached parts."
+            message += " The computer was too busy to look for attached parts."
         return message

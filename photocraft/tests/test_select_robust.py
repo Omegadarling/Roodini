@@ -164,7 +164,7 @@ class AttachedPartsTests(unittest.TestCase):
     def test_a_busy_engine_is_mentioned_in_the_done_line(self):
         model, _asked = self.model(missed=True)
         message, _alpha, _said = selection_run(model, {"action": "click", "point": [0.69, 0.43]})
-        self.assertEqual(message, "Object selected. The engine was too busy to look for attached parts.")
+        self.assertEqual(message, "Object selected. The computer was too busy to look for attached parts.")
 
     def engine(self, fail):
         helper = WeVisOne.__new__(WeVisOne)

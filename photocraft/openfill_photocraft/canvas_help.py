@@ -1,0 +1,187 @@
+# OpenFill for PhotoCraft
+# SPDX-License-Identifier: Apache-2.0
+"""Round 4 #31, "Help inside the app": Settings > Help and shortcuts (what each tool does, the shortcuts, where
+results go, the version and Go back to the previous version), and at the first start after an update a card with
+three lines of what is new (``versions.news``).
+
+The cards are Canvas panels ("help" and "news", canvas_bar.builder). Going back itself is in versions.py."""
+
+import sys
+
+from . import __version__, ui, versions
+from . import canvas_widgets as cw
+from .scale import px
+from .tips import TOGGLE_KEYS
+
+HELP_TITLE = "Help and shortcuts"
+UNDO_KEYS = "Cmd+Z" if sys.platform == "darwin" else "Ctrl+Z"
+TOOLS = (
+    ("Remove", "Select something and click Remove. OpenFill paints in the background where it was."),
+    ("Select", "Click an object, drag a box around it or type its name. OpenFill selects it in PhotoCraft."),
+    ("Edit", "Select an area, write what should change and press Enter."),
+    ("Expand", "Makes the picture larger and paints the new area to match."),
+    ("Generate", "Write what you want to see. OpenFill makes a new picture, or a new layer in yours."),
+)
+RESULTS = ("Results come in as new layers above the layer you work on. Click a thumbnail to see one, then Keep it "
+           "or Discard them all.")
+SHORTCUTS = (
+    (TOGGLE_KEYS, "Hide OpenFill or show it again."),
+    ("Enter", "Run. Shift+Enter starts a new line."),
+    ("Up, Down", "Bring back your earlier prompts."),
+    ("Esc", "Stop a running job, or close a card."),
+    (UNDO_KEYS, "In PhotoCraft: brings back results you discarded."),
+)
+VERSION_LINE = "OpenFill for PhotoCraft {version}"
+GO_BACK_PLAIN = "Go back to the previous version"
+GO_BACK = GO_BACK_PLAIN + " ({version})"
+GO_BACK_TIP = "Start the version you had before this one, from the next start. Your settings and models stay."
+NO_BACK = "No earlier version is kept on this computer."
+CONFIRM = "OpenFill starts {previous} the next time it starts. Your settings and models stay."
+CONFIRM_GO = "Go back"
+CANCEL = "Cancel"
+GONE_BACK = "Close PhotoCraft and open it again to use {previous}."
+STAY = "Stay on {running}"
+STAYED = "OpenFill stays on {running}."
+NEWS_TITLE = "What's new in {version}"
+NEWS_MORE = "Help and shortcuts"
+NEWS_CLOSE = "Got it"
+NEWS_DELAY_MS = 2500  # after the bars appear, so a first-start card of its own (the engine) goes first
+NEWS_TRIES = 30       # then every NEWS_RETRY_MS while another card or a job holds the place
+NEWS_RETRY_MS = 2000
+
+
+def _line(parent, text, *, color=cw.TEXT, small=False, width=330, pady=(0, 3)):
+    label = cw.label(cw.frame(parent, pady=pady), text, color=color, small=small)
+    label.configure(wraplength=px(width), justify="left")
+    return label
+
+
+def build(card):
+    """Settings > Help and shortcuts."""
+    cw.header(card, HELP_TITLE)
+    area = cw.frame(card.body, padx=12, pady=(4, 10))
+    for name, words in TOOLS:
+        row = cw.frame(area, pady=(0, 3))
+        cw.label(row, name, bold=True).configure(width=max(len(n) for n, _ in TOOLS) + 1, anchor="nw")
+        cw.label(row, words).configure(wraplength=px(300), justify="left")
+    _line(area, RESULTS, pady=(4, 3), width=400)
+    cw.line(area)
+    for keys, words in SHORTCUTS:
+        row = cw.frame(area, pady=(0, 2))
+        cw.label(row, keys, color=cw.MINT).configure(width=max(len(k) for k, _ in SHORTCUTS) + 1, anchor="nw")
+        cw.label(row, words, small=True).configure(wraplength=px(290), justify="left")
+    cw.line(area)
+    version = _line(area, VERSION_LINE.format(version=__version__), color=cw.DIM, small=True, pady=(2, 4))
+    card.version_label = version
+    card.go_back = going_back(card, cw.frame(area))
+
+
+def going_back(card, area):
+    """The Go back row: a button, then the question, then what was done with Stay on <this version>. Returns a
+    function that shows the current state (for tests)."""
+    where = versions.layout()
+    state = {"kept": versions.last_going_back(where) if where is not None and where.gone_back else None}
+
+    def clear():
+        for child in area.winfo_children():
+            child.destroy()
+
+    def offer():
+        clear()
+        previous = where.previous if where is not None else None
+        if previous is None:
+            b = cw.button(cw.frame(area), GO_BACK_PLAIN, lambda: None, tone="flat")
+            cw.enable(b, False, NO_BACK, card.ws.notice)
+            _line(area, NO_BACK, color=cw.DIM, small=True)
+            return
+        b = cw.button(cw.frame(area), GO_BACK.format(version=previous), ask, tone="flat")
+        b.configure(anchor="w")
+        ui.tip(b, GO_BACK_TIP)
+
+    def ask():
+        clear()
+        _line(area, CONFIRM.format(previous=where.previous), color=cw.WARN)
+        row = cw.frame(area, pady=(4, 0))
+        cw.button(row, CONFIRM_GO, go, tone="go")
+        cw.button(row, CANCEL, offer, tone="flat")
+
+    def go():
+        try:
+            state["kept"] = versions.go_back(where)
+        except (OSError, ValueError) as exc:
+            card.ws.notice(str(exc))
+            offer()
+            return
+        done()
+
+    def done():
+        clear()
+        _line(area, GONE_BACK.format(previous=where.previous), color=cw.MINT)
+        if state["kept"] is not None:
+            cw.button(cw.frame(area, pady=(4, 0)), STAY.format(running=where.running), stay, tone="flat")
+
+    def stay():
+        nonlocal where
+        try:
+            versions.stay(where, state["kept"])
+        except (OSError, ValueError) as exc:
+            card.ws.notice(str(exc))
+            return
+        state["kept"] = None
+        where = versions.layout()
+        card.ws._good_news(STAYED.format(running=where.running if where else __version__))
+        offer()
+
+    if where is not None and where.gone_back and where.starts == where.previous:
+        done()
+    else:
+        offer()
+    return {"offer": offer, "ask": ask, "go": go, "stay": stay}
+
+
+# what is new at the first start after an update ----------------------------------------------------------------
+
+
+def on_open(ws):
+    """From Workspace.open: once per run, look a little later whether this start follows an update."""
+    if getattr(ws, "news_planned", False):
+        return
+    ws.news_planned = True
+    try:
+        ws.bar.root.after(NEWS_DELAY_MS, lambda: show_news(ws, NEWS_TRIES))
+    except Exception:  # noqa: BLE001 - never stop the bars for a news card
+        pass
+
+
+def show_news(ws, tries=0):
+    """Open the news card if this start follows an update. While another card, a job or its results hold the place,
+    try again a little later. Returns True when the card opened."""
+    bar = ws.bar
+    if not versions.news_due(bar.prefs):
+        bar._save_prefs()
+        return False
+    busy = (not ws.active or bar.gui_hidden or ws.side is not None
+            or ws._job_view(bar.service.state.snapshot()) is not None)
+    if busy:
+        if tries > 0:
+            bar.root.after(NEWS_RETRY_MS, lambda: show_news(ws, tries - 1))
+        return False
+    lines = versions.news(versions.changelog(), __version__, bar.prefs.get(versions.SEEN))
+    bar.prefs[versions.SEEN] = __version__
+    bar._save_prefs()
+    if not lines:
+        return False
+    ws.news_lines = lines
+    ws.panel("news")
+    return ws.side_key == "news"
+
+
+def news_card(card):
+    """Three lines of what is new in this version (CHANGELOG.md), with the way to Help and shortcuts."""
+    cw.header(card, NEWS_TITLE.format(version=__version__))
+    area = cw.frame(card.body, padx=12, pady=(4, 10))
+    for text in getattr(card.ws, "news_lines", ()):
+        _line(area, "•  " + text, width=380)
+    row = cw.frame(area, pady=(6, 0))
+    cw.button(row, NEWS_MORE + "   ›", lambda: card.ws.panel("help"), tone="flat")
+    cw.button(row, NEWS_CLOSE, card.close, tone="go", side="right")

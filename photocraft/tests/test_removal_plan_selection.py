@@ -53,8 +53,8 @@ FEATURES = {"samples": 28, "coverage": 0.03, "aspect": 1.1, "detail": 0.14, "edg
             "chroma": 0.3, "range": 0.4, "highlights": 0, "cool": 0}
 # What FLUX 3 and Qwen are told, in full: the plan for a selection of each size.
 FLUX3_AND_QWEN_TIP = (
-    "Automatic makes one repair, with Qwen, for a selection covering under 1% of the picture and two, with FLUX 3 and "
-    "Qwen, for a selection covering 1% or more. Local makes one more where the surroundings are plain. Keep the best one."
+    "Automatic makes one result, with Qwen, for a selection covering under 1% of the picture and two, with FLUX 3 and "
+    "Qwen, for a selection covering 1% or more. A patch without AI is one more where the surroundings are plain. Keep the best one."
 )
 
 
@@ -234,35 +234,35 @@ class PlanTests(Pinned):
         self.assertEqual(removal_plan.by_size(FLUX3_AND_QWEN),
                          [(0.0, 0.01, [QWEN21_LIGHTNING_ID], 1), (0.01, None, [FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID], 2)])
         self.assertEqual(removal_plan.tip({QWEN21_LIGHTNING_ID, LAMA_ID}),
-                         "Automatic makes two repairs, with Qwen and LaMa, for a selection covering under 1% of the picture and "
-                         "one, with Qwen, for a selection covering 1% or more. Local makes one more where the surroundings are "
-                         "plain. Keep the best one.")
+                         "Automatic makes two results, with Qwen and LaMa, for a selection covering under 1% of the picture and "
+                         "one, with Qwen, for a selection covering 1% or more. A patch without AI is one more where "
+                         "the surroundings are plain. Keep the best one.")
         self.assertEqual(removal_plan.tip({QWEN21_LIGHTNING_ID, H3_IMAGE_ID}, "H3"),   # the same plan for every size
-                         "Of the methods that rated best, only Qwen is installed here. Automatic makes one repair with it, and "
-                         "Local one more where the surroundings are plain. Keep the best one.")
+                         "Of the methods that rated best, only Qwen is installed here. Automatic makes one result with it, and "
+                         "a patch without AI where the surroundings are plain. Keep the best one.")
         self.assertEqual(removal_plan.tip({FLUX3_KLEIN_ID}, "H3"),
-                         "Automatic makes one repair, with FLUX 3, for a selection covering 1% or more of the picture. Local "
-                         "makes one more where the surroundings are plain. Keep the best one. For a selection covering under "
+                         "Automatic makes one result, with FLUX 3, for a selection covering 1% or more of the picture. A "
+                         "patch without AI is one more where the surroundings are plain. Keep the best one. For a selection covering under "
                          "1%, none of the methods that rated best is installed here, so Automatic uses H3.")
         self.assertTrue(removal_plan.tip({"lama-big"}).endswith(
             "For a selection covering 1% or more, none of the methods that rated best is installed here, so Automatic uses "
             "the method the colours and edges around it suggest."))
         self.assertEqual(removal_plan.tip({FLUX3_KLEIN_ID, LAMA_ID}),
-                         "Automatic makes one repair, with LaMa, for a selection covering under 1% of the picture and one, with "
-                         "FLUX 3, for a selection covering 1% or more. Local makes one more where the surroundings are plain. "
+                         "Automatic makes one result, with LaMa, for a selection covering under 1% of the picture and one, with "
+                         "FLUX 3, for a selection covering 1% or more. A patch without AI is one more where the surroundings are plain. "
                          "Keep the best one.")
 
     def test_a_table_with_three_sizes_is_worded_for_each(self):
         table = ((0.01, (("qwen", 1),)), (0.05, (("flux3", 1), ("qwen", 1))), (1.01, (("lama", 1),)))
         with patch.object(removal_table, "SIZES", table):
             self.assertEqual(removal_plan.tip({FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID, LAMA_ID}),
-                             "Automatic makes one repair, with Qwen, for a selection covering under 1% of the picture; two, "
+                             "Automatic makes one result, with Qwen, for a selection covering under 1% of the picture; two, "
                              "with FLUX 3 and Qwen, for a selection covering 1% to 5%; and one, with LaMa, for a selection "
-                             "covering 5% or more. Local makes one more where the surroundings are plain. Keep the best one.")
+                             "covering 5% or more. A patch without AI is one more where the surroundings are plain. Keep the best one.")
             self.assertEqual(removal_plan.tip({FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID}, "H3"),
-                             "Automatic makes one repair, with Qwen, for a selection covering under 1% of the picture and two, "
-                             "with FLUX 3 and Qwen, for a selection covering 1% to 5%. Local makes one more where the "
-                             "surroundings are plain. Keep the best one. For a selection covering 5% or more, none of the "
+                             "Automatic makes one result, with Qwen, for a selection covering under 1% of the picture and two, "
+                             "with FLUX 3 and Qwen, for a selection covering 1% to 5%. A patch without AI is one "
+                             "more where the surroundings are plain. Keep the best one. For a selection covering 5% or more, none of the "
                              "methods that rated best is installed here, so Automatic uses H3.")
 
     def test_shares_are_cut_not_rounded_so_a_size_never_reads_as_the_next(self):
@@ -334,7 +334,7 @@ class AdviceTests(Pinned):
         advice = svc.removal_advice(sorted(FLUX3_AND_QWEN))
         self.assertEqual((advice["status"], advice["method"], advice["displayMethod"]), ("ready", AUTO_REMOVAL, QWEN21_LIGHTNING_ID))
         self.assertEqual(advice["tip"], FLUX3_AND_QWEN_TIP)
-        self.assertIn("one repair, with Qwen, for a selection covering under 1%", advice["tip"])
+        self.assertIn("one result, with Qwen, for a selection covering under 1%", advice["tip"])
 
     def test_bounds_larger_than_the_selection_get_advice_that_holds_for_the_selection_itself(self):
         # The panel sees only the bounds (over 1%): the advice also says what a selection under 1% gets.
@@ -362,7 +362,7 @@ class AdviceTests(Pinned):
             svc = service(installed, BOXES[0.03])
             advice = svc.removal_advice(sorted(installed))
             self.assertEqual((advice["method"], advice["displayMethod"]), (AUTO_REMOVAL, FLUX3_KLEIN_ID))
-            self.assertIn("one repair, with FLUX 3, for a selection covering 1% or more", advice["tip"])
+            self.assertIn("one result, with FLUX 3, for a selection covering 1% or more", advice["tip"])
             older = "H3" if H3_IMAGE_ID in installed else "the method the colours and edges around it suggest"
             self.assertTrue(advice["tip"].endswith(f"so Automatic uses {older}."), advice["tip"])
 
@@ -380,7 +380,7 @@ class AdviceTests(Pinned):
         svc = service({"lama-big"}, BOXES[0.005], remote=False)
         advice = svc.removal_advice(["lama-big"])
         self.assertEqual((advice["method"], advice["displayMethod"], advice["source"]), (AUTO_REMOVAL, "default", ""))
-        self.assertIn("one repair, with LaMa, for a selection covering under 1%", advice["tip"])
+        self.assertIn("one result, with LaMa, for a selection covering under 1%", advice["tip"])
         svc = service({"lama-big"}, BOXES[0.03], remote=False)
         self.assertEqual(svc.removal_advice(["lama-big"]), older_advice(svc, {"lama-big"}))
 
@@ -450,7 +450,7 @@ class CascadeTests(Pinned):
             told = (f"This selection covers {removal_plan.percent(share_of(chosen))} of the picture, and for one that size only "
                     "Qwen of the methods that rated best is installed here.")
             self.assertEqual(svc.state.notices, [told])
-            self.assertIn("one repair, with Qwen, for a selection covering under 1%", svc.removal_advice(sorted(FLUX3_AND_QWEN))["tip"])
+            self.assertIn("one result, with Qwen, for a selection covering under 1%", svc.removal_advice(sorted(FLUX3_AND_QWEN))["tip"])
 
     def test_a_selection_read_smaller_than_its_bounds_gets_the_older_advices_method(self):
         # The advice saw bounds over 1% and planned FLUX 3; the selection itself covers less, where FLUX 3 is not rated.
@@ -476,7 +476,7 @@ class CascadeTests(Pinned):
             svc._job("fill", {"remove": True, "removal": AUTO_REMOVAL, "cast": False, "variations": 2, "seed": 7})
             self.assertEqual(svc.state.state, "done", svc.state.message)
             self.assertEqual(svc._choice_info["automatic"], automatic)
-            self.assertEqual(svc.state.removal_summary, "Two repairs: FLUX 3 and Qwen. Keep the better one." if automatic else "")
+            self.assertEqual(svc.state.removal_summary, "Two results: FLUX 3 and Qwen. Keep the better one." if automatic else "")
             svc._log_choice("selected")
         rows = [json.loads(line) for line in (Path(folder.name) / "removal-choices.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(row["offered"], row["automatic"]) for row in rows], [(["H3", "H3"], False), (["FLUX 3", "Qwen"], True)])
@@ -486,7 +486,7 @@ class CascadeTests(Pinned):
         _image, layers = self.remove(svc)
         self.assertEqual([layer.label for layer in layers], ["FLUX 3"])
         self.assertEqual(len(svc.state.notices), 1)
-        self.assertTrue(svc.state.notices[0].startswith("Qwen could not make a repair ("), svc.state.notices[0])
+        self.assertTrue(svc.state.notices[0].startswith("Qwen could not make a result ("), svc.state.notices[0])
         self.assertTrue(svc.state.notices[0].endswith(f"). {LAST_METHOD}"), svc.state.notices[0])
         svc = service(FLUX3_AND_QWEN, BOXES[0.03], fail={FLUX3_KLEIN_ID})
         _image, layers = self.remove(svc)

@@ -29,7 +29,7 @@ def _check_ready(service, document_key: str, *, view: bool = False) -> None:
     if service.busy():
         raise RuntimeError("Wait for the current operation to finish.")
     if service.layers and not view:
-        raise RuntimeError("Keep or discard the current choices first.")
+        raise RuntimeError("Keep or discard the results first.")
 
 
 def _same_tab(view, tab) -> bool:

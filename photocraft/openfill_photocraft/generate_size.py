@@ -182,7 +182,7 @@ def preview(service, body):
     app = service.app_for(mode_for(kind))
     source = app.settings.fibo_source if app.settings.remote_fibo else ""
     if body.get("engineSource", source) != source:
-        raise ValueError("The engine changed. Check the current model.")
+        raise ValueError("The computer changed. Check the current model.")
     count = body.get("referenceCount", 0)
     if type(count) is not int or count < 0:
         raise ValueError("Invalid reference count.")

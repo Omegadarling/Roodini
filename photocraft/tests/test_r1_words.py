@@ -18,7 +18,8 @@ event = canvas.event
 from openfill_photocraft import canvas_strip, tips, ui  # noqa: E402
 from openfill_photocraft import canvas_widgets as cw  # noqa: E402
 
-TOOLS = {"generate": 180, "select": 300, "fill": 390, "remove": 480}  # x of each tool on the wide toolbar
+TOOLS = {"generate": 180, "select": 300, "fill": 390, "remove": 600}  # x of each tool on the wide toolbar (Expand is
+# the fourth since round 4 #28, so Remove moved right)
 
 
 class Fixture(unittest.TestCase):
@@ -198,14 +199,16 @@ class HintTests(Fixture):
         self.ws.sync()
         compact = self.ws.strips["operations"]
         self.assertEqual(compact.width, 305)   # five tools (round 3 #20)
-        for i, action in enumerate(TOOLS):
+        order = [tool[0] for tool in canvas_strip.TOOLBAR]  # Expand right after Edit (round 4 #28)
+        for action in TOOLS:
+            i = order.index(action)
             self.assertEqual(compact._tip(event(60 + 41 * i, 27)), tips.CONTROLS["mode." + action])
 
     def test_one_icon_gets_a_different_hint_for_each_thing_it_stands_for(self):
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
         self.ws.sync()
         layout = self.ws.strips["operations"]._tip(event(275, 27))
-        tool = self.ws.strips["operations"]._tip(event(230, 27))   # Expand, the fifth tool (round 3 #20)
+        tool = self.ws.strips["operations"]._tip(event(190, 27))   # Expand, the fourth tool (round 4 #28)
         self.ws.navigate("expand")
         expand = ui.tip_of(self.button(self.ws.main, "Expand"), None)
         self.assertEqual((layout, tool, expand),

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 from openfill import ui_expand as geometry
 
-from . import canvas_cloud, canvas_dropdown, canvas_say, sharpness, ui
+from . import canvas_cloud, canvas_dropdown, canvas_reach, canvas_say, canvas_start, names, sharpness, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
 from .scale import px
@@ -162,6 +162,12 @@ class _Expand:
                                expand=True, fill="x", side="top" if compact else "left")
         ui.tip(self.model, lambda _: self.bar.model_choice.get() or "Choose model")
         self.model_note = cw.label(self.model_row, "", small=True, color=cw.DIM, side="bottom" if compact else "right")
+        # Where this computer has no model for Expand: why, and where to get one, as on the Edit and Generate cards
+        # (live, round 4: the card said nothing). Packed only then.
+        self.none_row = cw.frame(area, pady=(0, 4))
+        self.none = cw.label(self.none_row, "", small=True, color=cw.DIM)
+        self.none.configure(justify="left", wraplength=self.area[0])
+        self.none_row.pack_forget()
         self.prompt_row = prompt_row
         card.numeric_fields = []
         for i, name in enumerate(EDGES):
@@ -184,6 +190,9 @@ class _Expand:
             row = prompt_row
         self.go = cw.button(row, "Expand", self.submit, icon="canvas-full", tone="go", expand=True, fill="x")
         ui.tip(self.go, CONTROLS["go.expand"])
+        # A fixed seed or Avoid text that every Expand uses, with Reset (round 4 #30).
+        self.chosen = canvas_reach.row(area, self.ws, "expand", self.bar)
+        card.settings_line = self.chosen
         for variable in self.values:
             variable.trace_add("write", self.changed)
         self.refresh()
@@ -238,6 +247,8 @@ class _Expand:
 
     def refresh(self):
         self.said.show(canvas_say.here(self.ws))
+        if getattr(self, "chosen", None) is not None:  # made after the first refresh in __init__
+            self.chosen()
         pc = self.bar.watcher.snapshot()
         key = pc.get("documentKey")
         doc = pc.get("document") or {}
@@ -287,7 +298,8 @@ class _Expand:
             if manual and canvas_cloud.pending_settings(self.ws):
                 message = "Reset Advanced settings to use this model."
                 ready, why = False, why or message
-            label = ui.ellipsize(choice or "Choose model", self.bar.fonts.body, px(257))
+            label = ui.ellipsize(names.shown_model(self.bar, choice, "expand") or "Choose model", self.bar.fonts.body,
+                                 px(257))
             if label + "   ▾" != self.model.cget("text"):
                 self.model.configure(text=label + "   ▾")
             tone = canvas_cloud.PAID if manual and message.startswith("This") else cw.DIM
@@ -297,12 +309,36 @@ class _Expand:
                 ready, why = False, cw.blocked(self.bar.service) or "Choose a model first."
         elif self.model_row.winfo_manager():
             self.model_row.pack_forget()
+        missing = "" if choices else self._no_model()
+        if missing:
+            if self.none.cget("text") != missing:
+                self.none.configure(text=missing)
+            if not self.none_row.winfo_manager():
+                self.none_row.pack(fill="x", after=self.prompt_row, pady=px((0, 4)))
+            if ready:
+                ready, why = False, missing
+        elif self.none_row.winfo_manager():
+            self.none_row.pack_forget()
         margins = self.margins() if self.size else None
         chosen = self.scope(pc, "expand", margins if margins and any(margins) else None)
         if ready and chosen.blocked:
             ready, why = False, chosen.blocked
         cw.enable(self.go, ready, why, self.ws.notice)
         self._plan_later()  # the model may have changed: another computer, a cloud pick, a model hidden
+
+    def _no_model(self):
+        """What the card says where OpenFill's own engine has no model for Expand (canvas_start.no_models_line), once
+        its models were read; else "". A shared computer runs Expand as an Automatic edit and offers that instead."""
+        try:
+            facts = self.bar.refresher.get()
+            if not isinstance(facts, dict) or not facts.get("comfy_ok") or facts.get("cached") or "rows" not in facts:
+                return ""
+            computer = self.bar.computer()
+        except Exception:  # noqa: BLE001 - a bar without facts or a computer says nothing here
+            return ""
+        if getattr(computer, "remote", True) is not False:
+            return ""
+        return canvas_start.no_models_line(self.bar, computer)
 
     def load(self):
         if self.loading or not self.size or self.bar.service.busy() or self.bar.service.layers:

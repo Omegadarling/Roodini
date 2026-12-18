@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Submit Canvas choices through the guarded job service."""
 
-from . import layer_scope, outcome, selection_advice
+from . import canvas_reach, layer_scope, outcome, selection_advice
 from .canvas_cloud import manual as cloud_model
 from .canvas_work import CanvasRequest
 from .edit_plan import AUTO_EDIT
@@ -84,8 +84,10 @@ def submit(ws, margins=None, *, skip_references=False):
     if mode == "fill" and service.layers and isinstance(batch_prompt, str) and batch_prompt:
         # + More makes more of the same: the batch's own words, not a Next prompt written while it ran (round 3 #23).
         prompt = batch_prompt
+    # Only the settings that reach the picture: Avoid or Change amount the model leaves out is greyed on its card and
+    # not sent, so it cannot change Automatic's plan unseen (canvas_reach, round 4 #30).
     params = {"model": bar._model(), "prompt": prompt, "variations": bar.variation_count(mode),
-              "negative": "", "seed": -1, **ws.settings[mode]}
+              "negative": "", "seed": -1, **canvas_reach.sent(bar, mode, ws.settings[mode])}
     manual = str(params["model"]).startswith("cloud:")
     facts = bar.refresher.get()
     if "source" in facts:

@@ -182,7 +182,7 @@ class PlanTests(unittest.TestCase):
     def test_labels_fit_under_a_thumbnail(self):
         self.assertEqual([edit_plan.short_label(model) for model in (QWEN21_LIGHTNING_ID, TURBO_ID, H3_IMAGE_ID)], ["Qwen", "FIBO Turbo", "H3"])
         self.assertEqual(edit_plan.short_label("something-new", "Something New"), "Something New")
-        self.assertEqual(_joined(["FIBO Turbo", "Qwen"], "edits"), "Two edits: FIBO Turbo and Qwen. Keep the better one.")
+        self.assertEqual(_joined(["FIBO Turbo", "Qwen"]), "Two results: FIBO Turbo and Qwen. Keep the better one.")
 
     def test_both_panels_get_a_tip_that_quotes_the_ratings(self):
         tip = tips.model_tips([])[AUTO_EDIT]

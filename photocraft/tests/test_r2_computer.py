@@ -338,7 +338,7 @@ class LinkTests(Clean):
         self.assertEqual(engine_link.tool_state(service, "edit", {}).words, "not answering")
         service.engine = "ready"
         ready = engine_link.tool_state(service, "remove", {})
-        self.assertEqual((ready.state, ready.name, ready.live, ready.remote), (READY, "Local", True, False))
+        self.assertEqual((ready.state, ready.name, ready.live, ready.remote), (READY, "This computer", True, False))
 
     def test_tool_state_follows_the_facts_until_the_computer_is_heard(self):
         app = remote_app()
@@ -940,7 +940,7 @@ class CanvasComputerTests(Clean):
         self.service.app.settings.url = URL
         self.service.state.cancel_requested = False
         self.service.state.candidate_at = None
-        self.service.state.stage, self.service.state.stage_word = (0, 1), "Repair"
+        self.service.state.stage, self.service.state.stage_word = (0, 1), "Result"
         self.service.state.local_removal = False
         self.service._cloud_active = False
         self.service._job_app = self.service.app
@@ -1106,7 +1106,7 @@ class CanvasComputerTests(Clean):
 
         display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
         self.assertEqual(display.count, "Studio is not answering")
-        self.assertIn("Local background repair works without it", display.remove_reason)
+        self.assertIn("Patch without AI works without it", display.remove_reason)
 
     def test_edit_model_kept_while_connecting(self):
         self.facts["models"] = {"fill": [("qwen-edit", "Qwen Image 2.1")], "remove": []}
@@ -1251,7 +1251,7 @@ class EngineCardTests(Clean):
         self.assertFalse(any("18501" in t for t in self.texts()))  # never the computer's own error with its address
 
     def test_busy_canvas_read_message(self):
-        self.service.check_backend.side_effect = Busy("A source change or connection check is already running.")
+        self.service.check_backend.side_effect = Busy("A computer change or connection check is already running.")
         menu = Mock()
         with patch.object(self.ce.tk, "StringVar", side_effect=lambda _, value: value), \
                 patch.object(self.ce.threading, "Thread") as thread:

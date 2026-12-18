@@ -97,6 +97,9 @@ class Card:
         self.attached = None
         self.pinned = bool(self.bar.prefs.get("canvasPin_" + name, False))
         self.size = None
+        # The most height the layout gives it (screen pixels, canvas_layout.room), so a card as tall as the window
+        # stays off the tools' row and scrolls instead; None: the window's height.
+        self.room = None
         self.closed = False
         self.viewport = view = tk.Canvas(w, bg=BG, bd=0, highlightthickness=0, width=1, height=1)
         view.pack(padx=1, pady=1, fill="both", expand=True)
@@ -212,6 +215,8 @@ class Card:
     def _fit(self, preferred=None, footer=0):
         width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
         max_w, max_h = max(px(80), self.ws.width - px(12)), max(px(80), self.ws.height - px(16) - footer)
+        if getattr(self, "room", None):
+            max_h = min(max_h, max(px(80), self.room - footer))
         bar = px(13)  # a scrollbar's room
         v = bar if height + 2 > max_h else 0
         h = bar if width + v + 2 > max_w else 0

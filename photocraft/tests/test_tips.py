@@ -64,7 +64,7 @@ class TipTextTests(unittest.TestCase):
         self.assertEqual(tips.model_tip("somebody-elses-checkpoint", [{"id": "somebody-elses-checkpoint"}]), "")
 
     def test_kind_of_removal_entries_say_what_they_pick(self):
-        self.assertIn("two repairs", tips.scene_tip(AUTO))
+        self.assertIn("two results", tips.scene_tip(AUTO))
         self.assertIn("choose the Method yourself", tips.scene_tip(SCENE_PLACEHOLDER))
         scenes = removal_scenes([remote_models.LAMA_ID, remote_models.ROREM_ID], True)
         wire = next(scene for scene in scenes if scene["scene"] == "Wire or repeating pattern")

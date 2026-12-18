@@ -18,8 +18,10 @@ from . import (
     canvas_cloud,
     canvas_layout,
     canvas_say,
+    canvas_start,
     engine_link,
     layer_scope,
+    names,
     outcome,
     removal_plan,
     scale,
@@ -144,7 +146,7 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
     bounds = pc.get("selection")
     # The size of the selection is said on the Remove bar only, never on the picture.
     words, short_words, words_tip = selection_words(bar, pc)
-    tip = bar._advice.get("tip", "") if method == AUTO else method
+    tip = bar._advice.get("tip", "") if method == AUTO else _method_tip(bar, method)
     can_remove = bool(have_selection and not busy and not bar.go.disabled)
     computer = bar.computer(mode_for(mode) if mode in TOOL_MODES else None)
     waits = _waits(bar, computer, method) if mode == "remove" else None
@@ -160,14 +162,16 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
         available = {i for i, _ in (facts.get("models") or {}).get("remove", [])
                      if model_visible(service.app.settings, i, "remove")}
         n = removal_plan.repairs(share, available) if share is not None else 0
-        count = f"≈ {n} repair" + ("s" if n != 1 else "") if n else "Automatic repairs"
+        count = f"≈ {n} result" + ("s" if n != 1 else "") if n else "Automatic results"
     else:
         n = bar.variation_count(mode)
-        count = f"{n} variation" + ("s" if n != 1 else "")
+        count = f"{n} result" + ("s" if n != 1 else "")
     # The Computer bar: the tool's computer, the same words in every tool on it (a cloud model names its provider).
     source, status = computer.name, computer.words
-    engine_tip = computer.sentence + (" Click to reconnect or choose another computer."
-                                      if computer.state == engine_link.NOT_ANSWERING else "")
+    engine_tip = computer.sentence + {engine_link.NOT_ANSWERING: " Click to reconnect or choose another computer.",
+                                      engine_link.NOT_INSTALLED: canvas_start.CLICK,
+                                      engine_link.NO_MODELS: canvas_start.CLICK_MODEL,
+                                      engine_link.NOT_RUNNING: canvas_start.CLICK_SETTINGS}.get(computer.state, "")
     # Before a removal that may cost money, the line under Remove says who gets the picture.
     paid = canvas_cloud.paid_line(bar, "remove", pc) if mode == "remove" else ""
     short = canvas_cloud.paid_line(bar, "remove", pc, short=True) if paid else ""
@@ -203,7 +207,7 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
     else:
         why_not = "Choose a removal method first."
     return Display((pc.get("document") or {}).get("name", ""), words, source,
-                   status, method or "Choose method", tip or count, count, pixels,
+                   status, _method_name(bar, method) or "Choose method", tip or count, count, pixels,
                    bar.remove_cast.get(), editable, can_remove, have_selection, busy, mode, locked,
                    reason=reason, remove_reason=why_not, paid=bool(short) and count == short,
                    engine_state=computer.state, engine_tip=engine_tip,
@@ -214,6 +218,24 @@ def describe(bar, pc, pixels, pending, mode="remove", locked=False, quick=False)
                    selection_short=short_words, selection_tip=words_tip, paid_row=bool(short))
 
 
+def _method_name(bar, method):
+    """The Remove bar's method in its plain name (round 4 #29), without the words of what it is good for, which the
+    menu says: "RORem", "Patch without AI". Its full name is the tooltip."""
+    if not method or method == AUTO:
+        return method
+    return names.shown_model(bar, method, "remove").split(" · ")[0]
+
+
+def _method_tip(bar, method):
+    """The Remove bar method's tooltip: its full name, with its codes and its computer. A method whose full name is old
+    words (the patch without AI's saved key "Local background repair") says its plain words instead."""
+    said = names.result(method)
+    if said != method:
+        shown = names.shown_model(bar, method, "remove")
+        return shown if shown != method else said
+    return method
+
+
 def _waits(bar, computer, method):
     """(count line, tooltip) while Remove waits for its computer or its method is not there, else None."""
     name = computer.name
@@ -221,11 +243,14 @@ def _waits(bar, computer, method):
         if computer.state == engine_link.CONNECTING:
             return f"Connecting to {name}…", f"OpenFill is connecting to {name}. Remove works as soon as it answers."
         if computer.state == engine_link.NOT_INSTALLED:
-            return "No AI engine yet · simple repair only", (
-                computer.sentence + " Local background repair works without it: pick it under Method.")
+            return "No AI engine yet · patch without AI only", (
+                computer.sentence + " Patch without AI works without it: pick it under Method.")
+        if computer.state == engine_link.NOT_RUNNING:
+            return "AI engine not running · patch without AI only", (
+                computer.sentence + " Patch without AI works without it: pick it under Method.")
         if computer.state == engine_link.READY:
             return f"Reading the models on {name}…", computer.sentence
-        return f"{name} is not answering", (f"{name} is not answering, so Remove waits. Local background repair works "
+        return f"{name} is not answering", (f"{name} is not answering, so Remove waits. Patch without AI works "
                                             "without it: pick it under Method.")
     if (computer.live and computer.remote and method and method != AUTO and method not in bar._model_ids
             and not canvas_cloud.manual(bar._model())):
@@ -238,6 +263,7 @@ def builder(name):
     from . import (
         canvas_engine,
         canvas_expand,
+        canvas_help,
         canvas_results,
         canvas_select,
         canvas_tools,
@@ -253,6 +279,7 @@ def builder(name):
         "method": canvas_tools.method, "pixels": canvas_tools.pixels, "view": canvas_tools.view,
         "results": canvas_results.results, "progress": canvas_results.progress, "compare": canvas_results.compare,
         "held": canvas_results.held, "said": canvas_say.dock,
+        "help": canvas_help.build, "news": canvas_help.news_card,
     }[name]
 
 
@@ -375,6 +402,10 @@ class Workspace:
                 bar._show_joey()
                 return False
         self.sync()
+        if self.active:
+            from . import canvas_help
+
+            canvas_help.on_open(self)  # round 4 #31: what is new, at the first start after an update
         return self.active and not bar.gui_hidden and not bar.canvas_waiting
 
     def close(self):
@@ -740,6 +771,9 @@ class Workspace:
             if self.side and self.side_key == "reconnect":
                 self.reconnect_seen.add(outage)
                 self.side.saw_outage = True
+        elif not down and not job:
+            # A first start without the AI engine, or with no model at all: its setup card opens by itself, once.
+            canvas_start.offer(self)
         self.failed = down
         if self.toast and not self.toast_held and time.monotonic() >= self.toast_until:
             self._drop("toast")
@@ -930,7 +964,7 @@ class Workspace:
                 if new:
                     strip.window.deiconify()
             for card in extras:
-                point = canvas_layout.floating(bounds, card.size, card.name, self.pins, sizes, points, spot=spot)
+                point = self._float(card, bounds, sizes, points, spot)
                 card.show(point)
                 card.window.lift()
                 points[card.name], sizes[card.name] = point, card.size
@@ -940,6 +974,23 @@ class Workspace:
                 if name in self.strips:
                     self.strips[name].draw(state)
         return True
+
+    def _float(self, card, bounds, sizes, points, spot):
+        """Where a card beside the bar goes (canvas_layout.floating). A card that would cover the tools' row (one as
+        tall as the window, at a large Interface size) is made shorter, to scroll, and placed again off the row: its
+        full height is tried first at every layout, so it grows back where there is room."""
+        if getattr(card, "room", None) is not None:
+            card.room = None
+            card.measure()
+        point = canvas_layout.floating(bounds, card.size, card.name, self.pins, sizes, points, spot=spot)
+        # A pinned card, and Manage models at a size the artist dragged it to, keep what the artist chose.
+        chosen = card.name in self.pins or (isinstance(card, ModelsCard) and getattr(self, "models_size", None))
+        room = None if chosen else canvas_layout.room(bounds, card.size, point, sizes, points)
+        if room is not None and hasattr(card, "room"):
+            card.room = room
+            card.measure()
+            point = canvas_layout.floating(bounds, card.size, card.name, self.pins, sizes, points, spot=spot)
+        return point
 
     def conceal(self):
         """Unmap existing controls without destroying fields, pins or work in progress."""

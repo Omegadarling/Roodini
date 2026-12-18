@@ -229,7 +229,7 @@ class SelectionTests(unittest.TestCase):
         client.combo_options.return_value = ["wevisone_vl_2b_bf16.safetensors", path, "qwen3vl_4b_bf16.safetensors"]
         self.assertEqual(encoder(client), path)
         client.combo_options.return_value = ["qwen3vl_4b_bf16.safetensors"]
-        with self.assertRaisesRegex(ValueError, "Install"):
+        with self.assertRaisesRegex(ValueError, "not installed: get it in Manage models"):
             encoder(client)
 
     def test_inflight_switch_from_one_unselected_tab_to_another_never_commits(self):

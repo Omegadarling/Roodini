@@ -647,7 +647,7 @@ class MoreAfterAutomaticRemoval(drafts.TkCase):
         review = self.review()
         self.assertEqual(review.more["text"], "+ More ▾")
         self.assertEqual(str(review.more["state"]), "normal")
-        self.assertEqual(ui.tip_of(review.more), "Add one repair with a method you choose.")
+        self.assertEqual(ui.tip_of(review.more), "Add one result with a method you choose.")
         with patch.object(canvas_dropdown, "more_methods") as methods:
             review.act("more")
         methods.assert_called_once_with(self.ws, review.more)
@@ -668,9 +668,10 @@ class MoreAfterAutomaticRemoval(drafts.TkCase):
         menu_widget = menus[0]
         self.addCleanup(menu_widget.destroy)
         self.assertEqual(entries(menu_widget), [
-            ("command", "Add one repair with", "disabled"), ("command", "FLUX 3 Klein", "normal"),
-            ("command", "Ideogram 4.6", "normal"), ("separator", "", ""),
-            ("command", f"{TEXTURE_LABEL}  (again)", "normal"), ("command", "RORem  (again)", "normal")])
+            ("command", "Add one result with", "disabled"), ("command", "FLUX 3 · medium and large objects", "normal"),
+            ("command", "Ideogram 4.6 · railings, grass and lines", "normal"), ("separator", "", ""),
+            ("command", "Patch without AI · plain backgrounds, instant  (again)", "normal"),
+            ("command", "RORem · small objects  (again)", "normal")])
         menu_widget.invoke(1)
         self.ws.add_repair.assert_called_once_with(FLUX3_KLEIN_ID)
         self.bar._model_ids["Ideogram 4.6"] = "another"  # a refresh of the method list in between

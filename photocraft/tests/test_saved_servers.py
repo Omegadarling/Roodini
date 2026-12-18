@@ -136,5 +136,5 @@ class SavedServerTests(unittest.TestCase):
 
     def test_active_job_cannot_be_rerouted(self):
         self.svc._thread = SimpleNamespace(is_alive=lambda: True)
-        with self.assertRaisesRegex(RuntimeError, "current edit"):
+        with self.assertRaisesRegex(RuntimeError, "current job.*its computer"):
             self.svc.select_source("local")

@@ -338,6 +338,44 @@
         {"role": "checkpoint", "url": "https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/main/RealVisXL_V5.0_fp16.safetensors", "dest": "checkpoints/RealVisXL_V5.0_fp16.safetensors", "size": 6938065488, "sha256": "6a35a7855770ae9820a3c931d4964c3817b6d9e3c6f9c4dabb5b3a94e5643b80"},
         {"role": "preview", "url": "https://github.com/madebyollin/taesd/raw/d968ebf70e930b76243c773a63162ed94482361f/taesdxl_decoder.pth", "dest": "vae_approx/taesdxl_decoder.pth", "size": 4913541, "sha256": "a3956b8a7a763f251c7357aad6375dacdb6d971121c73e97a3069fc33a94fe1e", "optional": true, "license": "MIT"}
       ]
+    },
+    {
+      "id": "wevisone-vl-2b-int8",
+      "name": "WeVisOne-VL 2B INT8 - finds objects for Select",
+      "tier": "select",
+      "capabilities": ["select"],
+      "arch": "wevisone",
+      "template": null,
+      "page": "https://huggingface.co/Comfy-Org/WeVisOne-VL",
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Comfy-Org/WeVisOne-VL"},
+      "gated": false,
+      "source_type": "first-party",
+      "uploader": "Comfy-Org (ComfyUI's own packaging for its WeVisOne-VL Detect node, ComfyUI v0.45.0 and later)",
+      "min_vram_gb": 4,
+      "requires_nodes": [],
+      "requires_models": [],
+      "files": [
+        {"role": "text_encoder", "url": "https://huggingface.co/Comfy-Org/WeVisOne-VL/resolve/135355350443103e34089dd39264fe0651691929/text_encoders/wevisone_vl_2b_int8_convrot.safetensors", "dest": "text_encoders/wevisone_vl_2b_int8_convrot.safetensors", "size": 2890564784, "sha256": "88f3b1be21ff0828f20f0a711a14e00c55f401bceafad3c8943b7ce2c577a03e"}
+      ]
+    },
+    {
+      "id": "wevisone-vl-2b-bf16",
+      "name": "WeVisOne-VL 2B BF16 - finds objects for Select, for 8 GB cards",
+      "tier": "select",
+      "capabilities": ["select"],
+      "arch": "wevisone",
+      "template": null,
+      "page": "https://huggingface.co/Comfy-Org/WeVisOne-VL",
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Comfy-Org/WeVisOne-VL"},
+      "gated": false,
+      "source_type": "first-party",
+      "uploader": "Comfy-Org (ComfyUI's own packaging for its WeVisOne-VL Detect node, ComfyUI v0.45.0 and later)",
+      "min_vram_gb": 8,
+      "requires_nodes": [],
+      "requires_models": [],
+      "files": [
+        {"role": "text_encoder", "url": "https://huggingface.co/Comfy-Org/WeVisOne-VL/resolve/135355350443103e34089dd39264fe0651691929/text_encoders/wevisone_vl_2b_bf16.safetensors", "dest": "text_encoders/wevisone_vl_2b_bf16.safetensors", "size": 4921649608, "sha256": "14a5ce99f40777fd5f6583502321feedccbc234cd00893db9031d4d8cd595b12"}
+      ]
     }
   ]
 }

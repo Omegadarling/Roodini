@@ -71,7 +71,7 @@ class CanvasSettingsTests(unittest.TestCase):
     def test_managed_setup_button_tracks_current_route(self):
         refresh = ce.engine(self.card)
         self.measure()
-        self.find("Local setup").invoke()
+        self.find("Set up this computer").invoke()
         self.card.ws.panel.assert_called_once_with("local_engine")
         self.service.app_for.return_value = Mock()
         refresh()
@@ -103,14 +103,15 @@ class CanvasSettingsTests(unittest.TestCase):
         self.facts.update(comfy_ok=False, preflight={"blocked": True, "text": "Cannot install here"})
         refresh = ce.local_engine(self.card)
         self.find("How to install")
-        self.assertFalse(any(w.cget("text") == "Download ComfyUI" for w in self.all(tk.Button)))
+        self.assertFalse(any(w.cget("text").startswith("Download") for w in self.all(tk.Button)))
         self.facts["preflight"] = {"blocked": False, "folder": "setup", "size": "5 GB"}
         refresh()
         self.measure()
         with patch.object(ce.threading, "Thread") as thread:
-            self.find("Download ComfyUI").invoke()
+            self.find("Download the AI engine (5 GB)").invoke()  # round 4: no code name for newcomers
             thread.call_args.kwargs["target"]()
         self.service.setup_comfy.assert_called_once()
+        self.find(ce.SETTING_UP, tk.Label)  # under the progress line: setting up, true while it unpacks too
         self.facts["setup"] = {"text": "Unpacking"}
         refresh()
         self.find("Unpacking", tk.Label)
@@ -122,16 +123,16 @@ class CanvasSettingsTests(unittest.TestCase):
     def test_stop_and_save_are_guarded(self):
         ce.local_engine(self.card)
         self.service.busy.return_value = True
-        self.find("Stop engine").invoke()
+        self.find("Stop the AI engine").invoke()
         self.service.busy.return_value = False
         self.service.app_for.return_value = Mock()
-        self.find("Stop engine").invoke()
+        self.find("Stop the AI engine").invoke()
         self.find("Save settings").invoke()
         self.service.app.stop_backend.assert_not_called()
         self.card.close.assert_not_called()
         self.service.app_for.return_value = self.service.app
         self.service.app.stop_backend.return_value = "Stopped"
-        self.find("Stop engine").invoke()
+        self.find("Stop the AI engine").invoke()
         self.service.app.stop_backend.assert_called_once()
 
     def test_generation_validates_before_saving_changed_values_only(self):

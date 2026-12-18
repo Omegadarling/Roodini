@@ -79,7 +79,7 @@ def copy_app(dest: Path) -> None:
     staging.joinpath("models").mkdir()
     for name in ("catalog.json", "comfy_setup.json"):
         shutil.copy2(models / name, staging / "models" / name)
-    for name in ("README.md", "LICENSE", "openfill-photocraft.sh"):
+    for name in ("README.md", "CHANGELOG.md", "LICENSE", "openfill-photocraft.sh"):
         for folder in (src, src.parent):
             if (folder / name).is_file():
                 shutil.copy2(folder / name, staging / name)

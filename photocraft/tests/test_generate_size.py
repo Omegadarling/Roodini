@@ -84,7 +84,7 @@ class SizingTests(unittest.TestCase):
         app.settings.model_modes[H3_IMAGE_ID] = ["edit"]
         with self.assertRaisesRegex(ValueError, "available"):
             api.post(path, dict(body, referenceCount=5))
-        with self.assertRaisesRegex(ValueError, "engine"):
+        with self.assertRaisesRegex(ValueError, "computer changed"):
             api.post(path, dict(body, engineSource="old"))
         app.installed_models.assert_not_called()
         app.text_to_image.assert_not_called()

@@ -6,7 +6,7 @@ from openfill.remote_models import DEV_ID, LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_I
 TEXTURE_REMOVAL = "photocraft-texture"
 
 AUTO = "Automatic"
-H3_TIP = "MiniMax H3 Image fills the selected object with nearby background and refines the repair."
+H3_TIP = "MiniMax H3 Image fills the selected object with nearby background and refines the result."
 SCENE_PLACEHOLDER = "Manual method"
 SELECTION_HINT = "Select the object. Its shadow and reflection are looked for, and a small edge margin clears outlines."
 # With "Include shadows and reflections" unticked nothing is looked for, so the hint must not promise it.
@@ -31,7 +31,7 @@ def recommend(features, available, existing_server):
     local_tip = "Local is the available fallback. Check for repeated texture or broken edges in this selection."
     if f["samples"] < 7:
         ranking = (*lama, *rorem, *local)
-        tip = "Little opaque background is visible around the selection. Leave some context and inspect the repair."
+        tip = "Little opaque background is visible around the selection. Leave some context and inspect the result."
     elif f["coverage"] < 0.10 and f["detail"] < 0.04 and f["range"] < 0.15 and f["jump"] < 0.09 and f["bend"] > 0.17:
         ranking = local
         tip = "A quiet rim surrounds this small selection, with stronger features farther out. Local can fill from the rim."
@@ -44,8 +44,8 @@ def recommend(features, available, existing_server):
             tip = "Soft lighting curves across a form near the selection. Inspect its outline after removal."
         else:
             ranking = (*lama, *rorem, *local)
-            tip = "There is faint texture beyond the selection. Check that the fill carries it across the repair."
-            local_tip = "Local can use the similar colors around the lasso to sample background texture. Check that the pattern continues across the repair."
+            tip = "There is faint texture beyond the selection. Check that the fill carries it across the result."
+            local_tip = "The patch without AI can use the similar colors around the lasso to sample background texture. Check that the pattern continues across the result."
     elif f["chroma"] < 0.10 and f["edge"] > 0.32 and f["range"] > 0.52:
         ranking = (*lama, *rorem, *local)
         tip = "There is fine, high-contrast detail here. If it is lettering, use a reference to restore the exact text."
@@ -54,13 +54,13 @@ def recommend(features, available, existing_server):
         tip = "A broad selection crosses blue-green texture. Check how the fill continues the surrounding lighting."
     elif f["aspect"] >= 1.8 and f["range"] > 0.55 and f["highlights"] > 0:
         ranking = (*rorem, *lama, *local)
-        tip = "This elongated area crosses bright and dark surfaces. Inspect their edges where they meet the repair."
+        tip = "This elongated area crosses bright and dark surfaces. Inspect their edges where they meet the result."
     elif f["coverage"] >= 0.12 and f["aspect"] < 1.8 and f["jump"] > 0.18:
         ranking = (*qwen, *lama, *rorem, *local)
         tip = "A substantial area spans distinct edges. Check reconstructed shapes against a reference if precision matters."
     else:
         ranking = (*lama, *rorem, *fibo, *local)
-        tip = "The surrounding pixels contain edges or texture. A masked repair can continue nearby detail."
+        tip = "The surrounding pixels contain edges or texture. A masked result can continue nearby detail."
     ids = set(available) | {TEXTURE_REMOVAL}
     method = next(i for i in ranking if i in ids)
     if method == TEXTURE_REMOVAL and ranking != local:
@@ -93,7 +93,7 @@ def removal_scenes(available, existing_server):
         lama,
         "LaMa continued paving joints and cleared a cable across a rocket. Include the full width of the wire."
         if lama
-        else "LaMa gave the cleanest wire and paving repairs. Choose a source with LaMa for this case.",
+        else "LaMa gave the cleanest wire and paving results. Choose a computer with LaMa for this case.",
     )
     add(
         "Object crossing a shape",
@@ -104,7 +104,7 @@ def removal_scenes(available, existing_server):
         if lama
         else "Try RORem and inspect the shape. Missing wheel details distorted in testing."
         if rorem
-        else "Qwen Image 2.1 Lightning gave the best wheel repair. Choose a source offering it for this case.",
+        else "Qwen Image 2.1 Lightning gave the best wheel result. Choose a computer that has it for this case.",
     )
     add(
         "Clutter on texture",
@@ -120,7 +120,7 @@ def removal_scenes(available, existing_server):
         if rorem
         else "LaMa removed a spoon while continuing the saucer and cup edges."
         if lama
-        else "RORem and LaMa performed best on a reflective spoon. Choose a source offering either model.",
+        else "RORem and LaMa performed best on a reflective spoon. Choose a computer that has either model.",
     )
     add(
         "Water and bubbles",
@@ -136,6 +136,6 @@ def removal_scenes(available, existing_server):
     add(
         "Covered lettering",
         None,
-        "Exact hidden letters need a reference or retyping. You can still choose a method to repair the surrounding paper.",
+        "Exact hidden letters need a reference or retyping. You can still choose a method to mend the surrounding paper.",
     )
     return scenes

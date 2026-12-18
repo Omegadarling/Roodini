@@ -64,30 +64,31 @@ _LAMA = _tip(
     "smears large selections into a blur; cannot invent hidden objects or shapes.",
 )
 _LOCAL = _tip(
-    "Local background repair: fills from nearby pixels on this computer, without ComfyUI (1.9 stars).",
+    "Patch without AI: fills from nearby pixels on this computer, without ComfyUI (1.9 stars).",
     "instant; needs no graphics card or engine; good on smooth backdrops and gradual lighting.",
-    "repeats or smears texture; breaks edges that cross the selection; rarely the best repair.",
+    "repeats or smears texture; breaks edges that cross the selection; rarely the best result.",
 )
 _FIBO_REMOVE = (
-    "For Remove: rated low (2.0 stars) and takes about two minutes; most test runs fell back to Local "
-    "background repair. It did best on water and bubbles."
+    "For Remove: rated low (2.0 stars) and takes about two minutes; most test runs fell back to the "
+    "patch without AI. It did best on water and bubbles."
 )
 _H3_REMOVE = (
-    "For Remove: the lowest-rated method (1.8 stars); two repairs in three matched Local background repair."
+    "For Remove: the lowest-rated method (1.8 stars); two results in three matched the patch without AI."
 )
 _ANYPAINT_REMOVE = "For Remove: mid-rated (2.4 stars, about 14 s); it never sees the object it replaces."
 
 METHODS = {
     TEXTURE_REMOVAL: _LOCAL,
     AUTO_REMOVAL: _tip(
-        "Automatic: makes two repairs with the methods that rated best for a selection this size, and you keep "
-        "the better one. Where the surroundings are plain (a studio backdrop, a wall, a clear sky), Local's repair "
-        "is shown as a third, and from 1% of the picture so is Ideogram 4.6 Dev's where the engine has it.",
+        "Automatic: makes two results with the methods that rated best for a selection this size, and you keep "
+        "the better one. Where the surroundings are plain (a studio backdrop, a wall, a clear sky), a patch "
+        "without AI is shown as a third, and from 1% of the picture so is Ideogram 4.6 Dev's where the computer "
+        "has it.",
         "the better of two rated 4.2 stars (a 4 or 5 on three pictures in four), against 3.3 for RORem alone; a "
-        "repair that leaves the object is replaced by the next method.",
+        "result that leaves the object is replaced by the next method.",
         "takes longer than one method: about 35 s once a selection covers 1% of the picture and about a minute over "
-        "5%, where FLUX 3 runs first; an engine with only some of RORem, FLUX 3, Qwen Lightning and LaMa makes the "
-        "repairs those rated for the selection's size can (the advice under Kind of removal says how many).",
+        "5%, where FLUX 3 runs first; a computer with only some of RORem, FLUX 3, Qwen Lightning and LaMa makes the "
+        "results those rated for the selection's size can (the advice under Kind of removal says how many).",
     ),
 }
 
@@ -340,12 +341,12 @@ def scene_tip(label: str, scene: dict | None = None, method: str = "") -> str:
     """The tip for an entry of Kind of removal; ``method`` is the name the scene picks."""
     if label == AUTO:
         return METHODS[AUTO_REMOVAL] + (
-            "\nWhere none of those methods is installed and shown for a selection that size, it uses H3 if the engine shows "
-            "it, else "
+            "\nWhere none of those methods is installed and shown for a selection that size, it uses H3 if the "
+            "computer shows it, else "
             "recommends one from the colours and edges around the selection."
         )
     if label == SCENE_PLACEHOLDER:
-        return "Manual method: you choose the Method yourself, and one repair is made with it."
+        return "Manual method: you choose the Method yourself, and one result is made with it."
     if not scene:
         return ""
     picks = f"Picks {method}. " if method else "Picks no method: choose one yourself. "
@@ -378,7 +379,7 @@ CONTROLS = {
     "setup.download": "Download ComfyUI into the folder shown and set it up. You can keep using PhotoCraft meanwhile.",
     "setup.folder": "Point OpenFill at a ComfyUI you already have: the folder with main.py.",
     "setup.help": "Open the install guide in your browser.",
-    "setup.models": "Open Manage Models to download a model, or to see the ones an existing server has.",
+    "setup.models": "Open Manage Models to download a model, or to see the ones another computer has.",
     # modes
     "mode.generate": "Generate a new picture from a description and optional reference images. It becomes "
                      "a new layer, or a new image when none is open, and takes nothing from the document. With a "
@@ -451,7 +452,7 @@ CONTROLS = {
     "refs.down": "Move this image later. The order sets its label in the prompt.",
     "refs.remove": "Take this image off the list. The file is not deleted.",
     # models
-    "models.hardware": "This computer's graphics card, memory and free disk space, or the engine the models are on.",
+    "models.hardware": "This computer's graphics card, memory and free disk space, or the computer the models are on.",
     "models.visible": "Global applies to all supported tools. Choose Per mode to show this model only in checked tools.",
     "models.download": "Download this model into the ComfyUI folder. You can keep working meanwhile.",
     "models.install": "Install the ComfyUI nodes this model needs.",
