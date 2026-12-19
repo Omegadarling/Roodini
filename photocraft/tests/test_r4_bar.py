@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 4, bar: #28 "Put Expand on the toolbar" (a tool of its own right after Edit) and #30 "Settings that do nothing
 should say so" (Avoid, Change amount and the Generation settings greyed with one line where the job leaves them out;
@@ -16,22 +16,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_canvas_bar as canvas  # noqa: E402
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_bar,
     canvas_engine,
     canvas_reach,
     canvas_strip,
     mac_menu,
 )
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
-from openfill_photocraft import generate as gen  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft import generate as gen  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
 
-from openfill.app import App  # noqa: E402
-from openfill.backend import (  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import (  # noqa: E402
     FLUX3_KLEIN_EDIT_TEMPLATE,
     H3_IMAGE_EDIT_TEMPLATE,
     IDEOGRAM46_TEMPLATE,
@@ -40,9 +40,9 @@ from openfill.backend import (  # noqa: E402
     QWEN21_EDIT_TEMPLATE,
     QWEN21_LIGHTNING_FILE,
 )
-from openfill.catalog import FileSpec, ModelEntry  # noqa: E402
-from openfill.config import Settings  # noqa: E402
-from openfill.remote_models import (  # noqa: E402
+from roodini.catalog import FileSpec, ModelEntry  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.remote_models import (  # noqa: E402
     DEV_ID,
     FLUX3_KLEIN_ID,
     H3_IMAGE_ID,
@@ -128,7 +128,7 @@ class Reach(unittest.TestCase):
                 self.assertEqual(found.negative, avoid)
                 self.assertEqual(found.line, "" if avoid else "This model does not use Avoid.")  # no Change amount
 
-    def test_openfill_s_own_engine(self):
+    def test_roodinis_own_engine(self):
         app = engine(LOCAL.values(), remote=False)
         for model, avoid in {"sd15": True, "sdxl": True, "flux": False, "qwen": True}.items():
             with self.subTest(model=model):

@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 1 review, bridge group, on the in-memory PhotoCraft of test_r1_results and test_r1_bridgeio (no editor, no
 engine, no network). A remote engine is used where the engine matters.
@@ -8,7 +8,7 @@ engine, no network). A remote engine is used where the engine matters.
 - A helper picture is found by its own name, not by being in front: a click back to the artist's picture while
   PhotoCraft opens it fills, renames or closes nothing of the artist's.
 - A picture that cannot take a new layer is refused before the wait for the engine.
-- A helper file an OpenFill left behind when it ended gives its fixed name back after an hour.
+- A helper file a Roodini left behind when it ended gives its fixed name back after an hour.
 - A 16-bit grey reference picture or cloud result keeps its greys.
 """
 
@@ -29,8 +29,8 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_r1_bridgeio as bridgeio  # noqa: E402
 import test_r1_results as results  # noqa: E402
-from openfill_photocraft import cloud_http, generate  # noqa: E402
-from openfill_photocraft.bridge import (  # noqa: E402
+from roodini_photocraft import cloud_http, generate  # noqa: E402
+from roodini_photocraft.bridge import (  # noqa: E402
     CONVERTED,
     HELPER_NAMES,
     LEFT_BEHIND_S,
@@ -38,12 +38,12 @@ from openfill_photocraft.bridge import (  # noqa: E402
     PCLayer,
     PhotoCraftBridge,
 )
-from openfill_photocraft.canvas_work import CanvasRequest  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.references import ReferenceImages, decode_reference  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft.canvas_work import CanvasRequest  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.references import ReferenceImages, decode_reference  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 REMOTE = "studio"  # a remote engine
 EXPAND = {"prompt": "", "model": "active", "left": 8, "variations": 3, "seed": 7}
@@ -59,7 +59,7 @@ def greys(picture):
 
 
 class ExpandFollowsTheEyes(results.Rig):
-    """Expand switches its results with PhotoCraftBridge.show_variation, which went by OpenFill's own idea of the eyes;
+    """Expand switches its results with PhotoCraftBridge.show_variation, which went by Roodini's own idea of the eyes;
     Edit and Remove switch them from the live layer list. Round 1's Keep then refused where 0.44.3 kept the pick."""
 
     def expanded(self):
@@ -74,7 +74,7 @@ class ExpandFollowsTheEyes(results.Rig):
     def test_a_thumbnail_shows_only_its_result_after_an_eye_click_in_the_layers_panel(self):
         svc, pc, layers = self.expanded()
         pc.eye(layers[2].id, True)  # the artist turns result 3 on in PhotoCraft's Layers panel
-        svc.show_variation(1)  # then picks result 2 on OpenFill's card: the button says "Keep only 2"
+        svc.show_variation(1)  # then picks result 2 on Roodini's card: the button says "Keep only 2"
         self.assertEqual(self.eyes(pc, layers), [False, True, False])
         self.assertEqual([layer.visible for layer in layers], [False, True, False])
 
@@ -148,7 +148,7 @@ class CommitReadsBackOnce(results.Rig):
         pc, staged, copies = self.finish({1})
         self.assertEqual(len(copies), 1, pc.root_names())
         self.assertEqual(pc.root_names(), ["Generative Fill", "Background"])
-        self.assertNotIn(None, [layer.id for layer in staged])  # and OpenFill knows where they are
+        self.assertNotIn(None, [layer.id for layer in staged])  # and Roodini knows where they are
 
     def test_any_one_failed_read_after_the_copy_is_read_again(self):
         for folder_on_top in (False, True):
@@ -204,7 +204,7 @@ class HelperFoundByName(bridgeio.BridgeCase):
         def open_then_click(rel):
             reply = opened(rel)  # the helper tab comes up in front, as PhotoCraft does
             with pc.lock:
-                pc.active = 0  # the artist clicks their picture's tab before OpenFill looks again
+                pc.active = 0  # the artist clicks their picture's tab before Roodini looks again
             return reply
 
         pc._open = open_then_click
@@ -217,7 +217,7 @@ class HelperFoundByName(bridgeio.BridgeCase):
         own = pc.docs[0].layers[0]["id"]
         self.click_back_after_each_open(pc)
         index, layer = bridge._open(self.picture(), "layer")
-        self.assertEqual((index, pc.docs[index].name, pc.active), (1, "OpenFill layer.png", 1))
+        self.assertEqual((index, pc.docs[index].name, pc.active), (1, "Roodini layer.png", 1))
         self.assertEqual(layer, pc.docs[1].layers[0]["id"])
         self.assertNotEqual(layer, own)
         self.assertEqual(self.leftovers(), [])
@@ -309,7 +309,7 @@ class HelperFoundByName(bridgeio.BridgeCase):
     def test_a_session_that_lists_no_tabs_takes_the_tab_in_front_as_before(self):
         bridge = PhotoCraftBridge(Mock(), self.root / "exchange", self.root / "profile")
         bridge.session = lambda: {"active": 3}
-        self.assertEqual(bridge._opened({"name": "OpenFill layer.png"}, "OpenFill layer.png"), 3)
+        self.assertEqual(bridge._opened({"name": "Roodini layer.png"}, "Roodini layer.png"), 3)
         bridge.client.run.assert_not_called()
 
 
@@ -320,7 +320,7 @@ class ModeRefusedBeforeTheWait(bridgeio.BridgeCase):
 
     def service(self, mode):
         pc, bridge = self.rig(mode=mode, selection=bridgeio.soft_selection())
-        module = "openfill_photocraft.service."
+        module = "roodini_photocraft.service."
         with patch(module + "App"), patch(module + "EngineRoutes"), patch(module + "process_name"):
             svc = Service(pc, bridge)
         svc.app.settings.remote_fibo, svc.app.settings.fibo_source = True, REMOTE
@@ -374,7 +374,7 @@ class ModeRefusedBeforeTheWait(bridgeio.BridgeCase):
 
 
 class LeftBehindNames(bridgeio.BridgeCase):
-    """A helper file an OpenFill left when it ended during an open (a crash, Task Manager, a shutdown) kept its fixed
+    """A helper file a Roodini left when it ended during an open (a crash, Task Manager, a shutdown) kept its fixed
     name for good. After eight such ends per kind every open took a one-off name, and Recent Files filled up again."""
 
     def left(self, name, age):
@@ -390,36 +390,36 @@ class LeftBehindNames(bridgeio.BridgeCase):
 
     def test_a_file_left_over_an_hour_ago_gives_its_name_back(self):
         pc, bridge = self.rig()
-        self.left("OpenFill layer.png", LEFT_BEHIND_S + 60)
+        self.left("Roodini layer.png", LEFT_BEHIND_S + 60)
         index, _layer = bridge._open(self.picture(), "layer")
-        self.assertEqual(pc.docs[index].name, "OpenFill layer.png")
+        self.assertEqual(pc.docs[index].name, "Roodini layer.png")
         self.assertEqual(self.leftovers(), [])  # gone with the open, as every helper's file is
 
     def test_a_file_written_within_the_hour_is_left_alone(self):
         pc, bridge = self.rig()
-        left = self.left("OpenFill mask.png", LEFT_BEHIND_S - 60)
+        left = self.left("Roodini mask.png", LEFT_BEHIND_S - 60)
         index, _layer = bridge._open(self.picture(), "mask")
-        self.assertEqual(pc.docs[index].name, "OpenFill mask 2.png")
+        self.assertEqual(pc.docs[index].name, "Roodini mask 2.png")
         self.assertEqual(left.read_bytes(), b"left behind")
 
     def test_after_eight_ends_like_that_the_fixed_names_come_back(self):
         pc, bridge = self.rig()
         pc.recent = ["c:/art/client.psd"]
         for number in range(1, HELPER_NAMES + 1):
-            self.left("OpenFill layer.png" if number == 1 else f"OpenFill layer {number}.png", LEFT_BEHIND_S + 60)
+            self.left("Roodini layer.png" if number == 1 else f"Roodini layer {number}.png", LEFT_BEHIND_S + 60)
         for _ in range(3):
             index, _layer = bridge._open(self.picture(), "layer")
             bridge._close(index)
-        self.assertEqual(pc.opened, ["OpenFill layer.png"] * 3)
+        self.assertEqual(pc.opened, ["Roodini layer.png"] * 3)
         self.assertEqual(len(pc.recent), 2)  # the artist's file and one helper entry
         self.assertEqual(len(self.leftovers()), HELPER_NAMES - 1)  # the others are taken back only when needed
 
     def test_a_name_an_open_tab_has_is_never_taken_back(self):
         pc, bridge = self.rig()
-        pc.add(bridgeio.Doc("OpenFill layer.png", self.picture()))  # its tab outlived the OpenFill that opened it
-        left = self.left("OpenFill layer.png", LEFT_BEHIND_S + 60)
+        pc.add(bridgeio.Doc("Roodini layer.png", self.picture()))  # its tab outlived the Roodini that opened it
+        left = self.left("Roodini layer.png", LEFT_BEHIND_S + 60)
         index, _layer = bridge._open(self.picture(), "layer")
-        self.assertEqual(pc.docs[index].name, "OpenFill layer 2.png")
+        self.assertEqual(pc.docs[index].name, "Roodini layer 2.png")
         self.assertTrue(left.exists())
         self.assertEqual(pc.clashes, [])
 

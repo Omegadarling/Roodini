@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Check Mac shortcut ownership and repeat handling without sending desktop input."""
 
@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
-from openfill_photocraft import mac_shortcut as hotkey  # noqa: E402
+from roodini_photocraft import mac_shortcut as hotkey  # noqa: E402
 
 
 class MacShortcutTests(unittest.TestCase):

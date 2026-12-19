@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Verify the app mark and launch assets without opening a window or starting a model."""
 
@@ -14,8 +14,8 @@ from urllib.request import ProxyHandler, build_opener
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import bar, ui, web  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import bar, ui, web  # noqa: E402
 
 
 class AppIconTests(unittest.TestCase):

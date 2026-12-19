@@ -8,14 +8,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import qwen_guide  # noqa: E402
-from openfill_photocraft.bridge import PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.local_removal import removal_mask  # noqa: E402
 from PIL import Image, ImageChops, ImageDraw  # noqa: E402
+from roodini_photocraft import qwen_guide  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.local_removal import removal_mask  # noqa: E402
 
-from openfill.app import App  # noqa: E402
+from roodini.app import App  # noqa: E402
 
 SIZE = (200, 160)
 BOX = (70, 50, 130, 110)
@@ -115,14 +115,14 @@ class AppAsksForTheGuideTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
 
-        from openfill.backend import (
+        from roodini.backend import (
             QWEN21_EDIT_TEMPLATE,
             QWEN21_LIGHTNING_FILE,
             GenerationResult,
             ModelSpec,
         )
-        from openfill.config import Settings
-        from openfill.geometry import Rect
+        from roodini.config import Settings
+        from roodini.geometry import Rect
 
         app = App.__new__(App)
         app.settings = Settings(remote_fibo=True)

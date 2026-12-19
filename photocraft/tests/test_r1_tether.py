@@ -1,9 +1,9 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Tie the controls to PhotoCraft's main window, never to its invisible helper window.
 
 PhotoCraft's window library (winit) keeps a 14 x 14 helper with the tool-window style that Windows reports as
-visible and without an owner. At a first start it can be PhotoCraft's only window when OpenFill looks. Fake
+visible and without an owner. At a first start it can be PhotoCraft's only window when Roodini looks. Fake
 windows test the choice; on Windows real stand-in windows of this process do too, on a desktop of this test
 that nobody sees.
 """
@@ -24,17 +24,17 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import tether as tether_module  # noqa: E402
-from openfill_photocraft import tips, ui  # noqa: E402
-from openfill_photocraft.tether import MIN_SIZE, RELOOK_S, Tether  # noqa: E402
+from roodini_photocraft import tether as tether_module  # noqa: E402
+from roodini_photocraft import tips, ui  # noqa: E402
+from roodini_photocraft.tether import MIN_SIZE, RELOOK_S, Tether  # noqa: E402
 
 TOOL, APPWINDOW = 0x80, 0x40000
 HELPER_EX = 0x08000000 | 0x20 | 0x80000 | TOOL  # winit: NOACTIVATE, TRANSPARENT, LAYERED and TOOLWINDOW
 HELPER = (0, 0, 14, 14)
 MAIN = (60, 40, 1660, 990)
 SCREEN = (0, 0, 1920, 1080)
-WAITING = "Waiting for PhotoCraft's window to open. OpenFill appears on it by itself."
-SMALL = "Waiting for PhotoCraft. Enlarge its window to show OpenFill."
+WAITING = "Waiting for PhotoCraft's window to open. Roodini appears on it by itself."
+SMALL = "Waiting for PhotoCraft. Enlarge its window to show Roodini."
 
 
 class Desk:
@@ -291,7 +291,7 @@ def setUpModule():
     user.CreateDesktopW.restype = w.HANDLE
     user.CreateDesktopW.argtypes = [w.LPCWSTR, w.LPCWSTR, w.LPVOID, w.DWORD, w.DWORD, w.LPVOID]
     user.SetThreadDesktop.argtypes = [w.HANDLE]
-    desktop = user.CreateDesktopW(f"OpenFill-tether-{os.getpid()}-{time.time_ns()}", None, None, 0, 0x01FF, None)
+    desktop = user.CreateDesktopW(f"Roodini-tether-{os.getpid()}-{time.time_ns()}", None, None, 0, 0x01FF, None)
     if desktop and user.SetThreadDesktop(desktop):
         PRIVATE_DESKTOP = desktop
 
@@ -390,7 +390,7 @@ class StandInTests(unittest.TestCase):
 
     def test_winit_helper_first_and_the_main_window_later(self):
         helper = self.desk.helper()
-        # What made OpenFill take it: visible, no owner, the largest window at that moment.
+        # What made Roodini take it: visible, no owner, the largest window at that moment.
         self.assertTrue(self.desk.user.IsWindowVisible(helper))
         self.assertFalse(self.desk.user.GetWindow(helper, 4))
         width, height = self.desk.size(helper)

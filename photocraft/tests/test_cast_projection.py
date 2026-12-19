@@ -13,13 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if (ROOT / "src").is_dir():
     sys.path.insert(0, str(ROOT / "src"))
 else:
-    sys.path[:0] = [str(ROOT), str(ROOT.parent / "gimp-openfill")]
+    sys.path[:0] = [str(ROOT), str(ROOT.parent / "gimp-roodini")]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_cast as fixture  # noqa: E402
-from openfill_photocraft import cast, contact_shadow  # noqa: E402
-from openfill_photocraft.bridge import PCImage  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
+from roodini_photocraft import cast, contact_shadow  # noqa: E402
+from roodini_photocraft.bridge import PCImage  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
 
 
 def projected_scene():

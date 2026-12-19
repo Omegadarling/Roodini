@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the model manager's grips on a withdrawn editor with disposable preferences."""
 
@@ -12,7 +12,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft.canvas_card import ModelsCard
+from roodini_photocraft.canvas_card import ModelsCard
 
 
 class ModelResizeTests(unittest.TestCase):

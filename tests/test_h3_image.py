@@ -4,8 +4,8 @@
 import unittest
 from unittest.mock import Mock
 
-from openfill import remote_models, workflow
-from openfill.backend import InpaintRequest, ModelSpec, edit_reference_options
+from roodini import remote_models, workflow
+from roodini.backend import InpaintRequest, ModelSpec, edit_reference_options
 
 
 class H3ImageTests(unittest.TestCase):

@@ -1,12 +1,12 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
-"""End-to-end check of the OpenFill bar and the Filter > Plug-ins entries (not a unit test).
+"""End-to-end check of the Roodini bar and the Filter > Plug-ins entries (not a unit test).
 
     python photocraft/e2e/run_bar_e2e.py [--out DIR] [--display :87] [--port 7878]
 
-Needs a PhotoCraft started by the OpenFill launcher (its control channel on 7878, or --port) and no
+Needs a PhotoCraft started by the Roodini launcher (its control channel on 7878, or --port) and no
 companion running (stop it first: this script is the companion). It builds the same
-service, watcher and bar the launcher does, then acts like a user: picks OpenFill's
+service, watcher and bar the launcher does, then acts like a user: picks Roodini's
 entries from PhotoCraft's Filter menu, types into the bar and presses its buttons.
 Checks the document's layers and history through the control channel, and saves
 screenshots of the screen (X11 only).
@@ -23,14 +23,14 @@ import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent / "gimp-openfill")]
+sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent / "gimp-roodini")]
 
-from openfill_photocraft import menu  # noqa: E402
-from openfill_photocraft.bar import Bar  # noqa: E402
-from openfill_photocraft.bridge import PhotoCraftBridge, default_profile  # noqa: E402
-from openfill_photocraft.control import ControlClient  # noqa: E402
-from openfill_photocraft.service import Service  # noqa: E402
-from openfill_photocraft.ui import BAD  # noqa: E402
+from roodini_photocraft import menu  # noqa: E402
+from roodini_photocraft.bar import Bar  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge, default_profile  # noqa: E402
+from roodini_photocraft.control import ControlClient  # noqa: E402
+from roodini_photocraft.service import Service  # noqa: E402
+from roodini_photocraft.ui import BAD  # noqa: E402
 
 PROFILE = default_profile()
 report: list[dict] = []
@@ -82,7 +82,7 @@ class Scenario:
         return self.pc.run("layer.list", flat=True)["layers"]
 
     def menu_pick(self, action: str) -> None:
-        """Filter > Plug-ins > OpenFill, then the bar's tab (and Remove's button) as a user would."""
+        """Filter > Plug-ins > Roodini, then the bar's tab (and Remove's button) as a user would."""
         self.pc.call("ui.menu.invoke", id=f"plugin.filter.{menu.PLUGIN_PREFIX}panel")
         self.wait_for(lambda: self.ui(lambda: self.bar.root.state() == "normal"))
         if action != "panel":

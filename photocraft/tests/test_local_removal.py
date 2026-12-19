@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import local_removal  # noqa: E402
-from openfill_photocraft.bridge import PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.local_removal import (  # noqa: E402
+from roodini_photocraft import local_removal  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.local_removal import (  # noqa: E402
     SMOOTH_DIRECTIONS,
     grow_support,
     interpolation_direction,
@@ -25,10 +25,10 @@ from openfill_photocraft.local_removal import (  # noqa: E402
     smooth_directions,
     texture_donors,
 )
-from openfill_photocraft.removal_blend import match_h3_lighting  # noqa: E402
-from openfill_photocraft.removal_structure import structured_background  # noqa: E402
+from roodini_photocraft.removal_blend import match_h3_lighting  # noqa: E402
+from roodini_photocraft.removal_structure import structured_background  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
 
 SIZE = (320, 240)
 HOLE = (130, 90, 190, 150)
@@ -248,7 +248,7 @@ class BridgeTests(unittest.TestCase):
     """Local's own repair follows the surroundings; the clean plate for an AI method keeps its order."""
 
     def sample(self, **options):
-        from openfill_photocraft import bridge as module
+        from roodini_photocraft import bridge as module
 
         smooth_calls, structured_calls = [], []
 

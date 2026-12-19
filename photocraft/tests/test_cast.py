@@ -11,17 +11,17 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import cast, tips, wevisone  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.local_removal import removal_mask  # noqa: E402
-from openfill_photocraft.pieces import pieces  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft import cast, tips, wevisone  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.local_removal import removal_mask  # noqa: E402
+from roodini_photocraft.pieces import pieces  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.backend import BackendUnavailable, GenerationCancelled  # noqa: E402
-from openfill.comfy_api import ComfyApiError  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
+from roodini.backend import BackendUnavailable, GenerationCancelled  # noqa: E402
+from roodini.comfy_api import ComfyApiError  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 SIZE = (400, 300)
 OBJECT = (150, 80, 210, 160)        # a 60 x 80 object
@@ -334,12 +334,12 @@ class RuleTests(unittest.TestCase):
         self.assertIn("shadow or reflection was removed too", cast.notice("shadow or reflection"))
 
     def test_both_panels_offer_the_option_with_a_tip(self):
-        page = (ROOT / "photocraft/openfill_photocraft/static/index.html").read_text(encoding="utf-8")
+        page = (ROOT / "photocraft/roodini_photocraft/static/index.html").read_text(encoding="utf-8")
         self.assertIn(f"<span>{cast.OPTION}</span>", page)
         self.assertIn('id="remove-cast" checked', page)
         self.assertIn('b.cast=$("remove-cast").checked', page)
         self.assertIn("shadow and reflection", tips.CONTROLS["remove.cast"])
-        bar = (ROOT / "photocraft/openfill_photocraft/bar.py").read_text(encoding="utf-8")
+        bar = (ROOT / "photocraft/roodini_photocraft/bar.py").read_text(encoding="utf-8")
         self.assertIn("cast=self.remove_cast.get()", bar)
         self.assertIn('self.prefs.get("removeCast", True)', bar)
 
@@ -962,7 +962,7 @@ class SmoothOnlyTests(unittest.TestCase):
     """Automatic adds Local's repair only where it can interpolate the surroundings."""
 
     def bridge(self, smooth):
-        from openfill_photocraft import bridge as module
+        from roodini_photocraft import bridge as module
 
         bridge = PhotoCraftBridge.__new__(PhotoCraftBridge)
         bridge._sample_patches = Mock(return_value=[b"patches"])
@@ -1061,7 +1061,7 @@ class ServiceTests(unittest.TestCase):
             return ["one", "two"]
 
         svc._remove_auto.side_effect = auto
-        self.assertEqual(svc._remove(image, {"removal": "openfill-auto"}, 7, 2), ["one", "two"])
+        self.assertEqual(svc._remove(image, {"removal": "roodini-auto"}, 7, 2), ["one", "two"])
         self.assertEqual(len(svc.state.notices), 1)
 
     def test_nothing_found_changes_nothing_and_says_so(self):

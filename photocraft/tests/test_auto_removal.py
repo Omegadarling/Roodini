@@ -13,17 +13,17 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import removal_plan, removal_table  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.removal_check import object_remains, persistence  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from openfill_photocraft.service import JobState, Service, WebRunner, _joined  # noqa: E402
+from roodini_photocraft import removal_plan, removal_table  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.removal_check import object_remains, persistence  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
+from roodini_photocraft.service import JobState, Service, WebRunner, _joined  # noqa: E402
 
-from openfill import quality  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID  # noqa: E402
+from roodini import quality  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID  # noqa: E402
 
 # The cascade is tested on a fixed order, so the tests hold when new ratings rewrite ``removal_table``.
 TABLE = (
@@ -235,7 +235,7 @@ class AutomaticTests(unittest.TestCase):
         self.assertIn("RORem could not make a result", svc.state.notices[0])
 
     def test_a_remaining_object_cannot_hide_a_grey_guide_even_as_a_last_resort(self):
-        from openfill.remote_models import IDEOGRAM46_INT8_ID
+        from roodini.remote_models import IDEOGRAM46_INT8_ID
 
         grey = self.picture.copy()
         grey.paste((128, 128, 128), (100, 80, 112, 121))
@@ -360,11 +360,11 @@ class AutomaticTests(unittest.TestCase):
 
     def test_a_removal_without_a_chosen_method_uses_the_plan_where_one_exists(self):
         svc = service(self.profile, {})
-        with patch("openfill_photocraft.service.threading.Thread") as thread:
+        with patch("roodini_photocraft.service.threading.Thread") as thread:
             svc._start("fill", {"remove": True})
         self.assertEqual(thread.call_args.kwargs["args"][1]["removal"], AUTO_REMOVAL)
         svc.app.installed_models = lambda mode: [SimpleNamespace(id=H3_IMAGE_ID, name="MiniMax H3 Image")]
-        with patch("openfill_photocraft.service.threading.Thread") as thread:
+        with patch("roodini_photocraft.service.threading.Thread") as thread:
             svc._start("fill", {"remove": True})
         self.assertEqual(thread.call_args.kwargs["args"][1]["removal"], H3_IMAGE_ID)
 
@@ -399,7 +399,7 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual(set(rows[0]), {"t", "kept", "offered", "automatic", "share"})
 
     def test_thumbnail_captions_name_the_method_and_fit_narrow_cells(self):
-        from openfill_photocraft.bar import thumb_caption
+        from roodini_photocraft.bar import thumb_caption
 
         self.assertEqual(thumb_caption(0, "RORem", 140), "1 · RORem")
         self.assertEqual(thumb_caption(2, "", 140), "3")

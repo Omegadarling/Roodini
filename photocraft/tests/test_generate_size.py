@@ -1,18 +1,18 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """New-image sizing must be stable when passed back to the actual generation code."""
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from openfill_photocraft import generate
-from openfill_photocraft import generate_size as sizes
-from openfill_photocraft.service import JobState, Service
-from openfill_photocraft.web import Api
+from roodini_photocraft import generate
+from roodini_photocraft import generate_size as sizes
+from roodini_photocraft.service import JobState, Service
+from roodini_photocraft.web import Api
 
-from openfill import geometry, workflow
-from openfill.backend import ModelSpec
-from openfill.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, IDEOGRAM46_INT8_ID
+from roodini import geometry, workflow
+from roodini.backend import ModelSpec
+from roodini.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, IDEOGRAM46_INT8_ID
 
 
 def entry(ident, template):

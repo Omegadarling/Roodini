@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from openfill import comfy_setup
+from roodini import comfy_setup
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +34,7 @@ class InstallShTests(unittest.TestCase):
         self.home = Path(self.tmp.name) / "home"
         self.home.mkdir()
         self.profile = Path(self.tmp.name) / "profile"
-        self.config = self.profile / "openfill" / "config.json"
+        self.config = self.profile / "roodini" / "config.json"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -53,9 +53,9 @@ class InstallShTests(unittest.TestCase):
 
     def test_copies_plug_in_and_writes_config_without_comfy(self):
         r = self.run_sh()
-        target = self.profile / "plug-ins" / "gimp-openfill"
-        self.assertTrue((target / "gimp-openfill.py").is_file())
-        self.assertTrue(os.access(target / "gimp-openfill.py", os.X_OK))
+        target = self.profile / "plug-ins" / "gimp-roodini"
+        self.assertTrue((target / "gimp-roodini.py").is_file())
+        self.assertTrue(os.access(target / "gimp-roodini.py", os.X_OK))
         self.assertTrue((target / "models" / "catalog.json").is_file())
         data = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertNotIn("comfy_dir", data)  # nothing found: the plug-in asks for it later
@@ -95,7 +95,7 @@ class InstallShTests(unittest.TestCase):
     def test_uninstall_keeps_settings_unless_asked(self):
         self.run_sh()
         self.run_sh("--uninstall")
-        self.assertFalse((self.profile / "plug-ins" / "gimp-openfill").exists())
+        self.assertFalse((self.profile / "plug-ins" / "gimp-roodini").exists())
         self.assertTrue(self.config.is_file())
         self.run_sh("--uninstall", "--remove-config")
         self.assertFalse(self.config.parent.exists())

@@ -23,10 +23,10 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
-from openfill_photocraft import canvas_engine, canvas_tools, ui  # noqa: E402
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft import canvas_engine, canvas_tools, ui  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 HINT = "Choose 1–500 px, then click Grow."
 WRONG = "Use a whole number from 1 to 500."

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tool configuration only. The plug-in is not packaged: GIMP loads it straight
-# from the gimp-openfill folder and it has no pip dependencies.
+# from the gimp-roodini folder and it has no pip dependencies.
 
 [tool.ruff]
 line-length = 120
@@ -38,7 +38,7 @@ ignore = [
 "tests/gimp_batch_*.py" = ["E402"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["openfill"]
+known-first-party = ["roodini"]
 
 [tool.ruff.format]
 line-ending = "lf"

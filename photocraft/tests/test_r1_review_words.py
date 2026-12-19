@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 1 review, words: what the artist must see on screen, not only in a tooltip, in the app's own words.
 
@@ -24,7 +24,7 @@ tk = canvas.tk
 event = canvas.event
 ORIGINAL_DEICONIFY = tk.Wm.deiconify  # the Canvas fixture stubs it: the example checks map their card
 
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_actions,
     canvas_cloud,
     canvas_select,
@@ -37,13 +37,13 @@ from openfill_photocraft import (  # noqa: E402
     ui,
     web,
 )
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
-from openfill_photocraft.bridge import CONVERTED  # noqa: E402
-from openfill_photocraft.cloud_settings import CloudSettings  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.removal_advice import AUTO  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from openfill_photocraft.tips import NO_PICTURE  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft.bridge import CONVERTED  # noqa: E402
+from roodini_photocraft.cloud_settings import CloudSettings  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.removal_advice import AUTO  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
+from roodini_photocraft.tips import NO_PICTURE  # noqa: E402
 
 SHORT = "May use fal.ai (paid) · sends the whole picture"
 LONG = "This may use fal.ai (paid) and send the whole picture."

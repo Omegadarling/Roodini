@@ -15,8 +15,8 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from openfill import catalog, comfy_setup, downloads, supervisor, ui_text
-from openfill.config import Settings
+from roodini import catalog, comfy_setup, downloads, supervisor, ui_text
+from roodini.config import Settings
 
 PAYLOAD = bytes(range(256)) * 4096  # 1 MiB, deterministic
 SHA = hashlib.sha256(PAYLOAD).hexdigest()
@@ -482,7 +482,7 @@ class NodeInstallTests(unittest.TestCase):
             target = self._install_zip(tmp, self._zip_bytes(), lambda c, **k: calls.append(c) or self.R())
             self.assertEqual(self.urls, [f"{REPO}/archive/{COMMIT}.zip"])
             self.assertTrue((target / "__init__.py").is_file())
-            self.assertEqual((target / ".openfill-commit").read_text().strip(), COMMIT)
+            self.assertEqual((target / ".roodini-commit").read_text().strip(), COMMIT)
             self.assertEqual(calls[0][:4], ["py.exe", "-s", "-m", "pip"])
             self.assertFalse(any("git" in str(c[0]).lower() for c in calls))
             self.assertEqual([p.name for p in Path(tmp).iterdir()], ["Repo"])  # no temp leftovers
@@ -923,7 +923,7 @@ class LocalModelTaskTests(WorkerFixture):
     (a local FLUX.1 Fill file needs the text encoders and VAE) can be downloaded."""
 
     def test_companions_of_a_local_flux_file_are_accepted(self):
-        from openfill import local_models
+        from roodini import local_models
         from tests.test_local_models import FLUX_FILL, write_gguf
 
         write_gguf(self.models_root / "unet" / "my-fill.gguf", FLUX_FILL)

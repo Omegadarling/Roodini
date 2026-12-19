@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_r1_words as words  # noqa: E402
-from openfill_photocraft import canvas_results, canvas_widgets, ui  # noqa: E402
+from roodini_photocraft import canvas_results, canvas_widgets, ui  # noqa: E402
 
-# The package beside the tests: src/openfill_photocraft in the private tree, openfill_photocraft in the public one.
-SRC = next(p for p in (Path(__file__).resolve().parents[1] / d / "openfill_photocraft" for d in ("src", "."))
+# The package beside the tests: src/roodini_photocraft in the private tree, roodini_photocraft in the public one.
+SRC = next(p for p in (Path(__file__).resolve().parents[1] / d / "roodini_photocraft" for d in ("src", "."))
            if p.is_dir())
 LONG = ("replace the cloudy sky with a clear evening sky and warm light on the hills, "
         "keep the lake reflections and the boat exactly as they are")

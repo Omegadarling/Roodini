@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The helpers of two sibling test modules and of the shared FLUX 3 tests are used here.
 sys.path[:0] = [
     str(ROOT / "photocraft"),
-    str(ROOT / "gimp-openfill"),
+    str(ROOT / "gimp-roodini"),
     str(Path(__file__).resolve().parent),
     str(ROOT / "tests"),
 ]
@@ -21,17 +21,17 @@ sys.path[:0] = [
 import test_auto_removal as auto  # noqa: E402
 import test_generate_discovery as discovery  # noqa: E402
 import test_removal_plan_selection as plan  # noqa: E402
-from openfill_photocraft import modelinfo, removal_check, removal_plan, removal_table, tips  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from openfill_photocraft.service import LAST_METHOD, Service  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft import modelinfo, removal_check, removal_plan, removal_table, tips  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
+from roodini_photocraft.service import LAST_METHOD, Service  # noqa: E402
 
-from openfill import remote_models, workflow  # noqa: E402
-from openfill.app import App  # noqa: E402
-from openfill.backend import IDEOGRAM46_TEMPLATE, InpaintRequest, ModelSpec, Sampling  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import (  # noqa: E402
+from roodini import remote_models, workflow  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import IDEOGRAM46_TEMPLATE, InpaintRequest, ModelSpec, Sampling  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import (  # noqa: E402
     FLUX3_KLEIN_ID,
     H3_IMAGE_ID,
     IDEOGRAM46_BF16_ID,
@@ -41,7 +41,7 @@ from openfill.remote_models import (  # noqa: E402
     QWEN21_LIGHTNING_ID,
     ROREM_ID,
 )
-from openfill.workflow import Capabilities, build_fill  # noqa: E402
+from roodini.workflow import Capabilities, build_fill  # noqa: E402
 
 UNET, ENCODER, VAE = (
     "ideogram_4.6_int8_convrot.safetensors",
@@ -68,7 +68,7 @@ def request(**changes):
 
 
 def graph(req):
-    return build_fill(req, "openfill-test/source.png", "openfill-test/selection.png", 42, Capabilities())
+    return build_fill(req, "roodini-test/source.png", "roodini-test/selection.png", 42, Capabilities())
 
 
 class GraphTests(unittest.TestCase):
@@ -615,7 +615,7 @@ class BesideTheOlderAdviceTests(plan.Pinned):
 
 class TipTests(unittest.TestCase):
     def test_the_plain_entries_say_what_they_do_in_remove_and_generate_keeps_to_drawing(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
         for model_id in (IDEOGRAM46_INT8_ID, IDEOGRAM46_BF16_ID):
             text = tips.model_tip(model_id)

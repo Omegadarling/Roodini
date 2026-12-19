@@ -1,12 +1,14 @@
 <div align="center">
 
-# OpenFill's Baby
+<img src="photocraft/roodini_photocraft/static/joey.png" width="104" height="104" alt="Mint kangaroo and joey beneath an orange sun">
+
+# Roodini
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Python + ComfyUI](https://img.shields.io/badge/made%20with-Python%20%2B%20ComfyUI-orange.svg)
 
-*Select objects, edit with references, remove distractions, expand the canvas, and create images with ComfyUI.*
+*Select, remove, edit, expand and generate images in PhotoCraft. Use generative fill, expansion and text to image in GIMP 3.*
 
-**[Download OpenFill's Baby](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest)** · [Setup and model guide](photocraft/README.md)
+**[Releases and downloads](https://github.com/Omegadarling/Roodini/releases/latest)** · [PhotoCraft setup](photocraft/README.md) · [GIMP setup](docs/install.md#roodini-for-gimp-3)
 
 <table>
 <tr><th>Select</th><th>Remove</th></tr>
@@ -21,13 +23,13 @@
 
 </div>
 
-**OpenFill's Baby** extends [Beckett Harriman’s OpenFill](https://github.com/beckettharriman/openfill) for PhotoCraft. The original GIMP plug-in and its installation instructions are available upstream.
+**Roodini** is the new name for **OpenFill’s Baby**. It builds on [Beckett Harriman’s OpenFill](https://github.com/beckettharriman/openfill). Earlier releases still use the original names on their installers and menus.
 
 ## What this fork adds
 
 - **Generate from a prompt or reference images.** Choose a new image or a layer in the open document. Set the aspect ratio and megapixels for a new image and preview the dimensions supported by the model. [Generate](photocraft/README.md#generate-a-picture).
 - **Select by click, box, or description.** WeVisOne-VL finds an object's outline. Replace, add to, or subtract from the selection, then refine it with PhotoCraft's own tools. **Show selection overlay** refreshes the mask in the preview. Drag the **Grow selection** slider or type an exact **1–500 px** amount; each Grow is one Undo step and works without ComfyUI. With **With its attached parts**, a selection also takes what the object holds or is attached to (a wheel, skis, a leash, a kite's string). [Selection setup](photocraft/README.md#select-an-object).
-- **Remove without a prompt.** Select the object and a small background margin; with **With its shadow and reflection**, OpenFill finds the object's own shadow and reflection and removes them too. Under **Kind of removal → Automatic**, OpenFill makes two results with the methods rated best for a selection of that size (RORem, FLUX 3 Image Klein, Qwen Lightning, LaMa), adds a patch without AI on plain surroundings, adds Ideogram 4.6 Dev's result from 1% of the picture where the server has that model, and runs with the settings those ratings were made with. Without those methods it prefers **MiniMax H3 Image**, or reads the surrounding colors, edges and texture and suggests an available method. Choose a scene or override **Method** yourself. **Patch without AI** works offline; compatible servers can also offer LaMa, RORem, Qwen Lightning and FIBO Dev. Choose **1–5 results** and compare them on the canvas. [Removal guide](photocraft/README.md#remove-an-object).
+- **Remove without a prompt.** Select the object and a small background margin; with **With its shadow and reflection**, Roodini finds the object's own shadow and reflection and removes them too. Under **Kind of removal → Automatic**, Roodini makes two results with the methods rated best for a selection of that size (RORem, FLUX 3 Image Klein, Qwen Lightning, LaMa), adds a patch without AI on plain surroundings, adds Ideogram 4.6 Dev's result from 1% of the picture where the server has that model, and runs with the settings those ratings were made with. Without those methods it prefers **MiniMax H3 Image**, or reads the surrounding colors, edges and texture and suggests an available method. Choose a scene or override **Method** yourself. **Patch without AI** works offline; compatible servers can also offer LaMa, RORem, Qwen Lightning and FIBO Dev. Choose **1–5 results** and compare them on the canvas. [Removal guide](photocraft/README.md#remove-an-object).
 - **Edit** with MiniMax H3 Image, MOSS AnyPaint, full Qwen Image 2.1 BF16, four-step Qwen Image 2.1 Lightning v2 RL, and compatible FIBO 2.0 Edit Turbo and Dev NVFP4 checkpoints on an existing ComfyUI server. MiniMax H3 Image and MOSS AnyPaint also appear as methods in **Remove** when their models are available. **Automatic** in Edit's Model menu makes two or three edits with the models that rated best together for that kind of edit, so you keep the better one without knowing which model suits it. [Automatic Edit](photocraft/README.md#automatic-edit).
 - **Multiple reference images** for MiniMax H3 Image (up to four attachments), Qwen 2.1 and FIBO 2.0 (up to 15). Add and reorder references, then use their labels in the prompt. Drag image files in from Explorer on Windows or drop them into the browser panel.
 - **Softer removal edges.** Remove preserves a feathered selection and blends the repair into a small margin of background. H3 refines a background-filled guide to match the surrounding lighting; on a smooth surface it can continue a narrow seam when matching segments are visible on both sides.
@@ -72,7 +74,7 @@ The managed engine also supports the original tools.
 <tr><td><b>Create</b></td><td>A new image or a new layer from a prompt, sized to the selection if there is one.</td></tr>
 </table>
 
-Edits and removal results go on new layers, with Keep, Discard and Undo available. Your existing layers are never painted over. In PhotoCraft, open the panel from `Filter > Plug-ins > OpenFill`.
+Edits and removal results go on new layers, with Keep, Discard and Undo available. Your existing layers are never painted over. In PhotoCraft, open the panel from `Filter > Plug-ins > Roodini`.
 
 ## Where generation runs
 
@@ -85,8 +87,10 @@ Start ComfyUI on the server, then open **Engine → Find servers** in PhotoCraft
 Install on Windows 10 or 11, Linux, or Apple Silicon macOS. For the standard tools, 8 GB of graphics memory covers many SDXL and FLUX configurations, and LaMa and SD 1.5 can use less. H3, Qwen 2.1 and FIBO require a compatible ComfyUI server and more memory. AI selection needs the optional WeVisOne-VL weights on its server. On Windows, the managed engine can download ComfyUI for NVIDIA or AMD cards. [Platform instructions](photocraft/README.md#what-you-need)
 
 1. Install PhotoCraft. You can [reuse ComfyUI's Python](photocraft/README.md#use-comfyuis-python), or install Python from [python.org](https://www.python.org/downloads/) if you need it.
-2. Download the `openfill-photocraft-*.zip` installer from the [fork’s latest release](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest). Unzip it and run **Install OpenFill for PhotoCraft.cmd** on Windows or `sh install.sh` on Linux or macOS.
-3. Open **PhotoCraft with OpenFill**. For the standard tools, set up the managed engine and use **Manage Models** to install models. For H3, Qwen 2.1 or FIBO 2.0, follow the [existing ComfyUI setup](photocraft/README.md#edit-with-an-existing-comfyui). For AI selection, follow the [WeVisOne-VL setup](photocraft/README.md#select-an-object).
+2. Download and unzip the PhotoCraft archive from [Releases](https://github.com/Omegadarling/Roodini/releases/latest). Roodini packages use `roodini-photocraft-*.zip`. On Windows, run **Install Roodini for PhotoCraft.cmd**. On Linux or macOS, run `sh install.sh`.
+3. Open **PhotoCraft with Roodini**. For the standard tools, set up the managed engine and use **Manage Models** to install models. For H3, Qwen 2.1 or FIBO 2.0, follow the [existing ComfyUI setup](photocraft/README.md#edit-with-an-existing-comfyui). For AI selection, follow the [WeVisOne-VL setup](photocraft/README.md#select-an-object).
+
+For GIMP 3, use the [GIMP installer or manual installation steps](docs/install.md#roodini-for-gimp-3). The PhotoCraft ZIP contains only the companion.
 
 ## Models
 
@@ -125,9 +129,9 @@ PhotoCraft changes are in the [companion changelog](photocraft/CHANGELOG.md).
 
 ## Where it came from
 
-OpenFill started as a GIMP 3 port of [Torben Giesselmann's GIMP plug-in](https://github.com/thndrbrrr/gimp-stable-boy). The backend is [ComfyUI](https://github.com/comfyanonymous/ComfyUI). Acly's [comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) do the inpainting, and his [krita-ai-diffusion](https://github.com/Acly/krita-ai-diffusion) was the reference for how to build the graphs and manage the server. OpenFill is not affiliated with PhotoCraft.
+OpenFill started as a GIMP 3 port of [Torben Giesselmann's GIMP plug-in](https://github.com/thndrbrrr/gimp-stable-boy). The backend is [ComfyUI](https://github.com/comfyanonymous/ComfyUI). Acly's [comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) do the inpainting, and his [krita-ai-diffusion](https://github.com/Acly/krita-ai-diffusion) was the reference for how to build the graphs and manage the server. Roodini is not affiliated with PhotoCraft.
 
-Open, as in open source and on your own machine. Fill, as in the thing everyone else rents you by the month.
+The [original OpenFill project](https://github.com/beckettharriman/openfill) and the Roodini fork share the Apache 2.0 license.
 
 ## License
 

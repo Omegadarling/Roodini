@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Exercise manual model discovery and exact routing without contacting any provider."""
 
@@ -13,8 +13,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 try:
-    from openfill_photocraft import cloud_catalog as catalog
-    from openfill_photocraft import cloud_http, cloud_images
+    from roodini_photocraft import cloud_catalog as catalog
+    from roodini_photocraft import cloud_http, cloud_images
 finally:
     del sys.path[:2]
 

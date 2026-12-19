@@ -1,11 +1,19 @@
 # Changelog
 
-All notable changes to OpenFill for PhotoCraft are documented in this file.
+All notable changes to Roodini for PhotoCraft (called OpenFill for PhotoCraft up to 0.48.0) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### 0.49.0
+
+- OpenFill's Baby (OpenFill for PhotoCraft) is now called Roodini for PhotoCraft, and your settings, cloud keys, saved computers, models, prompt history and ratings carry over. The first start copies them from the old folders and leaves those as they were, so 0.48.0 still finds them.
+- Roodini's toolbars, cards, Help and messages say Roodini, and the shortcut is now PhotoCraft with Roodini. Joey and Ctrl+Alt+O stay as they were.
+- PhotoCraft's Filter > Plug-ins entry is now called Roodini, and the layers OpenFill added to your pictures stay as they were.
+- Install Roodini for PhotoCraft.cmd and sh install.sh install into Roodini's own folder and replace the shortcuts, menu entries and commands OpenFill made; OpenFill's copy stays where it was. A ComfyUI that OpenFill downloaded keeps working where it is.
+- Roodini builds on OpenFill by Beckett Harriman, as before.
 
 ### 0.48.0
 

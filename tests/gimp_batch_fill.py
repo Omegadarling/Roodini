@@ -12,12 +12,12 @@ non-interactively and records evidence.
 (Keep single quotes inside the -b string; shells strip the double ones.)
 
 Environment variables (all optional):
-    OPENFILL_REPO          repository root (default: C:\\repos\\gimp-stable-boy)
-    OPENFILL_TEST_IMAGE    input image (default: tests/data/test-scene.png)
-    OPENFILL_TEST_OUT      output directory (default: docs/evidence)
-    OPENFILL_TEST_PROMPT   prompt (default: "a large grey boulder on grass")
-    OPENFILL_TEST_QUIT     "1" to quit GIMP at the end (default "1")
-    OPENFILL_TEST_EXPAND   "1" to also run Generative Expand afterwards
+    ROODINI_REPO          repository root (default: C:\\repos\\gimp-stable-boy)
+    ROODINI_TEST_IMAGE    input image (default: tests/data/test-scene.png)
+    ROODINI_TEST_OUT      output directory (default: docs/evidence)
+    ROODINI_TEST_PROMPT   prompt (default: "a large grey boulder on grass")
+    ROODINI_TEST_QUIT     "1" to quit GIMP at the end (default "1")
+    ROODINI_TEST_EXPAND   "1" to also run Generative Expand afterwards
 """
 
 import json
@@ -32,13 +32,13 @@ gi.require_version("Gimp", "3.0")
 from gi.repository import Gimp, Gio
 
 # python-fu-eval runs this with exec(), so __file__ is not ours: the repo root
-# comes from OPENFILL_REPO or the default checkout location.
-REPO = os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy")
+# comes from ROODINI_REPO or the default checkout location.
+REPO = (os.environ.get("ROODINI_REPO") or os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy"))
 IMAGE = os.environ.get("OPENFILL_TEST_IMAGE", os.path.join(REPO, "tests", "data", "test-scene.png"))
 OUT = os.environ.get("OPENFILL_TEST_OUT", os.path.join(REPO, "docs", "evidence"))
-PROMPT = os.environ.get("OPENFILL_TEST_PROMPT", "a large grey boulder on grass, photo")
-QUIT = os.environ.get("OPENFILL_TEST_QUIT", "1") == "1"
-EXPAND = os.environ.get("OPENFILL_TEST_EXPAND", "0") == "1"
+PROMPT = (os.environ.get("ROODINI_TEST_PROMPT") or os.environ.get("OPENFILL_TEST_PROMPT", "a large grey boulder on grass, photo"))
+QUIT = (os.environ.get("ROODINI_TEST_QUIT") or os.environ.get("OPENFILL_TEST_QUIT", "1")) == "1"
+EXPAND = (os.environ.get("ROODINI_TEST_EXPAND") or os.environ.get("OPENFILL_TEST_EXPAND", "0")) == "1"
 SELECTION = (420, 300, 260, 200)  # x, y, w, h : the dark box in the test scene
 
 report = {
@@ -107,15 +107,15 @@ try:
         registered={
             n: pdb.procedure_exists(n)
             for n in (
-                "python-fu-openfill-generative-fill",
-                "python-fu-openfill-generative-expand",
-                "python-fu-openfill-text-to-image",
-                "python-fu-openfill-settings",
-                "python-fu-openfill-stop-backend",
+                "python-fu-roodini-generative-fill",
+                "python-fu-roodini-generative-expand",
+                "python-fu-roodini-text-to-image",
+                "python-fu-roodini-settings",
+                "python-fu-roodini-stop-backend",
             )
         },
     )
-    proc = pdb.lookup_procedure("python-fu-openfill-generative-fill")
+    proc = pdb.lookup_procedure("python-fu-roodini-generative-fill")
     step("menu", label=proc.get_menu_label(), paths=list(proc.get_menu_paths()))
 
     image = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(IMAGE))
@@ -134,7 +134,7 @@ try:
 
     t0 = time.time()
     status = run_procedure(
-        "python-fu-openfill-generative-fill",
+        "python-fu-roodini-generative-fill",
         image,
         image.get_layers(),
         prompt=PROMPT,
@@ -142,7 +142,7 @@ try:
         variations=1,
         strength=1.0,
         seed=12345,
-        model=os.environ.get("OPENFILL_TEST_MODEL", "fast"),
+        model=(os.environ.get("ROODINI_TEST_MODEL") or os.environ.get("OPENFILL_TEST_MODEL", "fast")),
     )
     step("generative-fill", status=str(status), seconds=round(time.time() - t0, 1), layers=describe_layers(image))
     export(image, os.path.join(OUT, "02-after-fill.png"))
@@ -151,7 +151,7 @@ try:
     if EXPAND:
         t0 = time.time()
         status = run_procedure(
-            "python-fu-openfill-generative-expand",
+            "python-fu-roodini-generative-expand",
             image,
             image.get_layers(),
             prompt="grass field under a blue sky, photo",
@@ -162,7 +162,7 @@ try:
             right=256,
             bottom=0,
             seed=7,
-            model=os.environ.get("OPENFILL_TEST_MODEL", "fast"),
+            model=(os.environ.get("ROODINI_TEST_MODEL") or os.environ.get("OPENFILL_TEST_MODEL", "fast")),
         )
         step(
             "generative-expand",
@@ -173,11 +173,11 @@ try:
         )
         export(image, os.path.join(OUT, "03-after-expand.png"))
 
-    if os.environ.get("OPENFILL_TEST_VARIATIONS", "0") == "1":
+    if (os.environ.get("ROODINI_TEST_VARIATIONS") or os.environ.get("OPENFILL_TEST_VARIATIONS", "0")) == "1":
         image.select_rectangle(Gimp.ChannelOps.REPLACE, 760, 60, 140, 140)  # the sun
         t0 = time.time()
         status = run_procedure(
-            "python-fu-openfill-generative-fill",
+            "python-fu-roodini-generative-fill",
             image,
             image.get_layers(),
             prompt="a hot air balloon in the sky, photo",
@@ -185,7 +185,7 @@ try:
             variations=3,
             strength=1.0,
             seed=99,
-            model=os.environ.get("OPENFILL_TEST_MODEL", "fast"),
+            model=(os.environ.get("ROODINI_TEST_MODEL") or os.environ.get("OPENFILL_TEST_MODEL", "fast")),
         )
         step(
             "generative-fill-variations",
@@ -195,11 +195,11 @@ try:
         )
         export(image, os.path.join(OUT, "04-after-variations.png"))
 
-    if os.environ.get("OPENFILL_TEST_TXT2IMG", "0") == "1":
+    if (os.environ.get("ROODINI_TEST_TXT2IMG") or os.environ.get("OPENFILL_TEST_TXT2IMG", "0")) == "1":
         Gimp.Selection.none(image)
         t0 = time.time()
         status = run_procedure(
-            "python-fu-openfill-text-to-image",
+            "python-fu-roodini-text-to-image",
             image,
             image.get_layers(),
             prompt="a small wooden cabin in a meadow, photo",
@@ -209,18 +209,18 @@ try:
             height=384,
             target="layer",
             seed=3,
-            model=os.environ.get("OPENFILL_TEST_MODEL", "fast"),
+            model=(os.environ.get("ROODINI_TEST_MODEL") or os.environ.get("OPENFILL_TEST_MODEL", "fast")),
         )
         step(
             "text-to-image-layer", status=str(status), seconds=round(time.time() - t0, 1), layers=describe_layers(image)
         )
         export(image, os.path.join(OUT, "05-after-txt2img.png"))
 
-    if os.environ.get("OPENFILL_TEST_SDXL", "0") == "1":
+    if (os.environ.get("ROODINI_TEST_SDXL") or os.environ.get("OPENFILL_TEST_SDXL", "0")) == "1":
         image.select_rectangle(Gimp.ChannelOps.REPLACE, 80, 480, 300, 220)
         t0 = time.time()
         status = run_procedure(
-            "python-fu-openfill-generative-fill",
+            "python-fu-roodini-generative-fill",
             image,
             image.get_layers(),
             prompt="a wooden picnic table on grass, photo",
@@ -238,7 +238,7 @@ try:
         )
         export(image, os.path.join(OUT, "06-after-sdxl.png"))
 
-    idle_wait = int(os.environ.get("OPENFILL_TEST_IDLE_WAIT", "0"))
+    idle_wait = int(os.environ.get("ROODINI_TEST_IDLE_WAIT") or os.environ.get("OPENFILL_TEST_IDLE_WAIT", "0"))
     if idle_wait:
         step("idle-wait-start", seconds=idle_wait)
         time.sleep(idle_wait)

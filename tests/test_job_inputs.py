@@ -7,8 +7,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
-from openfill import job_inputs, png
-from openfill.geometry import Rect, flatten_over_mean
+from roodini import job_inputs, png
+from roodini.geometry import Rect, flatten_over_mean
 
 
 class Transparency(unittest.TestCase):
@@ -39,10 +39,10 @@ class Transparency(unittest.TestCase):
 
 class BatchConnectionTests(unittest.TestCase):
     def setUp(self):
-        from openfill.server import ServerManager
+        from roodini.server import ServerManager
 
         self.client = Mock(base_url="http://127.0.0.1:8188")
-        source = patch("openfill.sources.get_source", return_value=Mock(ssh_alias=None, label="Engine"))
+        source = patch("roodini.sources.get_source", return_value=Mock(ssh_alias=None, label="Engine"))
         source.start()
         self.addCleanup(source.stop)
         self.manager = ServerManager.__new__(ServerManager)
@@ -56,7 +56,7 @@ class BatchConnectionTests(unittest.TestCase):
         return job_inputs.upload(self.client, "crop.png", b"pixels")
 
     def test_only_a_previous_success_on_the_same_engine_allows_a_probe_retry(self):
-        from openfill.backend import BackendUnavailable
+        from roodini.backend import BackendUnavailable
 
         self.manager.is_healthy.side_effect = [False, True, False, True]
         self.client.upload_image.side_effect = ["old", "new"]
@@ -73,7 +73,7 @@ class BatchConnectionTests(unittest.TestCase):
         self.client.queue_prompt.assert_not_called()
 
     def test_fresh_job_another_engine_and_cancel_do_not_probe_again(self):
-        from openfill.backend import BackendUnavailable, GenerationCancelled
+        from roodini.backend import BackendUnavailable, GenerationCancelled
 
         self.manager.is_healthy.return_value = False
         with job_inputs.reuse_inputs():

@@ -16,13 +16,13 @@ except ImportError as err:
     raise unittest.SkipTest("Tk is unavailable") from err
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import generate, scale, tips, ui  # noqa: E402
-from openfill_photocraft.bar import NO_MODELS, Bar  # noqa: E402
+from roodini_photocraft import generate, scale, tips, ui  # noqa: E402
+from roodini_photocraft.bar import NO_MODELS, Bar  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, MOSS_IMAGE_ID, QWEN21_LIGHTNING_ID  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, MOSS_IMAGE_ID, QWEN21_LIGHTNING_ID  # noqa: E402
 
 
 class GeneratePanelTests(unittest.TestCase):
@@ -33,12 +33,12 @@ class GeneratePanelTests(unittest.TestCase):
         self.profile = Path(tmp.name)
         self.service = service = Mock()
         service.app.settings = Settings(remote_fibo=True, active_model=QWEN21_LIGHTNING_ID)
-        from openfill_photocraft.engine_routes import EngineRoutes
+        from roodini_photocraft.engine_routes import EngineRoutes
 
         service.routes = EngineRoutes(service.app, self.profile)
         service.app_for.side_effect = service.routes.app_for
         service.configure_engines.side_effect = service.routes.save
-        service.app.paths.config = self.profile / "openfill" / "config.json"
+        service.app.paths.config = self.profile / "roodini" / "config.json"
         service.app.source_label.return_value = "Studio"
         service.engine = "ready"
         service.busy.return_value = False
@@ -92,7 +92,7 @@ class GeneratePanelTests(unittest.TestCase):
         self.refresher = Mock()
         self.refresher.get.side_effect = lambda: self.facts
         self.native_tk = tk.Tk
-        message = patch("openfill_photocraft.ui.message")  # a dialog must never open in a test
+        message = patch("roodini_photocraft.ui.message")  # a dialog must never open in a test
         self.message = message.start()
         self.addCleanup(message.stop)
         self.bar = self.make_bar()
@@ -117,9 +117,9 @@ class GeneratePanelTests(unittest.TestCase):
 
         with (
             patch("tkinter.Tk", side_effect=hidden_root),
-            patch("openfill_photocraft.bar.Refresher", return_value=self.refresher),
-            patch("openfill_photocraft.tether.Tether"),
-            patch("openfill_photocraft.ui.make_borderless", return_value=False),
+            patch("roodini_photocraft.bar.Refresher", return_value=self.refresher),
+            patch("roodini_photocraft.tether.Tether"),
+            patch("roodini_photocraft.ui.make_borderless", return_value=False),
             patch.object(scale, "screen_aware", return_value=False),
             patch.object(Bar, "_tick", lambda self: None),
             patch.object(Bar, "_drain", lambda self: None),
@@ -188,7 +188,7 @@ class GeneratePanelTests(unittest.TestCase):
         self.assertEqual(bar._model(), MOSS_IMAGE_ID)  # the saved pick, while the engine offers it
 
     def test_automatic_reference_limit_uses_only_visible_eligible_models(self):
-        from openfill.remote_models import IDEOGRAM46_INT8_ID, IDEOGRAM46_INT8_MAGIC_ID
+        from roodini.remote_models import IDEOGRAM46_INT8_ID, IDEOGRAM46_INT8_MAGIC_ID
 
         bar = self.bar
         for ident, name, limit in ((IDEOGRAM46_INT8_ID, "Plain", 1), (IDEOGRAM46_INT8_MAGIC_ID, "Magic", 9)):

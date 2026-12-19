@@ -10,13 +10,13 @@ from unittest.mock import Mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.removal_variations import distinct_repairs, render_views  # noqa: E402
+from roodini_photocraft.removal_variations import distinct_repairs, render_views  # noqa: E402
 
-from openfill.backend import GenerationCancelled, GenerationResult, ModelSpec  # noqa: E402
-from openfill.geometry import Rect, Tile  # noqa: E402
-from openfill.workflow import PlannedInpaintRequest  # noqa: E402
+from roodini.backend import GenerationCancelled, GenerationResult, ModelSpec  # noqa: E402
+from roodini.geometry import Rect, Tile  # noqa: E402
+from roodini.workflow import PlannedInpaintRequest  # noqa: E402
 
 
 def encoded(image, level=1):

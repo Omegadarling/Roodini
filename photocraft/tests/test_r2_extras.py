@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 2, extras: eight small fixes.
 
@@ -8,7 +8,7 @@ starts a job. (c) Refine mask after a Deselect offers a pick instead of a Refres
 mask tool reads the picture without a selection. (d) A pick made in the Refine card keeps the card open and says under
 its preview what went wrong. (e) + More after an Automatic removal offers a short list of methods, one repair each, and
 the choice log keeps those repairs apart. (f) Expand follows a change of the Edit computer. (g) New pictures of one
-prompt get names of their own (round 1 made them; a guard). (h) Filter > Plug-ins > OpenFill is added once a PhotoCraft
+prompt get names of their own (round 1 made them; a guard). (h) Filter > Plug-ins > Roodini is added once a PhotoCraft
 dialog that was open at the start closes.
 
 No live PhotoCraft, engine or network: the in-memory PhotoCraft stand-ins of earlier test modules, withdrawn Tk windows
@@ -36,7 +36,7 @@ except ImportError as exc:
     raise unittest.SkipTest("Tk unavailable") from exc
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_canvas_bar as canvas  # noqa: E402  (the Canvas bar over a mock editor and service)
 import test_generate_browser as browser  # noqa: E402  (the page's script under Node)
@@ -44,7 +44,7 @@ import test_r1_bridgeio as bridgeio  # noqa: E402  (an in-memory PhotoCraft with
 import test_r1_drafts as drafts  # noqa: E402
 import test_r1_results as results  # noqa: E402  (the real Service on an in-memory PhotoCraft)
 import test_r1_review_identity as identity  # noqa: E402  (the Refine card with the real document watcher)
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_batch,
     canvas_dropdown,
     canvas_results,
@@ -54,15 +54,15 @@ from openfill_photocraft import (  # noqa: E402
     menu,
     ui,
 )
-from openfill_photocraft import canvas_select as select  # noqa: E402
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.removal_advice import AUTO, TEXTURE_REMOVAL  # noqa: E402
-from openfill_photocraft.selection import STALE  # noqa: E402
-from openfill_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
+from roodini_photocraft import canvas_select as select  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.removal_advice import AUTO, TEXTURE_REMOVAL  # noqa: E402
+from roodini_photocraft.selection import STALE  # noqa: E402
+from roodini_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
 
-from openfill.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, LAMA_ID, ROREM_ID  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, LAMA_ID, ROREM_ID  # noqa: E402
 
 CLOUD = "cloud:openai:gpt-image-2.5-flare"
 MISSED = "No object found at that point. Click inside it or describe what to select."
@@ -320,8 +320,9 @@ class BrowserPage(unittest.TestCase):
         code = r"""
 let mode="fill", busy=false;
 const models=[{id:"plain",max_references:0},{id:"qwen",max_references:2,reference_syntax:"Picture N"},
-              {id:"openfill-auto-edit"}];
+              {id:"roodini-auto-edit"}];
 const TIPS={controls:{}}, said=[];
+const AUTO_EDIT="roodini-auto-edit";  // defined near the top of the page, outside the parts taken here
 function updateSize(){} function say(t,k){said.push([t,k])}
 const get=()=>Promise.resolve([]), post=()=>Promise.resolve([]);
 El.prototype.append=El.prototype.appendChild;
@@ -339,7 +340,7 @@ assert.equal($("reference-note").textContent,
 const what=" Press Run without references, or choose a model that can.";
 assert.ok(enter()); assert.equal(clicks,0);
 assert.deepEqual(said,[["This model can't use your references."+what,"bad"]]);
-$("model").value="openfill-auto-edit"; drawReferences(); said.length=0; enter();
+$("model").value="roodini-auto-edit"; drawReferences(); said.length=0; enter();
 assert.equal(said[0][0],"Automatic can't use your references."+what);
 assert.equal(clicks,0);
 $("model").value="qwen"; drawReferences();
@@ -866,7 +867,7 @@ class SamePromptNames(bridgeio.BridgeCase):
         self.assertEqual(pc.clashes, [])
 
 
-# (h) Filter > Plug-ins > OpenFill after a dialog at the start ----------------------------------------------------
+# (h) Filter > Plug-ins > Roodini after a dialog at the start ----------------------------------------------------
 
 
 class MenuAtStart(unittest.TestCase):
@@ -899,7 +900,7 @@ class MenuAtStart(unittest.TestCase):
             menu.install(self.client(ControlError(self.MODAL)))
         unknown = ControlError("engine.execute: unknown command `plugin.install`")
         self.assertEqual(menu.install(self.client(unknown)), [])
-        self.assertEqual(menu.install(self.client(None)), ["OpenFill"])
+        self.assertEqual(menu.install(self.client(None)), ["Roodini"])
 
     def test_it_tries_again_until_the_dialog_closes(self):
         client = self.client(ControlError(self.MODAL), ControlError(self.MODAL), None)
@@ -907,11 +908,11 @@ class MenuAtStart(unittest.TestCase):
         stop.wait.return_value = False
         said = []
         labels = menu.keep_installing(client, stop, say=lambda *words: said.append(" ".join(words)))
-        self.assertEqual(labels, ["OpenFill"])
+        self.assertEqual(labels, ["Roodini"])
         self.assertEqual(len(self.installs(client)), 3)
         self.assertEqual([c.args[0] for c in stop.wait.call_args_list], [2, 3, 5])
         self.assertEqual(said, ["Filter > Plug-ins: not added yet: " + self.MODAL,
-                                "Filter > Plug-ins: OpenFill (added on try 4)"])
+                                "Filter > Plug-ins: Roodini (added on try 4)"])
 
     def test_it_ends_with_the_watch(self):
         stop = threading.Event()
@@ -925,7 +926,7 @@ class MenuAtStart(unittest.TestCase):
         self.assertTrue(watcher.stopping.is_set())
 
     def test_start_up_tries_again_in_the_background(self):
-        from openfill_photocraft import __main__ as launch
+        from roodini_photocraft import __main__ as launch
 
         client, watcher = Mock(), Mock()
         watcher.stopping = threading.Event()

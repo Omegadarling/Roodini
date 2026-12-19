@@ -10,16 +10,16 @@ from unittest.mock import Mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import canvas_work  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.selection import key_for  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import canvas_work  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.selection import key_for  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.app import App  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import TURBO_ID  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import TURBO_ID  # noqa: E402
 
 
 class _Engine:

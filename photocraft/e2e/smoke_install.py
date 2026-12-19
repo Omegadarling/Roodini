@@ -1,6 +1,6 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
-"""Install, start, check and uninstall OpenFill for PhotoCraft against a real PhotoCraft
+"""Install, start, check and uninstall Roodini for PhotoCraft against a real PhotoCraft
 (the Windows CI job runs it after installing PhotoCraft's .msi). No GPU or ComfyUI needed.
 
     python photocraft/e2e/smoke_install.py [--first-run]
@@ -38,7 +38,7 @@ def head(url: str) -> tuple[int, int]:
             return new
 
     opener = urllib.request.build_opener(KeepHead)
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "openfill-smoke"})
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "roodini-smoke"})
     with opener.open(req, timeout=60) as resp:
         return resp.status, int(resp.headers.get("Content-Length") or -1)
 
@@ -48,7 +48,7 @@ def first_run_checks(info: dict, state: dict) -> bool:
     ok = True
 
     def get(path: str) -> dict:
-        req = urllib.request.Request(info["base"] + path, headers={"X-OpenFill-Key": info["key"]})
+        req = urllib.request.Request(info["base"] + path, headers={"X-Roodini-Key": info["key"]})
         with urllib.request.urlopen(req, timeout=60) as resp:
             return json.loads(resp.read())
 
@@ -68,8 +68,8 @@ def first_run_checks(info: dict, state: dict) -> bool:
         step("first run: Download ComfyUI resolves its archive")
         pre = get("/api/comfy/preflight")
         print({k: pre.get(k) for k in ("folder", "size", "url", "bytes", "blocked", "cpu", "text")})
-        if not str(pre.get("folder", "")).lower().endswith(os.path.join("openfill", "comfyui").lower()):
-            print("FAIL: the ComfyUI folder is not under %LOCALAPPDATA%\\OpenFill")
+        if not str(pre.get("folder", "")).lower().endswith(os.path.join("roodini", "comfyui").lower()):
+            print("FAIL: the ComfyUI folder is not under %LOCALAPPDATA%\\Roodini")
             ok = False
         try:
             status, length = head(pre["url"])
@@ -85,25 +85,25 @@ def first_run_checks(info: dict, state: dict) -> bool:
 
 def main() -> int:
     first_run = "--first-run" in sys.argv[1:]
-    sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
-    from openfill_photocraft import install
-    from openfill_photocraft.bridge import default_profile
-    from openfill_photocraft.control import ControlClient
+    sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
+    from roodini_photocraft import install
+    from roodini_photocraft.bridge import default_profile
+    from roodini_photocraft.control import ControlClient
 
     zip_dir = ROOT / "dist-smoke"
     step("build the zip")
     subprocess.run([sys.executable, str(ROOT / "tools" / "make_photocraft_zip.py"), "--out", str(zip_dir)], check=True)
     import zipfile
 
-    archive = sorted(zip_dir.glob("openfill-photocraft-*.zip"))[-1]
+    archive = sorted(zip_dir.glob("roodini-photocraft-*.zip"))[-1]
     zipfile.ZipFile(archive).extractall(zip_dir)
     unpacked = zip_dir / archive.stem
 
     step("install")
-    env = dict(os.environ, OPENFILL_PYTHON=sys.executable)
+    env = dict(os.environ, ROODINI_PYTHON=sys.executable)
     if sys.platform == "win32":
         r = subprocess.run(
-            ["cmd", "/c", "Install OpenFill for PhotoCraft.cmd"],
+            ["cmd", "/c", "Install Roodini for PhotoCraft.cmd"],
             cwd=unpacked,
             env=env,
             input="\n",
@@ -123,11 +123,11 @@ def main() -> int:
         print("install failed:", r.returncode, missing)
         return 1
 
-    step("start OpenFill (it starts PhotoCraft)")
+    step("start Roodini (it starts PhotoCraft)")
     profile = default_profile()
     (profile / "companion.json").unlink(missing_ok=True)
-    run_env = dict(os.environ, OPENFILL_NO_BROWSER="1")
-    command = [sys.executable, str(boot)] if boot else [str(Path.home() / ".local" / "bin" / "openfill-photocraft")]
+    run_env = dict(os.environ, ROODINI_NO_BROWSER="1")
+    command = [sys.executable, str(boot)] if boot else [str(Path.home() / ".local" / "bin" / "roodini-photocraft")]
     companion = subprocess.Popen([*command, "--no-bar"], env=run_env)
     info = None
     for _ in range(240):
@@ -140,11 +140,11 @@ def main() -> int:
     log = profile / "companion.log"
     print(log.read_text(errors="replace")[-3000:] if log.is_file() else "(no companion.log)")
     if info is None:
-        print("OpenFill did not start")
+        print("Roodini did not start")
         return 1
     state: dict = {}
     for _ in range(60):  # the watcher's first look at PhotoCraft
-        req = urllib.request.Request(info["base"] + "/api/state", headers={"X-OpenFill-Key": info["key"]})
+        req = urllib.request.Request(info["base"] + "/api/state", headers={"X-Roodini-Key": info["key"]})
         with urllib.request.urlopen(req, timeout=30) as resp:
             state = json.loads(resp.read())
         if state["photocraft"].get("connected"):
@@ -158,13 +158,13 @@ def main() -> int:
     if not state["photocraft"].get("connected"):
         print("FAIL: the page does not see PhotoCraft")
         ok = False
-    if "OpenFill" not in entries:
-        print("FAIL: no OpenFill entries in Filter > Plug-ins")
+    if "Roodini" not in entries:
+        print("FAIL: no Roodini entries in Filter > Plug-ins")
         ok = False
     if first_run and not first_run_checks(info, state):
         ok = False
 
-    step("close PhotoCraft: OpenFill stops too")
+    step("close PhotoCraft: Roodini stops too")
     try:
         pc.call("app.quit")
     except Exception as err:  # noqa: BLE001 - the connection closes as it quits
@@ -173,7 +173,7 @@ def main() -> int:
         companion.wait(60)
     except subprocess.TimeoutExpired:
         companion.kill()
-        print("OpenFill did not stop after PhotoCraft closed")
+        print("Roodini did not stop after PhotoCraft closed")
         ok = False
 
     step("uninstall")
@@ -183,13 +183,13 @@ def main() -> int:
                 sys.executable,
                 "-c",
                 "import sys; sys.path.insert(0, sys.argv[1]); "
-                "from openfill_photocraft.install import main; raise SystemExit(main(['--uninstall']))",
+                "from roodini_photocraft.install import main; raise SystemExit(main(['--uninstall']))",
                 str(unpacked),
             ],
             check=True,
         )
     else:
-        subprocess.run([str(Path.home() / ".local" / "bin" / "openfill-photocraft-uninstall")], check=True)
+        subprocess.run([str(Path.home() / ".local" / "bin" / "roodini-photocraft-uninstall")], check=True)
     left = [str(p) for p in links if p.is_file() and install.MARKER in p.read_text(errors="replace")]
     if sys.platform == "win32":
         left = [str(p) for p in links if p.is_file()]

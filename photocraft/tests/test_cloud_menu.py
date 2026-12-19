@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import (
+    from roodini_photocraft import (
         cloud_catalog,
         cloud_menu,
         cloud_settings,

@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Security fixes go into the current OpenFill code for GIMP 3 (the
-`gimp3-port` line and the releases made from it).
+Security fixes apply to the current Roodini source for PhotoCraft and GIMP 3.
+
 
 ## Reporting a vulnerability
 

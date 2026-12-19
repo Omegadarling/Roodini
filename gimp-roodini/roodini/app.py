@@ -1,0 +1,1914 @@
+# OpenFill - generative fill for GIMP 3
+# Copyright (C) 2026 Beckett Harriman
+# SPDX-License-Identifier: Apache-2.0
+"""Orchestration: image in, backend request out, layers back in.
+
+The image editor is behind ``App.io``: GIMP's ``gimp_io`` (imported only when no
+other is given, since it needs ``gi``) or the PhotoCraft companion's bridge.
+Everything else here is plain Python.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from . import caption, comfy_setup, geometry, hardware, legacy, local_models, png, quality, ui_text, workflow
+from . import catalog as cat
+from .backend import (
+    FLUX3_KLEIN_EDIT_TEMPLATE,
+    H3_IMAGE_EDIT_TEMPLATE,
+    IDEOGRAM46_TEMPLATE,
+    MOSS_ANYPAINT_TEMPLATE,
+    MOSS_IMAGE_TEMPLATE,
+    QWEN21_EDIT_TEMPLATE,
+    SETTINGS_MENU,
+    Backend,
+    BackendError,
+    BackendUnavailable,
+    HealthStatus,
+    InpaintRequest,
+    ModelMissing,
+    ModelSpec,
+    Sampling,
+    Txt2ImgRequest,
+    edit_reference_options,
+    validate_edit_references,
+)
+from .backends.a1111 import A1111Backend
+from .backends.comfy import ComfyBackend
+from .comfy_api import ComfyApiError, ComfyClient, unsupported_gpu_line
+from .config import Paths, Settings, comfy_layout, comfy_problem, model_visible, supported_modes
+from .geometry import Rect
+from .log import get_logger
+from .progress import OverallProgress
+from .server import ServerManager, _split_host_port, port_answers
+from .sources import Source, get_source
+from .workflow import model_display_name
+
+NO_OPENCV_MESSAGE = (
+    "ComfyUI has no OpenCV, so this result started from a plain colour instead of the surrounding "
+    "picture and may not blend in (Generative Expand shows it most). "
+)
+NO_OPENCV_INSTALLING = (
+    "Roodini is now installing OpenCV into ComfyUI in the background (about 50 MB); run the same "
+    "operation again in a minute for a better result."
+)
+NO_OPENCV_MANUAL = (
+    "Install it into ComfyUI's Python (pip install opencv-python-headless), then run the same operation again."
+)
+
+# Model ids the old "fast"/"quality" choices meant without a catalog; with
+# one they resolve to the tier's installed default (catalog.TIER_PREFERENCE).
+LEGACY_CHOICES = {"fast": "sd15-inpainting", "quality": "sdxl-base"}
+MODEL_LIST_NODES = (
+    ("CheckpointLoaderSimple", "ckpt_name"),
+    ("UNETLoader", "unet_name"),
+    ("UnetLoaderGGUF", "unet_name"),
+    ("INPAINT_LoadInpaintModel", "model_name"),
+)
+
+
+class NothingSelected(BackendError):
+    """The command needs a selection and there is none."""
+
+
+class UnsupportedImage(BackendError):
+    """The image cannot take generated pixels as it is (indexed colors)."""
+
+
+INDEXED_MESSAGE = (
+    "This image uses indexed colors, which cannot hold generated pixels without destroying "
+    "them. Convert it with Image > Mode > RGB (or Grayscale) and run the command again."
+)
+NO_SELECTION_MESSAGE = (
+    "Nothing is selected. Select the area to fill first (for example with the Rectangle or "
+    "Free Select tool), then run Generative Fill again. To regenerate the whole image, use "
+    "Select > All."
+)
+
+
+GENERATE_SIZE = (1024, 1024)  # Generate's picture when no image is open and no size was given
+
+
+def _layer_name(kind: str, prompt: str) -> str:
+    text = " ".join(prompt.split())[:48].strip()
+    return f"{kind}: {text}" if text else kind
+
+
+class App:
+    def __init__(self, interactive: bool = True, io: Any = None, runner_cls: Any = None) -> None:
+        # interactive=False (scripts, batch): no progress window, so a failure never waits for a click
+        self.interactive = interactive
+        # The image editor: GIMP's gimp_io by default; the PhotoCraft companion passes its own
+        # module with the same functions (export_region, insert_results, resize_canvas, ...).
+        if io is None:
+            from . import gimp_io as io
+        if runner_cls is None:
+            from .runner import Runner
+
+            runner_cls = Runner
+        self.io = io
+        self.runner_cls = runner_cls
+        self._opencv_noted = False
+        self._device_checked = False
+        self._source_lock = threading.RLock()
+        self.job_options: dict[str, Any] = {}  # what the running job chose in place of saved settings (see choosing)
+        self.paths = Paths.for_profile(self.io.profile_dir()).ensure()
+        self.settings = Settings.load(self.paths.config)
+        if self.settings.remote_fibo:
+            self.settings.autostart = False
+            self.settings.backend = "comfyui"
+            self.settings.url = get_source(self.settings.fibo_source, self.settings.comfy_servers).url
+        self.log = get_logger(self.paths.log, debug=self.settings.debug)
+        if self.paths.migration:
+            self.log.info("rename: %s", self.paths.migration)
+        if self.settings.load_problem:
+            self.log.warning("settings: %s", self.settings.load_problem)
+            try:
+                self.io.message(self.settings.load_problem)
+            except Exception:  # noqa: BLE001 - the warning is in the log either way
+                pass
+        self.server = ServerManager(self.settings, self.paths, self.log)
+        self.plugin_dir = Path(__file__).resolve().parent.parent
+        self.remote_models = None
+        if self.settings.remote_fibo:
+            from .remote_models import RemoteModels
+
+            self.remote_models = RemoteModels(self.settings.url, source_label=self.source_label())
+            # No look at the remote computer here: one that does not answer must never hold up the editor's start.
+            # The first look happens on whoever asks first (the toolbars' own thread); every reader refreshes first.
+            self.catalog = []
+            return
+        try:
+            self.catalog = cat.load_merged(plugin_dir=self.plugin_dir, base=self.paths.base)
+        except cat.CatalogError as err:
+            self.log.warning("catalog unavailable: %s", err)
+            self.catalog = []
+        if self.catalog and self.settings.comfy_dir:
+            # The user's own SD 1.5 inpainting, SDXL and FLUX.1 Fill files in ComfyUI's folders.
+            try:
+                found, skipped = local_models.scan(self.models_root, self.catalog, self.paths.base)
+            except Exception as err:  # noqa: BLE001 - a broken folder must not hide the catalog
+                self.log.warning("own model files not scanned: %s", err)
+                found, skipped = [], []
+            self.catalog = cat.merge_entries(self.catalog, found)
+            for e in found:
+                self.log.debug("own model file: %s (%s)", e.files[0].dest, e.family)
+            for item in skipped:
+                self.log.info("model file not used: %s (%s)", item["file"], item["reason"])
+
+    # paths ---------------------------------------------------------------
+
+    @property
+    def models_root(self) -> Path:
+        return cat.default_models_root(self.settings.comfy_dir)
+
+    @property
+    def custom_nodes_dir(self) -> Path:
+        return cat.default_custom_nodes_dir(self.settings.comfy_dir)
+
+    # backend -------------------------------------------------------------
+
+    def source_label(self) -> str:
+        return get_source(self.settings.fibo_source, self.settings.comfy_servers).label
+
+    def select_source(self, source_id: str) -> Source:
+        """Persist a source and discard old-host state; the caller guards active operations.
+
+        No network work happens here. An explicit check connects/discovers the
+        chosen host, while an unavailable host stays selected without fallback.
+        The model preference is retained so it can be reused wherever available.
+        """
+        if not self.settings.remote_fibo:
+            raise BackendError("Backend source selection is only available in remote edit mode.")
+        source = get_source(source_id, self.settings.comfy_servers)
+        from .remote_models import RemoteModels
+
+        with self._source_lock:
+            selected = replace(self.settings, fibo_source=source.id, url=source.url, autostart=False, backend="comfyui")
+            try:
+                selected.save(self.paths.config)
+            except OSError as err:
+                raise BackendError(f"The source could not be saved: {err}") from err
+            # ServerManager holds this same settings instance.
+            self.settings.__dict__.update(selected.__dict__)
+            self.remote_models = RemoteModels(source.url, source_label=source.label)
+            self.catalog = []
+            self._active_backend = None
+            self._device_checked = False
+            try:
+                self.paths.models_cache.unlink(missing_ok=True)
+            except OSError as err:
+                self.log.warning("old model cache could not be removed: %s", err)
+        self.log.info("Edit source selected: %s at %s", source.label, source.url)
+        return source
+
+    def backend(self, progress=None, cancel=None) -> Backend:
+        url = self.server.ensure_running(progress, cancel)
+        timeout = float(self.settings.request_timeout or 0)
+        if self.settings.backend == "a1111":
+            return A1111Backend(url, timeout, self.log)
+        self._check_device(url)
+        backend = ComfyBackend(
+            url,
+            request_timeout=timeout,
+            logger=self.log,
+            models_root=None if self.settings.remote_fibo else self.models_root,
+            shared_queue=self.settings.remote_fibo,
+        )
+        self._active_backend = backend
+        return backend
+
+    def _check_device(self, url: str) -> None:
+        """Log the device ComfyUI computes on; when it is the processor, say so loudly
+        (once per backend start): every generation is then many times slower."""
+        if self._device_checked:
+            return
+        self._device_checked = True
+        try:
+            kind, desc = hardware.backend_device(ComfyClient(url, timeout=3).system_stats())
+        except (ComfyApiError, OSError, ValueError) as err:
+            self.log.info("backend device: unknown (%s)", err)
+            return
+        self.log.info("backend device: %s", desc or "none listed")
+        if kind == "gpu":
+            # PyTorch warns at start-up when it has no code for the card ("... with CUDA capability
+            # sm_61 is not compatible with the current PyTorch installation"); every job would then
+            # fail with a CUDA error. Say so before the first one.
+            warning = unsupported_gpu_line(self.server.server_log_tail(400))
+            if warning:
+                self.log.warning("ComfyUI's PyTorch does not support this graphics card: %s", warning)
+                self._warn_once("gpu-warned", warning, ui_text.unsupported_gpu_message(warning))
+            return
+        if kind != "cpu":
+            return
+        flags = " ".join(a for a in self.settings.extra_server_args.split() if a in ui_text.CPU_FLAGS)
+        self.log.warning("ComfyUI runs on the processor, not a graphics card (%s)", flags or "its PyTorch has no GPU")
+        self._warn_once("cpu-warned", desc, ui_text.cpu_backend_message(flags))
+
+    def _warn_once(self, prefix: str, detail: str, message: str) -> None:
+        """Show ``message`` once per backend start (a marker file named after ComfyUI's pid)."""
+        marker = self.paths.base / f"{prefix}-{self.server.read_state().get('server_pid', 0)}"
+        if marker.exists():
+            return
+        try:
+            marker.write_text(detail, encoding="utf-8")
+        except OSError:
+            pass
+        if threading.current_thread() is threading.main_thread():  # GIMP calls only from the main thread
+            self.io.message(message)
+
+    def refresh_models_cache(self, health: HealthStatus) -> None:
+        if not health.ok:
+            return
+        data = {
+            "updated": time.time(),
+            "checkpoints": health.checkpoints,
+            "fooocus_heads": health.fooocus_heads,
+            "fooocus_patches": health.fooocus_patches,
+            "inpaint_nodes": health.inpaint_nodes,
+            "version": health.version,
+        }
+        try:
+            self.paths.models_cache.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def server_model_files(self) -> list[str] | None:
+        """Model files the running server lists (None when it is not up)."""
+        if self.settings.backend != "comfyui":
+            return None
+        client = ComfyClient(self.server.url(), timeout=5)
+        if not client.is_alive(timeout=2.0):
+            return None
+        names: list[str] = []
+        for node, inp in MODEL_LIST_NODES:
+            try:
+                names += client.combo_options(node, inp)
+            except ComfyApiError:
+                pass
+        return names
+
+    # models --------------------------------------------------------------
+
+    def resolve_model(self, choice: str | None) -> tuple[cat.ModelEntry | None, ModelSpec]:
+        """Map a dialog choice ('active', a legacy tier or a catalog id) to a model."""
+        if self.settings.remote_fibo:
+            # The forced discovery also verifies availability. Checking the install first
+            # would run a second scan if the catalog expired during the previous render.
+            self.refresh_remote_models(force=True)
+            if not self.catalog:
+                raise BackendUnavailable(
+                    self.remote_models.error or f"ComfyUI on {self.source_label()} is unavailable."
+                )
+            model_id = self.active_model_id() if choice in (None, "", "active") else str(choice)
+            try:
+                entry = cat.by_id(self.catalog, model_id)
+            except cat.CatalogError:
+                raise ModelMissing(
+                    self.remote_models.error or f"Choose an available edit model on {self.source_label()}."
+                ) from None
+            return entry, cat.model_spec_for(entry)
+        self.require_backend_install()
+        choice = (choice or "active").strip()
+        if choice == "active":
+            model_id = self.active_model_id()
+            if not model_id:
+                raise ModelMissing(self._no_default_message())
+        elif choice in LEGACY_CHOICES:
+            model_id = self.tier_model_id(choice)
+        else:
+            model_id = choice
+        try:
+            entry = cat.by_id(self.catalog, model_id)
+        except cat.CatalogError:
+            if choice in LEGACY_CHOICES or not self.catalog:
+                return None, self.settings.model_for("quality" if choice == "quality" else "fast")
+            raise ModelMissing(f"unknown model '{model_id}'; pick one in {SETTINGS_MENU} > Models") from None
+        if not entry.runnable:
+            raise ModelMissing(
+                f"'{model_display_name(entry.name)}' is a companion file, not a model you can generate with"
+            )
+        status = cat.install_status(entry, self.models_root, self.custom_nodes_dir, self.catalog)
+        if status.missing_nodes and self._put_bundled_nodes(entry):
+            status = cat.install_status(entry, self.models_root, self.custom_nodes_dir, self.catalog)
+        if not status.installed:
+            if not self.has_model_for("fill"):
+                raise ModelMissing(cat.NO_MODEL_MESSAGE)
+            raise ModelMissing(
+                f"'{model_display_name(entry.name)}' is not downloaded yet. Open Filters > Roodini > Generative Fill "
+                "Settings > Models and press Download."
+            )
+        if status.missing_models:
+            raise ModelMissing(
+                f"'{model_display_name(entry.name)}' also needs {', '.join(status.missing_models)}; download it from the Models tab."
+            )
+        if status.missing_nodes:
+            raise ModelMissing(
+                f"'{model_display_name(entry.name)}' needs the custom node pack(s) {', '.join(status.missing_nodes)}; "
+                "press Install nodes in the Models tab."
+            )
+        self._fetch_missing_previews(entry)
+        return entry, cat.model_spec_for(entry, self.catalog, self.models_root)
+
+    def _put_bundled_nodes(self, entry: cat.ModelEntry) -> bool:
+        """Copy Roodini's own node pack (it ships with the plug-in) into ComfyUI when ``entry``
+        needs it and it is missing, e.g. in a ComfyUI the user already had. Only while ComfyUI is
+        not running yet: it loads node packs when it starts, and the supervisor puts the pack in
+        place before each start anyway. A ComfyUI that is already running would not see it; then
+        the Models tab's Install nodes (which restarts it) stays the way. True when copied."""
+        bundled = [n for n in entry.requires_nodes if n.bundled and cat.node_missing(self.custom_nodes_dir, n)]
+        if not bundled or self.settings.backend != "comfyui" or comfy_layout(self.settings.comfy_dir) is None:
+            return False
+        try:
+            if self.server.is_healthy():
+                return False
+            from . import downloads
+
+            for node in bundled:
+                downloads.install_bundled_node(node.folder, node.commit, self.custom_nodes_dir, self.log.info)
+        except (OSError, RuntimeError, ValueError) as err:
+            self.log.warning("Roodini's node pack not installed: %s", err)
+            return False
+        return True
+
+    def _fetch_missing_previews(self, entry: cat.ModelEntry) -> None:
+        """Queue the model's live-preview decoder (a few MB) when it is missing, e.g. for a model
+        downloaded before Roodini fetched them. The job runs anyway; the preview appears once it is there."""
+        missing = cat.missing_previews(entry, self.models_root)
+        if not missing or self.settings.backend != "comfyui":
+            return
+        try:
+            current = self.server.task_status().get("current") or {}
+            busy = [current, *self.server.pending_tasks()]
+            if any(
+                t.get("type") == "download"
+                and {f.get("dest") for f in t.get("files") or []} & {f.dest for f in missing}
+                for t in busy
+            ):
+                return
+            self.server.queue_task(
+                {
+                    "type": "download",
+                    "model_id": entry.id,
+                    "models_root": str(self.models_root),
+                    "use_token": False,
+                    "files": [
+                        {
+                            "url": f.url,
+                            "dest": f.dest,
+                            "size": f.size,
+                            "sha256": f.sha256,
+                            "gated": False,
+                            "optional": True,
+                            "role": f.role,
+                        }
+                        for f in missing
+                    ],
+                }
+            )
+            self.log.info("queued the live-preview file(s) %s", ", ".join(f.filename for f in missing))
+        except (OSError, ValueError) as err:
+            self.log.warning("could not queue the live-preview file: %s", err)
+
+    def profile_for(self, model: ModelSpec) -> geometry.ModelProfile:
+        if model.effective_template == FLUX3_KLEIN_EDIT_TEMPLATE:
+            return geometry.ModelProfile("flux3_klein", min_side=768, max_side=2048, min_context=256, multiple=16)
+        if model.effective_template == H3_IMAGE_EDIT_TEMPLATE:
+            return geometry.ModelProfile("h3_image", min_side=768, max_side=2048, min_context=256, multiple=32)
+        if model.effective_template == IDEOGRAM46_TEMPLATE:   # its removals; Generate sizes itself (txt2img_size)
+            return geometry.ModelProfile("ideogram46", min_side=768, max_side=2048, min_context=256, multiple=32)
+        if model.effective_template == MOSS_ANYPAINT_TEMPLATE:
+            return geometry.ModelProfile("moss_anypaint", min_side=768, max_side=1024, min_context=256, multiple=16)
+        if model.arch == "fibo2":
+            return geometry.ModelProfile("fibo2", min_side=768, max_side=1024, min_context=256, multiple=16)
+        if model.effective_template == QWEN21_EDIT_TEMPLATE:
+            return geometry.ModelProfile("qwen21", min_side=768, max_side=1024, min_context=256, multiple=32)
+        if model.effective_template in ("sdxl_edit", "sdxl_inpaint_edit"):
+            return geometry.ModelProfile("sdxl", min_side=768, max_side=1024, min_context=256, multiple=8)
+        base = geometry.PROFILES.get(model.arch, geometry.SD15)
+        if model.arch == "sd15":
+            max_side = self.settings.max_side_sd15
+        elif model.arch == "inpaint_model":
+            max_side = base.max_side
+        else:
+            max_side = self.settings.max_side_sdxl
+        return replace(base, max_side=max(base.min_side, int(max_side)))
+
+    def sampling(self, model: ModelSpec, variations: int, seed: int, denoise: float | None = None) -> Sampling:
+        steps, cfg = int(self.settings.steps), float(self.settings.cfg)
+        sampler, scheduler = self.settings.sampler, self.settings.scheduler
+        if model.effective_template == FLUX3_KLEIN_EDIT_TEMPLATE:
+            # The distilled model's published recipe: 16 Euler/simple steps at CFG 1.
+            steps, cfg, sampler, scheduler, denoise = 16, 1.0, "euler", "simple", 1.0
+        elif model.effective_template == H3_IMAGE_EDIT_TEMPLATE:
+            steps, cfg, sampler, scheduler, denoise = 6, 1.0, "euler", "simple", 1.0
+        elif model.effective_template == MOSS_ANYPAINT_TEMPLATE:
+            # The adapter's published recipe with the Base 8-step DMD2 distillation.
+            steps, cfg, sampler, scheduler, denoise = workflow.MOSS_ANYPAINT_STEPS, 1.0, "euler", "simple", 1.0
+        elif model.effective_template == MOSS_IMAGE_TEMPLATE:
+            # MOSS-Image's own text-to-image recipe.
+            steps, cfg, sampler = workflow.MOSS_IMAGE_STEPS, workflow.MOSS_IMAGE_CFG, workflow.MOSS_IMAGE_SAMPLER
+            scheduler, denoise = "simple", 1.0
+        elif model.effective_template == IDEOGRAM46_TEMPLATE:
+            # Ideogram 4.6's published recipe: 12 Euler steps without guidance. Its graph takes the schedule from
+            # the model's own scheduler node, so the name here is not used.
+            steps, cfg, sampler, scheduler, denoise = workflow.IDEOGRAM46_STEPS, 1.0, "euler", "simple", 1.0
+        elif model.arch == "fibo2":
+            turbo = "turbo" in model.unet.lower()
+            cfg, sampler, scheduler, steps = (1.0 if turbo else 5.0), "euler", "simple", (4 if turbo else 30)
+            denoise = 1.0
+        elif model.effective_template == QWEN21_EDIT_TEMPLATE:
+            # Stock ComfyUI Qwen Image 2.1 Edit uses 25 Euler/simple steps.
+            # The Lightning variant supplies its own four-sigma schedule.
+            steps, cfg, sampler, scheduler, denoise = (4 if model.qwen21_lightning else 25), 1.0, "euler", "simple", 1.0
+        elif model.effective_template in ("sdxl_edit", "sdxl_inpaint_edit"):
+            cfg, sampler, scheduler, steps = 6.0, "dpmpp_2m", "karras", 25
+            if denoise is None:
+                denoise = 0.75 if model.effective_template == "sdxl_edit" else 1.0
+        elif model.arch == "flux":
+            cfg, sampler, scheduler, steps = 30.0, "euler", "normal", max(20, min(steps, 30))
+        elif model.effective_template == "sdxl_eraser":
+            # RORem's own settings: no classifier-free guidance, 15 to 50 steps.
+            cfg, sampler, scheduler, steps = 1.0, "euler", "normal", max(20, min(steps, 30))
+        elif model.arch == "qwen_image":
+            cfg, sampler, scheduler, steps = 2.5, "euler", "simple", max(20, min(steps, 30))
+        batch = 1 if model.prompt_free else max(1, min(8, int(variations)))
+        return Sampling(
+            steps=steps,
+            cfg=cfg,
+            sampler=sampler,
+            scheduler=scheduler,
+            denoise=float(self.settings.denoise if denoise is None else denoise),
+            seed=int(seed),
+            batch=batch,
+        )
+
+    def require_backend_install(self) -> None:
+        """With the managed ComfyUI backend, a missing ComfyUI folder is the real
+        problem; report it before any model check (which would otherwise say a
+        model is missing). A server that answers anyway (started by hand) is fine."""
+        if self.settings.remote_fibo:
+            self.refresh_remote_models()
+            if not self.catalog:
+                raise BackendUnavailable(
+                    self.remote_models.error or f"ComfyUI on {self.source_label()} is unavailable."
+                )
+            return
+        if self.settings.backend != "comfyui" or comfy_layout(self.settings.comfy_dir) is not None:
+            return
+        if ComfyClient(self.server.url(), timeout=3).is_alive(timeout=2.0):
+            return
+        raise BackendUnavailable(
+            f"{comfy_problem(self.settings.comfy_dir)} Set the ComfyUI folder in {SETTINGS_MENU}, "
+            "or install ComfyUI there (see the README, Install)."
+        )
+
+    def model_rows(self, server_files: list[str] | None = None) -> list[dict]:
+        self.require_backend_install()
+        active = self.active_model_id()
+        rows = []
+        for e in self.catalog:
+            max_references, reference_syntax = edit_reference_options(e.template)
+            gen_limit, gen_syntax = workflow.generate_reference_options(e) if "txt2img" in e.capabilities else (0, "")
+            st = (
+                cat.InstallStatus(True, seen_by_server=True)
+                if self.settings.remote_fibo
+                else cat.install_status(e, self.models_root, self.custom_nodes_dir, self.catalog, server_files)
+            )
+            label = st.label
+            if label == "Available" and e.gated and not self.settings.hf_token:
+                label = "Needs token"
+            rows.append(
+                {
+                    "id": e.id,
+                    "name": e.name,
+                    "tier": e.tier,
+                    "status": label,
+                    "installed": st.installed,
+                    "size": cat.human_size(e.total_size),
+                    "bytes": e.total_size,
+                    "license": e.license_name,
+                    "license_url": e.license_url,
+                    "page": e.page,
+                    "source": "existing checkpoint"
+                    if self.settings.remote_fibo and e.arch == "sdxl"
+                    else ("first-party" if e.source_type == "first-party" else "community quant"),
+                    "uploader": e.uploader,
+                    "gated": e.gated,
+                    "runnable": e.runnable,
+                    "active": e.id == active,
+                    "min_vram_gb": e.min_vram_gb,
+                    "missing_nodes": st.missing_nodes,
+                    "missing_models": st.missing_models,
+                    "partial": st.partial,
+                    "capabilities": list(e.capabilities),
+                    "removal_label": (
+                        {
+                            "fibo2_edit": "Rebuild background (FIBO Dev)",
+                            "lama_rmbg": "LaMa (Big-LaMa)",
+                            "sdxl_eraser": "RORem (SDXL removal)",
+                            QWEN21_EDIT_TEMPLATE: "Qwen Image 2.1 Lightning",
+                            H3_IMAGE_EDIT_TEMPLATE: "MiniMax H3 Image",
+                            MOSS_ANYPAINT_TEMPLATE: "MOSS AnyPaint",
+                            FLUX3_KLEIN_EDIT_TEMPLATE: "FLUX 3 Image Klein",
+                        }.get(e.template, "")
+                        if self.settings.remote_fibo and "remove" in e.capabilities
+                        else ""
+                    ),
+                    "template": e.template or "",
+                    "max_references": max_references,
+                    "reference_syntax": reference_syntax,
+                    "generateReferenceLimit": gen_limit,
+                    "generateReferenceSyntax": gen_syntax,
+                    "supportedModes": supported_modes(e.capabilities, remote=self.settings.remote_fibo),
+                    "visibleModes": getattr(self.settings, "model_modes", {}).get(e.id),
+                    "visible": e.id not in self.settings.hidden_models,
+                    "seen_by_server": st.seen_by_server,
+                    "remote": self.settings.remote_fibo,
+                }
+            )
+        return rows
+
+    def set_active(self, model_id: str) -> cat.ModelEntry:
+        if self.settings.remote_fibo and not self.catalog:
+            self.refresh_remote_models()  # nothing read from the computer yet (App() no longer looks at it)
+        entry = cat.by_id(self.catalog, model_id)
+        if self.settings.remote_fibo and "fill" not in entry.capabilities:
+            raise ModelMissing("Choose removal models in the Remove panel.")
+        if not entry.runnable:
+            raise ModelMissing(f"'{model_display_name(entry.name)}' cannot be the active model (companion file)")
+        self.settings.active_model = model_id
+        self._save_settings()
+        self.log.info("active model set to %s", model_id)
+        return entry
+
+    def save_token(self, token: str) -> None:
+        self.settings.hf_token = token.strip()
+        self._save_settings()
+
+    def _save_settings(self) -> None:
+        """Save, turning a refused or failed write into a message the user can act on."""
+        try:
+            self.settings.save(self.paths.config)
+        except OSError as err:
+            self.log.error("settings not saved: %s", err)
+            raise BackendError(f"The settings could not be saved: {err}") from err
+
+    def has_model_for(self, operation: str) -> bool:
+        """True when a downloaded model can run ``operation`` (fill, expand, txt2img, remove, edit)."""
+        return bool(self.installed_models(operation))
+
+    def installed_models(self, operation: str = "remove") -> list[cat.ModelEntry]:
+        """Installed models that can run ``operation`` ("remove" lists every runnable one)."""
+        if self.settings.remote_fibo:
+            self.refresh_remote_models()
+            return [e for e in self.catalog if operation in e.capabilities]
+        return cat.runnable_installed(self.catalog, self.models_root, self.custom_nodes_dir, operation)
+
+    def active_model_id(self) -> str:
+        """The model a dialog's "active model" means: the one set active by hand,
+        else the automatic default among the installed models ("" for none)."""
+        if self.settings.remote_fibo:
+            self.refresh_remote_models()
+            ids = [e.id for e in self.catalog if "fill" in e.capabilities]
+            if self.settings.active_model.startswith("remote-fibo2-") and self.settings.active_model.endswith(
+                "-heretic"
+            ):
+                # An unavailable optional encoder must not silently become the
+                # original encoder when changing hosts or refreshing the list.
+                return self.settings.active_model
+            return self.settings.active_model if self.settings.active_model in ids else (ids[0] if ids else "")
+        return cat.effective_active(self.catalog, self.models_root, self.custom_nodes_dir, self.settings.active_model)
+
+    def refresh_remote_models(self, force: bool = False) -> None:
+        with self._source_lock:
+            remote = self.remote_models
+        if remote is not None:
+            entries = remote.refresh(force=force)
+            with self._source_lock:
+                # A slow response from the previously selected host must not
+                # replace the new host's catalog after a source switch.
+                if self.remote_models is remote:
+                    self.catalog = entries
+
+    def _require_local_management(self) -> None:
+        if self.settings.remote_fibo:
+            raise BackendError(f"Models and ComfyUI are managed on {self.source_label()}. Roodini only submits edits.")
+
+    def tier_model_id(self, tier: str, operation: str = "fill") -> str:
+        """The installed default of ``tier`` (fast, quality, remove), else the
+        tier's first choice (so the error names the model to download)."""
+        best = cat.tier_default(self.installed_models(), tier, operation)
+        return best.id if best is not None else cat.TIER_PREFERENCE[tier][0]
+
+    def _no_default_message(self) -> str:
+        opt_in = [e for e in self.installed_models() if cat.is_opt_in(e)]
+        if opt_in:
+            return (
+                f"'{model_display_name(opt_in[0].name)}' is only used when you pick it: choose it in the Model "
+                f"list or press Set active in {SETTINGS_MENU} > Models."
+            )
+        return cat.NO_MODEL_MESSAGE
+
+    def queue_download(self, model_id: str, include_dependencies: bool = True) -> list[str]:
+        self._require_local_management()
+        entry = cat.by_id(self.catalog, model_id)
+        if cat.gated_files_missing(entry, self.models_root) and not self.settings.hf_token:
+            pages = ", ".join(cat.login_pages(entry, self.models_root)) or entry.page
+            raise ModelMissing(
+                f"'{model_display_name(entry.name)}' needs a free Hugging Face login: accept the license at {pages} "
+                "and paste your access key in the Models tab (the Download button shows the steps)."
+            )
+        self.models_root.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(self.models_root).free
+        need = sum(f.size or 0 for f in entry.files if not cat.file_installed(self.models_root, f))
+        if need and free < need + 512 * 1024 * 1024:
+            raise ModelMissing(
+                f"not enough disk space for '{model_display_name(entry.name)}': needs {cat.human_size(need)}, {cat.human_size(free)} free"
+            )
+        ids = []
+        if include_dependencies:
+            for dep in entry.requires_models:
+                if cat.installed_stand_in(entry, dep, self.catalog, self.models_root) is None:
+                    ids += self.queue_download(dep, include_dependencies=False)
+        task = {
+            "type": "download",
+            "model_id": entry.id,
+            "models_root": str(self.models_root),
+            "use_token": entry.gated,
+            "files": [
+                {
+                    "url": f.url,
+                    "dest": f.dest,
+                    "size": f.size,
+                    "sha256": f.sha256,
+                    "gated": f.gated,
+                    "optional": f.optional,
+                    "role": f.role,
+                }
+                for f in entry.files
+            ],
+        }
+        ids.append(self.server.queue_task(task))
+        return ids
+
+    def queue_node_install(self, model_id: str) -> str | None:
+        self._require_local_management()
+        entry = cat.by_id(self.catalog, model_id)
+        layout = comfy_layout(self.settings.comfy_dir)
+        if layout is None:
+            raise ModelMissing(f"ComfyUI was not found at '{self.settings.comfy_dir}'")
+        nodes = [n for n in entry.requires_nodes if cat.node_missing(self.custom_nodes_dir, n)]
+        if not nodes:
+            return None
+        task = {
+            "type": "install_nodes",
+            "model_id": entry.id,
+            "custom_nodes_dir": str(self.custom_nodes_dir),
+            "python": str(layout["python"]),
+            "restart_backend": True,
+            "nodes": [{"repo": n.repo, "folder": n.folder, "commit": n.commit} for n in nodes],
+        }
+        return self.server.queue_task(task)
+
+    def queue_opencv_install(self) -> str | None:
+        """Queue the pinned OpenCV for ComfyUI's interpreter, unless it is already queued or running."""
+        self._require_local_management()
+        layout = comfy_layout(self.settings.comfy_dir) if self.settings.comfy_dir else None
+        packages = list(comfy_setup.load_manifest().pip)
+        if layout is None or not packages:
+            return None
+        current = self.server.task_status().get("current") or {}
+        if current.get("type") == "install_pip" or any(
+            t.get("type") == "install_pip" for t in self.server.pending_tasks()
+        ):
+            return None
+        return self.server.queue_task({"type": "install_pip", "python": str(layout["python"]), "packages": packages})
+
+    def _after_generation(self, result) -> None:
+        """Tell the user, once per run, when the result was made without OpenCV, and fix that."""
+        if result.info.get("prefill_fallback") != "no-opencv" or self._opencv_noted:
+            return
+        self._opencv_noted = True  # once per run: a multi-round expand falls back in every round
+        try:
+            queued = self.queue_opencv_install()
+        except (OSError, ValueError) as err:
+            self.log.warning("could not queue the OpenCV install: %s", err)
+            queued = None
+        self.io.message(NO_OPENCV_MESSAGE + (NO_OPENCV_INSTALLING if queued else NO_OPENCV_MANUAL))
+
+    def nodes_to_install(self, model_id: str) -> list[cat.NodeSpec]:
+        entry = cat.by_id(self.catalog, model_id)
+        return [n for n in entry.requires_nodes if cat.node_missing(self.custom_nodes_dir, n)]
+
+    def remove_model(self, model_id: str) -> str:
+        self._require_local_management()
+        entry = cat.by_id(self.catalog, model_id)
+        shared = {
+            f.dest
+            for e in self.catalog
+            if e.id != model_id
+            for f in e.files
+            if cat.install_status(e, self.models_root, None).installed
+        }
+        files = [f.dest for f in entry.files if f.dest not in shared]
+        task = {"type": "remove", "model_id": entry.id, "models_root": str(self.models_root), "files": files}
+        return self.server.queue_task(task)
+
+    def open_models_folder(self) -> None:
+        _open_folder(self.models_root)
+
+    def open_log_folder(self) -> None:
+        """The folder with roodini.log and comfyui.log (ComfyUI's console output)."""
+        _open_folder(self.paths.base)
+
+    def task_status(self) -> dict:
+        return self.server.task_status()
+
+    # ComfyUI setup -------------------------------------------------------
+
+    def comfy_ready(self) -> bool:
+        """True when a ComfyUI folder is configured and usable, or a server already answers."""
+        if self.settings.remote_fibo:
+            self.refresh_remote_models()
+            return bool(self.catalog)
+        if self.settings.backend != "comfyui" or comfy_layout(self.settings.comfy_dir) is not None:
+            return True
+        return ComfyClient(self.server.url(), timeout=3).is_alive(timeout=2.0)
+
+    def reload_settings(self) -> None:
+        """Re-read config.json (the setup task changes comfy_dir in another process)."""
+        fresh = Settings.load(self.paths.config, backup=False)
+        with self._source_lock:
+            self.settings.__dict__.update(fresh.__dict__)
+            if self.settings.remote_fibo:
+                from .remote_models import RemoteModels
+
+                source = get_source(self.settings.fibo_source, self.settings.comfy_servers)
+                self.settings.autostart = False
+                self.settings.backend = "comfyui"
+                self.settings.url = source.url
+                if self.remote_models is None or self.remote_models.url != source.url:
+                    self.remote_models = RemoteModels(source.url, source_label=source.label)
+                    self.catalog = []
+                    self._active_backend = None
+                    self._device_checked = False
+
+    def use_comfy_dir(self, path: str) -> None:
+        """Make ``path`` the ComfyUI folder; raises ``BackendError`` when it holds no ComfyUI."""
+        self._require_local_management()
+        if comfy_layout(path) is None:
+            raise BackendError(
+                f"{comfy_problem(path)} Choose the folder that holds python_embeded and ComfyUI "
+                "(the unpacked ComfyUI_windows_portable folder), or a ComfyUI checkout that holds main.py "
+                "and a venv (or .venv) folder."
+            )
+        self.settings.comfy_dir = str(path)
+        self._save_settings()
+
+    def found_comfy(self) -> list[comfy_setup.Candidate]:
+        """ComfyUI installs already on this PC (see comfy_setup.detect_comfy)."""
+        return comfy_setup.detect_comfy()
+
+    def setup_preflight(self, install_dir: Path) -> tuple[comfy_setup.SetupManifest, comfy_setup.Preflight]:
+        """The pinned manifest and the pre-download checks for ``install_dir``."""
+        manifest = comfy_setup.load_manifest()
+        hw = hardware.detect(install_dir)
+        host, port = _split_host_port(self.settings.url)
+        return manifest, comfy_setup.preflight(
+            manifest,
+            hw,
+            comfy_setup.video_controller_names(),
+            hw.disk_free_bytes,
+            install_dir,
+            port,
+            port_answers(host, port, timeout=0.5),
+        )
+
+    def queue_comfy_setup(
+        self, install_dir: Path, cpu: bool = False, older_gpu: bool = False, amd: bool = False
+    ) -> str:
+        """Queue the download and install of the pinned ComfyUI as a background task (``amd``:
+        ComfyUI's build for AMD cards; ``older_gpu``: the build for older NVIDIA cards)."""
+        self._require_local_management()
+        return self.server.queue_task(
+            {
+                "type": "setup_comfy",
+                "install_dir": str(install_dir),
+                "cpu": bool(cpu),
+                "older_gpu": bool(older_gpu),
+                "amd": bool(amd),
+            }
+        )
+
+    # features ------------------------------------------------------------
+
+    REMOVAL_PROMPT = (
+        "seamless continuation of the surrounding background, same material, texture, "
+        "lighting and color as the area around it, nothing added"
+    )
+    REMOVAL_NEGATIVE = "object, button, logo, text, watermark, person, blurry, smudge, artifacts, seam"
+    # Qwen Image 2.1's removal: the host's guide (``io.removal_locator``) shows the object's place cleared and outlined
+    # in red. With the object only tinted red, Qwen left it in place far more often.
+    QWEN_REMOVAL_PROMPT = (
+        "Edit the first photograph. The second photograph outlines the place of the unwanted foreground object in red and "
+        "shows that place cleared. Remove the object inside the red outline completely from the first photograph, revealing "
+        "the scene behind it. Continue the existing background surfaces, shapes, edges and lighting across the gap. "
+        "The red outline is only a guide and must not appear in the result. Return the clean photograph."
+    )
+
+    def removal_model_available(self) -> cat.ModelEntry | None:
+        """An installed prompt-free removal model (LaMa/MAT), best first."""
+        # LaMa first: on the judged removal cases it won 19 of 33 against MAT and
+        # almost never invents an object; MAT invents glyphs and figures.
+        for mid in cat.REMOVE_PREFERENCE:
+            if not model_visible(self.settings, mid, "remove"):
+                continue
+            try:
+                entry = cat.by_id(self.catalog, mid)
+            except cat.CatalogError:
+                continue
+            st = cat.install_status(entry, self.models_root, self.custom_nodes_dir, self.catalog)
+            if st.installed and not st.missing_nodes:
+                return entry
+        return None
+
+    def _is_default_choice(self, choice: str | None) -> bool:
+        """True for "active", a legacy tier, or the active model itself (PhotoCraft's menus
+        name it by id): the choices that mean "the default model", not a pick by hand."""
+        choice = (choice or "active").strip()
+        if choice == "active" or choice in LEGACY_CHOICES:
+            return True
+        try:
+            return choice == self.active_model_id()
+        except Exception:  # noqa: BLE001 - no catalog or ComfyUI folder: treat as a pick
+            return False
+
+    def expand_suggestion(self, model_choice: str) -> tuple[cat.ModelEntry, cat.ModelEntry] | None:
+        """(picked, better) when the Expand default is installed and is not the
+        model picked; None otherwise. The pick is always respected unless the
+        user agrees to the switch."""
+        entry, _model = self.resolve_model(model_choice)
+        try:
+            installed = cat.runnable_installed(self.catalog, self.models_root, self.custom_nodes_dir, "expand")
+        except Exception:  # noqa: BLE001 - no suggestion when the catalog cannot be read
+            return None
+        best = cat.expand_suggestion([e for e in installed if model_visible(self.settings, e.id, "edit")], entry)
+        return (entry, best) if best is not None else None
+
+    def removal_fallback(self, model_choice: str) -> str:
+        """Model for a removal (empty prompt or Remove object) when no LaMa/MAT
+        is installed: the chosen model, unless it is FLUX or Qwen (they repaint
+        the object they were asked to remove); then the Fast, else the Quality
+        default. Raises ModelMissing when only opt-in models are installed."""
+        try:
+            entry, _model = self.resolve_model(model_choice)
+        except ModelMissing:
+            return model_choice  # resolve_model reports the real problem again
+        if entry is None or not cat.is_opt_in(entry):
+            return model_choice
+        best = cat.removal_substitute(
+            [e for e in self.installed_models() if model_visible(self.settings, e.id, "remove")], entry
+        )
+        if best is None:
+            raise ModelMissing(
+                f"Removing an object needs LaMa (0.2 GB) or another fill model, not "
+                f"'{model_display_name(entry.name)}'. Download LaMa in {SETTINGS_MENU} > Models."
+            )
+        self.log.info("fill: removal not sent to %s -> using %s", entry.id, best.id)
+        return best.id
+
+    def option(self, name: str):
+        """A setting as the running job sees it: the job's own choice where it made one, else what is
+        saved. Automatic decides the settings its results were rated with; nothing it chooses is saved."""
+        return (getattr(self, "job_options", None) or {}).get(name, getattr(self.settings, name))
+
+    @contextmanager
+    def choosing(self, **options):
+        """Jobs run inside the ``with`` see ``options`` in place of the saved settings of those names."""
+        before = getattr(self, "job_options", None) or {}
+        self.job_options = {**before, **options}
+        try:
+            yield self
+        finally:
+            self.job_options = before
+
+    def _job_padding(self, removal: bool, prompt_free: bool) -> float:
+        """How much of the picture around the selection a fill sees, as a share of the selection's size: the job's
+        ``context_padding`` where it chose one (Automatic gives Qwen a tight crop round a drawn box), else the usual."""
+        chosen = (getattr(self, "job_options", None) or {}).get("context_padding")
+        return float(chosen) if chosen is not None else geometry.fill_padding(removal, prompt_free)
+
+    def generative_fill(
+        self,
+        image,
+        prompt: str,
+        negative: str,
+        variations: int,
+        strength: float | None,
+        seed: int,
+        model_choice: str,
+        remove: bool = False,
+        as_picked: bool = False,
+        *,
+        reference_images: tuple[bytes, ...] = (),
+    ) -> list:
+        # ``as_picked``: ``model_choice`` was picked by hand for this job (a Remove menu), so it
+        # is used even when it is also the active model.
+        # Checked before anything else (no backend start, no model lookup): without a
+        # selection there is nothing to fill, and filling the whole image is never
+        # what was meant.
+        self._check_image(image)
+        remote_removal = self.settings.remote_fibo and remove
+        if self.settings.remote_fibo and not remove and not prompt.strip():
+            raise BackendError("Describe the desired edit or choose Remove to erase an object.")
+        reference_images = tuple(reference_images)
+        if reference_images and (remove or not prompt.strip()):
+            raise BackendError("Reference images require a prompted edit.")
+        selection = self.io.selection_rect(image)
+        if selection is None:
+            self.log.info("fill: refused, nothing selected")
+            raise NothingSelected(NO_SELECTION_MESSAGE)
+        if (
+            not remote_removal
+            and (remove or not prompt.strip())
+            and not as_picked
+            and self._is_default_choice(model_choice)
+        ):
+            # Remove object, or an empty prompt, with the default model: LaMa (then MAT)
+            # whenever one is installed; generation checkpoints (SDXL in 10 of 13 judged
+            # cases) repaint the object they were asked to remove. A model picked by
+            # hand is used as picked: any installed model can remove.
+            removal = self.removal_model_available()
+            if removal is not None:
+                self.log.info("fill: %s -> using %s", "Remove object" if remove else "empty prompt", removal.id)
+                model_choice = removal.id
+            else:
+                model_choice = self.removal_fallback(model_choice)
+                self.log.info(
+                    "fill: removal requested but no LaMa/MAT installed; using %s with a background prompt",
+                    model_choice,
+                )
+        entry, model = self.resolve_model(model_choice)
+        try:
+            validate_edit_references(model.effective_template, len(reference_images))
+        except ValueError as err:
+            raise BackendError(str(err)) from err
+        selection_edit = model.effective_template in workflow.SELECTION_EDIT_TEMPLATES
+        fibo_edit = model.effective_template == "fibo2_edit"
+        rebuild_background = remote_removal and fibo_edit
+        qwen_removal = remote_removal and model.qwen21_lightning
+        h3_removal = remote_removal and model.effective_template == H3_IMAGE_EDIT_TEMPLATE
+        moss_removal = remote_removal and model.effective_template == MOSS_ANYPAINT_TEMPLATE
+        flux3_removal = remote_removal and model.effective_template == FLUX3_KLEIN_EDIT_TEMPLATE
+        ideogram_removal = remote_removal and model.effective_template == IDEOGRAM46_TEMPLATE
+        if entry is not None and not model_visible(self.settings, entry.id, "remove" if remove else "edit"):
+            if remove:
+                raise BackendError("This removal model is hidden. Choose a visible method.")
+            raise BackendError("This model is hidden in Edit. Choose a visible model.")
+        if remote_removal and (
+            entry is None
+            or "remove" not in entry.capabilities
+            or model.effective_template
+            not in (
+                "fibo2_edit",
+                "lama_rmbg",
+                "sdxl_eraser",
+                QWEN21_EDIT_TEMPLATE,
+                H3_IMAGE_EDIT_TEMPLATE,
+                MOSS_ANYPAINT_TEMPLATE,
+                FLUX3_KLEIN_EDIT_TEMPLATE,
+                IDEOGRAM46_TEMPLATE,
+            )
+        ):
+            raise BackendError("Choose an available removal model in Remove.")
+        if self.settings.remote_fibo and not remove and entry is not None and "fill" not in entry.capabilities:
+            raise BackendError("Use this model from Remove.")
+        # Options saved while this job runs apply to the next edit. Freeze all
+        # context/mode/blend values before exporting pixels or entering inference.
+        fibo_mode = self.option("fibo_edit_mode")
+        fibo_context_mode = self.option("fibo_context_mode")
+        fibo_context_percent = float(self.option("fibo_context_percent"))
+        boundary_strength = (
+            float(self.option("fibo_boundary_strength")) / 100.0
+            if fibo_edit and self.option("fibo_boundary_match")
+            else 0.0
+        )
+        auto_feather = self.option("auto_feather")
+        if remote_removal:
+            auto_feather = False
+            boundary_strength = 0.0
+        if rebuild_background:
+            # Start reconstruction from a clean plate and expose only the captured mask.
+            # Keep the captured selection edge, including any artist-applied feather.
+            fibo_mode, fibo_context_mode, fibo_context_percent = "background", "local", 100.0
+            boundary_strength, auto_feather = 0.0, False
+        auto_feather_percent = self.option("auto_feather_percent")
+        if strength is None:
+            strength = self.sampling(model, variations, seed).denoise
+        profile = self.profile_for(model)
+        full = self.io.image_rect(image)
+        target = selection
+        removal_intent = remove or not prompt.strip() or model.prompt_free or model.eraser
+        refine = (
+            not remote_removal
+            and bool(self.settings.refine)
+            and model.effective_template in workflow.REFINE_TEMPLATES
+            and float(self.settings.refine_denoise) > 0
+        )
+        plan = geometry.plan_fill(
+            target,
+            full,
+            profile,
+            model.arch,
+            removal_intent,
+            (fibo_context_percent / 100.0 if fibo_edit else self._job_padding(removal_intent, model.prompt_free)),
+            refine=refine,
+            layout=False if selection_edit or remote_removal else float(self.settings.tile_denoise) < 1.0,
+            layout_min_scale=float(self.settings.layout_min_scale),
+            # Erasers work at full image resolution, in tiles of their own working size.
+            min_scale=0.0 if selection_edit or remote_removal else (1.0 if model.eraser else None),
+        )
+        if model.effective_template == "lama_rmbg":
+            plan = geometry.plan_native_removal(target, full)
+            width, height = plan.context.size
+            scale = min(1.0, 1536 / max(width, height))
+            plan = replace(
+                plan, work=geometry.WorkingSize(max(1, round(width * scale)), max(1, round(height * scale)), scale)
+            )
+        elif model.native_lama:
+            # LaMa at the image's own pixels: Roodini's node fits it to the graphics memory.
+            plan = geometry.plan_native_removal(target, full)
+        elif model.prompt_free and int(self.settings.removal_tile) > 0:
+            tiled = geometry.plan_removal(
+                target, full, int(self.settings.removal_tile), int(self.settings.removal_tile_overlap)
+            )
+            plan = tiled or plan
+        ctx, ws = plan.context, plan.work
+        strip = (getattr(self, "job_options", None) or {}).get("context_rect")
+        if strip is not None:
+            # The job chose its own crop: an outpaint's empty band with the picture beside it (the usual padding goes
+            # by the selection's longer side, which makes a thin band's crop most of the canvas, sampled far below
+            # the picture's own resolution). Each model's working size follows from it below.
+            ctx = geometry.Rect(*(int(value) for value in strip)).intersect(full)
+            if not ctx.contains(target):
+                raise BackendError("The chosen context does not hold the selection.")
+            ws = geometry.working_size(ctx.width, ctx.height, profile)
+            plan = replace(plan, context=ctx, work=ws, tiles=(), refine_tiles=(), layout=False)
+        if fibo_edit:
+            if fibo_context_mode == "full" and strip is None:
+                ctx = full
+            # Both FIBO edit modes use the native ~1MP reference dimensions.
+            # Pre-resizing without cropping keeps multi-reference guides aligned.
+            ww, wh = workflow.fibo_trained_size(ctx.width, ctx.height)
+            ws = geometry.WorkingSize(ww, wh, min(ww / ctx.width, wh / ctx.height))
+            plan = replace(plan, context=ctx, work=ws)
+        elif model.effective_template == QWEN21_EDIT_TEMPLATE:
+            ww, wh = workflow.qwen21_reference_size(ctx.width, ctx.height)
+            ws = geometry.WorkingSize(ww, wh, min(ww / ctx.width, wh / ctx.height))
+        elif model.effective_template == FLUX3_KLEIN_EDIT_TEMPLATE:
+            ww, wh = workflow.flux3_klein_size(ctx.width, ctx.height)
+            ws = geometry.WorkingSize(ww, wh, min(ww / ctx.width, wh / ctx.height))
+        elif model.effective_template == H3_IMAGE_EDIT_TEMPLATE:
+            ww, wh = workflow.h3_image_size(ctx.width, ctx.height)
+            ws = geometry.WorkingSize(ww, wh, min(ww / ctx.width, wh / ctx.height))
+        elif model.effective_template == IDEOGRAM46_TEMPLATE:
+            ww, wh = workflow.ideogram46_removal_size(ctx.width, ctx.height)
+            ws = geometry.WorkingSize(ww, wh, min(ww / ctx.width, wh / ctx.height))
+        elif model.effective_template == MOSS_ANYPAINT_TEMPLATE:
+            ww, wh = workflow.moss_anypaint_size(ctx.width, ctx.height)
+            ws = geometry.WorkingSize(ww, wh, min(ww / ctx.width, wh / ctx.height))
+        mp = geometry.mask_params(
+            target,
+            ws.scale,
+            self.settings.grow_percent,
+            self.settings.feather_percent,
+            self.settings.grow,
+            self.settings.feather,
+        )
+        layer_grow = geometry.layer_mask_grow(mp, removal_intent)
+        color_match = geometry.color_match_strength(target, ctx, full, removal_intent)
+        prefill_style, prefill_mode = geometry.prefill_for(removal_intent, strength, model.arch)
+        if selection_edit or remote_removal:
+            layer_grow, color_match = 0, 0.0
+        if model.prompt_free:
+            prompt, negative = "", ""
+        elif model.eraser:
+            # Erase-trained: their own prompt (what the user typed is not used).
+            prompt, negative = workflow.ERASER_PROMPTS.get(model.effective_template, ("", ""))
+            strength = 1.0
+        elif h3_removal:
+            prompt = (
+                "Restore <Picture 1> as a clean background plate. Maintain the existing color gradients, lighting and "
+                "surface detail. Smooth out repair seams without adding objects or patterns."
+            )
+            negative = ""
+        elif moss_removal:
+            prompt, negative = workflow.MOSS_ANYPAINT_REMOVAL_PROMPT, ""
+        elif flux3_removal:
+            prompt, negative = workflow.FLUX3_REMOVAL_PROMPT, ""
+        elif ideogram_removal:
+            prompt, negative = workflow.IDEOGRAM46_REMOVAL_PROMPT, ""
+        elif qwen_removal:
+            prompt = self.QWEN_REMOVAL_PROMPT
+            negative = ""
+        elif removal_intent:
+            # Empty prompt on a generation model: ask for background, not "anything".
+            prompt = self.REMOVAL_PROMPT
+            negative = (negative + ", " if negative.strip() else "") + self.REMOVAL_NEGATIVE
+            strength = 1.0
+        self.log.info(
+            "fill: selection=%s context=%s working=%dx%d scale=%.2f mask(grow=%d/%dpx feather=%d/%dpx "
+            "layer grow=%dpx) prefill=%s/%s color_match=%.1f model=%s template=%s",
+            target,
+            ctx,
+            ws.width,
+            ws.height,
+            ws.scale,
+            mp.grow_image,
+            mp.grow_work,
+            mp.feather_image,
+            mp.blur_work,
+            layer_grow,
+            prefill_style,
+            prefill_mode,
+            color_match,
+            entry.id if entry else model.checkpoint,
+            model.effective_template,
+        )
+        if plan.tiles:
+            self.log.info(
+                "fill: tiles=%d at scale %.2f%s: %s",
+                len(plan.tiles),
+                plan.tile_scale,
+                f" after a layout pass, denoise {float(self.settings.tile_denoise):.2f}" if plan.layout else "",
+                [(t.rect.x, t.rect.y, t.rect.width, t.rect.height, t.work_width, t.work_height) for t in plan.tiles],
+            )
+        if plan.refine_tiles:
+            self.log.info(
+                "fill: refine tiles=%d denoise=%.2f: %s",
+                len(plan.refine_tiles),
+                float(self.settings.refine_denoise),
+                [(t.rect.x, t.rect.y, t.rect.width, t.rect.height) for t in plan.refine_tiles],
+            )
+        image_png, image_rgba = self.io.export_region(image, ctx)
+        mask_png, mask_raw = self.io.export_selection_mask(image, ctx)
+        if remote_removal and 0 not in mask_raw:
+            raise BackendError("Leave some background outside the selection so Roodini can reconstruct it.")
+        selection_raw = mask_raw   # the selection as drawn, before a removal prepares it
+        if remote_removal:
+            mask_raw = self.io.prepare_removal_mask(ctx.size, mask_raw)
+            mask_png = png.encode(ctx.width, ctx.height, mask_raw, 1)
+        layer_mask = mask_raw if remote_removal else None
+        if qwen_removal:
+            reference_images = (self.io.removal_locator(ctx.size, image_rgba, mask_raw, selection_raw),)
+        if selection_edit and auto_feather and auto_feather_percent > 0:
+            from .auto_feather import feather_selection
+
+            # Capture one immutable mask for both graph support and the final
+            # result layer. The graph keeps hard support; PhotoCraft blends its
+            # soft alpha once, with no additional layer grow/feather operation.
+            mask_raw = feather_selection(
+                mask_raw,
+                ctx.width,
+                ctx.height,
+                auto_feather_percent,
+                canvas_edges=(
+                    ctx.x <= full.x,
+                    ctx.y <= full.y,
+                    ctx.x + ctx.width >= full.x + full.width,
+                    ctx.y + ctx.height >= full.y + full.height,
+                ),
+            )
+            layer_mask = mask_raw
+            mask_png = png.encode(ctx.width, ctx.height, mask_raw, 1)
+        if self.settings.scene_caption and not removal_intent and not model.prompt_free and not selection_edit:
+            sw, sh, small = caption.sample(ctx.width, ctx.height, image_rgba, 4)
+            _, _, small_mask = caption.sample(ctx.width, ctx.height, mask_raw, 1)
+            description = caption.describe(sw, sh, small, 4, small_mask)
+            if description:
+                prompt = caption.augment(prompt, description)
+                self.log.info("fill: scene description added: %s", description)
+        sampling = self.sampling(model, variations, seed, strength)
+        if fibo_edit and fibo_mode == "preserve":
+            sampling = replace(sampling, denoise=0.75)
+        if h3_removal:
+            sampling = replace(sampling, denoise=0.18)
+        request = workflow.PlannedInpaintRequest(
+            image_png=image_png,
+            mask_png=mask_png,
+            width=ctx.width,
+            height=ctx.height,
+            work_width=ws.width,
+            work_height=ws.height,
+            prompt=prompt,
+            negative=negative,
+            model=model,
+            sampling=sampling,
+            mode="fill",
+            grow=0 if remote_removal else mp.grow_work,
+            feather=0 if remote_removal else mp.blur_work,
+            prefill=self.settings.prefill,
+            prefill_style=prefill_style,
+            prefill_mode=prefill_mode,
+            color_match=color_match,
+            fibo_edit_mode=fibo_mode if fibo_edit else "preserve",
+            reference_images=reference_images,
+            h3_removal=h3_removal,
+            tiles=plan.tiles,
+            refine_tiles=plan.refine_tiles,
+            refine_denoise=float(self.settings.refine_denoise),
+            tile_denoise=float(self.settings.tile_denoise) if plan.layout else 1.0,
+            full_grow=mp.grow_image,
+            full_blur=min(mp.grow_image, mp.feather_image),
+        )
+        title = "Object Removal" if remove or model.prompt_free or model.eraser else "Generative Fill"
+        # A removal's prompt is Roodini's own (an eraser's trigger words, or "background"): not in the name.
+        name = _layer_name(title, "" if removal_intent else prompt)
+        runner = self.runner_cls(
+            self, title, model_display_name(entry.name) if entry else model.checkpoint, interactive=self.interactive
+        )
+        try:
+            if rebuild_background or h3_removal:
+                prepare = getattr(self.io, "removal_guide", None)
+                if prepare is None:
+                    raise BackendError("Open the PhotoCraft Remove panel to rebuild the background.")
+                clean_plate = runner.run(
+                    lambda progress, _preview, cancel: prepare(
+                        image, ctx.size, image_rgba, mask_raw, seed, progress, cancel, sample_detail=h3_removal
+                    )
+                )
+                if h3_removal:
+                    request = replace(request, reference_images=(clean_plate,))
+                else:
+                    request = replace(request, image_png=clean_plate)
+            render_views = (
+                getattr(self.io, "render_removal_views", None)
+                if remove and model.prompt_free and variations > 1
+                else None
+            )
+
+            def inpaint(progress, preview, cancel):
+                render = self.backend(progress, cancel).inpaint
+                if render_views:
+                    return render_views(request, variations, render, progress, preview, cancel)
+                return render(request, progress, preview, cancel)
+
+            result = runner.run(inpaint)
+            self.server.touch()
+            self._after_generation(result)
+            self._debug_dump("fill", request, result, ctx)
+            images = result.images
+            if rebuild_background:
+                images = self.io.blend_removal_results(clean_plate, mask_raw, images)
+            elif h3_removal:
+                images = self.io.blend_removal_results(clean_plate, mask_raw, images, h3=True)
+            distinct = getattr(self.io, "distinct_removal_images", None) if remove and variations > 1 else None
+            if distinct:
+                images = distinct(images, ctx.size, image_rgba, layer_mask)
+            layer_options = {"grow": layer_grow}
+            if layer_mask is not None:
+                layer_options["mask_pixels"] = layer_mask
+            layers = self.io.insert_results(
+                image,
+                images,
+                ctx,
+                name,
+                0.0 if selection_edit or remote_removal else float(mp.feather_image),
+                self.paths.temp,
+                **layer_options,
+            )
+        except BaseException as err:
+            runner.fail(err)
+            raise
+        drawn_at = getattr(self.io, "drawn_at", None)
+        if drawn_at is not None:
+            # An editor that shows it on each result (PhotoCraft's bridge; GIMP's io has none) is told how much of the
+            # picture's resolution the results were drawn at: the tiles' scale where they draw the detail, all of it
+            # with a refine pass at full resolution.
+            drawn_at(layers, 1.0 if plan.refine_tiles else min(1.0, plan.tile_scale if plan.tiles else ws.scale))
+        if boundary_strength:
+            self._match_fibo_boundary(image, layers, ctx, image_rgba, mask_raw, boundary_strength)
+        if (flux3_removal and self.option("seam_correction")) or (getattr(self, "job_options", None) or {}).get("edge_match"):
+            # Also where the job asks for it: an outpaint's new area must meet the picture without a step in tone.
+            self._match_removal_edge(image, layers, ctx, image_rgba, mask_raw)
+        if self.option("seam_correction") and not model.prompt_free and not selection_edit:
+            self._correct_seams(image, layers, ctx, image_rgba, mask_raw, layer_grow)
+        if self.option("grain_match") and not model.prompt_free and not selection_edit:
+            self._match_grain(image, layers, ctx, image_rgba, mask_raw, result.seed)
+        if len(layers) > 1 and self.settings.rank_variations and not render_views:
+            layers = self._rank_variations(
+                image, layers, ctx, image_rgba, mask_raw, removal_intent, title, "" if removal_intent else prompt
+            )
+        runner.done(f"Added layer: {layers[0].get_name()}" if layers else "Done")
+        self.log.info("fill: done, seed=%s, %d layer(s)", result.seed, len(layers))
+        return layers
+
+    def _match_fibo_boundary(self, image, layers, ctx, original, mask, strength):
+        """Apply optional conservative color correction before pending layers commit."""
+        from .boundary_match import match_boundary
+
+        try:
+            for layer in layers:
+                if (layer.get_width(), layer.get_height()) != ctx.size:
+                    continue
+                pixels = self.io.layer_rgba(layer)
+                corrected = match_boundary(ctx.width, ctx.height, original, pixels, mask, strength)
+                if corrected != pixels:
+                    self.io.set_layer_rgba(layer, corrected)
+            self.log.info("fill: boundary color matching strength=%.2f", strength)
+        except Exception as err:
+            # A cosmetic failure must not lose a successful generated layer.
+            self.log.warning("fill: boundary color matching skipped: %s", err)
+
+    def _match_removal_edge(self, image, layers: list, ctx: Rect, image_rgba: bytes, mask_raw: bytes) -> None:
+        """Remove the lighter or tinted patch a latent-inpainting removal can leave: match the fill to the
+        original across the selection edge (``quality.edge_field``). Cosmetic: any failure keeps the layer."""
+        try:
+            started = time.monotonic()
+            image.undo_group_start()
+            try:
+                for index, layer in enumerate(layers):
+                    if (layer.get_width(), layer.get_height()) != (ctx.width, ctx.height):
+                        continue
+                    pixels = self.io.layer_rgba(layer)
+                    field = quality.edge_field(ctx.width, ctx.height, image_rgba, pixels, mask_raw, 4)
+                    if field is None:
+                        self.log.info("fill: layer %d matches its surroundings; no edge correction", index + 1)
+                        continue
+                    largest = max(max(abs(v) for v in cell) for cell in field.offsets)
+                    self.io.set_layer_rgba(layer, quality.apply_seam_field(pixels, ctx.width, ctx.height, 4, field))
+                    self.log.info("fill: edge matched on layer %d (largest offset %.1f levels)", index + 1, largest)
+            finally:
+                image.undo_group_end()
+            self.log.info("fill: edge matching in %.2f s", time.monotonic() - started)
+        except Exception as err:  # noqa: BLE001 - cosmetic; never lose the result
+            self.log.warning("fill: edge matching skipped: %s", err)
+
+    def _correct_seams(
+        self,
+        image,
+        layers: list,
+        ctx: Rect,
+        image_rgba: bytes,
+        mask_raw: bytes,
+        band: int,
+        original_rect: tuple[int, int, int, int] | None = None,
+        kind: str = "fill",
+    ) -> None:
+        """Remove the faint outline a fill leaves on smooth areas: the layer's low-frequency
+        colour difference to the original just outside the selection, spread over the fill
+        (``quality.seam_field``). Cosmetic: any failure keeps the layer as it came."""
+        try:
+            started = time.monotonic()
+            image.undo_group_start()
+            try:
+                for index, layer in enumerate(layers):
+                    if (layer.get_width(), layer.get_height()) != (ctx.width, ctx.height):
+                        continue
+                    pixels = self.io.layer_rgba(layer)
+                    field = quality.seam_field(
+                        ctx.width, ctx.height, image_rgba, pixels, mask_raw, 4, band=band, original_rect=original_rect
+                    )
+                    if field is None:
+                        self.log.info(
+                            "%s: layer %d meets the original at the edge; no seam correction", kind, index + 1
+                        )
+                        continue
+                    largest = max(max(abs(v) for v in cell) for cell in field.offsets)
+                    self.io.set_layer_rgba(layer, quality.apply_seam_field(pixels, ctx.width, ctx.height, 4, field))
+                    self.log.info(
+                        "%s: seam corrected on layer %d (largest offset %.1f levels)", kind, index + 1, largest
+                    )
+            finally:
+                image.undo_group_end()
+            self.log.info("%s: seam correction in %.2f s", kind, time.monotonic() - started)
+        except Exception as err:  # noqa: BLE001 - cosmetic; never lose the result
+            self.log.warning("%s: seam correction skipped: %s", kind, err)
+
+    def _match_grain(self, image, layers: list, ctx: Rect, image_rgba: bytes, mask_raw: bytes, seed: int) -> None:
+        """Generated fills come back cleaner than a grainy photo. Measure the
+        noise in flat areas around the selection and inside each generated
+        layer and add the missing part (monochrome Gaussian) to the layer; the
+        layer mask limits it to the fill. Nothing is added on clean photos."""
+        try:
+            started = time.monotonic()
+            ring = quality.noise_sigma(ctx.width, ctx.height, image_rgba, 4, mask_raw, inside=False, step=3)
+            if ring < 1.0:
+                self.log.info("fill: grain %.2f around the selection; nothing to match", ring)
+                return
+            image.undo_group_start()
+            try:
+                for index, layer in enumerate(layers):
+                    if (layer.get_width(), layer.get_height()) != (ctx.width, ctx.height):
+                        continue
+                    pixels = self.io.layer_rgba(layer)
+                    inside = quality.noise_sigma(ctx.width, ctx.height, pixels, 4, mask_raw, inside=True, step=3)
+                    add = quality.grain_to_add(ring, inside)
+                    self.log.info("fill: grain ring %.2f, layer %d %.2f, adding %.2f", ring, index + 1, inside, add)
+                    if add > 0:
+                        self.io.set_layer_rgba(
+                            layer, quality.add_grain(pixels, 4, add, seed=(int(seed) + index) & 0xFFFF)
+                        )
+            finally:
+                image.undo_group_end()
+            self.log.info("fill: grain matched in %.2f s", time.monotonic() - started)
+        except Exception as err:  # noqa: BLE001 - grain is cosmetic; never lose the result
+            self.log.warning("fill: grain matching skipped: %s", err)
+
+    def _rank_variations(
+        self, image, layers: list, ctx: Rect, image_rgba: bytes, mask_raw: bytes, removal: bool, title: str, prompt: str
+    ) -> list:
+        """Order the variation layers best first (``quality.rank`` on small
+        copies of the context); the best becomes the visible one. Ranking is
+        advisory: any failure keeps the original order."""
+        try:
+            started = time.monotonic()
+            sw, sh, original = caption.sample(ctx.width, ctx.height, image_rgba, 4)
+            _, _, small_mask = caption.sample(ctx.width, ctx.height, mask_raw, 1)
+            candidates = []
+            for layer in layers:
+                if (layer.get_width(), layer.get_height()) != (ctx.width, ctx.height):
+                    return layers
+                cw, ch, data = caption.sample(ctx.width, ctx.height, self.io.layer_rgba(layer), 4)
+                candidates.append(quality.Buffer(cw, ch, data, 4))
+            base = quality.Buffer(sw, sh, original, 4)
+            distance = quality.signed_distance(sw, sh, small_mask)
+            scores = [quality.score(base, c, small_mask, removal, distance) for c in candidates]
+            order = sorted(range(len(layers)), key=lambda i: (scores[i].total, i))
+            self.log.info(
+                "fill: ranked variations %s (scores %s) in %.2f s",
+                [i + 1 for i in order],
+                [round(sc.total, 3) for sc in scores],
+                time.monotonic() - started,
+            )
+            return self.io.reorder_variations(image, layers, order, _layer_name(title, prompt))
+        except Exception as err:  # noqa: BLE001 - ranking must never lose the result
+            self.log.warning("fill: ranking skipped: %s", err)
+            return layers
+
+    def generative_expand(
+        self,
+        image,
+        prompt: str,
+        negative: str,
+        left: int,
+        top: int,
+        right: int,
+        bottom: int,
+        variations: int,
+        seed: int,
+        model_choice: str,
+    ) -> list:
+        """Crop and/or grow the canvas by the given margins and generate the new area.
+
+        A negative margin crops that side (the canvas shrinks; the layers are
+        cut to it later, see ``gimp_io.clip_layers_to_canvas``); a positive one
+        adds space that is generated. Every growing side is rendered in the
+        same pass, with the kept image as context. Large expansions run in
+        rounds (``geometry.expand_rounds``), each again all sides at once; each
+        round reads the visible result of the previous one and only the last
+        makes the requested variations. All rounds share one progress window.
+        """
+        self._check_image(image)
+        width, height = image.get_width(), image.get_height()
+        margins = geometry.fit_expand_margins((left, top, right, bottom), width, height)
+        if margins != (left, top, right, bottom):
+            self.log.info("expand: margins %s limited to %s", (left, top, right, bottom), margins)
+        if not any(margins):
+            raise ValueError("Nothing to do: all four margins are zero.")
+        crop, grow = geometry.split_crop_grow(margins)
+        kept_w, kept_h = width - crop[0] - crop[2], height - crop[1] - crop[3]
+        if not any(grow):  # crop only: nothing to generate
+            self.log.info("expand: crop only %s", crop)
+            image.undo_group_start()
+            try:
+                self.io.resize_canvas(image, kept_w, kept_h, -crop[0], -crop[1])
+            finally:
+                image.undo_group_end()
+            return []
+        entry, model = self.resolve_model(model_choice)
+        if entry is not None and not model_visible(self.settings, entry.id, "edit"):
+            raise BackendError("This model is hidden in Edit. Choose a visible model.")
+        rounds = geometry.expand_rounds(kept_w, kept_h, *grow)
+        canvases = geometry.round_canvases(kept_w, kept_h, rounds)
+        tracker = OverallProgress([w * h for w, h in canvases])
+        self.log.info("expand: margins=%s in %d round(s): %s", margins, len(rounds), rounds)
+        runner = self.runner_cls(
+            self,
+            "Generative Expand",
+            model_display_name(entry.name) if entry else model.checkpoint,
+            interactive=self.interactive,
+        )
+        layers: list = []
+        image.undo_group_start()
+        try:
+            for index, round_margins in enumerate(rounds):
+                tracker.begin(index)
+                if index:
+                    runner.next_round()
+                count = variations if index == len(rounds) - 1 else 1
+                this_crop = crop if index == 0 else (0, 0, 0, 0)
+                layers = self._expand_round(
+                    image, prompt, negative, round_margins, this_crop, count, seed, entry, model, runner, tracker
+                )
+            runner.done(f"Canvas is now {image.get_width()} x {image.get_height()}")
+        except BaseException as err:
+            runner.fail(err)
+            raise
+        finally:
+            image.undo_group_end()
+        return layers
+
+    def _expand_round(
+        self,
+        image,
+        prompt: str,
+        negative: str,
+        margins: tuple[int, int, int, int],
+        crop: tuple[int, int, int, int],
+        variations: int,
+        seed: int,
+        entry: cat.ModelEntry | None,
+        model: ModelSpec,
+        runner: Any,
+        tracker: OverallProgress,
+    ) -> list:
+        """One expand pass: all margins at once. ``crop`` (left, top, right,
+        bottom) is cut off in the same canvas resize and is not part of the context."""
+        left, top, right, bottom = margins
+        old_width, old_height = image.get_width(), image.get_height()
+        profile = self.profile_for(model)
+        plan = geometry.plan_expand(
+            image.get_width() - crop[0] - crop[2],
+            image.get_height() - crop[1] - crop[3],
+            left,
+            top,
+            right,
+            bottom,
+            profile,
+        )
+        ws = geometry.working_size(plan.context.width, plan.context.height, profile)
+        mp = geometry.mask_params(
+            plan.fill_rect,
+            ws.scale,
+            self.settings.grow_percent,
+            self.settings.feather_percent,
+            self.settings.grow,
+            self.settings.feather,
+        )
+        if model.prompt_free:
+            prompt, negative = "", ""
+        else:
+            prompt, negative = workflow.expand_prompts(prompt, negative)
+        sampling = self.sampling(model, variations, seed, 1.0)
+        sampling = replace(sampling, cfg=workflow.expand_cfg(model.arch, sampling.cfg))
+        self.log.info(
+            "expand: margins=%s canvas=%dx%d context=%s working=%dx%d model=%s prompt=%s cfg=%.1f",
+            (left, top, right, bottom),
+            plan.new_width,
+            plan.new_height,
+            plan.context,
+            ws.width,
+            ws.height,
+            entry.id if entry else model.checkpoint,
+            "user" if prompt else "continue the scene",
+            sampling.cfg,
+        )
+        # Read the context from the unresized image (new-canvas coordinates shifted
+        # back by the offset; pixels outside the image come back transparent) so a
+        # backend failure leaves the image untouched. The canvas grows only on success.
+        source_rect = plan.context.translate(crop[0] - plan.offset_x, crop[1] - plan.offset_y)
+        image_png, image_rgba = self.io.export_region(image, source_rect, transparent_outside=True)
+        mask_pixels = geometry.mask_for_expand(plan)
+        mask_png = self.io.mask_png_from_bytes(plan.context, mask_pixels)
+        # Worked below 1:1: windows at the image's own resolution add the detail the one pass
+        # could not (the new area of a 3000 px wide canvas was otherwise drawn at a third of it).
+        detail: tuple = ()
+        detail_denoise = float(getattr(self.settings, "expand_detail_denoise", 0.4))
+        if (
+            getattr(self.settings, "expand_detail", False)
+            and model.effective_template in workflow.REFINE_TEMPLATES
+            and ws.scale < 0.95
+            and detail_denoise > 0
+        ):
+            detail = geometry.expand_detail_tiles(plan, profile, mp.grow_image + mp.feather_image)
+        request = workflow.PlannedInpaintRequest(
+            image_png=image_png,
+            mask_png=mask_png,
+            width=plan.context.width,
+            height=plan.context.height,
+            work_width=ws.width,
+            work_height=ws.height,
+            prompt=prompt,
+            negative=negative,
+            model=model,
+            sampling=sampling,
+            mode="expand",
+            grow=mp.grow_work,
+            feather=mp.blur_work,
+            prefill=True,
+            refine_tiles=detail,
+            refine_denoise=detail_denoise,
+            full_grow=mp.grow_image,
+            full_blur=min(mp.grow_image, mp.feather_image),
+        )
+        if detail:
+            self.log.info(
+                "expand: detail windows=%d at 1:1, denoise %.2f: %s",
+                len(detail),
+                detail_denoise,
+                [(t.rect.x, t.rect.y, t.rect.width, t.rect.height) for t in detail],
+            )
+        result = runner.run(
+            lambda progress, preview, cancel: self.backend(progress, cancel).outpaint(
+                request, tracker.wrap(progress), preview, cancel
+            )
+        )
+        self.server.touch()
+        self._after_generation(result)
+        image.undo_group_start()
+        try:
+            self.io.resize_canvas(
+                image, plan.new_width, plan.new_height, plan.offset_x - crop[0], plan.offset_y - crop[1]
+            )
+            layers = self.io.insert_results(
+                image,
+                result.images,
+                plan.context,
+                _layer_name("Generative Expand", prompt),
+                float(mp.feather_image),
+                self.paths.temp,
+                mask_pixels=mask_pixels,
+            )
+        finally:
+            image.undo_group_end()
+        drawn_at = getattr(self.io, "drawn_at", None)
+        if drawn_at is not None:  # as generative_fill: the detail windows draw the new area at its own pixels
+            drawn_at(layers, 1.0 if detail else min(1.0, ws.scale))
+        if self.settings.seam_correction and not model.prompt_free:
+            # Where the old image's pixels are, in context coordinates (the crop is not part of it).
+            old_rect = (
+                crop[0] - source_rect.x,
+                crop[1] - source_rect.y,
+                old_width - crop[2] - source_rect.x,
+                old_height - crop[3] - source_rect.y,
+            )
+            self._correct_seams(image, layers, plan.context, image_rgba, mask_pixels, 0, old_rect, "expand")
+        self.log.info("expand: round done, seed=%s, %d layer(s)", result.seed, len(layers))
+        return layers
+
+    def text_to_image(
+        self,
+        image,
+        prompt: str,
+        negative: str,
+        width: int,
+        height: int,
+        variations: int,
+        seed: int,
+        model_choice: str,
+        target: str,
+        *,
+        reference_images: tuple[bytes, ...] = (),
+    ) -> None:
+        """A prompt and optional references. ``target`` says where it goes: "image" is a new image;
+        "layer" a layer of ``width`` x ``height`` (over the selection's box when no size is given);
+        "generate" is Generate's rule: a new layer that takes nothing from the document, the whole
+        canvas or, with a selection, inside it and masked by it (a new image when none is open)."""
+        generate = target == "generate"
+        on_layer = image is not None and target in ("layer", "generate")
+        if on_layer:
+            self._check_image(image)
+        if self.settings.remote_fibo and model_choice in (None, "", "active"):
+            # A server's active model is its Edit model, which may only repaint.
+            model_choice = self.text_to_image_model_id()
+        entry, model = self.resolve_model(model_choice)
+        if entry is not None and "txt2img" not in entry.capabilities:
+            raise ModelMissing(
+                f"'{model_display_name(entry.name)}' cannot make a picture from a prompt alone. Pick another model."
+                if self.settings.remote_fibo
+                else f"'{model_display_name(entry.name)}' does not support Text to Image; pick an SD 1.5 or SDXL model"
+            )
+        if entry is not None and not model_visible(self.settings, entry.id, "generate"):
+            raise BackendError("This model is hidden in Generate. Choose a visible model.")
+        reference_images = tuple(reference_images)
+        if reference_images:
+            try:
+                workflow.validate_generate_references(model, len(reference_images))
+            except ValueError as err:
+                raise BackendError(str(err)) from err
+        origin = Rect(0, 0, 0, 0)
+        masked = False
+        if on_layer:
+            selection = self.io.selection_rect(image)
+            if generate:
+                origin = selection or self.io.image_rect(image)
+                width, height = origin.width, origin.height
+                masked = selection is not None
+            elif selection is not None and (width <= 0 or height <= 0):
+                origin = selection
+                width, height = selection.width, selection.height
+        if width <= 0 or height <= 0:
+            width, height = (
+                GENERATE_SIZE if generate else (self.settings.txt2img_width, self.settings.txt2img_height)
+            )
+        if masked:
+            # The selection as it is now becomes the layer's mask, whatever is selected by the time the picture
+            # is ready. Only the selection is read: the picture in the document is no part of this job.
+            capture = getattr(self.io, "capture_selection", None)
+            if capture is None:
+                self.io.export_selection_mask(image, origin)
+            elif capture(image) is False:
+                masked = False  # deselected in the moment between: the layer fills the box it was measured for
+        # An editor that crops a long box instead of squashing it into it (``crops_long_boxes``) gets a picture
+        # of the shape that covers it; any other one keeps the 4:1 picture it resizes.
+        size = workflow.txt2img_size(model, width, height, crop=bool(getattr(self.io, "crops_long_boxes", False)))
+        if size is None:
+            ws = geometry.working_size(width, height, self.profile_for(model))
+            size = ws.width, ws.height
+        request = Txt2ImgRequest(
+            size[0], size[1], prompt, negative, model, self.sampling(model, variations, seed, 1.0),
+            reference_images=reference_images,
+        )
+        title = "Generate" if generate else "Text to Image"
+        self.log.info(
+            "txt2img: %dx%d for %dx%d model=%s target=%s", size[0], size[1], width, height,
+            model.checkpoint or model.unet, target,
+        )
+        runner = self.runner_cls(
+            self,
+            title,
+            model_display_name(entry.name) if entry else model.checkpoint,
+            interactive=self.interactive,
+        )
+        try:
+            result = runner.run(
+                lambda progress, preview, cancel: self.backend(progress, cancel).txt2img(
+                    request, progress, preview, cancel
+                )
+            )
+            self.server.touch()
+            name = _layer_name(title, prompt)
+            if not on_layer:
+                # Generate's new image is the size that was picked, whatever size the model draws at.
+                sized = {"size": (width, height)} if generate else {}
+                self.io.new_image_from_pngs(result.images, name, self.paths.temp, **sized)
+            else:
+                # generated at the model's working size; the layer gets the requested size
+                self.io.insert_results(
+                    image,
+                    result.images,
+                    Rect(origin.x, origin.y, width, height),
+                    name,
+                    0.0,
+                    self.paths.temp,
+                    use_selection_mask=masked,
+                    scale_to_origin=True,
+                )
+        except BaseException as err:
+            runner.fail(err)
+            raise
+        runner.done("Done")
+        self.log.info("txt2img: done, seed=%s", result.seed)
+
+    def text_to_image_model_id(self) -> str:
+        """The model a text-to-image job runs with when none was picked: the first shown one that can."""
+        ids = [e.id for e in self.installed_models("txt2img") if model_visible(self.settings, e.id, "generate")]
+        if not ids:
+            # A server that did not answer lists no models at all: say that, as resolve_model does.
+            unreachable = getattr(getattr(self, "remote_models", None), "error", "")
+            raise ModelMissing(
+                unreachable or f"No model on {self.source_label()} makes a picture from a prompt alone."
+            )
+        return ids[0]
+
+    def _check_image(self, image) -> None:
+        if self.io.is_indexed(image):
+            self.log.info("refused: indexed image")
+            raise UnsupportedImage(INDEXED_MESSAGE)
+
+    def _debug_dump(self, kind: str, request: InpaintRequest, result, rect: Rect) -> None:
+        """With debug on (settings or ROODINI_DEBUG_DUMP=1, or the old OPENFILL_DEBUG_DUMP=1) keep the exact bytes
+        exchanged with the backend next to a JSON description, for bug reports."""
+        if not (self.settings.debug or legacy.env("DEBUG_DUMP") == "1"):
+            return
+        try:
+            folder = self.paths.temp / f"debug-{kind}-{time.strftime('%Y%m%d-%H%M%S')}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "sent-image.png").write_bytes(request.image_png)
+            (folder / "sent-mask.png").write_bytes(request.mask_png)
+            for i, data in enumerate(result.images):
+                (folder / f"result-{i}.png").write_bytes(data)
+            info = {
+                "rect": [rect.x, rect.y, rect.width, rect.height],
+                "work": [request.work_width, request.work_height],
+                "mode": request.mode,
+                "grow": request.grow,
+                "feather": request.feather,
+                "prefill": request.prefill,
+                "prompt": request.prompt,
+                "negative": request.negative,
+                "model": request.model.__dict__,
+                "sampling": request.sampling.__dict__,
+                "seed": result.seed,
+                "layer_feather": self.settings.feather,
+                "graph_classes": sorted({n["class_type"] for n in (result.info.get("graph") or {}).values()}),
+            }
+            (folder / "request.json").write_text(json.dumps(info, indent=2, default=str), encoding="utf-8")
+            self.log.info("debug dump: %s", folder)
+        except Exception as err:  # noqa: BLE001
+            self.log.warning("debug dump failed: %s", err)
+
+    def check_backend(self) -> HealthStatus:
+        if self.settings.remote_fibo:
+            # An explicit Check may recreate a dropped tunnel. Periodic model
+            # discovery remains read-only and never spawns connection processes.
+            from roodini_photocraft.comfy_connection import ensure_connection
+
+            try:
+                ensure_connection(self.settings.url, self.paths.base.parent, source_id=self.settings.fibo_source)
+            except Exception as err:
+                return HealthStatus(False, str(err))
+            self.refresh_remote_models(force=True)
+            if not self.catalog:
+                return HealthStatus(False, self.remote_models.error)
+        try:
+            backend = self.backend(self.io.GimpProgress("Checking the AI backend"))
+        except BackendError as err:
+            return HealthStatus(False, str(err))
+        health = backend.health()
+        self.refresh_models_cache(health)
+        return health
+
+    def stop_backend(self) -> str:
+        if self.settings.remote_fibo:
+            return f"{self.source_label()}'s ComfyUI is managed separately and stays running."
+        state = self.server.read_state()
+        if not state:
+            return "No managed backend is running."
+        if self.server.request_stop():
+            return f"Asked the AI backend (pid {state.get('server_pid')}) to shut down."
+        return "Could not write the stop request."
+
+
+def _open_folder(path: Path) -> None:
+    """Show ``path`` in the system file manager (created first if missing)."""
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])

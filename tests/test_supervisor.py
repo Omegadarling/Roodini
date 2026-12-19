@@ -10,8 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
-from openfill import supervisor
-from openfill.supervisor import build_parser
+from roodini import supervisor
+from roodini.supervisor import build_parser
 
 
 class ParserTests(unittest.TestCase):

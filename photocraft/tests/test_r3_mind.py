@@ -15,17 +15,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_auto_edit as auto_edit  # noqa: E402
 import test_auto_removal as auto_removal  # noqa: E402
 import test_first_edit_revision as keepwork  # noqa: E402
 import test_r1_results as results  # noqa: E402
 import test_r2_survive as survive  # noqa: E402
-from openfill_photocraft import canvas_bar, canvas_results, canvas_say, outcome  # noqa: E402
-from openfill_photocraft import service as service_module  # noqa: E402
-from openfill_photocraft.bridge import PCImage  # noqa: E402
-from openfill_photocraft.service import (  # noqa: E402
+from roodini_photocraft import canvas_bar, canvas_results, canvas_say, outcome  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
+from roodini_photocraft.bridge import PCImage  # noqa: E402
+from roodini_photocraft.service import (  # noqa: E402
     ASIDE_WORDS,
     BRING_CLOSED,
     BRING_FIRST,
@@ -39,8 +39,8 @@ from openfill_photocraft.service import (  # noqa: E402
     WebRunner,
 )
 
-from openfill.backend import GenerationCancelled  # noqa: E402
-from openfill.remote_models import QWEN21_LIGHTNING_ID, ROREM_ID, TURBO_ID  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
+from roodini.remote_models import QWEN21_LIGHTNING_ID, ROREM_ID, TURBO_ID  # noqa: E402
 
 EDIT, REMOVAL = results.EDIT, results.REMOVAL
 
@@ -90,7 +90,7 @@ class BringBackTests(survive.Rig):
         svc.bring_back()
         self.assertEqual(len(copies_into(pc, pc.artist)), copies + 1)  # both in one copy: their folder
         self.assertEqual(pc.artist["history"], [*base, "Duplicate Layer", "Delete Layers", "Duplicate Layer"])
-        self.assertEqual([layer.rgba for layer in svc.layers], pixels)  # from OpenFill's memory
+        self.assertEqual([layer.rgba for layer in svc.layers], pixels)  # from Roodini's memory
         self.assertTrue({layer.id for layer in svc.layers}.isdisjoint(before))
         self.assert_on_top(pc, svc.layers[0].group, "Generative Fill")
         self.assertEqual([pc.row(layer.id)["visible"] for layer in svc.layers], [True, False])
@@ -328,7 +328,7 @@ class TkCase(unittest.TestCase):
     def setUp(self):
         import tkinter as tk
 
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         try:
             self.root = tk.Tk()

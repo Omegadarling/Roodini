@@ -1,6 +1,8 @@
 # Security notes
 
-OpenFill is a GIMP plug-in that starts a local ComfyUI server, downloads
+This page covers Roodini for GIMP. For PhotoCraft, see the [companion guide](../photocraft/README.md#choose-a-cloud-model) for information about optional cloud services.
+
+Roodini for GIMP is a plug-in that starts a local ComfyUI server, downloads
 model weights and installs ComfyUI custom node packs. This page describes what
 it trusts, what it checks, where it keeps data and how to report a problem.
 
@@ -54,7 +56,7 @@ machine who can read your home folder.
 
 The plug-in never kills a process by a pid read from a file. The supervisor
 only terminates the ComfyUI child it started itself (a Windows Job Object with
-kill-on-close ties that child to the supervisor). Filters > OpenFill > Stop AI
+kill-on-close ties that child to the supervisor). Filters > Roodini > Stop AI
 Backend writes a stop request into `server-state.json`
 (`server.ServerManager.request_stop`); the supervisor acts on it.
 
@@ -92,14 +94,14 @@ https://huggingface.co/settings/tokens if you think it leaked.
 
 ## What is stored where
 
-All plug-in state lives in `<GIMP profile>/openfill/` (for example
-`%APPDATA%\GIMP\3.2\openfill` on Windows, `~/.config/GIMP/3.2/openfill` on
+All plug-in state lives in `<GIMP profile>/roodini/` (for example
+`%APPDATA%\GIMP\3.2\roodini` on Windows, `~/.config/GIMP/3.2/roodini` on
 Linux):
 
 | File | Contents |
 | --- | --- |
 | `config.json` | settings, including the Hugging Face token |
-| `openfill.log` (+ `.1`, `.2`) | plug-in and supervisor log, rotated at 2 MB; prompts and file paths appear here, tokens do not |
+| `roodini.log` (+ `.1`, `.2`) | plug-in and supervisor log, rotated at 2 MB; prompts and file paths appear here, tokens do not |
 | `comfyui.log` | ComfyUI's output |
 | `server-state.json` | supervisor and ComfyUI pids, URL, status |
 | `tasks/`, `tasks-status.json`, `tasks-worker.json` | download and install queue and progress |
@@ -122,10 +124,10 @@ The notice that appears when ComfyUI is missing downloads exactly these things, 
 | --- | --- | --- |
 | ComfyUI Windows portable build (NVIDIA, about 2 GB; the build for older NVIDIA cards or for AMD cards, about 1.6 to 1.9 GB, from the same release) | `https://github.com/Comfy-Org/ComfyUI/releases/download/<version>/...` (the URL must start with that prefix, or the old `comfyanonymous/ComfyUI` one, which GitHub redirects; the manifest is rejected otherwise) | Exact release version, size and SHA-256 (the digest GitHub publishes for the release asset) in the manifest. Size and hash are checked before the file is renamed from `.part`; a mismatch deletes it. |
 | Unpacking | Windows' own `System32\tar.exe` (bsdtar), run with an argument list, never through a shell and never the `tar` on PATH | The archive is verified first. Unpacked into a scratch folder next to the target, then moved into place. No extra extractor is downloaded. |
-| Inpaint nodes | `https://github.com/Acly/comfyui-inpaint-nodes/archive/<commit>.zip` (no git needed) | Full 40-character commit; the zip's comment must equal that commit; entries with absolute paths, `..`, drive letters or symbolic links are refused; a `.openfill-commit` marker records the pin. An existing git clone is reset to the pin with `git rev-parse HEAD` verified. |
+| Inpaint nodes | `https://github.com/Acly/comfyui-inpaint-nodes/archive/<commit>.zip` (no git needed) | Full 40-character commit; the zip's comment must equal that commit; entries with absolute paths, `..`, drive letters or symbolic links are refused; a `.roodini-commit` marker records the pin. An existing git clone is reset to the pin with `git rev-parse HEAD` verified. |
 | OpenCV | `opencv-python-headless` from PyPI, installed with ComfyUI's own embedded Python | Exact version (`==`) in the manifest. pip's own TLS and PyPI metadata apply; the plug-in does not hash it. |
 
-The setup task runs in the supervisor, writes only below the install folder you chose (default `%LOCALAPPDATA%\OpenFill\ComfyUI`) and the plug-in's `config.json` (the `comfy_dir` setting, plus `--cpu` when you chose the processor-only route), and must be given an absolute folder. Before any of it, a pre-flight check reads the graphics card (`nvidia-smi`, then the adapter list from DXGI or the display driver's registry key, then the Windows adapter list through PowerShell), the free space on the target drive, and whether port 8188 answers; none of that leaves the PC. Existing ComfyUI installs are found by looking in fixed folders and in the config files of ComfyUI Desktop and Stability Matrix; nothing is sent anywhere.
+The setup task runs in the supervisor, writes only below the install folder you chose (default `%LOCALAPPDATA%\Roodini\ComfyUI`) and the plug-in's `config.json` (the `comfy_dir` setting, plus `--cpu` when you chose the processor-only route), and must be given an absolute folder. Before any of it, a pre-flight check reads the graphics card (`nvidia-smi`, then the adapter list from DXGI or the display driver's registry key, then the Windows adapter list through PowerShell), the free space on the target drive, and whether port 8188 answers; none of that leaves the PC. Existing ComfyUI installs are found by looking in fixed folders and in the config files of ComfyUI Desktop and Stability Matrix; nothing is sent anywhere.
 
 ## Network exposure
 
@@ -139,7 +141,7 @@ model hosts listed under "Live model search" and the download hosts.
 
 ## Telemetry
 
-None. OpenFill collects no usage data, sends no analytics or crash reports,
+None. Roodini collects no usage data, sends no analytics or crash reports,
 and has no accounts. The only outbound requests are the ones listed under
 "Live model search" and the model downloads you start yourself.
 
@@ -147,7 +149,7 @@ and has no accounts. The only outbound requests are the ones listed under
 
 Every time the Models tab opens, the plug-in asks `huggingface.co` and
 `civitai.com` for current models (read-only API calls, user agent
-`gimp-openfill`, never your token) and caches the answers in
+`gimp-roodini`, never your token) and caches the answers in
 `hub-cache.json`. Responses are capped at 16 MB and a malformed answer only
 drops that item. Set `hub_search` to false in `config.json` to turn the search
 off, or `hub_civitai` to false to skip Civitai (no dialog option yet).

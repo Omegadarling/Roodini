@@ -7,8 +7,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from openfill import hardware as hwmod
-from openfill.catalog import FileSpec, load_catalog
+from roodini import hardware as hwmod
+from roodini.catalog import FileSpec, load_catalog
 
 GB = 1024**3
 

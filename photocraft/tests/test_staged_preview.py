@@ -12,14 +12,14 @@ from unittest.mock import Mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.bridge import PCLayer  # noqa: E402
-from openfill_photocraft.service import JobState, Service, WebRunner  # noqa: E402
-from openfill_photocraft.staged_preview import LIMIT, offer  # noqa: E402
+from roodini_photocraft.bridge import PCLayer  # noqa: E402
+from roodini_photocraft.service import JobState, Service, WebRunner  # noqa: E402
+from roodini_photocraft.staged_preview import LIMIT, offer  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 
 class StagedPreviewTests(unittest.TestCase):
@@ -148,8 +148,8 @@ class StagedPreviewTests(unittest.TestCase):
                 svc.bridge.finish.assert_not_called()
 
     def test_strips_retain_the_sampling_grid_for_offset_masks_and_pixels(self):
-        from openfill_photocraft.staged_preview import _strip_preview
         from PIL import ImageChops
+        from roodini_photocraft.staged_preview import _strip_preview
 
         box = (16, 7, 2241, 1639)
         ramp = Image.linear_gradient("L").resize((2300, 1680))

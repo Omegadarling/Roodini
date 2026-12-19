@@ -17,16 +17,16 @@ except ImportError as exc:
     raise unittest.SkipTest("Tk not installed") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import canvas_layout, scale, ui  # noqa: E402
-from openfill_photocraft.bar import Bar  # noqa: E402
-from openfill_photocraft.canvas_strip import SIZES, moved  # noqa: E402
-from openfill_photocraft.engine_routes import EngineRoutes  # noqa: E402
-from openfill_photocraft.references import ReferenceImages  # noqa: E402
-from openfill_photocraft.service import TEXTURE_REMOVAL  # noqa: E402
-from openfill_photocraft.tether import Tether  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import canvas_layout, scale, ui  # noqa: E402
+from roodini_photocraft.bar import Bar  # noqa: E402
+from roodini_photocraft.canvas_strip import SIZES, moved  # noqa: E402
+from roodini_photocraft.engine_routes import EngineRoutes  # noqa: E402
+from roodini_photocraft.references import ReferenceImages  # noqa: E402
+from roodini_photocraft.service import TEXTURE_REMOVAL  # noqa: E402
+from roodini_photocraft.tether import Tether  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 
 def event(x, y, dx=0, dy=0):
@@ -147,7 +147,7 @@ class CanvasTests(unittest.TestCase):
         (folder / "bar.json").write_text('{"canvasEnabled":false,"collapsed":false,"canvasFolded":true}', encoding="utf-8")
         service = self.service = Mock()
         service.app.settings = Settings(remote_fibo=True, active_model="test")
-        service.app.paths.config = folder / "openfill/config.json"
+        service.app.paths.config = folder / "roodini/config.json"
         service.app.source_label.return_value = "Studio"
         service.routes = EngineRoutes(service.app, folder)
         service.app_for.side_effect = service.routes.app_for
@@ -194,13 +194,13 @@ class CanvasTests(unittest.TestCase):
 
         stub("tkinter.Tk", side_effect=hidden)
         stub("tkinter.Wm.deiconify")
-        stub("openfill_photocraft.bar.Refresher", return_value=refresher)
+        stub("roodini_photocraft.bar.Refresher", return_value=refresher)
         # The editor has no preview in these tests. Avoid a daemon thread
         # retaining the mock service and its Tk callbacks past teardown.
-        stub("openfill_photocraft.canvas_expand._thumbnail", side_effect=lambda _svc, _key, done: done(None))
-        stub("openfill_photocraft.ui.message")
-        stub("openfill_photocraft.canvas_bar.work_area", side_effect=lambda r: r)
-        self.tether = stub("openfill_photocraft.tether.Tether").return_value
+        stub("roodini_photocraft.canvas_expand._thumbnail", side_effect=lambda _svc, _key, done: done(None))
+        stub("roodini_photocraft.ui.message")
+        stub("roodini_photocraft.canvas_bar.work_area", side_effect=lambda r: r)
+        self.tether = stub("roodini_photocraft.tether.Tether").return_value
         self.tether.available, self.tether.hwnd = True, 123
         self.tether.attach.return_value = True
         self.tether.rect.return_value = (0, 0, 1920, 1080)
@@ -327,7 +327,7 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_called_once_with("select", {"action": "grow", "key": "doc", "pixels": 12})
 
     def test_hide_during_drag_restores_button_without_pinning_or_submitting(self):
-        from openfill_photocraft import canvas_widgets as cw
+        from roodini_photocraft import canvas_widgets as cw
 
         ws = self.canvas
         ws.panel("engine")
@@ -353,7 +353,7 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_not_called()
 
     def test_mac_multiline_method_button_with_current_tk(self):
-        from openfill_photocraft import canvas_widgets as cw
+        from roodini_photocraft import canvas_widgets as cw
 
         b = cw._AquaButton(self.bar.root, text="Automatic", command=self.service.start, enabled=True,
                            bg=cw.ACTIVE, fg=cw.MINT, font=self.bar.fonts.body)
@@ -364,7 +364,7 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_not_called()
 
     def test_mac_menu_navigates_without_starting_or_interrupting_a_job(self):
-        from openfill_photocraft import mac_menu
+        from roodini_photocraft import mac_menu
 
         mac_menu.activate(self.bar, "generate")
         self.assertEqual(self.canvas.mode, "generate")
@@ -377,7 +377,7 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_not_called()
 
     def test_mac_add_server_reuses_form_and_preserves_routes(self):
-        from openfill_photocraft import mac_menu
+        from roodini_photocraft import mac_menu
 
         def fields(parent):
             return [child for widget in parent.winfo_children()
@@ -546,7 +546,7 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_not_called()
 
     def test_resize_keeps_selection_request_until_real_navigation(self):
-        from openfill_photocraft import canvas_select
+        from roodini_photocraft import canvas_select
 
         ws = self.canvas
         ws.navigate("select")
@@ -712,8 +712,8 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_not_called()
 
     def test_single_result_edit_keeps_requested_count_for_other_methods(self):
-        from openfill_photocraft import canvas_widgets as cw
-        from openfill_photocraft.edit_plan import AUTO_EDIT
+        from roodini_photocraft import canvas_widgets as cw
+        from roodini_photocraft.edit_plan import AUTO_EDIT
 
         ws, bar = self.canvas, self.bar
         ws.navigate("fill")
@@ -737,7 +737,7 @@ class CanvasTests(unittest.TestCase):
         self.service.start.assert_not_called()
 
     def test_variation_buttons_commit_without_submitting(self):
-        from openfill_photocraft import canvas_widgets as cw
+        from roodini_photocraft import canvas_widgets as cw
 
         ws = self.canvas
         for mode in ("fill", "generate"):
@@ -756,7 +756,7 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(self.service.start.call_args.args[1]["variations"], 5)
 
     def test_hidden_batch_size_does_not_multiply_removals_or_outpaints(self):
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         ws, bar = self.canvas, self.bar
         ws.navigate("generate")
@@ -782,7 +782,7 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(bar.prefs["variations"], 5)
 
     def test_windows_menu_commands_survive_popup_return_until_idle(self):
-        from openfill_photocraft.canvas_engine import _pick
+        from roodini_photocraft.canvas_engine import _pick
 
         def buttons(parent):
             for child in parent.winfo_children():
@@ -872,13 +872,13 @@ class CanvasTests(unittest.TestCase):
         service.selection.source = Image.new("RGB", (200, 100), "blue")
         service.selection.matte = Image.new("L", (200, 100), 0)
         self.bar._quick_remove = self.pc["selectionKey"]
-        with patch("openfill_photocraft.canvas_select._run", side_effect=lambda card, work, ready: ready(work(), "")):
+        with patch("roodini_photocraft.canvas_select._run", side_effect=lambda card, work, ready: ready(work(), "")):
             self.canvas.invoke("refine", None, None)
         self.assertFalse(self.bar._quick_remove)
         return self.canvas._refiner
 
     def test_mask_strokes_survive_navigation_and_editor_remove(self):
-        from openfill_photocraft import mac_menu
+        from roodini_photocraft import mac_menu
 
         panel = self._open_mask()
         ws = self.canvas
@@ -924,7 +924,7 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(ws.side_key, "settings")
 
     def test_mask_waits_for_apply_and_preserves_failed_draft(self):
-        from openfill_photocraft import canvas_select
+        from roodini_photocraft import canvas_select
 
         panel = self._open_mask()
         ws = self.canvas
@@ -945,7 +945,7 @@ class CanvasTests(unittest.TestCase):
         self.assertTrue(ws.navigate("fill"))
 
     def test_layer_click_keeps_the_mask_draft_and_another_picture_frees_the_switch(self):
-        from openfill_photocraft import canvas_select
+        from roodini_photocraft import canvas_select
 
         panel = self._open_mask()
         panel.grow.set(5)
@@ -1049,8 +1049,8 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(body["_canvas_request"].margins, (0, 0, 288, 0))
 
     def test_generate_reference_card_limits_order_visibility_and_destination(self):
-        from openfill_photocraft.web import Api
         from PIL import Image
+        from roodini_photocraft.web import Api
 
         def buttons(parent):
             for child in parent.winfo_children():
@@ -1120,7 +1120,7 @@ class CanvasTests(unittest.TestCase):
                     self.assertLessEqual(ws.main.body.winfo_reqwidth(), width - 14)
 
     def test_unavailable_panels_explain_progress_and_review_without_closing_compare(self):
-        from openfill_photocraft import mac_menu
+        from roodini_photocraft import mac_menu
 
         ws, service = self.canvas, self.service
         state = service.state.snapshot.return_value
@@ -1139,7 +1139,7 @@ class CanvasTests(unittest.TestCase):
             ws.invoke("settings", None, None)
             self.assertIsNone(ws.side)
             self.assertIn(reason, next(self._widgets(ws.toast.body, tk.Label))["text"])
-            with patch("openfill_photocraft.canvas_results.threading.Thread"):
+            with patch("roodini_photocraft.canvas_results.threading.Thread"):
                 ws.panel("compare")
                 compare = ws.side
                 self.assertIsNotNone(compare)

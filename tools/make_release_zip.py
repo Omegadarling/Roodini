@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build the OpenFill release zip: what a user unzips and drops into GIMP.
+"""Build the Roodini release zip (the GIMP plug-in, built on OpenFill): what a user unzips and drops into GIMP.
 
     python tools/make_release_zip.py [--out dist] [--version 2.0.0-beta.5]
 
-``openfill-<version>.zip`` holds ``gimp-openfill/`` at its top level. That folder
+``roodini-<version>.zip`` holds ``gimp-roodini/`` at its top level. That folder
 is complete on its own (plug-in code, ``models/catalog.json``,
 ``models/comfy_setup.json``, README, LICENSE): copying it into GIMP's plug-ins
 folder is the whole install. Next to it sit the optional installer scripts and
@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = (
-    "Install OpenFill.cmd",
+    "Install Roodini.cmd",
     "install.ps1",
     "install.sh",
     "README.md",
@@ -35,7 +35,7 @@ FILES = (
     "docs/models.md",
     "docs/install.md",
 )
-PLUGIN_DIR = "gimp-openfill"
+PLUGIN_DIR = "gimp-roodini"
 # Copies placed inside the plug-in folder so it works wherever it is dropped.
 BUNDLED = ("models/catalog.json", "models/comfy_setup.json", "README.md", "LICENSE")
 # Unzipped on Linux or macOS these must stay executable: GIMP skips a plug-in whose entry point is not.
@@ -46,10 +46,10 @@ SKIP_SUFFIXES = {".pyc", ".pyo"}
 
 def read_version(root: Path = ROOT) -> str:
     """``__version__`` from the package."""
-    text = (root / PLUGIN_DIR / "openfill" / "__init__.py").read_text(encoding="utf-8")
+    text = (root / PLUGIN_DIR / "roodini" / "__init__.py").read_text(encoding="utf-8")
     match = re.search(r'__version__\s*=\s*"([^"]+)"', text)
     if not match:
-        raise SystemExit("no __version__ in openfill/__init__.py")
+        raise SystemExit("no __version__ in roodini/__init__.py")
     return match.group(1)
 
 
@@ -71,10 +71,10 @@ def release_files(root: Path = ROOT) -> list[tuple[Path, str]]:
 
 
 def build(out_dir: Path, version: str | None = None, root: Path = ROOT) -> Path:
-    """Write ``openfill-<version>.zip`` into ``out_dir`` and return its path."""
+    """Write ``roodini-<version>.zip`` into ``out_dir`` and return its path."""
     version = version or read_version(root)
     out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / f"openfill-{version}.zip"
+    target = out_dir / f"roodini-{version}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
         for src, rel in release_files(root):
             data = src.read_bytes()

@@ -14,17 +14,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import removal_table  # noqa: E402
-from openfill_photocraft.bridge import BridgeError, PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from openfill_photocraft.service import DISCARDED, QUESTIONS, JobState, Service  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft import removal_table  # noqa: E402
+from roodini_photocraft.bridge import BridgeError, PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
+from roodini_photocraft.service import DISCARDED, QUESTIONS, JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import (  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import (  # noqa: E402
     FLUX3_KLEIN_ID,
     H3_IMAGE_ID,
     QWEN21_LIGHTNING_ID,
@@ -249,17 +249,17 @@ class FakeBridge:
         doc.history.pop()
         doc.revision += 1
 
-    def pick_openfill(self, watcher, taken_out=True):
-        """Filter > Plug-ins > OpenFill, picked to bring the panel forward: it leaves a step named after it, which the
+    def pick_roodini(self, watcher, taken_out=True):
+        """Filter > Plug-ins > Roodini, picked to bring the panel forward: it leaves a step named after it, which the
         menu watcher takes out again and counts (``menu.Watcher.poll``). The history is as before, the revision moved."""
         doc = self.front()
-        doc.step("OpenFill")
+        doc.step("Roodini")
         if taken_out:
             self.take_out_pick(watcher)
 
     def take_out_pick(self, watcher):
         doc = self.front()
-        assert doc.history[-1] == "OpenFill"
+        assert doc.history[-1] == "Roodini"
         before = doc.revision - 1
         doc.history.pop()
         doc.revision += 1
@@ -268,7 +268,7 @@ class FakeBridge:
 
 
 class FakeWatcher:
-    """``menu.Watcher`` as the service uses it: how far picks of OpenFill's menu entry moved each document's revision."""
+    """``menu.Watcher`` as the service uses it: how far picks of Roodini's menu entry moved each document's revision."""
 
     def __init__(self):
         self.own = {}
@@ -414,7 +414,7 @@ class ChangedDuringTheEditTests(unittest.TestCase):
                     self.assertEqual(svc.state.state, "done", svc.state.message)
                     doc = bridge.documents[0]
                     self.assertEqual(len(doc.layers), 1 + len(svc.layers))
-                    # The artist's own step stays theirs: never folded into OpenFill's.
+                    # The artist's own step stays theirs: never folded into Roodini's.
                     self.assertEqual(doc.history[:-1], histories[0] + ([] if change in ("switch_tab", "click_layer")
                                                                        else ["Lasso" if change == "draw_selection"
                                                                              else "Deselect"]))
@@ -574,7 +574,7 @@ class ChangedDuringTheEditTests(unittest.TestCase):
         base = list(svc.bridge.documents[0].history)
         svc._job("expand", {"prompt": "", "model": "active", "left": 40, "variations": 1, "seed": 7})
         self.assertEqual(svc.state.state, "done", svc.state.message)
-        self.assertEqual(svc.bridge.documents[0].history, [*base, "OpenFill result"])   # its two steps made one
+        self.assertEqual(svc.bridge.documents[0].history, [*base, "Roodini result"])   # its two steps made one
 
 
 class GenerateTests(unittest.TestCase):
@@ -719,8 +719,8 @@ class ChoicesAfterAFirstEditTests(unittest.TestCase):
         self.assertIn("Move", doc.history)
 
 
-class PickOfOpenFillsEntryTests(unittest.TestCase):
-    """Picking Filter > Plug-ins > OpenFill brings the panel forward. Its step is taken out again by the menu watcher,
+class PickOfRoodinisEntryTests(unittest.TestCase):
+    """Picking Filter > Plug-ins > Roodini brings the panel forward. Its step is taken out again by the menu watcher,
     which moves the revision but changes nothing: a job, Keep and added results carry on (``Service._revision_now``)."""
 
     def watched(self, **app):
@@ -734,7 +734,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
             with self.subTest(params=params):
                 svc, bridge = self.watched()
                 base = list(bridge.documents[0].history)
-                svc.app.meanwhile(lambda svc=svc, bridge=bridge: bridge.pick_openfill(svc.watcher))
+                svc.app.meanwhile(lambda svc=svc, bridge=bridge: bridge.pick_roodini(svc.watcher))
                 svc._job("fill", params)
                 self.assertEqual(svc.state.state, "done", svc.state.message)
                 self.assertEqual(len(bridge.documents[0].history), len(base) + 1)
@@ -744,7 +744,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
         for when in (1, 2, 3):
             with self.subTest(when=when):
                 svc, bridge = self.watched()
-                svc.app.during, svc.app.when = (lambda svc=svc, bridge=bridge: bridge.pick_openfill(svc.watcher)), when
+                svc.app.during, svc.app.when = (lambda svc=svc, bridge=bridge: bridge.pick_roodini(svc.watcher)), when
                 svc._job("fill", AUTOMATIC)
                 self.assertEqual(svc.state.state, "done", svc.state.message)
                 self.assertEqual(len(svc.layers), 3)
@@ -755,11 +755,11 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
                 svc, bridge = self.watched()
 
                 def both(svc=svc, bridge=bridge, change=change):
-                    bridge.pick_openfill(svc.watcher)
+                    bridge.pick_roodini(svc.watcher)
                     getattr(bridge, change)()
 
                 svc.app.meanwhile(both)
-                slept = patch("openfill_photocraft.service.time.sleep")
+                slept = patch("roodini_photocraft.service.time.sleep")
                 thread = held(svc, "fill", EDIT, patches=[slept])
                 self.assertEqual(svc.state.held, "changed")
                 self.assertEqual(len(bridge.documents[0].layers), 1)
@@ -767,8 +767,8 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
 
     def test_a_pick_the_watcher_has_not_taken_out_yet_is_waited_for(self):
         svc, bridge = self.watched()
-        svc.app.meanwhile(lambda: bridge.pick_openfill(svc.watcher, taken_out=False))
-        with patch("openfill_photocraft.service.time.sleep", side_effect=lambda _s: bridge.take_out_pick(svc.watcher)):
+        svc.app.meanwhile(lambda: bridge.pick_roodini(svc.watcher, taken_out=False))
+        with patch("roodini_photocraft.service.time.sleep", side_effect=lambda _s: bridge.take_out_pick(svc.watcher)):
             svc._job("fill", EDIT)
         self.assertEqual(svc.state.state, "done", svc.state.message)
         self.assertEqual(bridge.documents[0].history, ["Open", "Brush Tool", "Generative Fill"])
@@ -776,7 +776,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
     def test_without_the_watcher_a_pick_is_a_change_as_before(self):
         bridge = FakeBridge()
         watcher = FakeWatcher()   # counts, but the service was not given it
-        svc = service(lambda: bridge.pick_openfill(watcher), bridge)
+        svc = service(lambda: bridge.pick_roodini(watcher), bridge)
         thread = held(svc, "fill", EDIT)
         self.assertEqual(svc.state.held, "changed")   # only the revision tells, and no watcher says it was a pick
         answer(svc, thread, "add")
@@ -787,12 +787,12 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
         base = list(bridge.documents[0].history)
         svc._job("fill", EDIT)
         self.assertEqual(svc.state.state, "done", svc.state.message)
-        bridge.pick_openfill(svc.watcher)
+        bridge.pick_roodini(svc.watcher)
         self.assertTrue(svc._unchanged_since_job())   # Keep and Discard can take the job's step back
         svc._job("fill", EDIT)   # More: added results
         self.assertEqual(svc.state.state, "done", svc.state.message)
         self.assertEqual(len(svc.layers), 4)
-        bridge.pick_openfill(svc.watcher)
+        bridge.pick_roodini(svc.watcher)
         svc.show_variation(3)
         svc.keep("selected")
         self.assertEqual(bridge.documents[0].history, [*base, "Generative Fill"])   # still one step
@@ -804,7 +804,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
         # document's new place, which finding the document gives it.
         svc, bridge = self.watched()
         bridge.active = 1
-        bridge.pick_openfill(svc.watcher)
+        bridge.pick_roodini(svc.watcher)
         self.assertEqual(svc.watcher.own, {(1, "other.png"): 2})
 
         def close_the_first_tab():
@@ -813,7 +813,7 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
             svc.watcher.own = {(0, "other.png"): svc.watcher.own.pop((1, "other.png"))}
 
         svc.app.meanwhile(close_the_first_tab)
-        with patch("openfill_photocraft.service.time.sleep") as slept:
+        with patch("roodini_photocraft.service.time.sleep") as slept:
             svc._job("fill", EDIT)
         self.assertEqual(svc.state.state, "done", svc.state.message)
         self.assertEqual(len(bridge.documents[0].layers), 3)
@@ -832,12 +832,12 @@ class PickOfOpenFillsEntryTests(unittest.TestCase):
                 svc.watcher = FakeWatcher()
 
                 def pick_and_maybe_change(change=change, bridge=bridge, svc=svc):
-                    bridge.pick_openfill(svc.watcher)
+                    bridge.pick_roodini(svc.watcher)
                     if change:
                         getattr(bridge, change)()
 
                 svc.app.meanwhile(pick_and_maybe_change)
-                thread = held(svc, "fill", EDIT, patches=[patch("openfill_photocraft.service.time.sleep")])
+                thread = held(svc, "fill", EDIT, patches=[patch("roodini_photocraft.service.time.sleep")])
                 self.assertEqual(svc.state.held, expected)
                 if expected:
                     answer(svc, thread, "add")
@@ -849,7 +849,7 @@ class WatcherCountsItsOwnStepsTests(unittest.TestCase):
     """``menu.Watcher.poll`` takes the step a pick leaves out of the history and counts how far both moved the revision."""
 
     def test_a_count_follows_its_document_to_another_tab(self):
-        from openfill_photocraft.menu import Watcher
+        from roodini_photocraft.menu import Watcher
 
         watcher = Watcher(Mock(), lambda _action: None)
         watcher._own = {(1, "b.png"): 2, (2, "c.png"): 4, (3, "x.png"): 2}
@@ -859,7 +859,7 @@ class WatcherCountsItsOwnStepsTests(unittest.TestCase):
         self.assertEqual(watcher.own_revisions(0, "b.png"), 2)
 
     def test_each_look_moves_the_counts(self):
-        from openfill_photocraft.menu import Watcher
+        from roodini_photocraft.menu import Watcher
 
         class Tabs:
             def __init__(self):
@@ -900,7 +900,7 @@ class WatcherCountsItsOwnStepsTests(unittest.TestCase):
             return self.document()
 
     def test_own_revisions_count_the_pick_and_its_deletion_only(self):
-        from openfill_photocraft.menu import Watcher
+        from roodini_photocraft.menu import Watcher
 
         client, picks = self.Client(), []
         watcher = Watcher(client, picks.append)
@@ -910,7 +910,7 @@ class WatcherCountsItsOwnStepsTests(unittest.TestCase):
         client.revision += 1
         watcher.poll()
         self.assertEqual(watcher.own_revisions(0, "photo.png"), 0)
-        client.history.append("OpenFill")   # the pick
+        client.history.append("Roodini")   # the pick
         client.revision += 1
         self.assertEqual(watcher.poll(), "panel")
         self.assertEqual(client.history, ["Open", "Brush Tool", "Brush Tool"])
@@ -920,7 +920,7 @@ class WatcherCountsItsOwnStepsTests(unittest.TestCase):
         # A step made just before a pick, between two looks (a job's result going in, say), is not counted as the pick's.
         client.history.append("Duplicate Layer")
         client.revision += 1
-        client.history.append("OpenFill")
+        client.history.append("OpenFill")  # OpenFill's entry (0.48), left in a PhotoCraft it set up: a pick all the same
         client.revision += 1
         self.assertEqual(watcher.poll(), "panel")
         self.assertEqual(client.history, ["Open", "Brush Tool", "Brush Tool", "Duplicate Layer"])

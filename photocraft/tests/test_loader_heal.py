@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""ComfyUI's image loader runs out of address space after many pictures; OpenFill clears its cache and tries once more."""
+"""ComfyUI's image loader runs out of address space after many pictures; Roodini clears its cache and tries once more."""
 
 import sys
 import unittest
@@ -9,13 +9,13 @@ from unittest.mock import Mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import wevisone  # noqa: E402
+from roodini_photocraft import wevisone  # noqa: E402
 
-from openfill.backend import OutOfMemory, WorkflowRejected  # noqa: E402
-from openfill.backends.comfy import ComfyBackend  # noqa: E402
-from openfill.comfy_api import ComfyClient, ComfyExecutionError  # noqa: E402
+from roodini.backend import OutOfMemory, WorkflowRejected  # noqa: E402
+from roodini.backends.comfy import ComfyBackend  # noqa: E402
+from roodini.comfy_api import ComfyClient, ComfyExecutionError  # noqa: E402
 
 RESHAPE = "cannot reshape array of size 117876 into shape (517,304,3)"
 GRAPH = {"1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}}}
@@ -78,7 +78,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(client.queue_prompt.call_count, 1)
 
     def test_a_cache_that_cannot_be_cleared_reports_the_first_failure(self):
-        from openfill.comfy_api import ComfyApiError
+        from roodini.comfy_api import ComfyApiError
 
         backend, client = self.backend(exhausted())
         client.clear_cache.side_effect = ComfyApiError("connection refused")

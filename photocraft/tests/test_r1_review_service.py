@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 1 review, service group: Keep counts only the results the picture shows, + More stays on this computer also
 when the picture of its results was closed, and Cancel says when a paid request had already gone out and which
@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_r1_money as money  # noqa: E402
 import test_r1_results as results  # noqa: E402
-from openfill_photocraft.service import Service  # noqa: E402
+from roodini_photocraft.service import Service  # noqa: E402
 
 try:
     import test_r1_hand as hand

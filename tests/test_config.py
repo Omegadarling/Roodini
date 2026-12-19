@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from openfill.config import Paths, Settings, comfy_layout, corrupt_backup_path
-from openfill.log import RedactingFilter, get_logger, redact
+from roodini.config import Paths, Settings, comfy_layout, corrupt_backup_path
+from roodini.log import RedactingFilter, get_logger, redact
 
 TOKEN = "hf_abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -144,7 +144,7 @@ class DamagedConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"
             path.write_text("{ not json", encoding="utf-8")
-            with mock.patch("openfill.config.os.rename", side_effect=PermissionError(13, "Access is denied")):
+            with mock.patch("roodini.config.os.rename", side_effect=PermissionError(13, "Access is denied")):
                 s = Settings.load(path)
             self.assertIn("left untouched", s.load_problem)
             self.assertEqual(path.read_text(encoding="utf-8"), "{ not json")
@@ -218,7 +218,7 @@ class PathsTests(unittest.TestCase):
     def test_layout(self):
         p = Paths.for_profile("/gimp/3.2")
         self.assertEqual(p.config.name, "config.json")
-        self.assertEqual(p.state.parent.name, "openfill")
+        self.assertEqual(p.state.parent.name, "roodini")
         self.assertEqual(p.temp, p.base / "tmp")
 
     def test_old_config_folder_is_copied_once(self):
@@ -265,7 +265,7 @@ class ComfyProblemTests(unittest.TestCase):
     """What the user is told when the ComfyUI folder cannot be started."""
 
     def test_reasons(self):
-        from openfill.config import comfy_problem
+        from roodini.config import comfy_problem
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -279,7 +279,7 @@ class ComfyProblemTests(unittest.TestCase):
 
     def test_checkout_without_venv_on_macos_inside_gimp(self):
         # GIMP.app's Python can neither be started by the supervisor (launch constraint) nor run ComfyUI.
-        from openfill import config
+        from roodini import config
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

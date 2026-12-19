@@ -11,10 +11,10 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.selection import Selection, key_for  # noqa: E402
-from openfill_photocraft.wevisone import WeVisOne, choose_box_matte, choose_matte, encoder  # noqa: E402
+from roodini_photocraft.selection import Selection, key_for  # noqa: E402
+from roodini_photocraft.wevisone import WeVisOne, choose_box_matte, choose_matte, encoder  # noqa: E402
 
 
 class SelectionTests(unittest.TestCase):
@@ -110,7 +110,7 @@ class SelectionTests(unittest.TestCase):
             return [frame.getchannel("R")]
 
         model._instances = infer
-        with patch("openfill_photocraft.wevisone.encoder", return_value="encoder"):
+        with patch("roodini_photocraft.wevisone.encoder", return_value="encoder"):
             result = model.mask(Mock(), source, "pin", None, Mock(), lambda: False, box=[1, 0.54, 4077 / 4096, 0.44])
         self.assertEqual(len(frames), 1)
         self.assertLess(frames[0][0], 100)
@@ -136,7 +136,7 @@ class SelectionTests(unittest.TestCase):
             return [clipped]
 
         model._instances = infer
-        with patch("openfill_photocraft.wevisone.encoder", return_value="encoder"):
+        with patch("roodini_photocraft.wevisone.encoder", return_value="encoder"):
             result = model.mask(Mock(), source, "pin", None, Mock(), lambda: False, box=[0.4, 0.375, 0.6, 0.625])
         self.assertEqual(len(frames), 2)
         self.assertEqual(frames[-1], source.size)
@@ -179,7 +179,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_native_drag_clamps_to_image_ignores_letterbox_and_cancels_with_escape(self):
         try:
-            from openfill_photocraft.select_view import SelectView
+            from roodini_photocraft.select_view import SelectView
         except ImportError:
             self.skipTest("Tk unavailable")
         view = object.__new__(SelectView)
@@ -247,7 +247,7 @@ class SelectionTests(unittest.TestCase):
         selector.model.mask = while_gpu_runs
         commit = Mock()
         # The pick ends with no preview open, so the message says what happened (selection.PICK_STALE).
-        with self.assertRaisesRegex(ValueError, "selection changed while OpenFill was looking"):
+        with self.assertRaisesRegex(ValueError, "selection changed while Roodini was looking"):
             selector.run(Mock(), {"key": selector.key, "action": "click", "point": [0.3, 0.4]}, Mock(), Mock(), commit)
         commit.assert_not_called()
         bridge._open.assert_not_called()

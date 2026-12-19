@@ -13,21 +13,21 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_auto_edit as edits  # noqa: E402
 import test_auto_removal as removals  # noqa: E402
 import test_canvas_work as frames  # noqa: E402
 import test_outpaint as outpaints  # noqa: E402
-from openfill_photocraft import canvas_results, canvas_work, keep_order, outpaint, removal_table  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from openfill_photocraft.selection import key_for  # noqa: E402
-from openfill_photocraft.service import EXPAND_ONE, PICTURE_CHANGED, JobState, Service  # noqa: E402
+from roodini_photocraft import canvas_results, canvas_work, keep_order, outpaint, removal_table  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
+from roodini_photocraft.selection import key_for  # noqa: E402
+from roodini_photocraft.service import EXPAND_ONE, PICTURE_CHANGED, JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID, TURBO_ID  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID, TURBO_ID  # noqa: E402
 
 EDIT = ["Qwen", "FIBO Preserve", "FIBO Replace"]
 VIEWS = ["Wide · FIBO Turbo", "Close · FIBO Turbo"]
@@ -376,7 +376,7 @@ class CardTests(unittest.TestCase):
 
 class SubmitTests(unittest.TestCase):
     def setUp(self):
-        from openfill_photocraft import canvas_submit
+        from roodini_photocraft import canvas_submit
 
         self.submit = canvas_submit.submit
         ws = self.ws = Mock(active=True, pending=False, document_key="doc", selection_key="mask", mode="expand")
@@ -399,7 +399,7 @@ class SubmitTests(unittest.TestCase):
         ws.drafts = {"expand": Mock()}
         ws.drafts["expand"].get.return_value = ""
         ws.settings = {"expand": {}}
-        view = patch("openfill_photocraft.canvas_submit.layer_scope.view",
+        view = patch("roodini_photocraft.canvas_submit.layer_scope.view",
                      return_value=SimpleNamespace(blocked="", params={}))
         view.start()
         self.addCleanup(view.stop)

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
-from openfill_photocraft import win_shortcut as hotkey  # noqa: E402
+from roodini_photocraft import win_shortcut as hotkey  # noqa: E402
 
 
 class WinShortcutTests(unittest.TestCase):
@@ -148,8 +148,8 @@ class EditorStartupTests(unittest.TestCase):
     def test_native_controls_start_without_waiting_for_first_frame_or_menu(self):
         import threading
 
-        from openfill_photocraft import __main__ as launch
-        from openfill_photocraft import menu
+        from roodini_photocraft import __main__ as launch
+        from roodini_photocraft import menu
 
         # A slow first frame must not keep the shortcut thread from starting.
         client, watcher = Mock(), Mock()
@@ -174,8 +174,8 @@ class EditorStartupTests(unittest.TestCase):
         watcher.start.assert_called_once_with()
 
     def test_first_frame_and_optional_plugin_failures_leave_watcher_running(self):
-        from openfill_photocraft import __main__ as launch
-        from openfill_photocraft import menu
+        from roodini_photocraft import __main__ as launch
+        from roodini_photocraft import menu
 
         client, watcher = Mock(), Mock()
         watcher.poll.side_effect = launch.ControlError("still starting")

@@ -15,15 +15,15 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 
-from openfill_photocraft import cloud_advice, cloud_images, generate  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.cloud_settings import PROVIDERS, CloudSettings  # noqa: E402
-from openfill_photocraft.service import AUTO_EDIT, AUTO_REMOVAL, JobState, Service  # noqa: E402
+from roodini_photocraft import cloud_advice, cloud_images, generate  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.cloud_settings import PROVIDERS, CloudSettings  # noqa: E402
+from roodini_photocraft.service import AUTO_EDIT, AUTO_REMOVAL, JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID  # noqa: E402
 
 SIZE = (320, 256)
 EDIT = {"model": AUTO_EDIT, "prompt": "Replace the apple with a glass sculpture."}
@@ -305,7 +305,7 @@ class CloudServiceTests(unittest.TestCase):
 
     def test_multiple_variations_and_explicit_controls_do_not_spend_credits(self):
         self.svc.configure_cloud({"providers": {"anthropic": {"enabled": True}}})
-        from openfill_photocraft.cloud_jobs import fill
+        from roodini_photocraft.cloud_jobs import fill
 
         for payload, seed, count in [
             (EDIT, 123, 1),

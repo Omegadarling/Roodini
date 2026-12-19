@@ -16,14 +16,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from openfill_photocraft import layer_scope  # noqa: E402
-from openfill_photocraft.bridge import BridgeError, LayerPlace, PCImage  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.menu import Watcher  # noqa: E402
-from openfill_photocraft.service import _check_scope  # noqa: E402
-from openfill_photocraft.web import PANEL_OPTIONS, Api  # noqa: E402
+from roodini_photocraft import layer_scope  # noqa: E402
+from roodini_photocraft.bridge import BridgeError, LayerPlace, PCImage  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.menu import Watcher  # noqa: E402
+from roodini_photocraft.service import _check_scope  # noqa: E402
+from roodini_photocraft.web import PANEL_OPTIONS, Api  # noqa: E402
 from test_quiet_reads import QuietTestCase, chosen  # noqa: E402
 from test_r1_results import EDIT, App, Editor, Rig, folder, pixel  # noqa: E402
 
@@ -111,7 +111,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([i["name"] for i in scope.own], ["Title"])
         self.assertEqual([i["id"] for i in scope.above], [1])
 
-    def test_a_layer_in_openfills_folder_counts_as_the_folder(self):
+    def test_a_layer_in_roodinis_folder_counts_as_the_folder(self):
         tree = [folder(30, "Generative Fill", [pixel(31, "Generative Fill (1)")]), pixel(11, "Photo")]
         scope = layer_scope.resolve(tree, 31, frozenset({30}))
         self.assertEqual((scope.id, scope.parent), (30, None))
@@ -192,7 +192,7 @@ def poster_tree():
 class PlacementRig(Rig):
     def editor(self, layers=None, **options):
         pc = LayerEditor(self.profile / "exchange", poster_tree() if layers is None else layers, **options)
-        from openfill_photocraft.bridge import PhotoCraftBridge
+        from roodini_photocraft.bridge import PhotoCraftBridge
 
         bridge = PhotoCraftBridge(pc, self.profile / "exchange", self.profile)
         bridge.notify = self.notes.append
@@ -379,7 +379,7 @@ class LayerPlaceTests(PlacementRig):
             bridge.layer_place(bridge.active_image(), 11, "Photo")
         self.assertEqual(str(caught.exception), layer_scope.LAYER_CHANGED)
 
-    def test_a_layer_inside_openfills_results_folder_is_that_folder_on_the_card_and_in_the_job(self):
+    def test_a_layer_inside_roodinis_results_folder_is_that_folder_on_the_card_and_in_the_job(self):
         # Live (round 3): after Keep all and Recent showing picture 2, the active layer was a result inside
         # OpenFill's folder; the card named the folder (resolve) and every run was refused with LAYER_CHANGED.
         tree = [folder(1, "Generate: balloon", [pixel(2, "Generate: balloon (1)"), pixel(3, "Generate: balloon (2)")]),
@@ -529,11 +529,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(saved, {"layerAndBelow": False})
 
     def test_the_page_sends_the_choice_and_knows_its_tip(self):
-        page = (ROOT / "photocraft/openfill_photocraft/static/index.html").read_text(encoding="utf-8")
+        page = (ROOT / "photocraft/roodini_photocraft/static/index.html").read_text(encoding="utf-8")
         self.assertIn('<select id="scope" data-tip="scope">', page)
         self.assertIn("Object.assign(body, scopeParams(kind));", page)
         self.assertIn('post("/api/options",{layerAndBelow:', page)
-        from openfill_photocraft.tips import CONTROLS
+        from roodini_photocraft.tips import CONTROLS
 
         self.assertIn("scope", CONTROLS)
 
@@ -558,8 +558,8 @@ class CanvasCardTests(unittest.TestCase):
         self.pc["layers"] = layer_scope.summary(poster() if tree is None else tree, active)
 
     def test_the_remove_bar_shows_the_choice_and_sends_it(self):
-        from openfill_photocraft import canvas_bar
-        from openfill_photocraft.service import TEXTURE_REMOVAL
+        from roodini_photocraft import canvas_bar
+        from roodini_photocraft.service import TEXTURE_REMOVAL
 
         ws, bar = self.canvas, self.bar
         self.layered()
@@ -575,7 +575,7 @@ class CanvasCardTests(unittest.TestCase):
         self.assertEqual((body["scope"], body["layer"], body["layerName"]), ("layer", 11, "Photo"))
 
     def test_without_layers_the_bodies_are_as_before(self):
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         ws, bar = self.canvas, self.bar
         ws.navigate("expand")
@@ -595,7 +595,7 @@ class CanvasCardTests(unittest.TestCase):
         self.assertEqual(self.service.start.call_args.args[1]["scope"], "layer")
 
     def test_a_hidden_chosen_layer_switches_remove_off_with_its_reason(self):
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         ws, bar = self.canvas, self.bar
         self.layered([text(10, "Price"), pixel(11, "Photo", visible=False)])
@@ -605,7 +605,7 @@ class CanvasCardTests(unittest.TestCase):
         self.assertEqual(state.remove_reason, layer_scope.HIDDEN.format(name="Photo"))
 
     def test_whole_picture_is_kept_for_both_panels(self):
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         ws, bar = self.canvas, self.bar
         self.layered()

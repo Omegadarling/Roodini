@@ -10,9 +10,9 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft.canvas_work import CanvasRequest  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft.canvas_work import CanvasRequest  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
 
 class GenerationTargets(unittest.TestCase):
@@ -48,7 +48,7 @@ class GenerationTargets(unittest.TestCase):
         self.assertEqual(svc._canvas_recents[0].prompt, "A green hill")
 
     def test_keep_layer_target_and_thumbnail(self):
-        with patch("openfill_photocraft.selection.active") as check:
+        with patch("roodini_photocraft.selection.active") as check:
             self.generate(CanvasRequest(document="previous"))
             check.assert_called_once_with(self.svc.client, "previous")
         self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
@@ -57,7 +57,7 @@ class GenerationTargets(unittest.TestCase):
         self.assertEqual(len(self.svc._canvas_recents), 1)
 
     def test_reject_changed_layer_target_before_dispatch(self):
-        with patch("openfill_photocraft.selection.active", side_effect=ValueError("The document changed")):
+        with patch("roodini_photocraft.selection.active", side_effect=ValueError("The document changed")):
             self.generate(CanvasRequest(document="previous"))
         self.assertEqual(self.svc.state.state, "error")
         self.svc.app.text_to_image.assert_not_called()

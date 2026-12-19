@@ -12,18 +12,18 @@ import gi
 gi.require_version("Gimp", "3.0")
 from gi.repository import Gimp
 
-OUT = os.environ.get("OPENFILL_TEST_OUT", r"C:\repos\gimp-stable-boy\docs\evidence\models")
+OUT = (os.environ.get("ROODINI_TEST_OUT") or os.environ.get("OPENFILL_TEST_OUT", r"C:\repos\gimp-stable-boy\docs\evidence\models"))
 os.makedirs(OUT, exist_ok=True)
 os.environ["OPENFILL_SETTINGS_TAB"] = os.environ.get("OPENFILL_SETTINGS_TAB", "models")
 os.environ.setdefault("OPENFILL_TEST_AUTOCLOSE", "12")
 with open(os.path.join(OUT, "dialog-open.marker"), "w") as fh:
     fh.write(str(time.time()))
-proc = Gimp.get_pdb().lookup_procedure("python-fu-openfill-settings")
+proc = Gimp.get_pdb().lookup_procedure("python-fu-roodini-settings")
 config = proc.create_config()
 config.set_property("run-mode", Gimp.RunMode.INTERACTIVE)
 res = proc.run(config)
 print("settings-dialog status", res.index(0))
-if os.environ.get("OPENFILL_TEST_QUIT", "1") == "1":
+if (os.environ.get("ROODINI_TEST_QUIT") or os.environ.get("OPENFILL_TEST_QUIT", "1")) == "1":
     q = Gimp.get_pdb().lookup_procedure("gimp-quit")
     cfg = q.create_config()
     cfg.set_property("force", True)

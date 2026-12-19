@@ -19,14 +19,14 @@ except ImportError as err:
     raise unittest.SkipTest("Tk is unavailable") from err
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import scale, ui  # noqa: E402
-from openfill_photocraft.bar import Bar  # noqa: E402
-from openfill_photocraft.references import ReferenceImages  # noqa: E402
-from openfill_photocraft.web import Api  # noqa: E402
+from roodini_photocraft import scale, ui  # noqa: E402
+from roodini_photocraft.bar import Bar  # noqa: E402
+from roodini_photocraft.references import ReferenceImages  # noqa: E402
+from roodini_photocraft.web import Api  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 
 class InlinePanelTests(unittest.TestCase):
@@ -39,12 +39,12 @@ class InlinePanelTests(unittest.TestCase):
         self.qwen_name, self.sdxl_name = "Qwen Lightning · Local ComfyUI", "SDXL · Local ComfyUI"
         self.service = service = Mock()
         service.app.settings = Settings(remote_fibo=True, active_model=self.qwen)
-        from openfill_photocraft.engine_routes import EngineRoutes
+        from roodini_photocraft.engine_routes import EngineRoutes
 
         service.routes = EngineRoutes(service.app, self.profile)
         service.app_for.side_effect = service.routes.app_for
         service.configure_engines.side_effect = service.routes.save
-        service.app.paths.config = self.profile / "openfill" / "config.json"
+        service.app.paths.config = self.profile / "roodini" / "config.json"
         service.app.source_label.return_value = "Local ComfyUI"
         service.engine = "ready"
         service.busy.return_value = False
@@ -110,9 +110,9 @@ class InlinePanelTests(unittest.TestCase):
 
         with (
             patch("tkinter.Tk", side_effect=hidden_root),
-            patch("openfill_photocraft.bar.Refresher", return_value=self.refresher),
-            patch("openfill_photocraft.tether.Tether"),
-            patch("openfill_photocraft.ui.make_borderless", return_value=False),
+            patch("roodini_photocraft.bar.Refresher", return_value=self.refresher),
+            patch("roodini_photocraft.tether.Tether"),
+            patch("roodini_photocraft.ui.make_borderless", return_value=False),
             patch.object(scale, "screen_aware", return_value=False),
             patch.object(Bar, "_tick", lambda self: None),
             patch.object(Bar, "_drain", lambda self: None),
@@ -171,9 +171,9 @@ class InlinePanelTests(unittest.TestCase):
     def test_every_control_in_the_native_panel_has_a_tooltip(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft import tips
+        from roodini_photocraft import tips
 
-        from openfill.remote_models import ROREM_ID
+        from roodini.remote_models import ROREM_ID
 
         bar = self.bar
 
@@ -235,7 +235,7 @@ class InlinePanelTests(unittest.TestCase):
         self.assertEqual((bar.remove_cast.get(), view.whole.get()), (True, False))
 
     def test_a_restart_keeps_what_either_panel_chose(self):
-        from openfill_photocraft.removal_advice import SELECTION_HINT_ALONE
+        from roodini_photocraft.removal_advice import SELECTION_HINT_ALONE
 
         self.service.bridge.profile = self.profile
         Api(self.service).set_options({"removeCast": False, "selectWhole": False})  # unticked in the browser view
@@ -254,7 +254,7 @@ class InlinePanelTests(unittest.TestCase):
         self.assertEqual((api.option("removeCast"), api.option("selectWhole")), (False, True))  # the browser view's
 
     def test_removes_hint_promises_the_shadow_look_up_only_while_the_box_is_ticked(self):
-        from openfill_photocraft.removal_advice import SELECTION_HINT, SELECTION_HINT_ALONE
+        from roodini_photocraft.removal_advice import SELECTION_HINT, SELECTION_HINT_ALONE
 
         bar = self.bar
         bar.tab.set("remove")
@@ -300,7 +300,7 @@ class InlinePanelTests(unittest.TestCase):
         self.assertEqual(list(bar.tab_buttons), ["generate", "select", "fill", "remove"])
 
     def test_drag_and_collapse_persist_and_restore(self):
-        from openfill_photocraft.panels import SectionStack
+        from roodini_photocraft.panels import SectionStack
 
         bar = self.bar
         self.assertIs(bar.api, self.api)
@@ -448,9 +448,9 @@ class InlinePanelTests(unittest.TestCase):
         self.assertEqual(refs.token(0), "<image2>")
 
     def test_edit_offers_automatic_first_until_a_model_is_picked(self):
-        from openfill_photocraft.edit_plan import AUTO_EDIT
+        from roodini_photocraft.edit_plan import AUTO_EDIT
 
-        from openfill.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID
+        from roodini.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID
 
         bar = self.bar
         self.assertNotIn("Automatic", bar.model_box.values)  # this engine's two models are not Automatic's
@@ -546,7 +546,7 @@ class InlinePanelTests(unittest.TestCase):
         self.assertEqual(bar._model(), "remote-qwen-image-2.1-lightning-v2-rl")
 
     def test_auto_advice_updates_method_and_keeps_a_manual_override(self):
-        from openfill_photocraft.removal_advice import AUTO
+        from roodini_photocraft.removal_advice import AUTO
 
         bar = self.bar
         self.service.removal_advice.return_value = {"status": "sampling", "tip": "Reading colors…"}

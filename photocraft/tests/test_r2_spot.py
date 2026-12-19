@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 2 #16: the changed spot, large and uncovered. No PhotoCraft, no Tk, no engine."""
 
@@ -15,15 +15,15 @@ from unittest.mock import MagicMock, Mock, patch
 from PIL import Image, ImageChops, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
-from openfill_photocraft import canvas_layout, canvas_recents, menu, spot, uncover  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.canvas_actions import run_editor  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.selection import key_for  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
+from roodini_photocraft import canvas_layout, canvas_recents, menu, spot, uncover  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.canvas_actions import run_editor  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.selection import key_for  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 
 def noise(size, seed=1):
@@ -260,7 +260,7 @@ class UncoverTests(unittest.TestCase):
         self.cover.restore()
         self.assertEqual(self.editor.ran, [uncover.EDGES])
         self.cover.hide(self.image)
-        self.cover.user_toggled()  # OpenFill's eye
+        self.cover.user_toggled()  # Roodini's eye
         self.assertFalse(self.cover.hidden())
 
     def test_a_new_selection_or_another_picture_shows_it_at_once(self):
@@ -319,7 +319,7 @@ class UncoverTests(unittest.TestCase):
         self.assertEqual(editor.tool, uncover.NEUTRAL_NAME)
         cover.restore()
         self.assertEqual(editor.tool, "SelectionBrush")
-        # The artist picks another tool: OpenFill does not switch back.
+        # The artist picks another tool: Roodini does not switch back.
         cover.hide(self.image)
         editor.tool = "Lasso"
         cover.watch(editor.reply())
@@ -396,7 +396,7 @@ class ViewTests(unittest.TestCase):
         scratch["session"]["documents"][1]["name"] = "OpenFill export"
         replies[0] = scratch
         watcher.poll()
-        self.assertEqual(len(seen), 2)  # OpenFill's own tab: not told
+        self.assertEqual(len(seen), 2)  # Roodini's own tab: not told
 
     def test_spot_fractions_invert_the_review_rigs_mapping(self):
         view = {"zoom": 0.5, "center": [2000, 1500], "canvas": [80, 100, 1680, 1000], "window": [2000, 1100],
@@ -638,7 +638,7 @@ class WebThumbTests(unittest.TestCase):
     def test_the_browser_thumbnail_shows_the_changed_area(self):
         import io
 
-        from openfill_photocraft.web import Api
+        from roodini_photocraft.web import Api
 
         source = Image.new("RGBA", (2000, 1500), (0, 0, 255, 255))
         layer = layer_with_mask((0, 0, 2000, 1500), colour=(255, 0, 0, 255), square=(1800, 1300, 1900, 1400))

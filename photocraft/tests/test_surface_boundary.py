@@ -8,9 +8,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 
-from openfill_photocraft.surface_boundary import restores_boundary  # noqa: E402
+from roodini_photocraft.surface_boundary import restores_boundary  # noqa: E402
 
 
 class BoundaryTests(unittest.TestCase):

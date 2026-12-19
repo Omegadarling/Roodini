@@ -14,15 +14,15 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
 
 SIZE = 48, 32
 
@@ -45,9 +45,9 @@ class BridgeLifetimeTests(unittest.TestCase):
         self.bridge = PhotoCraftBridge(Mock(), Path(folder.name), Path(folder.name))
 
     def test_new_document_honors_cancel_until_the_first_open_and_protects_the_import(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
-        module = "openfill_photocraft.service."
+        module = "roodini_photocraft.service."
         with patch(module + "App"), patch(module + "EngineRoutes"), patch(module + "process_name"):
             svc = Service(self.bridge.client, self.bridge)
         self.bridge.active_image = lambda: None

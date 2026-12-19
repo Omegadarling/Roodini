@@ -1,11 +1,11 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Toolbar computer menu, using in-memory routes and no live connection."""
 
 import unittest
 from unittest.mock import Mock, patch
 
-from openfill_photocraft import canvas_engine as ce
+from roodini_photocraft import canvas_engine as ce
 
 
 class EngineMenuTests(unittest.TestCase):

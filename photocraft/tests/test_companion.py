@@ -22,14 +22,14 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import __main__ as launch  # noqa: E402
-from openfill_photocraft import control  # noqa: E402
-from openfill_photocraft.bridge import BridgeError, PhotoCraftBridge  # noqa: E402
 from PIL import Image  # noqa: E402
+from roodini_photocraft import __main__ as launch  # noqa: E402
+from roodini_photocraft import control  # noqa: E402
+from roodini_photocraft.bridge import BridgeError, PhotoCraftBridge  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 
 class FakeServer:
@@ -400,7 +400,7 @@ class BridgeTests(unittest.TestCase):
 
         with (
             mock.patch.object(self.pc, "run", side_effect=fail_fill),
-            mock.patch("openfill_photocraft.bridge.smooth_background", return_value=None),
+            mock.patch("roodini_photocraft.bridge.smooth_background", return_value=None),
             self.assertRaisesRegex(control.ControlError, "fill failed"),
         ):
             self.bridge.remove_with_texture(self.image, 1, 42, mock.Mock(), lambda: False)
@@ -500,7 +500,7 @@ class BridgeTests(unittest.TestCase):
         Service around it, as after a real job."""
         from types import SimpleNamespace
 
-        from openfill_photocraft.service import JobState, Service
+        from roodini_photocraft.service import JobState, Service
 
         base = self.bridge.history(self.image)
         self.bridge.export_selection_mask(self.image, Rect(0, 0, 64, 48))
@@ -615,7 +615,7 @@ class BridgeTests(unittest.TestCase):
     def test_an_expand_is_one_step_and_keep_leaves_it_one(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft.service import JobState, Service
+        from roodini_photocraft.service import JobState, Service
 
         service = Service.__new__(Service)
         service.bridge, service.client, service.image = self.bridge, self.pc, self.image
@@ -715,21 +715,21 @@ class BridgeTests(unittest.TestCase):
 
 class MenuTests(unittest.TestCase):
     def test_plugin_module_shape(self):
-        from openfill_photocraft import menu
+        from roodini_photocraft import menu
 
-        label = "OpenFill Generative Fill…"
+        label = "Roodini Generative Fill…"
         data = menu.plugin_module(menu.manifest("fill", label))
         self.assertEqual(data[:8], b"\x00asm\x01\x00\x00\x00")
         start = data.index(b'{"id"')
         found = json.loads(data[start : data.index(b"}", data.index(b'"area"')) + 1].decode("utf-8"))
         self.assertEqual(
-            (found["id"], found["name"], found["kind"], found["params"]), ("app.openfill.fill", label, "filter", {})
+            (found["id"], found["name"], found["kind"], found["params"]), ("app.roodini.fill", label, "filter", {})
         )
         for name in (b"pc_abi_version", b"pc_manifest", b"pc_alloc", b"pc_filter", b"memory"):
             self.assertIn(name, data)
 
     def test_leb128(self):
-        from openfill_photocraft import menu
+        from roodini_photocraft import menu
 
         self.assertEqual(menu._uleb(624485), b"\xe5\x8e\x26")
         self.assertEqual(menu._sleb(-123456), b"\xc0\xbb\x78")
@@ -737,7 +737,7 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(menu._sleb(64), b"\xc0\x00")
 
     def test_watcher_reports_a_pick_and_removes_its_step(self):
-        from openfill_photocraft import menu
+        from roodini_photocraft import menu
 
         state = {"history": ["Open", "Rectangular Marquee", "OpenFill"], "revision": 3}
 
@@ -782,10 +782,10 @@ class InstallTests(unittest.TestCase):
         "[Desktop Action new]\nName=New Window\nExec=photocraft --new-instance\n"
     )
 
-    def test_entry_starts_openfill(self):
-        from openfill_photocraft import install
+    def test_entry_starts_roodini(self):
+        from roodini_photocraft import install
 
-        command = Path("/home/u/.local/bin/openfill-photocraft")
+        command = Path("/home/u/.local/bin/roodini-photocraft")
         text = install.entry_for(command, self.ORIGINAL, False, "x")
         self.assertIn(f'Exec="{command}" %F', text)
         self.assertNotIn("TryExec", text)
@@ -795,14 +795,14 @@ class InstallTests(unittest.TestCase):
         self.assertIn(install.MARKER, text)
 
     def test_separate_entry_leaves_images_to_photocraft(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
-        text = install.entry_for(Path("/x/openfill-photocraft"), self.ORIGINAL, True, "x")
-        self.assertIn("Name=PhotoCraft with OpenFill", text)
+        text = install.entry_for(Path("/x/roodini-photocraft"), self.ORIGINAL, True, "x")
+        self.assertIn("Name=PhotoCraft with Roodini", text)
         self.assertNotIn("MimeType", text)
 
     def test_install_and_uninstall_keep_a_users_own_entry(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with tempfile.TemporaryDirectory() as tmp:
             saved = {k: os.environ.get(k) for k in ("XDG_DATA_HOME", "HOME")}
@@ -812,7 +812,7 @@ class InstallTests(unittest.TestCase):
                 apps.mkdir()
                 own = apps / install.DESKTOP_ID
                 own.write_text(self.ORIGINAL)
-                install.install_entry(Path("/x/openfill-photocraft"), None, False)
+                install.install_entry(Path("/x/roodini-photocraft"), None, False)
                 self.assertIn(install.MARKER, own.read_text())
                 with contextlib.redirect_stdout(io.StringIO()):
                     install.uninstall()
@@ -827,7 +827,7 @@ class InstallTests(unittest.TestCase):
 
 class UnixUninstallTests(unittest.TestCase):
     def test_linux_entry_and_cleanup_preserve_user_data(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with tempfile.TemporaryDirectory(prefix="uninstall linux ") as tmp:
             root = Path(tmp)
@@ -851,7 +851,7 @@ class UnixUninstallTests(unittest.TestCase):
                 self.assertEqual(config.read_text(), "keep")
 
     def test_linux_confirmation_cancel_remove_and_failure(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with (
             mock.patch.object(install.sys, "platform", "linux"),
@@ -874,7 +874,7 @@ class UnixUninstallTests(unittest.TestCase):
             self.assertEqual(root.return_value.destroy.call_count, 3)
 
     def test_mac_confirmation_cancel_and_remove(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with (
             mock.patch.object(install.sys, "platform", "darwin"),
@@ -891,25 +891,31 @@ class UnixUninstallTests(unittest.TestCase):
 
 class WindowsUninstallTests(unittest.TestCase):
     def test_install_adds_uninstall_shortcut_and_removal_preserves_settings(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
-        with tempfile.TemporaryDirectory(prefix="openfill windows ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="roodini windows ") as tmp:
             home = Path(tmp)
             app = home / "app"
-            links = [home / "start/PhotoCraft with OpenFill.lnk", home / "desktop/PhotoCraft with OpenFill.lnk"]
+            links = [home / "start/PhotoCraft with Roodini.lnk", home / "desktop/PhotoCraft with Roodini.lnk"]
             settings = home / "config.json"
             settings.write_text("keep")
 
-            def shortcut(link, *args):
+            made = {}
+
+            def shortcut(link, target, arguments, workdir, icon):
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.touch()
+                made[link] = {"target": target, "arguments": arguments, "workdir": str(workdir), "icon": icon}
 
             with (
                 mock.patch.object(install, "windows_home", return_value=home),
                 mock.patch.object(install, "windows_shortcut_paths", return_value=links),
+                mock.patch.object(install, "common_shortcut_folders", return_value=[]),
                 mock.patch.object(install, "copy_app", side_effect=lambda p: p.mkdir(parents=True)),
                 mock.patch.object(install, "make_shortcut", side_effect=shortcut) as make,
-                mock.patch("openfill_photocraft.__main__.find_photocraft", return_value=("PhotoCraft.exe", [])),
+                # Uninstalling removes only this copy's shortcuts: it reads what each one starts.
+                mock.patch.object(install, "read_shortcut", side_effect=made.get),
+                mock.patch("roodini_photocraft.__main__.find_photocraft", return_value=("PhotoCraft.exe", [])),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 self.assertEqual(install.install_windows("C:/Python/python.exe"), 0)
@@ -926,7 +932,7 @@ class WindowsUninstallTests(unittest.TestCase):
     def test_native_dialog_cancel_success_and_error(self):
         import ctypes
 
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with (
             mock.patch.object(ctypes, "windll", create=True) as dll,
@@ -939,15 +945,15 @@ class WindowsUninstallTests(unittest.TestCase):
             message.return_value = 6
             self.assertEqual(install.uninstall_windows_dialog(), 0)
             remove.assert_called_once()
-            self.assertEqual(message.call_args.args[2], "OpenFill removed")
-            remove.side_effect = PermissionError("Close OpenFill first")
+            self.assertEqual(message.call_args.args[2], "Roodini removed")
+            remove.side_effect = PermissionError("Close Roodini first")
             self.assertEqual(install.uninstall_windows_dialog(), 1)
-            self.assertEqual(message.call_args.args[2], "Could not remove OpenFill")
+            self.assertEqual(message.call_args.args[2], "Could not remove Roodini")
 
 
 class MacInstallTests(unittest.TestCase):
     def test_mac_discovery_checks_applications_without_scanning_personal_folders(self):
-        from openfill_photocraft import __main__ as launch
+        from roodini_photocraft import __main__ as launch
 
         binary = Path("/test/Applications/PhotoCraft.app/Contents/MacOS/PhotoCraft")
         with (
@@ -962,7 +968,7 @@ class MacInstallTests(unittest.TestCase):
             self.assertEqual(launch.find_photocraft(None), [str(binary)])
 
     def test_finder_launcher_keeps_python_architecture(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with (
             mock.patch.object(install.sys, "platform", "darwin"),
@@ -971,7 +977,7 @@ class MacInstallTests(unittest.TestCase):
             self.assertEqual(install.mac_python_command("/a path/python"), "/usr/bin/arch -arm64 '/a path/python'")
 
     def test_aqua_borderless_setter_does_not_parse_none_as_boolean(self):
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         window = mock.Mock()
         window._w = ".pill"
@@ -985,12 +991,12 @@ class MacInstallTests(unittest.TestCase):
         import plistlib
         import subprocess
 
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
-        with tempfile.TemporaryDirectory(prefix="openfill mac ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="roodini mac ") as tmp:
             root = Path(tmp)
-            bundle = root / "Applications/PhotoCraft with OpenFill.app"
-            home = root / "Library/Application Support/OpenFill for PhotoCraft"
+            bundle = root / "Applications/PhotoCraft with Roodini.app"
+            home = root / "Library/Application Support/Roodini for PhotoCraft"
             home.mkdir(parents=True)
             config = home / "config.json"
             config.write_text("keep settings")
@@ -1002,23 +1008,23 @@ class MacInstallTests(unittest.TestCase):
             with (
                 mock.patch.object(install, "mac_app", return_value=bundle),
                 mock.patch.object(install, "mac_home", return_value=home),
-                mock.patch("openfill_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]),
+                mock.patch("roodini_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 self.assertEqual(install.install_mac(str(python)), 0)
                 info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
                 self.assertEqual(info["CFBundleIdentifier"], install.MAC_BUNDLE_ID)
                 if os.name != "nt":  # Windows cannot execute a Unix shell launcher.
-                    subprocess.run([str(bundle / "Contents/MacOS/openfill-photocraft"), "a picture.png"], check=True)
-                    self.assertEqual(output.read_text().splitlines(), ["-m", "openfill_photocraft", "a picture.png"])
-                self.assertTrue((home / "app/openfill_photocraft").is_dir())
+                    subprocess.run([str(bundle / "Contents/MacOS/roodini-photocraft"), "a picture.png"], check=True)
+                    self.assertEqual(output.read_text().splitlines(), ["-m", "roodini_photocraft", "a picture.png"])
+                self.assertTrue((home / "app/roodini_photocraft").is_dir())
                 remove_bundle = install.mac_uninstall_app()
                 info = plistlib.loads((remove_bundle / "Contents/Info.plist").read_bytes())
                 self.assertEqual(info["CFBundleIdentifier"], install.MAC_BUNDLE_ID + ".uninstall")
                 if os.name != "nt":  # Windows cannot execute a Unix shell launcher.
-                    subprocess.run([str(remove_bundle / "Contents/MacOS/openfill-uninstall")], check=True)
+                    subprocess.run([str(remove_bundle / "Contents/MacOS/roodini-uninstall")], check=True)
                     self.assertEqual(
-                        output.read_text().splitlines(), ["-m", "openfill_photocraft.install", "--uninstall-dialog"]
+                        output.read_text().splitlines(), ["-m", "roodini_photocraft.install", "--uninstall-dialog"]
                     )
                 install.uninstall_mac()
                 self.assertFalse(remove_bundle.exists())
@@ -1029,7 +1035,7 @@ class MacInstallTests(unittest.TestCase):
     def test_upgrade_preserves_the_native_mac_launcher_and_its_permissions(self):
         import plistlib
 
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -1059,7 +1065,7 @@ class MacInstallTests(unittest.TestCase):
             self.assertEqual(plist.read_bytes(), info)
 
     def test_unrelated_app_is_not_replaced(self):
-        from openfill_photocraft import install
+        from roodini_photocraft import install
 
         with tempfile.TemporaryDirectory() as tmp:
             bundle = Path(tmp) / "existing.app"
@@ -1067,7 +1073,7 @@ class MacInstallTests(unittest.TestCase):
             (bundle / "keep").write_text("user file")
             with (
                 mock.patch.object(install, "mac_app", return_value=bundle),
-                mock.patch("openfill_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]),
+                mock.patch("roodini_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]),
                 mock.patch.object(install, "copy_app") as copy,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -1095,7 +1101,7 @@ class BarLogicTests(unittest.TestCase):
 
     def test_removal_menu_defaults_to_lama_and_offers_every_installed_model(self):
         try:
-            from openfill_photocraft.bar import removal_choices
+            from roodini_photocraft.bar import removal_choices
         except ImportError:
             self.skipTest("no tkinter")
         choices = removal_choices(self.FACTS)
@@ -1113,7 +1119,7 @@ class BarLogicTests(unittest.TestCase):
 
     def test_fill_menu_also_offers_the_removal_models(self):
         try:
-            from openfill_photocraft.bar import fill_choices
+            from roodini_photocraft.bar import fill_choices
         except ImportError:
             self.skipTest("no tkinter")
         choices = fill_choices(self.FACTS)
@@ -1125,7 +1131,7 @@ class BarLogicTests(unittest.TestCase):
 
     def test_expand_margins(self):
         try:
-            from openfill_photocraft.bar import expand_margins
+            from roodini_photocraft.bar import expand_margins
         except ImportError:
             self.skipTest("no tkinter")
         self.assertEqual(expand_margins(1448, 1086, (16, 9)), (241, 0, 242, 0))
@@ -1139,7 +1145,7 @@ class ModelInfoTests(unittest.TestCase):
     def test_hardware_line(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft.modelinfo import hardware_line
+        from roodini_photocraft.modelinfo import hardware_line
 
         gb = 1024**3
         hw = SimpleNamespace(
@@ -1155,7 +1161,7 @@ class ModelInfoTests(unittest.TestCase):
     def test_hardware_line_for_an_amd_card(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft.modelinfo import hardware_line
+        from roodini_photocraft.modelinfo import hardware_line
 
         gb = 1024**3
         hw = SimpleNamespace(
@@ -1166,7 +1172,7 @@ class ModelInfoTests(unittest.TestCase):
         self.assertEqual(hardware_line(apu), "Radeon 8060S Graphics")
 
     def test_amd_note_in_the_model_detail(self):
-        from openfill_photocraft.modelinfo import model_detail
+        from roodini_photocraft.modelinfo import model_detail
 
         row = {
             "capabilities": ["fill"],
@@ -1178,7 +1184,7 @@ class ModelInfoTests(unittest.TestCase):
         )
 
     def test_setup_card_lines(self):
-        from openfill_photocraft.modelinfo import choose_card_line, download_card_line
+        from roodini_photocraft.modelinfo import choose_card_line, download_card_line
 
         base = {"size": "about 1.9 GB", "folder": r"C:\Users\a\AppData\Local\OpenFill\ComfyUI"}
         self.assertNotIn("very slow", download_card_line(base))
@@ -1196,7 +1202,7 @@ class ModelInfoTests(unittest.TestCase):
     def test_model_detail_and_needed_by(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft.modelinfo import model_detail, needed_by
+        from roodini_photocraft.modelinfo import model_detail, needed_by
 
         row = {"capabilities": ["fill", "expand", "txt2img"], "size": "6.5 GB"}
         self.assertEqual(model_detail(row), "Fill, expand, create, remove · 6.5 GB")  # any fill model can remove
@@ -1214,13 +1220,13 @@ class ModelInfoTests(unittest.TestCase):
         self.assertEqual(model_detail(patch, users), "Needed by the SDXL models · 1.2 GB")
 
     def test_moss_anypaint_reads_the_same_in_both_panels(self):
-        from openfill_photocraft.modelinfo import model_detail
+        from roodini_photocraft.modelinfo import model_detail
 
         text = model_detail({"template": "moss_anypaint", "capabilities": ["fill", "edit"]})
         self.assertEqual(text, "Eight steps · describe the finished image · repaints the selected area")
-        page = (ROOT / "photocraft" / "openfill_photocraft" / "static" / "index.html").read_text(encoding="utf-8")
+        page = (ROOT / "photocraft" / "roodini_photocraft" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn(f'if(r.template==="moss_anypaint")return "{text}"', page)
-        native = (ROOT / "photocraft" / "openfill_photocraft" / "bar.py").read_text(encoding="utf-8")
+        native = (ROOT / "photocraft" / "roodini_photocraft" / "bar.py").read_text(encoding="utf-8")
         hint = "SDXL and MOSS AnyPaint: describe what should appear in the selection."
         self.assertIn(hint, page)
         self.assertIn(hint, native)
@@ -1229,7 +1235,7 @@ class ModelInfoTests(unittest.TestCase):
 class FactsCacheTests(unittest.TestCase):
     def test_models_show_from_the_last_run_until_the_first_look(self):
         try:
-            from openfill_photocraft.bar import Refresher
+            from roodini_photocraft.bar import Refresher
         except ImportError:
             self.skipTest("no tkinter")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1262,7 +1268,7 @@ class LookTests(unittest.TestCase):
 
     def test_svg_paths_become_polylines(self):
         try:
-            from openfill_photocraft import ui
+            from roodini_photocraft import ui
         except ImportError:
             self.skipTest("no tkinter")
         ((points, closed),) = ui.path_polylines("M6 9l6 6 6-6")
@@ -1275,7 +1281,7 @@ class LookTests(unittest.TestCase):
 
     def test_rounded_rectangle_keeps_its_border(self):
         try:
-            from openfill_photocraft import ui
+            from roodini_photocraft import ui
         except ImportError:
             self.skipTest("no tkinter")
         im = ui.rrect_image(40, 32, 4, "#2b2d31", "#1e1f22", "#3a3c42")
@@ -1287,7 +1293,7 @@ class LookTests(unittest.TestCase):
         try:
             import tkinter as tk
 
-            from openfill_photocraft import ui
+            from roodini_photocraft import ui
 
             root = tk.Tk()
         except Exception:  # noqa: BLE001 - no Tk or no display
@@ -1327,7 +1333,7 @@ class ServiceRemoveTests(unittest.TestCase):
     def run_remove(self, removal):
         from types import SimpleNamespace
 
-        from openfill_photocraft.service import Service
+        from roodini_photocraft.service import Service
 
         calls, picked = [], []
         self.picked = picked
@@ -1373,7 +1379,7 @@ class ServiceModelTests(unittest.TestCase):
     def make(self, tmp: Path, current=None, queued=()):
         from types import SimpleNamespace
 
-        from openfill_photocraft.service import Service
+        from roodini_photocraft.service import Service
 
         tasks = tmp / "tasks"
         tasks.mkdir()
@@ -1453,7 +1459,7 @@ class ServiceSetupTests(unittest.TestCase):
     def test_progress_then_the_folder_is_taken_into_use(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft.service import Service
+        from roodini_photocraft.service import Service
 
         status = {"current": {"type": "setup_comfy", "state": "downloading", "done": 2**30, "total": 2**31}}
         calls = []
@@ -1476,9 +1482,9 @@ class ServiceSetupTests(unittest.TestCase):
     def test_preflight_names_the_archive_it_would_download(self):
         from types import SimpleNamespace
 
-        from openfill_photocraft.service import Service
+        from roodini_photocraft.service import Service
 
-        from openfill import comfy_setup
+        from roodini import comfy_setup
 
         manifest = comfy_setup.load_manifest(ROOT / "models" / "comfy_setup.json")
         for older, amd in ((False, False), (True, False), (False, True)):
@@ -1502,7 +1508,7 @@ class ServiceSetupTests(unittest.TestCase):
 
 class PageTests(unittest.TestCase):
     def test_loopback_page_requires_key_without_hostname_lookup(self):
-        from openfill_photocraft import web
+        from roodini_photocraft import web
 
         class StubService:
             state = None
@@ -1533,7 +1539,7 @@ class LaunchTests(unittest.TestCase):
     def launch(self, files: list[str], env: dict[str, str]) -> tuple[list[str], dict]:
         from unittest import mock
 
-        from openfill_photocraft import __main__ as main
+        from roodini_photocraft import __main__ as main
 
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -1600,7 +1606,7 @@ class ShellInterpreterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="openfill python reuse ") as temp:
             root = Path(temp)
             shutil.copy2(ROOT / "photocraft" / script, root / script)
-            package = root / "openfill_photocraft"
+            package = root / "roodini_photocraft"
             package.mkdir()
             (package / "__init__.py").write_text("")
             recorder = "import json,os,sys; from pathlib import Path; Path(os.environ['TEST_LOG']).write_text(json.dumps(sys.argv))\n"
@@ -1610,11 +1616,12 @@ class ShellInterpreterTests(unittest.TestCase):
             (root / "PIL.py").write_text("")
             (root / "tkinter.py").write_text("raise ImportError('test: no Tk')\n")
             env = dict(os.environ, PYTHONPATH=str(root), TEST_LOG=str(root / "result.json"))
+            env.pop("ROODINI_PYTHON", None)
             env.pop("OPENFILL_PYTHON", None)
             if explicit:
                 python = root / "Comfy Python"
                 python.symlink_to(sys.executable)
-                env["OPENFILL_PYTHON"] = str(python)
+                env["ROODINI_PYTHON"] = str(python)
             result = subprocess.run(
                 ["sh", str(root / script), "--test-argument", "a path with spaces"],
                 env=env,
@@ -1627,25 +1634,25 @@ class ShellInterpreterTests(unittest.TestCase):
             self.assertEqual(args[1:], ["--test-argument", "a path with spaces"])
 
     def test_explicit_no_tk_python_with_spaces(self):
-        for script in ("install.sh", "openfill-photocraft.sh"):
+        for script in ("install.sh", "roodini-photocraft.sh"):
             with self.subTest(script=script):
                 self.run_script(script, True)
 
     def test_auto_fallback_without_tk(self):
-        for script in ("install.sh", "openfill-photocraft.sh"):
+        for script in ("install.sh", "roodini-photocraft.sh"):
             with self.subTest(script=script):
                 self.run_script(script, False)
 
     def test_invalid_explicit_python_does_not_silently_switch(self):
-        env = dict(os.environ, OPENFILL_PYTHON="/not/an/interpreter")
+        env = dict(os.environ, ROODINI_PYTHON="/not/an/interpreter")
         result = subprocess.run(["sh", str(ROOT / "photocraft/install.sh")], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("OPENFILL_PYTHON", result.stderr)
+        self.assertIn("ROODINI_PYTHON", result.stderr)
 
 
 class MacInputTests(unittest.TestCase):
     def test_mac_keyboard_window_stays_managed(self):
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         window = mock.Mock()
         with mock.patch.object(ui.sys, "platform", "darwin"):
@@ -1655,7 +1662,7 @@ class MacInputTests(unittest.TestCase):
             window.tk.call.assert_called_once_with("wm", "overrideredirect", window._w, True)
 
     def test_native_menu_defers_action_until_dismissed_and_restores_focus(self):
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         select = mock.Mock()
         select.values, select.value, select.manage = ["LaMa", "DreamShaper"], "LaMa", None
@@ -1686,9 +1693,9 @@ class WindowsInterpreterTests(unittest.TestCase):
     def test_explicit_comfy_python_without_tk(self):
         with tempfile.TemporaryDirectory(prefix="openfill python reuse ") as temp:
             root = Path(temp)
-            script = root / "Install OpenFill for PhotoCraft.cmd"
+            script = root / "Install Roodini for PhotoCraft.cmd"
             shutil.copy2(ROOT / "photocraft" / script.name, script)
-            package = root / "openfill_photocraft"
+            package = root / "roodini_photocraft"
             package.mkdir()
             (package / "__init__.py").write_text("")
             (package / "install.py").write_text(
@@ -1699,7 +1706,7 @@ class WindowsInterpreterTests(unittest.TestCase):
             )
             (root / "tkinter.py").write_text("raise ImportError('test: no Tk')\n")
             env = dict(
-                os.environ, OPENFILL_PYTHON=sys.executable, PYTHONPATH=str(root), TEST_LOG=str(root / "result.json")
+                os.environ, ROODINI_PYTHON=sys.executable, PYTHONPATH=str(root), TEST_LOG=str(root / "result.json")
             )
             result = subprocess.run(
                 [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", "call", str(script), "--test", "a path with spaces"],

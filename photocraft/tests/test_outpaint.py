@@ -13,21 +13,21 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(Path(__file__).resolve().parent)]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(Path(__file__).resolve().parent)]
 
 import test_removal_plan_selection as plan  # noqa: E402
-from openfill_photocraft import outpaint  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft import outpaint  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill import png, workflow  # noqa: E402
-from openfill.app import App  # noqa: E402
-from openfill.backend import GenerationResult, ModelSpec  # noqa: E402
-from openfill.config import Settings  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import DEV_ID, FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
+from roodini import png, workflow  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import GenerationResult, ModelSpec  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import DEV_ID, FLUX3_KLEIN_ID, QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
 
 WHITE = (255, 255, 255, 255)
 FIBO = outpaint.working(TURBO_ID)  # FIBO's own working size for a crop: what the job plans its parts by
@@ -222,7 +222,7 @@ class PlanTests(unittest.TestCase):
     def test_a_part_is_planned_by_the_size_the_model_really_draws_at(self):
         # FIBO picks a trained size of 0.9 to 1.1 megapixels by the crop's shape. Going by one megapixel a tall, thin
         # crop of 524 x 2469 counted as 0.9 of the picture's resolution and was drawn at 448 x 2112: 0.855.
-        from openfill.workflow import fibo_trained_size
+        from roodini.workflow import fibo_trained_size
 
         size, kept = (1124, 2469), (0, 0, 1000, 2469)
         found = outpaint.find(grown(size, kept), chosen(size, (1000, 0, 1124, 2469)))
@@ -271,7 +271,7 @@ class ViewTests(unittest.TestCase):
         )
         self.assertEqual(outpaint.view_label(FLUX3_KLEIN_ID, "close"), "FLUX 3")  # one view: nothing to tell apart
         # The view comes first: under four thumbnails in a row a label has 11 characters, number included.
-        from openfill_photocraft.bar import thumb_caption
+        from roodini_photocraft.bar import thumb_caption
 
         self.assertEqual(
             [
@@ -851,13 +851,13 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(usual, Rect(0, 0, 3639, 1440))  # without the choice: as before
 
     def test_a_crop_that_does_not_hold_the_selection_is_refused(self):
-        from openfill.backend import BackendError
+        from roodini.backend import BackendError
 
         with self.assertRaisesRegex(BackendError, "does not hold the selection"):
             self.fill(context_rect=(0, 0, 800, 1440))
 
     def test_a_redraw_hides_the_selection_from_the_reference_and_starts_from_what_is_there(self):
-        from openfill.config import FIBO_EDIT_MODES
+        from roodini.config import FIBO_EDIT_MODES
 
         graphs = {}
         for mode in ("replace", "preserve", "redraw"):

@@ -9,10 +9,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft.canvas_actions import grow_selection, run_editor  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.selection import key_for  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft.canvas_actions import grow_selection, run_editor  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.selection import key_for  # noqa: E402
 
 
 class CanvasActionTests(unittest.TestCase):

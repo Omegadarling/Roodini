@@ -13,9 +13,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 
-from openfill_photocraft import web  # noqa: E402
+from roodini_photocraft import web  # noqa: E402
 
 
 def status():
@@ -79,7 +79,7 @@ class CloudPanelTests(unittest.TestCase):
 
     def test_masked_native_input_is_one_shot(self):
         try:
-            from openfill_photocraft import cloud_view
+            from roodini_photocraft import cloud_view
         except ImportError:
             self.skipTest("Tk is unavailable")
         view = Mock()

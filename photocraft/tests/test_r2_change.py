@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 3, #26: "Change this one", from Generate straight to Edit.
 
@@ -18,18 +18,18 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_first_edit_revision as rig  # noqa: E402
-from openfill_photocraft import canvas_recents, canvas_submit, generate  # noqa: E402
-from openfill_photocraft import service as service_module  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.canvas_work import CanvasRequest  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.service import JobState  # noqa: E402
 from PIL import Image  # noqa: E402
+from roodini_photocraft import canvas_recents, canvas_submit, generate  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.canvas_work import CanvasRequest  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.service import JobState  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 try:
     import tkinter as tk
@@ -302,7 +302,7 @@ def widgets(parent, kind=None):
 @unittest.skipIf(tk is None, "Tk not installed")
 class ResultsCardTests(unittest.TestCase):
     def setUp(self):
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         try:
             self.root = tk.Tk()
@@ -327,7 +327,7 @@ class ResultsCardTests(unittest.TestCase):
         self.card = SimpleNamespace(body=tk.Frame(self.root), bar=bar, ws=self.ws, point=None)
 
     def build(self):
-        from openfill_photocraft import canvas_results
+        from roodini_photocraft import canvas_results
 
         review = canvas_results.results(self.card).__self__
         self.addCleanup(review.cleanup)
@@ -349,7 +349,7 @@ class ResultsCardTests(unittest.TestCase):
         self.build()
         change = next(b for b in widgets(self.card.body, tk.Button) if b.cget("text").strip() == "Change this one")
         change.invoke()
-        for thread in [t for t in threading.enumerate() if t.name == "OpenFill change this one"]:
+        for thread in [t for t in threading.enumerate() if t.name == "Roodini change this one"]:
             thread.join(5)
         for function, args in self.calls:
             function(*args)
@@ -362,7 +362,7 @@ class ResultsCardTests(unittest.TestCase):
         self.build()
         change = next(b for b in widgets(self.card.body, tk.Button) if b.cget("text").strip() == "Change this one")
         change.invoke()
-        for thread in [t for t in threading.enumerate() if t.name == "OpenFill change this one"]:
+        for thread in [t for t in threading.enumerate() if t.name == "Roodini change this one"]:
             thread.join(5)
         for function, args in self.calls:
             function(*args)
@@ -393,7 +393,7 @@ if tk is not None:
             return next(b for b in widgets(self.ws.main.body, tk.Button) if b.cget("text").strip() == text)
 
         def test_the_selection_is_said_large_and_whole_picture_beside_it(self):
-            from openfill_photocraft import canvas_tools
+            from roodini_photocraft import canvas_tools
 
             self.pc["document"] = {"name": "Lake.pcraft", "width": 6000, "height": 4000}
             self.pc["selection"] = [100, 100, 1500, 1000]
@@ -405,7 +405,7 @@ if tk is not None:
             self.assertIn("1500 × 1000 px  ·  Matches selection", labels)
             big = next(w for w in widgets(self.ws.main.body, tk.Label)
                        if w.cget("text") == canvas_tools.FILLS_SELECTION)
-            from openfill_photocraft import ui
+            from roodini_photocraft import ui
 
             large = ui.fonts(self.bar.root).large
             self.assertGreaterEqual(-int(large.cget("size")), 16)
@@ -424,7 +424,7 @@ if tk is not None:
             self.assertIn(canvas_tools.FILLS_SELECTION, self.labels())
 
         def test_a_new_selection_fills_only_itself_again_and_none_says_nothing(self):
-            from openfill_photocraft import canvas_tools
+            from roodini_photocraft import canvas_tools
 
             self.pc["document"] = {"name": "Lake.pcraft", "width": 6000, "height": 4000}
             self.pc["selection"] = [100, 100, 1500, 1000]

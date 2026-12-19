@@ -21,20 +21,20 @@ if __package__:
 else:
     import test_r1_money as money
 
-from openfill_photocraft import canvas_cloud, cloud_jobs  # noqa: E402
-from openfill_photocraft.bridge import PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.service import AUTO_EDIT  # noqa: E402
+from roodini_photocraft import canvas_cloud, cloud_jobs  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.service import AUTO_EDIT  # noqa: E402
 
-from openfill import workflow  # noqa: E402
-from openfill.app import App  # noqa: E402
-from openfill.backend import (  # noqa: E402
+from roodini import workflow  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import (  # noqa: E402
     FLUX3_KLEIN_EDIT_TEMPLATE,
     IDEOGRAM46_TEMPLATE,
     QWEN21_EDIT_TEMPLATE,
     GenerationResult,
     ModelSpec,
 )
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 REMOTE = "studio"
 BEACH = "A sandy beach continues on."

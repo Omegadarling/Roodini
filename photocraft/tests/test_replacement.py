@@ -11,13 +11,13 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import removal_plan, replacement
-    from openfill_photocraft.removal_check import RemovalChecks
-    from openfill_photocraft.service import JobState, Service
+    from roodini_photocraft import removal_plan, replacement
+    from roodini_photocraft.removal_check import RemovalChecks
+    from roodini_photocraft.service import JobState, Service
 
-    from openfill.geometry import Rect
+    from roodini.geometry import Rect
 finally:
     del sys.path[:3]
 
@@ -94,7 +94,7 @@ class ReplacementTests(unittest.TestCase):
               patch.object(removal_plan, "size_notice", return_value=""),
               patch.object(removal_plan, "results", return_value=3),
               patch.object(removal_plan, "steps", return_value=[(m, 1) for m in methods]),
-              patch("openfill_photocraft.backdrop.stage", return_value=[])):
+              patch("roodini_photocraft.backdrop.stage", return_value=[])):
             result = svc._remove_auto(image, app, 5, count)
         self.assertEqual(image.pending, result)
         self.assertEqual(len(image.layers), len(result))

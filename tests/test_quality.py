@@ -8,9 +8,9 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gimp-openfill"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gimp-roodini"))
 
-from openfill import quality  # noqa: E402
+from roodini import quality  # noqa: E402
 
 W = H = 48
 SEL = (16, 16, 16, 16)  # x, y, w, h

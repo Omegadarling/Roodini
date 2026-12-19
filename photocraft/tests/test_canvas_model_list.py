@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Exercise both inventories inside the actual Canvas panel with disposable preferences."""
 
@@ -12,7 +12,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import canvas_widgets, cloud_catalog, cloud_settings
+from roodini_photocraft import canvas_widgets, cloud_catalog, cloud_settings
 
 
 class ModelListTests(unittest.TestCase):

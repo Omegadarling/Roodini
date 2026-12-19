@@ -23,9 +23,9 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_cloud,
     cloud_advice,
     cloud_catalog,
@@ -35,14 +35,14 @@ from openfill_photocraft import (  # noqa: E402
     generate,
     web,
 )
-from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.canvas_work import CanvasRequest  # noqa: E402
-from openfill_photocraft.cloud_settings import PROVIDERS, CloudSettings  # noqa: E402
-from openfill_photocraft.removal_advice import AUTO  # noqa: E402
-from openfill_photocraft.service import AUTO_EDIT, AUTO_REMOVAL, JobState, Service, selection_share  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.canvas_work import CanvasRequest  # noqa: E402
+from roodini_photocraft.cloud_settings import PROVIDERS, CloudSettings  # noqa: E402
+from roodini_photocraft.removal_advice import AUTO  # noqa: E402
+from roodini_photocraft.service import AUTO_EDIT, AUTO_REMOVAL, JobState, Service, selection_share  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID  # noqa: E402
 
 SIZE = (320, 256)
 BOX = (80, 48, 240, 208)  # 31% of the picture: an Edit or a removal this large went to a provider
@@ -586,8 +586,8 @@ if tk is not None:
     else:
         import test_canvas_bar as canvas
 
-    from openfill_photocraft import canvas_bar, canvas_results, cloud_settings, cloud_view, edit_plan, ui
-    from openfill_photocraft import canvas_engine as ce
+    from roodini_photocraft import canvas_bar, canvas_results, cloud_settings, cloud_view, edit_plan, ui
+    from roodini_photocraft import canvas_engine as ce
 
     def widgets(parent, kind=None):
         for child in parent.winfo_children():

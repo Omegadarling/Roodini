@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import wevisone  # noqa: E402
+from roodini_photocraft import wevisone  # noqa: E402
 
 
 def tile(shade="navy"):

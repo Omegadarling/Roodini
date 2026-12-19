@@ -7,12 +7,12 @@ from pathlib import Path
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.removal_advice import removal_scenes  # noqa: E402
+from roodini_photocraft.removal_advice import removal_scenes  # noqa: E402
 
-from openfill.catalog import model_spec_for  # noqa: E402
-from openfill.remote_models import LAMA_ID, _discover_lama, _discover_rorem  # noqa: E402
+from roodini.catalog import model_spec_for  # noqa: E402
+from roodini.remote_models import LAMA_ID, _discover_lama, _discover_rorem  # noqa: E402
 
 
 class RemovalDiscoveryTests(unittest.TestCase):

@@ -1,8 +1,8 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 4, follow-up: the open items of round 4's live check.
 
-The Computer bar never says "ready" for OpenFill's own engine with no model for the tool, or with ComfyUI stopped
+The Computer bar never says "ready" for Roodini's own engine with no model for the tool, or with ComfyUI stopped
 where nothing starts it; the Expand card says when there is no model; a card as tall as the window stays off the tools'
 row; the setup card has one bright button and no Stop without an engine; Manage models' empty Installed tab says so;
 Select's two model sizes say how they differ; results are named in round 4's words while their labels stay the logs'
@@ -16,10 +16,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from openfill_photocraft import bar as bar_module  # noqa: E402
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import bar as bar_module  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_bar,
     canvas_engine,
     canvas_layout,
@@ -32,13 +32,13 @@ from openfill_photocraft import (  # noqa: E402
     scale,
     ui,
 )
-from openfill_photocraft import service as service_module  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.removal_advice import TEXTURE_REMOVAL  # noqa: E402
-from openfill_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.removal_advice import TEXTURE_REMOVAL  # noqa: E402
+from roodini_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
 from test_r4_start import own_bar, rows  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 try:
     import tkinter as tk
@@ -58,7 +58,7 @@ def own_service(engine=""):
 
 
 class OwnEngineStates(unittest.TestCase):
-    """engine_link.tool_state for OpenFill's own engine (live, round 4: "This computer · ready" with no model, and with
+    """engine_link.tool_state for Roodini's own engine (live, round 4: "This computer · ready" with no model, and with
     ComfyUI not running while Start the AI engine with PhotoCraft was off; Select then failed with "not running")."""
 
     def state(self, mode, facts, engine=""):
@@ -85,7 +85,7 @@ class OwnEngineStates(unittest.TestCase):
         facts = {"comfy_ok": True, "models": {"fill": FILL}, "running": False}
         now = self.state("edit", facts)
         self.assertEqual((now.state, now.words, now.live), (engine_link.NOT_RUNNING, "not running", False))
-        self.assertEqual(now.sentence, "The AI engine on this computer is not running. Start ComfyUI, or let OpenFill "
+        self.assertEqual(now.sentence, "The AI engine on this computer is not running. Start ComfyUI, or let Roodini "
                                        "start it in Computer settings.")
         self.assertEqual(self.state("edit", facts, engine="ready").state, engine_link.NOT_RUNNING)  # stopped since
         self.assertEqual(self.state("edit", dict(facts, running=True)).state, engine_link.READY)
@@ -122,7 +122,7 @@ class RefresherRunning(unittest.TestCase):
         return r, app
 
     def look(self, r, app):
-        with patch("openfill.config.comfy_layout", return_value={"python": "p"}):
+        with patch("roodini.config.comfy_layout", return_value={"python": "p"}):
             return r.look(app)
 
     def test_off_it_looks(self):
@@ -356,7 +356,7 @@ class SetupCardButtons(unittest.TestCase):
         self.addCleanup(self.dispose)
         self.errors = []
         self.root.report_callback_exception = lambda _type, value, tb: self.errors.append(value)
-        pre = {"blocked": False, "folder": "C:/OpenFill", "size": "about 1.9 GB"}
+        pre = {"blocked": False, "folder": "C:/Roodini", "size": "about 1.9 GB"}
         self.facts = {"comfy_ok": False, "preflight": pre}
         self.bar = own_bar(self.facts)
         self.bar.fonts = ui.fonts(self.root)
@@ -450,7 +450,7 @@ class ResultNames(unittest.TestCase):
             self.assertEqual(names.result(label), label or "")
 
     def test_the_done_line_names_them_and_the_labels_stay_the_keys(self):
-        from openfill_photocraft import recolor, removal_plan
+        from roodini_photocraft import recolor, removal_plan
 
         self.assertEqual(service_module._joined(["Qwen", "FIBO Preserve", "FIBO Replace", recolor.LABEL]),
                          "Four results: Qwen, FIBO Preserve, FIBO Replace and Colour without AI. Keep the best one.")
@@ -596,7 +596,7 @@ class SelectFactsStaySelects(unittest.TestCase):
 
 
 class AutomaticRemoveWaitsForAStoppedEngine(unittest.TestCase):
-    """Bar.needs_computer: Automatic Remove on OpenFill's own engine waits only where the engine is stopped and nothing
+    """Bar.needs_computer: Automatic Remove on Roodini's own engine waits only where the engine is stopped and nothing
     starts it (it would pick the removal model there and fail); elsewhere it may still pick a patch without AI."""
 
     def needs(self, state, remote=False):
@@ -614,7 +614,7 @@ class AutomaticRemoveWaitsForAStoppedEngine(unittest.TestCase):
 
 class ShadowNotLookedFor(unittest.TestCase):
     def test_this_computer_says_its_engine_is_not_running(self):
-        from openfill_photocraft import cast
+        from roodini_photocraft import cast
 
         self.assertTrue(cast.missed("off", "this computer").startswith(
             "The AI engine on this computer is not running, so no shadow was looked for. "))

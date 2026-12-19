@@ -11,10 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if (ROOT / "src").is_dir():
     sys.path.insert(0, str(ROOT / "src"))
 else:
-    sys.path[:0] = [str(ROOT), str(ROOT.parent / "gimp-openfill")]
+    sys.path[:0] = [str(ROOT), str(ROOT.parent / "gimp-roodini")]
 
-from openfill_photocraft import cast  # noqa: E402
-from openfill_photocraft.cast_continuation import continuation  # noqa: E402
+from roodini_photocraft import cast  # noqa: E402
+from roodini_photocraft.cast_continuation import continuation  # noqa: E402
 
 SIZE = (384, 304)
 OBJECT = (110, 40, 224, 256)

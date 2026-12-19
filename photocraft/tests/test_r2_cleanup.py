@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Round 2, #17 Clean up after yourself: what OpenFill leaves in ComfyUI's folders, and its clean-up.
+"""Round 2, #17 Clean up after yourself: what Roodini leaves in ComfyUI's folders, and its clean-up.
 
 No ComfyUI, no network: engines are stand-ins whose folders are temporary folders on this disk.
 """
@@ -22,14 +22,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import engine_pictures as ep  # noqa: E402
-from openfill_photocraft import tips  # noqa: E402
-from openfill_photocraft.service import PICTURES_BUSY, PICTURES_DELETING, JobState, Service  # noqa: E402
+from roodini_photocraft import engine_pictures as ep  # noqa: E402
+from roodini_photocraft import tips  # noqa: E402
+from roodini_photocraft.service import PICTURES_BUSY, PICTURES_DELETING, JobState, Service  # noqa: E402
 
-from openfill import engine_files, png, workflow  # noqa: E402
-from openfill.backend import (  # noqa: E402
+from roodini import engine_files, png, workflow  # noqa: E402
+from roodini.backend import (  # noqa: E402
     FLUX3_KLEIN_EDIT_TEMPLATE,
     IDEOGRAM46_TEMPLATE,
     MOSS_ANYPAINT_TEMPLATE,
@@ -39,9 +39,9 @@ from openfill.backend import (  # noqa: E402
     ModelSpec,
     Sampling,
 )
-from openfill.backends.comfy import ComfyBackend  # noqa: E402
-from openfill.comfy_api import ComfyApiError, ComfyClient  # noqa: E402
-from openfill.sources import Source  # noqa: E402
+from roodini.backends.comfy import ComfyBackend  # noqa: E402
+from roodini.comfy_api import ComfyApiError, ComfyClient  # noqa: E402
+from roodini.sources import Source  # noqa: E402
 
 # The core's Generate graph tests live in the root tests/ package; their stand-ins are loaded from there by path.
 _spec = importlib.util.spec_from_file_location("core_test_txt2img_graphs", ROOT / "tests" / "test_txt2img_graphs.py")
@@ -162,13 +162,15 @@ class DeleteOldTests(TempCase):
         self.base = self.comfy()
         self.folders = engine_files.folders_from_argv([str(self.base / "main.py")])
 
-    def test_measure_counts_only_openfills_own_files(self):
+    def test_measure_counts_only_our_own_files(self):
         put(self.base / "input/openfill/a.png", b"a" * 10)
         put(self.base / "output/openfill/sub/b.png", b"b" * 20)
         put(self.base / "temp/openfill/c.png", b"c" * 30)
         put(self.base / "input/theirs.png", b"t" * 40)
         put(self.base / "temp/ComfyUI_temp_abcde_00001_.png", b"p" * 50)
-        usage = engine_files.measure([self.folders.own(kind) for kind in engine_files.KINDS] + [None])
+        # roodini/ and, from before the rename, openfill/ (these files)
+        roots = [root for kind in engine_files.KINDS for root in self.folders.owned(kind)]
+        usage = engine_files.measure([*roots, None])
         self.assertEqual((usage.files, usage.bytes), (3, 60))
 
     def test_old_files_go_young_kept_and_locked_ones_stay(self):
@@ -191,7 +193,7 @@ class DeleteOldTests(TempCase):
         self.assertFalse(old.parent.exists())  # the emptied subfolder goes
         self.assertTrue(young.exists() and used.exists() and locked.exists() and theirs.exists())
         for kind in engine_files.KINDS:
-            self.assertTrue(self.folders.own(kind).is_dir(), kind)  # the openfill folders themselves stay
+            self.assertTrue((self.folders.of(kind) / "openfill").is_dir(), kind)  # the openfill folders themselves stay
 
     def test_a_link_out_of_the_folder_is_never_followed(self):
         outside = put(self.tmp / "elsewhere" / "precious.png", b"keep")
@@ -303,7 +305,7 @@ class JobFileTests(TempCase):
     def test_the_probe_proves_a_temp_folder_on_this_disk_and_is_removed(self):
         folders = engine_files.folders_from_argv(self.engine.argv)
         self.assertTrue(engine_files.prove_local(self.engine, folders))
-        self.assertEqual(list((self.base / "temp" / "openfill").iterdir()), [])
+        self.assertEqual(list((self.base / "temp" / "roodini").iterdir()), [])  # the probe goes to the new folder
         tunnel = FakeEngine(self.base, elsewhere=self.tmp / "other")
         self.assertFalse(engine_files.prove_local(tunnel, folders))
         self.assertFalse(engine_files.prove_local(self.engine, None))
@@ -510,7 +512,7 @@ class BackendTests(unittest.TestCase):
                 if saves:
                     self.assertEqual(graph["save"]["inputs"]["filename_prefix"], "openfill/fill-1")
 
-    def test_generate_on_this_computer_saves_under_openfill(self):
+    def test_generate_on_this_computer_saves_under_roodini(self):
         backend, _client = self.backend()
         backend._run = Mock(return_value=[b"png"])
         _job, token = engine_files.begin(here=lambda url: True)
@@ -520,7 +522,7 @@ class BackendTests(unittest.TestCase):
             engine_files.end(token)
         saved = backend._run.call_args.args[0]["save"]
         self.assertEqual(saved["class_type"], "SaveImage")
-        self.assertTrue(saved["inputs"]["filename_prefix"].startswith("openfill/txt2img-"))
+        self.assertTrue(saved["inputs"]["filename_prefix"].startswith("roodini/txt2img-"))
 
 
 # engine_pictures: which engine is on this computer, and the words ---------------------------------------------------
@@ -551,9 +553,9 @@ class WordTests(unittest.TestCase):
 
     def test_this_computers_name(self):
         here = Source("desk", "Desk", "http://127.0.0.1:8000")
-        with patch("openfill.sources.this_computer", return_value="desk"):
+        with patch("roodini.sources.this_computer", return_value="desk"):
             self.assertEqual(ep.here_label([here]), "Desk")
-        with patch("openfill.sources.this_computer", return_value=""), \
+        with patch("roodini.sources.this_computer", return_value=""), \
                 patch.dict(os.environ, {"COMPUTERNAME": "STUDIO-PC"}):
             self.assertEqual(ep.here_label([here]), "STUDIO-PC")
 
@@ -585,7 +587,7 @@ class ReportTests(TempCase):
 
     def test_a_comfyui_on_this_computer_is_proven_and_measured(self):
         report = ep.report(fake_service(URL), client_for=lambda url: self.engine)
-        self.assertEqual(report["lines"], [["OpenFill keeps 3 KB of old pictures on Desk.", "text"]])
+        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of old pictures on Desk.", "text"]])
         self.assertEqual((report["files"], report["bytes"], report["deletable"]), (3, 3100, True))
         self.assertEqual(report["confirm"], "Delete 3 pictures (3 KB) on Desk? They cannot be brought back.")
         json.dumps(report)  # what the browser page gets
@@ -607,22 +609,22 @@ class ReportTests(TempCase):
         self.assertEqual(report["lines"][0][0], "Pictures sent to Studio stay there until ComfyUI restarts there.")
         self.assertEqual(report["files"], 0)
 
-    def test_openfills_own_comfyui_that_is_not_running_is_measured_from_its_launch_settings(self):
+    def test_roodinis_own_comfyui_that_is_not_running_is_measured_from_its_launch_settings(self):
         report = ep.report(fake_service("http://127.0.0.1:18301", remote_fibo=False, comfy_dir=str(self.base)),
                            client_for=lambda url: FakeEngine(self.base, alive=False))
-        self.assertEqual(report["lines"], [["OpenFill keeps 3 KB of old pictures on Desk.", "text"]])
+        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of old pictures on Desk.", "text"]])
 
-    def test_openfills_own_comfyui_at_another_address_is_never_asked(self):
+    def test_roodinis_own_comfyui_at_another_address_is_never_asked(self):
         client_for = Mock(side_effect=AssertionError("no engine may be asked"))
         svc = fake_service("http://10.0.0.5:8188", remote_fibo=False, comfy_dir=str(self.base), enabled=True)
         svc.routes.app_for = Mock(side_effect=ValueError("an assignment that no longer reads"))
         report = ep.report(svc, client_for=client_for)
-        self.assertEqual(report["lines"], [["OpenFill keeps 3 KB of old pictures on Desk.", "text"]])
+        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of old pictures on Desk.", "text"]])
         client_for.assert_not_called()
 
     def test_another_comfyui_here_that_is_not_answering_is_waited_for(self):
         report = ep.report(fake_service(URL), client_for=lambda url: FakeEngine(self.base, alive=False))
-        self.assertEqual(report["lines"], [["Start ComfyUI on Desk to see what OpenFill keeps there.", "warn"]])
+        self.assertEqual(report["lines"], [["Start ComfyUI on Desk to see what Roodini keeps there.", "warn"]])
         self.assertFalse(report["deletable"])
 
     def test_two_engines_with_the_same_folders_are_counted_once(self):
@@ -645,7 +647,7 @@ class ReportTests(TempCase):
         svc.app.server = None
         svc.app.settings = None
         report = ep.report(svc, client_for=lambda url: self.engine)
-        self.assertEqual(report["lines"], [["Could not check what OpenFill keeps on Desk.", "warn"]])
+        self.assertEqual(report["lines"], [["Could not check what Roodini keeps on Desk.", "warn"]])
 
 
 class DeleteTests(TempCase):
@@ -673,7 +675,7 @@ class DeleteTests(TempCase):
 
     def test_nothing_left_and_an_unreadable_queue(self):
         result = ep.delete(fake_service(URL), client_for=lambda url: self.engine)
-        self.assertEqual((result["line"], result["tone"]), ("OpenFill keeps no old pictures on Desk.", "ok"))
+        self.assertEqual((result["line"], result["tone"]), ("Roodini keeps no old pictures on Desk.", "ok"))
         put(self.base / "input/openfill/a.png", b"a")
         self.engine.queue = Mock(side_effect=ComfyApiError("refused"))
         result = ep.delete(fake_service(URL), client_for=lambda url: self.engine)
@@ -707,7 +709,7 @@ class DeleteTests(TempCase):
         svc.old_pictures = Mock(side_effect=lambda: {"lines": [], "thread": threading.current_thread().name})
         svc.pictures_soon(lambda answer: (answers.append(answer), done.set()))
         self.assertTrue(done.wait(5))
-        self.assertEqual(answers[0]["thread"], "openfill-pictures")
+        self.assertEqual(answers[0]["thread"], "roodini-pictures")
         done.clear()
         svc._thread = Mock(is_alive=Mock(return_value=True))
         svc.pictures_soon(lambda answer: (answers.append(answer), done.set()), delete=True)
@@ -805,15 +807,15 @@ def widgets(parent):
         yield from widgets(child)
 
 
-REPORT = {"lines": [["OpenFill keeps 21 GB of old pictures on Desk.", "text"]], "deletable": True, "files": 8670,
+REPORT = {"lines": [["Roodini keeps 21 GB of old pictures on Desk.", "text"]], "deletable": True, "files": 8670,
           "confirm": "Delete 8,670 pictures (21 GB) on Desk? They cannot be brought back."}
 
 
 @unittest.skipIf(tk is None, "Tk not installed")
 class ComputerCardTests(unittest.TestCase):
     def setUp(self):
-        from openfill_photocraft import canvas_engine as ce
-        from openfill_photocraft import ui
+        from roodini_photocraft import canvas_engine as ce
+        from roodini_photocraft import ui
 
         self.ce, self.ui = ce, ui
         try:
@@ -862,25 +864,25 @@ class ComputerCardTests(unittest.TestCase):
     def open(self, report=REPORT):
         refresh = self.ce.engine(self.card)
         self.assertEqual(self.asked[-1][1], False)
-        self.assertIn("Checking what OpenFill keeps on Desk…", self.texts(tk.Label))
+        self.assertIn("Checking what Roodini keeps on Desk…", self.texts(tk.Label))
         if report is not None:
             self.asked[-1][0](report)
         return refresh
 
     def test_the_card_shows_what_this_computer_keeps_and_asks_before_deleting(self):
         refresh = self.open()
-        self.assertIn("OpenFill keeps 21 GB of old pictures on Desk.", self.texts(tk.Label))
+        self.assertIn("Roodini keeps 21 GB of old pictures on Desk.", self.texts(tk.Label))
         self.root.update_idletasks()
         self.assertLessEqual(self.card.body.winfo_reqheight(), 590)
         self.button("Delete them").invoke()
         self.assertIn(REPORT["confirm"], self.texts(tk.Label))
         self.assertNotIn("Delete them", self.texts(tk.Button))
         self.button("Keep them").invoke()
-        self.assertIn("OpenFill keeps 21 GB of old pictures on Desk.", self.texts(tk.Label))
+        self.assertIn("Roodini keeps 21 GB of old pictures on Desk.", self.texts(tk.Label))
         self.button("Delete them").invoke()
         self.button("Delete for good").invoke()  # within half a second: a double click on Delete them
         self.assertEqual([delete for _done, delete in self.asked], [False])
-        from openfill_photocraft import canvas_pictures
+        from roodini_photocraft import canvas_pictures
 
         with patch.object(canvas_pictures, "SETTLE", 0.0):
             self.button("Delete for good").invoke()
@@ -890,9 +892,9 @@ class ComputerCardTests(unittest.TestCase):
         self.asked[-1][0]({"line": "Deleted 8,670 pictures (21 GB).", "tone": "ok"})
         self.assertEqual([delete for _done, delete in self.asked], [False, True, False])  # measures again
         self.assertIn("Deleted 8,670 pictures (21 GB).", self.texts(tk.Label))
-        self.asked[-1][0]({"lines": [["OpenFill keeps no old pictures on Desk.", "dim"]], "deletable": False})
+        self.asked[-1][0]({"lines": [["Roodini keeps no old pictures on Desk.", "dim"]], "deletable": False})
         self.assertEqual(self.texts(tk.Label)[-2:], ["Deleted 8,670 pictures (21 GB).",
-                                                     "OpenFill keeps no old pictures on Desk."])
+                                                     "Roodini keeps no old pictures on Desk."])
         self.assertNotIn("Delete them", self.texts(tk.Button))
         refresh()
         refresh()
@@ -936,14 +938,14 @@ class ComputerCardTests(unittest.TestCase):
         refresh()
         self.assertEqual(len(self.asked), 2)  # another computer: look again
         self.asked[0][0](REPORT)  # an answer to the older question is dropped
-        self.assertIn("Checking what OpenFill keeps on Desk…", self.texts(tk.Label))
+        self.assertIn("Checking what Roodini keeps on Desk…", self.texts(tk.Label))
         self.asked[-1][0](RuntimeError("boom"))
-        self.assertIn("Could not check what OpenFill keeps on Desk.", self.texts(tk.Label))
+        self.assertIn("Could not check what Roodini keeps on Desk.", self.texts(tk.Label))
 
     def test_a_refused_delete_says_why(self):
         self.open()
         self.button("Delete them").invoke()
-        from openfill_photocraft import canvas_pictures
+        from roodini_photocraft import canvas_pictures
 
         with patch.object(canvas_pictures, "SETTLE", 0.0):
             self.button("Delete for good").invoke()
@@ -969,8 +971,8 @@ class Draft:
 class PromptHistoryTests(TempCase):
     def setUp(self):
         super().setUp()
-        from openfill_photocraft import canvas_tools, ui
-        from openfill_photocraft.bar import Bar
+        from roodini_photocraft import canvas_tools, ui
+        from roodini_photocraft.bar import Bar
 
         self.canvas_tools, self.ui = canvas_tools, ui
         try:
@@ -1047,7 +1049,7 @@ class PromptHistoryTests(TempCase):
 
 class BrowserTests(unittest.TestCase):
     def test_the_page_gets_the_same_words_and_both_routes_need_the_key(self):
-        from openfill_photocraft.web import Api, serve
+        from roodini_photocraft.web import Api, serve
 
         service = Mock()
         service.old_pictures.return_value = REPORT
@@ -1078,11 +1080,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual((code, json.loads(body)["error"]), (400, PICTURES_BUSY))
         page = tips.page()["pictures"]
         self.assertEqual(page["deleting"], "Deleting old pictures…")
-        self.assertTrue(page["checking"].startswith("Checking what OpenFill keeps on "))
+        self.assertTrue(page["checking"].startswith("Checking what Roodini keeps on "))
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript tests use Node.js")
     def test_the_pages_confirm_row(self):
-        from openfill_photocraft import web
+        from roodini_photocraft import web
 
         page = (web.STATIC / "index.html").read_text("utf8")
         engine = page[page.index('data-panel="engine"'):page.index('data-panel="generation"')]
@@ -1107,9 +1109,9 @@ function element(id) {
 const $ = id => nodes[id] ??= element(id);
 const document = {createElement: () => ({className: "", textContent: ""})};
 const TIPS = {controls: {"engine.deletePictures": "Delete these copies for good."},
-              pictures: {checking: "Checking what OpenFill keeps on Desk…", deleting: "Deleting old pictures…",
+              pictures: {checking: "Checking what Roodini keeps on Desk…", deleting: "Deleting old pictures…",
                          busy: "Finish the current job first.",
-                         checkFailed: "Could not check what OpenFill keeps on Desk.",
+                         checkFailed: "Could not check what Roodini keeps on Desk.",
                          deleteFailed: "Could not delete the old pictures on Desk. Try again later."}};
 const get = async path => {
   assert.equal(path, "/api/pictures");
@@ -1127,13 +1129,13 @@ const lines = () => $("pictures-lines").children.map(row => row.textContent);
 
 EXERCISE = r"""
 (async () => {
-  const keeps = {lines: [["OpenFill keeps 3 KB of old pictures on Desk.", "text"]], deletable: true,
+  const keeps = {lines: [["Roodini keeps 3 KB of old pictures on Desk.", "text"]], deletable: true,
                  confirm: "Delete 2 pictures (3 KB) on Desk? They cannot be brought back."};
   reports.push(keeps);
   const loading = loadPictures();
-  assert.deepEqual(lines(), ["Checking what OpenFill keeps on Desk…"]);
+  assert.deepEqual(lines(), ["Checking what Roodini keeps on Desk…"]);
   await loading;
-  assert.deepEqual(lines(), ["OpenFill keeps 3 KB of old pictures on Desk."]);
+  assert.deepEqual(lines(), ["Roodini keeps 3 KB of old pictures on Desk."]);
   assert(!$("pictures-delete").hidden && $("pictures-keep").hidden && $("pictures-confirm").hidden);
   $("pictures-delete").onclick();
   assert.deepEqual(lines(), [keeps.confirm]);
@@ -1142,16 +1144,16 @@ EXERCISE = r"""
   await $("pictures-confirm").onclick();  // within half a second
   assert.deepEqual(posts, []);
   $("pictures").listeners.keydown({key: "Escape", preventDefault() {}, stopPropagation() {}});
-  assert.deepEqual(lines(), ["OpenFill keeps 3 KB of old pictures on Desk."]);
+  assert.deepEqual(lines(), ["Roodini keeps 3 KB of old pictures on Desk."]);
   $("pictures-delete").onclick();
   $("pictures").listeners.keydown({key: "Enter", preventDefault() {}, stopPropagation() {}});
   assert.equal(pictures.phase, "shown");
   $("pictures-delete").onclick();
   pictures.shownAt -= 1000;
-  reports.push({lines: [["OpenFill keeps no old pictures on Desk.", "dim"]], deletable: false, confirm: ""});
+  reports.push({lines: [["Roodini keeps no old pictures on Desk.", "dim"]], deletable: false, confirm: ""});
   await $("pictures-confirm").onclick();
   assert.deepEqual(posts, ["/api/pictures/delete"]);
-  assert.deepEqual(lines(), ["Deleted 2 pictures (3 KB).", "OpenFill keeps no old pictures on Desk."]);
+  assert.deepEqual(lines(), ["Deleted 2 pictures (3 KB).", "Roodini keeps no old pictures on Desk."]);
   assert($("pictures-delete").hidden && $("pictures-keep").hidden);
   busy = true;
   reports.push(keeps);
@@ -1162,7 +1164,7 @@ EXERCISE = r"""
   assert.equal(pictures.phase, "shown");
   busy = false;
   await loadPictures();  // the engine page did not answer
-  assert.deepEqual(lines(), ["Deleted 2 pictures (3 KB).", "Could not check what OpenFill keeps on Desk."]);
+  assert.deepEqual(lines(), ["Deleted 2 pictures (3 KB).", "Could not check what Roodini keeps on Desk."]);
   console.log("OK");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """

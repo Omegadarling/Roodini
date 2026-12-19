@@ -7,8 +7,8 @@ import inspect
 import re
 import unittest
 
-from openfill import backend
-from openfill.backend import (
+from roodini import backend
+from roodini.backend import (
     BackendError,
     BackendUnavailable,
     GenerationCancelled,
@@ -85,7 +85,7 @@ class DescribeErrorTests(unittest.TestCase):
 
     def test_model_missing_keeps_the_app_wording(self):
         msg = (
-            "'Stable Diffusion 1.5 Inpainting' is not downloaded yet. Open Filters > OpenFill > Generative "
+            "'Stable Diffusion 1.5 Inpainting' is not downloaded yet. Open Filters > Roodini > Generative "
             "Fill Settings > Models and press Download."
         )
         self.assertEqual(describe_error(ModelMissing(msg)), f"A model file is missing on the backend: {msg}")
@@ -120,7 +120,7 @@ class ConnectionLostTests(unittest.TestCase):
             return "p1"
 
         def wait_for(self, *args, **kwargs):
-            from openfill.comfy_api import ComfyApiError
+            from roodini.comfy_api import ComfyApiError
 
             raise ComfyApiError("GET /history/p1 failed: <urlopen error [WinError 10061] refused>", self.status)
 
@@ -134,7 +134,7 @@ class ConnectionLostTests(unittest.TestCase):
             pass
 
     def run_with(self, client):
-        from openfill.backends.comfy import ComfyBackend
+        from roodini.backends.comfy import ComfyBackend
 
         backend_ = ComfyBackend("http://x", client=client, request_timeout=30)
         with self.assertRaises(BackendUnavailable) as ctx:
@@ -142,7 +142,7 @@ class ConnectionLostTests(unittest.TestCase):
         return str(ctx.exception)
 
     def test_server_gone_gives_plain_message(self):
-        from openfill.backends.comfy import CONNECTION_LOST
+        from roodini.backends.comfy import CONNECTION_LOST
 
         text = self.run_with(self.FakeClient(alive=False))
         self.assertEqual(text, CONNECTION_LOST)
@@ -160,8 +160,8 @@ class NoOpenCvFallbackTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
 
-        from openfill import workflow
-        from openfill.backends.comfy import ComfyBackend
+        from roodini import workflow
+        from roodini.backends.comfy import ComfyBackend
 
         client = SimpleNamespace(
             object_info=lambda _n: {"x": 1}, upload_image=lambda name, _data: name, interrupt=None, clear_queue=None

@@ -12,12 +12,12 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import canvas_recents
-    from openfill_photocraft.bridge import PCImage, PhotoCraftBridge
-    from openfill_photocraft.canvas_work import CanvasRequest
-    from openfill_photocraft.service import JobState, Service
+    from roodini_photocraft import canvas_recents
+    from roodini_photocraft.bridge import PCImage, PhotoCraftBridge
+    from roodini_photocraft.canvas_work import CanvasRequest
+    from roodini_photocraft.service import JobState, Service
 finally:
     del sys.path[:3]
 
@@ -111,7 +111,7 @@ class TransferTests(unittest.TestCase):
         record.assert_not_called()
 
     def test_layer_target_waits_for_commit_and_survives_optional_metadata_failure(self):
-        from openfill.geometry import Rect
+        from roodini.geometry import Rect
 
         image = PCImage(self.bridge, "Example", 0)
         self.bridge.active_image = Mock(return_value=image)
@@ -144,7 +144,7 @@ class TransferTests(unittest.TestCase):
     def test_canvas_replaces_stale_percent_and_uses_actual_commit_flag(self):
         import tkinter as tk
 
-        from openfill_photocraft import canvas_results, ui
+        from roodini_photocraft import canvas_results, ui
 
         root = tk.Tk()
         root.withdraw()
@@ -173,7 +173,7 @@ class TransferTests(unittest.TestCase):
     def test_progress_and_results_keep_long_model_labels(self):
         import tkinter as tk
 
-        from openfill_photocraft import canvas_results, ui
+        from roodini_photocraft import canvas_results, ui
 
         root = tk.Tk()
         root.withdraw()

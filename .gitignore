@@ -133,9 +133,10 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# OpenFill
+# Roodini (OpenFill before the rename)
 *.xcf
 docs/evidence/*.xcf
+gimp-roodini/roodini/tmp/
 gimp-openfill/openfill/tmp/
 *.marker
 
@@ -143,6 +144,7 @@ gimp-openfill/openfill/tmp/
 .ruff_cache/
 
 # Never commit a GIMP profile config (it holds the Hugging Face token) or partial downloads
+**/roodini/config.json
 **/openfill/config.json
 *.part
 docs/evidence/daytime-2026-10-09/benchmark/*/

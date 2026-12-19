@@ -1,8 +1,8 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 4, engine: the artist's decision on #27, "Upgrade ComfyUI to v0.45.0 and add the Select model".
 
-The ComfyUI that OpenFill downloads is v0.45.0 from Comfy-Org (the first with the WeVisOne-VL Detect node), the
+The ComfyUI that Roodini downloads is v0.45.0 from Comfy-Org (the first with the WeVisOne-VL Detect node), the
 catalog has the Select model in two sizes picked by this computer's graphics card, Manage models offers it in Select,
 the setup card offers it after the starters, and a computer that cannot run Select says what to do. No network, no
 downloads: every queue is a mock, and Tk windows stay withdrawn."""
@@ -14,15 +14,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from openfill_photocraft import bar as bar_module  # noqa: E402
-from openfill_photocraft import canvas_start, modelinfo, names, outcome, scale, ui, wevisone  # noqa: E402
+from roodini_photocraft import bar as bar_module  # noqa: E402
+from roodini_photocraft import canvas_start, modelinfo, names, outcome, scale, ui, wevisone  # noqa: E402
 from test_r4_start import ENTRIES, Now, children, entry, own_bar, rows  # noqa: E402
 
-from openfill import catalog as cat  # noqa: E402
-from openfill import comfy_setup, hardware  # noqa: E402
-from openfill.config import Settings, supported_modes  # noqa: E402
+from roodini import catalog as cat  # noqa: E402
+from roodini import comfy_setup, hardware  # noqa: E402
+from roodini.config import Settings, supported_modes  # noqa: E402
 
 try:
     import tkinter as tk
@@ -276,7 +276,7 @@ class SelectFactsTests(unittest.TestCase):
         r._save_cache = Mock()
         r.wake = Mock()
         r.wake.wait.side_effect = Stop
-        with patch("openfill_photocraft.comfy_connection.on_attempt_end"), self.assertRaises(Stop):
+        with patch("roodini_photocraft.comfy_connection.on_attempt_end"), self.assertRaises(Stop):
             r._loop()
         self.assertEqual([row["id"] for row in r.inventories["select", ""]["rows"]], [INT8, BF16])
         r._save_cache.assert_not_called()
@@ -288,7 +288,7 @@ class SelectFactsTests(unittest.TestCase):
 @unittest.skipIf(tk is None, "Tk not installed")
 class CardTests(unittest.TestCase):
     def setUp(self):
-        from openfill_photocraft import canvas_engine as ce
+        from roodini_photocraft import canvas_engine as ce
 
         self.ce = ce
         aware = patch.object(scale, "screen_aware", return_value=False)

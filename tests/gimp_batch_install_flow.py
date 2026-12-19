@@ -12,9 +12,9 @@ model manager opens and the starting models download (the test hook
 ``models_starter_button`` presses the one button for both), then a real fill and a real
 removal run. Every window is captured as it appears.
 
-Environment (set before GIMP starts): GIMP3_DIRECTORY, OPENFILL_TEST_UI_FILE
-(hooks JSON), OPENFILL_INSTALL_DIR (where ComfyUI goes), OPENFILL_NO_FIXED_ROOTS=1,
-OPENFILL_INSTALL_OUT (raw output folder), OPENFILL_PHOTOS.
+Environment (set before GIMP starts): GIMP3_DIRECTORY, ROODINI_TEST_UI_FILE
+(hooks JSON), ROODINI_INSTALL_DIR (where ComfyUI goes), ROODINI_NO_FIXED_ROOTS=1,
+ROODINI_INSTALL_OUT (raw output folder), ROODINI_PHOTOS.
 """
 
 import ast
@@ -29,13 +29,13 @@ import gi
 gi.require_version("Gimp", "3.0")
 from gi.repository import Gimp, Gio  # noqa: E402
 
-REPO = os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy")
-OUT = os.environ["OPENFILL_INSTALL_OUT"]
-HOOKS = os.environ["OPENFILL_TEST_UI_FILE"]
-PHOTOS = os.environ.get("OPENFILL_PHOTOS", r"C:\AI\overnight-scratch\photos")
+REPO = (os.environ.get("ROODINI_REPO") or os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy"))
+OUT = (os.environ.get("ROODINI_INSTALL_OUT") or os.environ["OPENFILL_INSTALL_OUT"])
+HOOKS = (os.environ.get("ROODINI_TEST_UI_FILE") or os.environ["OPENFILL_TEST_UI_FILE"])
+PHOTOS = (os.environ.get("ROODINI_PHOTOS") or os.environ.get("OPENFILL_PHOTOS", r"C:\AI\overnight-scratch\photos"))
 GIMP_PID = os.getppid()
 PROFILE = Gimp.directory()
-LOG_PATH = os.path.join(PROFILE, "openfill", "openfill.log")
+LOG_PATH = os.path.join(PROFILE, "roodini", "roodini.log")
 POWERSHELL = os.path.join(
     os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
 )
@@ -130,7 +130,7 @@ def load(name):
     return image
 
 
-FILL = "python-fu-openfill-generative-fill"
+FILL = "python-fu-roodini-generative-fill"
 caps = []
 try:
     dump = os.path.join(OUT, "notice-buttons.json")
@@ -149,7 +149,7 @@ try:
         (
             "setup progress",
             capture(
-                "OpenFill - Setting up ComfyUI",
+                "Roodini - Setting up ComfyUI",
                 "02-setup-progress.png",
                 "6000,30000,60000,90000,130000,180000,240000,300000,400000,500000",
             ),
@@ -157,10 +157,10 @@ try:
     )
     caps.append(("model manager", capture("AI models", "03-model-manager.png", "2500,9000")))
     caps.append(
-        ("model downloads", capture("OpenFill - Model downloads", "04-model-downloads.png", "5000,20000,40000"))
+        ("model downloads", capture("Roodini - Model downloads", "04-model-downloads.png", "5000,20000,40000"))
     )
     caps.append(("fill dialog", capture("Generative Fill", "05-fill-dialog.png", "900")))
-    caps.append(("fill progress", capture("OpenFill - Generative Fill", "06-fill-progress.png", "20000,60000,90000")))
+    caps.append(("fill progress", capture("Roodini - Generative Fill", "06-fill-progress.png", "20000,60000,90000")))
     log_start = os.path.getsize(LOG_PATH) if os.path.exists(LOG_PATH) else 0
     time.sleep(8)  # the capture helpers compile their user32 bindings first
     stamp("flow started")

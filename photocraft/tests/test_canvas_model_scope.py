@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Bulk model visibility in the actual Canvas panel and across profile reloads."""
 
@@ -15,9 +15,9 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft.web import Api
+from roodini_photocraft.web import Api
 
-from openfill.config import Settings, model_visible
+from roodini.config import Settings, model_visible
 
 ALL = "/api/models/visibility-all"
 ONE = "/api/models/visibility"

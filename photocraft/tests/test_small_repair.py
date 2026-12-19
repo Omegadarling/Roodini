@@ -8,9 +8,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.small_repair import prefer_flux  # noqa: E402
+from roodini_photocraft.small_repair import prefer_flux  # noqa: E402
 
 
 class SmallRepairTests(unittest.TestCase):

@@ -2,23 +2,31 @@
 # Copyright (C) 2026 Beckett Harriman
 # SPDX-License-Identifier: Apache-2.0
 #
-# Installs the plug-in into the per-user GIMP 3 profile on Windows and writes a
+# Installs Roodini (built on OpenFill) into the per-user GIMP 3 profile on Windows and writes a
 # default config if none exists. Run from the repository root:
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-GimpVersion 3.2] [-ProfileDir <dir>]
-#              [-ComfyDir <folder of an existing ComfyUI>] [-Link]
+#              [-ComfyDir <folder of an existing ComfyUI>] [-Link] [-KeepOpenFill]
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall [-RemoveConfig] [-ProfileDir <dir>]
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -ListModels | -Model <id> [-ComfyDir <dir>]
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -DetectComfy
 #
-# Most people just double-click "Install OpenFill.cmd". If no ComfyUI is found on this PC, the
+# Most people just double-click "Install Roodini.cmd". If no ComfyUI is found on this PC, the
 # plug-in offers to download one the first time you run Generative Fill.
+#
+# Over OpenFill (before the rename to Roodini): its settings folder <profile>\openfill is never
+# changed; Roodini copies it to <profile>\roodini the first time it starts, so no default config is
+# written in front of it. An OpenFill plug-in folder (plug-ins\gimp-openfill, checked to be one) is
+# moved out of GIMP's plug-ins folder to <profile>\roodini-backups once Roodini is in place, so the
+# menu shows Filters > Roodini once; a link, or a folder that is not clearly OpenFill, is left as
+# it is. -KeepOpenFill leaves it installed beside Roodini.
 #
 # -Link         creates a directory junction to the repo instead of copying (handy for development).
 # -ProfileDir   the GIMP profile folder itself (default: $env:GIMP3_DIRECTORY, else the newest
 #               %APPDATA%\GIMP\3.x). Use it to install into an isolated test profile.
-# -Uninstall    removes the plug-in folder or junction. The settings folder (<profile>\openfill,
-#               which holds config.json and the Hugging Face token) is kept unless -RemoveConfig.
+# -Uninstall    removes the plug-in folder or junction. The settings folder (<profile>\roodini,
+#               which holds config.json and the Hugging Face token) is kept unless -RemoveConfig;
+#               OpenFill's old folder (<profile>\openfill) and roodini-backups are never removed.
 # -Model        downloads a catalog model with curl and verifies its sha256. A gated model needs a
 #               Hugging Face token: set $env:HF_TOKEN (preferred) or pass -HfToken.
 
@@ -28,6 +36,7 @@ param(
     [string]$ProfileDir = "",
     [string]$ComfyDir = "",
     [switch]$Link,
+    [switch]$KeepOpenFill,
     [switch]$Uninstall,
     [switch]$RemoveConfig,
     [switch]$ListModels,
@@ -38,12 +47,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $MyInvocation.MyCommand.Path
-$source = Join-Path $repo "gimp-openfill"
-$name = "gimp-openfill"
+$source = Join-Path $repo "gimp-roodini"
+$name = "gimp-roodini"
+$legacyNames = @("gimp-openfill")  # the plug-in folder before the rename
+$noFixedRoots = $env:ROODINI_NO_FIXED_ROOTS -or $env:OPENFILL_NO_FIXED_ROOTS  # test hook, new name first
 $catalogPath = Join-Path $repo "models\catalog.json"
 $setupPath = Join-Path $repo "models\comfy_setup.json"
 function Get-ConfiguredComfy {
-    # comfy_dir from the OpenFill config of the profile this script would install into, if any.
+    # comfy_dir from the Roodini config (else OpenFill's) of the profile this script would install into, if any.
     $dirs = @()
     if ($ProfileDir) { $dirs += $ProfileDir } elseif ($env:GIMP3_DIRECTORY) { $dirs += $env:GIMP3_DIRECTORY }
     else {
@@ -51,8 +62,10 @@ function Get-ConfiguredComfy {
             Where-Object { $_.Name -match '^3\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { $_.FullName })
     }
     foreach ($d in $dirs) {
-        $cfg = Read-JsonQuiet (Join-Path $d "openfill\config.json")
-        if ($cfg -and $cfg.comfy_dir -and (Test-ComfyFolder $cfg.comfy_dir)) { return [string]$cfg.comfy_dir }
+        foreach ($folder in "roodini", "openfill") {
+            $cfg = Read-JsonQuiet (Join-Path $d "$folder\config.json")
+            if ($cfg -and $cfg.comfy_dir -and (Test-ComfyFolder $cfg.comfy_dir)) { return [string]$cfg.comfy_dir }
+        }
     }
     return $null
 }
@@ -90,8 +103,10 @@ function Find-Comfy {
     $local = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $homeDir "AppData\Local" }
     $list = New-Object System.Collections.ArrayList
     function Add-Cand($p, $src) { [void]$list.Add([pscustomobject]@{ Path = $p; Source = $src }) }
-    Add-Cand (Join-Path $local "OpenFill\ComfyUI\ComfyUI_windows_portable") "installed by OpenFill"
-    $fixed = if ($env:OPENFILL_NO_FIXED_ROOTS) { @() } else { @("C:\AI\ComfyUI", "C:\", "C:\ComfyUI") }
+    # Downloaded by Roodini, then by OpenFill before the rename (that one keeps working where it is).
+    Add-Cand (Join-Path $local "Roodini\ComfyUI\ComfyUI_windows_portable") "installed by Roodini"
+    Add-Cand (Join-Path $local "OpenFill\ComfyUI\ComfyUI_windows_portable") "installed by Roodini"
+    $fixed = if ($noFixedRoots) { @() } else { @("C:\AI\ComfyUI", "C:\", "C:\ComfyUI") }
     foreach ($r in ($fixed + @($homeDir, (Join-Path $homeDir "ComfyUI")))) { Add-Cand (Join-Path $r "ComfyUI_windows_portable") "portable folder" }
     foreach ($f in "Downloads", "Desktop", "Documents") {
         Add-Cand (Join-Path $homeDir "$f\ComfyUI_windows_portable") "portable folder"
@@ -113,7 +128,7 @@ function Find-Comfy {
         Add-Cand (Join-Path $l "Packages\ComfyUI") "Stability Matrix"
     }
     $pino = @((Join-Path $homeDir "pinokio"))
-    if (-not $env:OPENFILL_NO_FIXED_ROOTS) { $pino += "C:\pinokio" }
+    if (-not $noFixedRoots) { $pino += "C:\pinokio" }
     foreach ($r in $pino) { Add-Cand (Join-Path $r "api\comfy.git\app") "Pinokio" }
     $seen = @{}
     foreach ($c in $list) {
@@ -159,7 +174,7 @@ function Install-NodeZip([string]$Repo, [string]$Commit, [string]$Folder, [strin
         $inner = @(Get-ChildItem -LiteralPath $work -Directory)
         if ($inner.Count -ne 1) { Fail "the archive for $Folder does not have a single top folder" }
         Move-Item -LiteralPath $inner[0].FullName -Destination (Join-Path $NodesDir $Folder)
-        [IO.File]::WriteAllText((Join-Path (Join-Path $NodesDir $Folder) ".openfill-commit"), "$Commit`n")
+        [IO.File]::WriteAllText((Join-Path (Join-Path $NodesDir $Folder) ".roodini-commit"), "$Commit`n")
     } finally {
         Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
@@ -192,7 +207,18 @@ function Test-ModelInstalled($Entry, [string]$Root) {
     return $true
 }
 
+function Assert-RoodiniPlugin([string]$Path) {
+    $entry = Join-Path $Path "gimp-roodini.py"
+    if ((Test-Path -LiteralPath $entry -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $Path "roodini\__init__.py") -PathType Leaf)) {
+        $text = Get-Content -Raw -Encoding UTF8 -LiteralPath $entry
+        if (($text -match 'python-fu-roodini-generative-fill') -and ($text -match '<Image>/Filters/Roodini')) { return }
+    }
+    Fail "Cannot verify a Roodini plug-in at $Path. Leave it in place or move it aside before installing."
+}
+
 function Remove-PluginTarget([string]$Path) {
+    Assert-RoodiniPlugin $Path
     # A junction is removed as a link only; Remove-Item -Recurse on a junction can
     # delete the files of the repository it points to on Windows PowerShell 5.1.
     $item = Get-Item -LiteralPath $Path -Force
@@ -301,7 +327,7 @@ if ($Model) {
             }
         }
     }
-    Write-Host "Done. Select the model in Filters > OpenFill > Generative Fill Settings > Models (Set active)."
+    Write-Host "Done. Select the model in Filters > Roodini > Generative Fill Settings > Models (Set active)."
     exit 0
 }
 
@@ -318,7 +344,7 @@ if ($ProfileDir) {
             if ($Uninstall) { Write-Host "No GIMP 3.x profile under $base; nothing to uninstall."; exit 0 }
             $exe = Find-GimpExe
             if (-not $exe) {
-                Fail "GIMP 3 does not seem to be installed. Install GIMP 3.2 from https://www.gimp.org/downloads/, then double-click Install OpenFill.cmd again."
+                Fail "GIMP 3 does not seem to be installed. Install GIMP 3.2 from https://www.gimp.org/downloads/, then double-click Install Roodini.cmd again."
             }
             # GIMP creates its profile folder the first time it starts; make it now so GIMP need not run first.
             $GimpVersion = if ((Split-Path -Leaf $exe) -match 'gimp-(3\.\d+)') { $Matches[1] } else { "3.2" }
@@ -331,8 +357,10 @@ if ($ProfileDir) {
 }
 $pluginsDir = Join-Path $profileDir "plug-ins"
 $target = Join-Path $pluginsDir $name
-$configDir = Join-Path $profileDir "openfill"
+$configDir = Join-Path $profileDir "roodini"
 $configFile = Join-Path $configDir "config.json"
+# OpenFill's settings folder, before the rename: only read here. Roodini copies it on its first start.
+$legacyConfigDir = Join-Path $profileDir "openfill"
 Write-Host "GIMP profile: $profileDir"
 
 if (Get-Process -Name "gimp-3*" -ErrorAction SilentlyContinue) {
@@ -354,8 +382,56 @@ if ($Uninstall) {
     } elseif (Test-Path -LiteralPath $configDir) {
         Write-Host "Kept settings folder $configDir (holds config.json and the Hugging Face token; use -RemoveConfig to delete it)"
     }
-    Write-Host "Done. Restart GIMP; the Filters > OpenFill entries are gone. Models in the ComfyUI folder are not touched."
+    if (Test-Path -LiteralPath $legacyConfigDir) {
+        Write-Host "OpenFill's settings folder $legacyConfigDir stays as it is."
+    }
+    Write-Host "Done. Restart GIMP; the Filters > Roodini entries are gone. Models in the ComfyUI folder are not touched."
     exit 0
+}
+
+function Test-OpenFillPlugin([string]$Path, [string]$Name) {
+    # An OpenFill plug-in folder as its installer left it: a real folder (not a link), its entry script
+    # registering OpenFill's procedures, and its openfill core package. Anything else is not ours to move.
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $item.PSIsContainer) { return $false }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $entry = Join-Path $Path "$Name.py"
+    if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath (Join-Path $Path "openfill\__init__.py") -PathType Leaf)) { return $false }
+    $text = Get-Content -Raw -Encoding UTF8 -LiteralPath $entry
+    return ($text -match 'python-fu-openfill-generative-fill') -and ($text -match '<Image>/Filters/OpenFill')
+}
+
+function Move-OpenFillPlugins {
+    # After Roodini is in place: OpenFill's plug-in leaves GIMP's plug-ins folder (moved, not deleted), so the
+    # Filters menu shows Roodini once and only one supervisor starts ComfyUI. Never a link or an unclear folder.
+    foreach ($old in $legacyNames) {
+        $oldTarget = Join-Path $pluginsDir $old
+        if (-not (Test-Path -LiteralPath $oldTarget)) { continue }
+        $item = Get-Item -LiteralPath $oldTarget -Force
+        if ($KeepOpenFill) {
+            Write-Host "Kept the OpenFill plug-in at $oldTarget (-KeepOpenFill): Filters > OpenFill stays beside Filters > Roodini."
+            continue
+        }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            Write-Warning ("$oldTarget is a link, left as it is: GIMP shows Filters > OpenFill as well. To use only " +
+                "Roodini, delete that link (the folder it points to is not touched).")
+            continue
+        }
+        if (-not (Test-OpenFillPlugin $oldTarget $old)) {
+            Write-Warning ("$oldTarget does not look like an OpenFill plug-in, so it was left as it is. If it adds a " +
+                "second Filters menu, move that folder out of $pluginsDir.")
+            continue
+        }
+        $backups = Join-Path $profileDir "roodini-backups"
+        $dest = Join-Path $backups ("$old-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        $n = 1
+        while (Test-Path -LiteralPath $dest) { $dest = Join-Path $backups ("$old-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-$n"); $n++ }
+        New-Item -ItemType Directory -Force $backups | Out-Null
+        Move-Item -LiteralPath $oldTarget -Destination $dest
+        Write-Host "Moved the OpenFill plug-in out of GIMP's plug-ins folder to $dest (Roodini replaces it;"
+        Write-Host "  move that folder back into $pluginsDir to have Filters > OpenFill again)."
+    }
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $source "$name.py"))) { Fail "plug-in source not found at $source" }
@@ -375,11 +451,37 @@ if ($Link) {
     Copy-Item -LiteralPath $setupPath -Destination (Join-Path $target "models\comfy_setup.json") -Force
     Write-Host "Copied plug-in (with its model catalog and ComfyUI setup list) to $target"
 }
+if (-not ((Test-Path -LiteralPath (Join-Path $target "$name.py") -PathType Leaf) -and
+          (Test-Path -LiteralPath (Join-Path $target "roodini\__init__.py") -PathType Leaf))) {
+    Fail "the plug-in at $target is incomplete; the OpenFill plug-in (if any) was left in place"
+}
+Move-OpenFillPlugins
 
 # Default config (only if missing). comfy_dir is written only when a ComfyUI is given or found;
 # otherwise the plug-in offers to download one the first time you run Generative Fill.
-New-Item -ItemType Directory -Force $configDir | Out-Null
-if (-not (Test-Path -LiteralPath $configFile)) {
+# Mirror legacy.pick_source and DURABLE_FILES. Even a saved model list alone needs the first-start copy.
+function Find-LegacySettings {
+    $fallback = $null
+    foreach ($folder in "openfill", "stable-boy") {
+        $dir = Join-Path $profileDir $folder
+        if (Test-Path -LiteralPath (Join-Path $dir "config.json") -PathType Leaf) { return $dir }
+        foreach ($file in "hub-selected.json", "models-cache.json", "hub-cache.json", "local-models.json") {
+            if ((-not $fallback) -and (Test-Path -LiteralPath (Join-Path $dir $file) -PathType Leaf)) { $fallback = $dir }
+        }
+    }
+    return $fallback
+}
+$previousSettings = Find-LegacySettings
+$migrated = Test-Path -LiteralPath (Join-Path $configDir ".roodini-migrated.json")  # legacy.MARKER: copied before
+if ((-not (Test-Path -LiteralPath $configFile)) -and (-not $migrated) -and $previousSettings) {
+    $legacyConfigFile = Join-Path $previousSettings "config.json"
+    Write-Host "Keeping OpenFill's settings at $previousSettings; Roodini copies them to $configDir"
+    Write-Host "  the first time it starts (the old folder stays as it is)."
+    if ((-not $ComfyDir) -and (Test-Path -LiteralPath $legacyConfigFile -PathType Leaf)) {
+        try { $ComfyDir = (Get-Content -Raw -LiteralPath $legacyConfigFile | ConvertFrom-Json).comfy_dir } catch { $ComfyDir = "" }
+    }
+} elseif (-not (Test-Path -LiteralPath $configFile)) {
+    New-Item -ItemType Directory -Force $configDir | Out-Null
     $found = $null
     if (-not $ComfyDir) {
         $found = Find-Comfy | Select-Object -First 1
@@ -410,9 +512,9 @@ if ($ComfyDir -and -not $haveComfy) {
     Write-Warning "No ComfyUI was found at $ComfyDir. The plug-in will offer to download one."
 }
 Write-Host ""
-Write-Host "OpenFill is installed. Next steps:"
+Write-Host "Roodini is installed. Next steps:"
 Write-Host "  1. Start (or restart) GIMP; plug-ins are registered at start-up."
-Write-Host "  2. Open an image, select an area and run Filters > OpenFill > Generative Fill..."
+Write-Host "  2. Open an image, select an area and run Filters > Roodini > Generative Fill..."
 if ($haveComfy) {
     Write-Host "  3. The first time, the model manager opens: download LaMa (object removal) and DreamShaper 8 Inpainting"
     Write-Host "     (fill and expand), about 2.3 GB together, then run Generative Fill again."

@@ -8,17 +8,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import generate, tips  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft import generate, tips  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.remote_models import FLUX3_KLEIN_ID as FLUX  # noqa: E402
-from openfill.remote_models import IDEOGRAM46_BF16_ID as LARGE  # noqa: E402
-from openfill.remote_models import IDEOGRAM46_INT8_ID as TYPE  # noqa: E402
-from openfill.remote_models import IDEOGRAM46_INT8_MAGIC_ID as MAGIC  # noqa: E402
-from openfill.remote_models import QWEN21_LIGHTNING_ID as QUICK  # noqa: E402
-from openfill.remote_models import TURBO_ID as TURBO  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID as FLUX  # noqa: E402
+from roodini.remote_models import IDEOGRAM46_BF16_ID as LARGE  # noqa: E402
+from roodini.remote_models import IDEOGRAM46_INT8_ID as TYPE  # noqa: E402
+from roodini.remote_models import IDEOGRAM46_INT8_MAGIC_ID as MAGIC  # noqa: E402
+from roodini.remote_models import QWEN21_LIGHTNING_ID as QUICK  # noqa: E402
+from roodini.remote_models import TURBO_ID as TURBO  # noqa: E402
 
 
 class GenerateRoutingTests(unittest.TestCase):

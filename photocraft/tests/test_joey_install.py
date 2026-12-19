@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Installer icon tests. Stage only into temporary directories, without opening PhotoCraft."""
 
@@ -12,27 +12,33 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import install  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import install  # noqa: E402
+
+
+def made(link, *rest):
+    """make_shortcut's stand-in: the shortcut file appears, as PowerShell would leave it."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.touch()
 
 
 class JoeyInstallTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Joey install ")))
         self.home = self.root / "OpenFill app"
-        self.static = self.home / "app/openfill_photocraft/static"
+        self.static = self.home / "app/roodini_photocraft/static"
         # A tiny unpacked release exercises copy_app without relying on a system installation.
         source = self.root / "release"
-        assets = source / "openfill_photocraft/static"
+        assets = source / "roodini_photocraft/static"
         assets.mkdir(parents=True)
         for ext in ("png", "icns", "ico"):
             (assets / f"joey.{ext}").write_bytes(ext.encode())
-        (source / "openfill").mkdir()
+        (source / "roodini").mkdir()
         (source / "models").mkdir()
         for name in ("catalog.json", "comfy_setup.json"):
             (source / "models" / name).write_text("{}")
         self.enterContext(patch.object(install, "source_root", return_value=source))
-        self.enterContext(patch("openfill_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]))
+        self.enterContext(patch("roodini_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]))
         self.enterContext(patch.object(sys, "path", sys.path.copy()))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
@@ -41,7 +47,8 @@ class JoeyInstallTests(unittest.TestCase):
         with (
             patch.object(install, "windows_home", return_value=self.home),
             patch.object(install, "windows_shortcut_paths", return_value=links),
-            patch.object(install, "make_shortcut") as shortcuts,
+            patch.object(install, "common_shortcut_folders", return_value=[]),
+            patch.object(install, "make_shortcut", side_effect=made) as shortcuts,
         ):
             self.assertEqual(install.install_windows(sys.executable), 0)
         icon = self.static / "joey.ico"

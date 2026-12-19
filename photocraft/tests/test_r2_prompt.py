@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """A real box for the prompt (usability review 0.44.3, round 3, item 23).
 
@@ -17,12 +17,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_r1_words as words  # noqa: E402
-from openfill_photocraft import canvas_tools  # noqa: E402
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
-from openfill_photocraft.tips import WAIT_JOB  # noqa: E402
+from roodini_photocraft import canvas_tools  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft.tips import WAIT_JOB  # noqa: E402
 
 KEY = SimpleNamespace(state=0)  # an arrow key without Shift or Ctrl
 

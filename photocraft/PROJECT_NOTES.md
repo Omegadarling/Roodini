@@ -1,4 +1,12 @@
-# OpenFill for PhotoCraft development notes
+# Roodini for PhotoCraft development notes
+
+## 0.49.0 · Roodini · 2026-12-18
+
+Roodini is the new name of OpenFill’s Baby. Start in `photocraft/roodini_photocraft/` for the companion, `gimp-roodini/roodini/` for the shared engine, and `gimp-roodini/gimp-roodini.py` for GIMP. Keep the Joey PNG, ICO and ICNS in the companion’s `static/` folder. The keyboard shortcut remains Ctrl+Alt+O. Earlier notes and screenshots use the names and paths of their original releases.
+
+Use `places.py` for current and legacy locations. Check `profiles.py` for the companion’s first start and the shared `legacy.py` for GIMP settings. The current `ROODINI_PHOTOCRAFT_PROFILE` override takes precedence over `OPENFILL_PHOTOCRAFT_PROFILE`. Always check first start, repeated start and rollback on copies of existing profiles. A new default configuration can mask settings that an upgrade should import. Keep existing model directories in place.
+
+Build the two archives separately with `tools/make_photocraft_zip.py` and `tools/make_release_zip.py`. Check [installation and upgrades](../docs/install.md) against each installer. Keep the portable README in UTF-8 with LF line endings. The historical project is [Beckett Harriman’s OpenFill](https://github.com/beckettharriman/openfill). Current releases are at [Omegadarling/Roodini](https://github.com/Omegadarling/Roodini/releases).
 
 ## 0.45.0 · Usability round 1 · 2026-12-17
 

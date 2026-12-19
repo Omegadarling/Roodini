@@ -13,11 +13,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from openfill import server
-from openfill.backend import BackendUnavailable, has_next_step
-from openfill.config import Paths, Settings
-from openfill.server import ServerManager, port_answers, strip_ansi
-from openfill.supervisor import build_parser
+from roodini import server
+from roodini.backend import BackendUnavailable, has_next_step
+from roodini.config import Paths, Settings
+from roodini.server import ServerManager, port_answers, strip_ansi
+from roodini.supervisor import build_parser
 
 # Verbatim tail of a ComfyUI log whose port was taken (evidence rob-port-in-use-offline).
 PORT_TAKEN_LOG = (
@@ -62,7 +62,7 @@ class EnsureRunningTests(ManagerCase):
         text = str(ctx.exception)
         self.assertIn("ComfyUI is not running at http://127.0.0.1:8199", text)
         self.assertIn("Start backend automatically", text)
-        self.assertIn("Filters > OpenFill > Generative Fill Settings", text)
+        self.assertIn("Filters > Roodini > Generative Fill Settings", text)
         self.assertIn("Check backend", text)
 
 
@@ -71,7 +71,7 @@ class LongPathTests(ManagerCase):
         layout = dict(FAKE_LAYOUT, python=Path("C:/" + "deep/" * 40 + "python_embeded/python.exe"))
         with (
             mock.patch.object(server, "comfy_layout", return_value=layout),
-            mock.patch("openfill.config.sys.platform", "win32"),
+            mock.patch("roodini.config.sys.platform", "win32"),
             mock.patch.object(ServerManager, "_spawn_detached") as spawn,
             self.assertRaisesRegex(BackendUnavailable, "short directory junction"),
         ):
@@ -79,13 +79,13 @@ class LongPathTests(ManagerCase):
         spawn.assert_not_called()
 
     def test_short_junction_spelling_is_kept(self):
-        from openfill.config import windows_path_problem
+        from roodini.config import windows_path_problem
 
         with mock.patch.object(Path, "resolve", side_effect=AssertionError("do not resolve junctions")):
             self.assertEqual(windows_path_problem(Path("C:/AI/ComfyUI/python_embeded/python.exe"), "win32"), "")
 
     def test_long_linux_path_is_allowed(self):
-        from openfill.config import windows_path_problem
+        from roodini.config import windows_path_problem
 
         self.assertEqual(windows_path_problem(Path("/" + "deep/" * 50 + "venv/bin/python"), "linux"), "")
 
@@ -119,7 +119,7 @@ class PortProbeTests(ManagerCase):
         text = str(ctx.exception)
         self.assertIn(f"Port {self.port} is used by another program (it is not ComfyUI)", text)
         self.assertIn(
-            "Close that program, or set a free port in the ComfyUI URL in Filters > OpenFill > Generative Fill Settings",
+            "Close that program, or set a free port in the ComfyUI URL in Filters > Roodini > Generative Fill Settings",
             text,
         )
         self.assertIn("http://127.0.0.1:8190", text)
@@ -231,7 +231,7 @@ class CancelAndWatcherTests(ManagerCase):
     """rob-cancel-starting-backend and rob-two-requests-first-gimp-exits."""
 
     def test_cancel_while_starting_returns_at_once(self):
-        from openfill.backend import GenerationCancelled
+        from roodini.backend import GenerationCancelled
 
         with (
             mock.patch.object(server.ComfyClient, "is_alive", return_value=False),

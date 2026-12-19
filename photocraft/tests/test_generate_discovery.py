@@ -7,19 +7,19 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import generate  # noqa: E402
+from roodini_photocraft import generate  # noqa: E402
 
-from openfill import catalog, remote_models  # noqa: E402
-from openfill.backend import IDEOGRAM46_TEMPLATE, MOSS_IMAGE_TEMPLATE  # noqa: E402
-from openfill.remote_sdxl import VerifiedSDXL, discover_sdxl  # noqa: E402
+from roodini import catalog, remote_models  # noqa: E402
+from roodini.backend import IDEOGRAM46_TEMPLATE, MOSS_IMAGE_TEMPLATE  # noqa: E402
+from roodini.remote_sdxl import VerifiedSDXL, discover_sdxl  # noqa: E402
 
 SAMPLERS = ["euler", "er_sde", "dpmpp_2m"]
 
 
 def engine(**overrides):
-    """object_info of a server that has every family OpenFill knows; ``overrides`` replace a node's answer."""
+    """object_info of a server that has every family Roodini knows; ``overrides`` replace a node's answer."""
 
     def node(name, **fields):
         return {name: {"input": {"required": {key: [value] for key, value in fields.items()}}}}
@@ -357,7 +357,7 @@ class SdxlCheckpointTests(unittest.TestCase):
             VAEEncode=node("VAEEncode"),
             SetLatentNoiseMask=node("SetLatentNoiseMask"),
         )
-        with patch("openfill.remote_sdxl.VERIFIED_SDXL", (regular, native)):
+        with patch("roodini.remote_sdxl.VERIFIED_SDXL", (regular, native)):
             entries = {entry.id: entry for entry in discover_sdxl(client, "Local ComfyUI")}
         self.assertEqual(entries["remote-sdxl-regular"].capabilities, ("fill", "edit", "txt2img"))
         self.assertEqual(entries["remote-sdxl-native"].capabilities, ("fill", "edit"))

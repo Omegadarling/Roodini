@@ -1,10 +1,10 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 4, start: #27 "A first start that leads somewhere".
 
-On a computer without OpenFill's AI engine the setup card opens by itself once and says what is missing; with an
+On a computer without Roodini's AI engine the setup card opens by itself once and says what is missing; with an
 engine and no model it offers one or two models that suit this computer with one button; the toolbars never say
-"ready" before OpenFill has looked, and a start shows a small window at once. Withdrawn windows, stand-in services,
+"ready" before Roodini has looked, and a start shows a small window at once. Withdrawn windows, stand-in services,
 no network, no downloads (every queue is a mock)."""
 
 import contextlib
@@ -17,13 +17,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from openfill_photocraft import canvas_start, engine_link, scale, starting, ui  # noqa: E402
+from roodini_photocraft import canvas_start, engine_link, scale, starting, ui  # noqa: E402
 
-from openfill import hardware  # noqa: E402
-from openfill.backend import ModelMissing  # noqa: E402
-from openfill.config import Settings  # noqa: E402
+from roodini import hardware  # noqa: E402
+from roodini.backend import ModelMissing  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 try:
     import tkinter as tk
@@ -146,7 +146,7 @@ class NeedsTests(unittest.TestCase):
     def test_the_graphics_card_is_read_also_when_the_last_run_named_it(self):
         # Live (round 4): from the second start on, bar-models.json had the hardware line, look() skipped
         # hardware.detect, Refresher.hw stayed None, and the setup card offered Select's INT8 model on a 32 GB card.
-        from openfill_photocraft import bar as bar_module
+        from roodini_photocraft import bar as bar_module
 
         r = bar_module.Refresher.__new__(bar_module.Refresher)
         r.hw, r._hw_tried, r._preflight = None, False, None
@@ -159,8 +159,8 @@ class NeedsTests(unittest.TestCase):
         app.active_model_id.return_value = ""
         r.service = SimpleNamespace(app=app, app_for=lambda _mode: app)
         card = hardware.Hardware("RTX 5090", 32 * GB, 64 * GB, 100 * GB, "Windows 11", "nvml", None, "nvidia")
-        with patch("openfill.config.comfy_layout", return_value={"python": "p"}), \
-                patch("openfill.hardware.detect", return_value=card) as detect:
+        with patch("roodini.config.comfy_layout", return_value={"python": "p"}), \
+                patch("roodini.hardware.detect", return_value=card) as detect:
             r.look(app)
             r.look(app)
         self.assertIs(r.hw, card)
@@ -215,7 +215,7 @@ def children(frame):
 @unittest.skipIf(tk is None, "Tk not installed")
 class SetupCardTests(unittest.TestCase):
     def setUp(self):
-        from openfill_photocraft import canvas_engine as ce
+        from roodini_photocraft import canvas_engine as ce
 
         self.ce = ce
         try:
@@ -226,7 +226,7 @@ class SetupCardTests(unittest.TestCase):
         self.addCleanup(self.dispose)
         self.errors = []
         self.root.report_callback_exception = lambda _type, value, tb: self.errors.append(value)
-        pre = {"blocked": False, "folder": "C:/OpenFill", "size": "about 1.9 GB"}
+        pre = {"blocked": False, "folder": "C:/Roodini", "size": "about 1.9 GB"}
         self.facts = {"comfy_ok": False, "preflight": pre}
         self.bar = bar = own_bar(self.facts)
         bar.fonts = ui.fonts(self.root)
@@ -374,7 +374,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(self.ws.side_key, "local_engine")
 
     def test_the_computer_bar_leads_to_setup(self):
-        from openfill_photocraft import canvas_engine
+        from roodini_photocraft import canvas_engine
 
         self.bar.prefs[canvas_start.OFFERED] = [canvas_start.ENGINE]
         self.ws.sync()
@@ -429,11 +429,11 @@ class SplashTests(unittest.TestCase):
         starting.wait(0.01)
 
     def main(self, *, argv=(), running=None):
-        from openfill_photocraft import __main__ as start
+        from roodini_photocraft import __main__ as start
 
         seen = {}
 
-        class Stop(BaseException):  # past the launcher's own "no OpenFill window" fallback
+        class Stop(BaseException):  # past the launcher's own "no Roodini window" fallback
             pass
 
         class TTY(io.StringIO):
@@ -473,13 +473,13 @@ class SplashTests(unittest.TestCase):
             stack.enter_context(patch.object(start, "ControlClient"))
             stack.enter_context(patch.object(start, "PhotoCraftBridge", side_effect=bridge))
             stack.enter_context(patch.object(starting, "show", shown))
-            stack.enter_context(patch("openfill_photocraft.service.Service"))
-            stack.enter_context(patch("openfill_photocraft.web.Api"))
-            stack.enter_context(patch("openfill_photocraft.web.serve", return_value=(Mock(), "http://127.0.0.1:1/?key=k")))
-            stack.enter_context(patch("openfill_photocraft.menu.Watcher"))
-            stack.enter_context(patch("openfill_photocraft.bar.Bar", side_effect=bar))
-            stack.enter_context(patch("openfill_photocraft.comfy_connection.ensure_connection"))
-            stack.enter_context(patch.dict("os.environ", {"OPENFILL_NO_BROWSER": "1"}))
+            stack.enter_context(patch("roodini_photocraft.service.Service"))
+            stack.enter_context(patch("roodini_photocraft.web.Api"))
+            stack.enter_context(patch("roodini_photocraft.web.serve", return_value=(Mock(), "http://127.0.0.1:1/?key=k")))
+            stack.enter_context(patch("roodini_photocraft.menu.Watcher"))
+            stack.enter_context(patch("roodini_photocraft.bar.Bar", side_effect=bar))
+            stack.enter_context(patch("roodini_photocraft.comfy_connection.ensure_connection"))
+            stack.enter_context(patch.dict("os.environ", {"ROODINI_NO_BROWSER": "1"}))
             stack.enter_context(patch("sys.stdout", new=TTY()))
             stack.enter_context(patch("sys.stderr", new=TTY()))
             try:
@@ -504,7 +504,7 @@ class SplashTests(unittest.TestCase):
         self.assertFalse(starting.showing())
 
     def test_a_message_box_takes_its_place(self):
-        from openfill_photocraft import __main__ as start
+        from roodini_photocraft import __main__ as start
 
         if not starting.show():
             raise unittest.SkipTest("Tk needs a display")
@@ -514,7 +514,7 @@ class SplashTests(unittest.TestCase):
                 return True
 
         with patch("sys.stderr", new=TTY()):
-            start.tell("OpenFill", "PhotoCraft was not found.")
+            start.tell("Roodini", "PhotoCraft was not found.")
         self.assertFalse(starting.showing())
 
 

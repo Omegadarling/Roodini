@@ -25,20 +25,20 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_auto_edit as auto_edit  # noqa: E402
 import test_auto_removal as auto_removal  # noqa: E402
 import test_r1_results as results  # noqa: E402
 import test_r2_change as change  # noqa: E402
 import test_r2_survive as survive  # noqa: E402
-from openfill_photocraft import canvas_bar  # noqa: E402
-from openfill_photocraft import service as service_module  # noqa: E402
-from openfill_photocraft.bridge import PCImage  # noqa: E402
-from openfill_photocraft.service import AUTO_EDIT, MADE_STAYS, RESULTS_UNDONE  # noqa: E402
 from PIL import Image  # noqa: E402
+from roodini_photocraft import canvas_bar  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
+from roodini_photocraft.bridge import PCImage  # noqa: E402
+from roodini_photocraft.service import AUTO_EDIT, MADE_STAYS, RESULTS_UNDONE  # noqa: E402
 
-from openfill.remote_models import QWEN21_LIGHTNING_ID, ROREM_ID, TURBO_ID  # noqa: E402
+from roodini.remote_models import QWEN21_LIGHTNING_ID, ROREM_ID, TURBO_ID  # noqa: E402
 
 EDIT = results.EDIT
 AUTO = {"prompt": "Make the sofa mustard yellow.", "model": AUTO_EDIT, "variations": 1, "seed": 7}
@@ -229,7 +229,7 @@ class CollectTests(survive.Rig):
         svc, pc = self.service()
         with patch.object(service_module, "COLLECT_AFTER", 1), patch.object(service_module.gc, "collect") as collect:
             self.job(svc, "fill", EDIT)
-            self.look(svc, pc)  # no OpenFill windows: never collected off their thread
+            self.look(svc, pc)  # no Roodini windows: never collected off their thread
             collect.assert_not_called()
         self.assertTrue(svc._collect_due)
 

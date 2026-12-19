@@ -9,12 +9,12 @@ from pathlib import Path
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.engine_routes import HELPER, SHARED, EngineRoutes, mode_for  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft.engine_routes import HELPER, SHARED, EngineRoutes, mode_for  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 
 class RoutingTests(unittest.TestCase):

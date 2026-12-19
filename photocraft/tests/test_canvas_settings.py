@@ -12,11 +12,11 @@ except ImportError as exc:
     raise unittest.SkipTest("Tk not installed") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import canvas_engine as ce  # noqa: E402
-from openfill_photocraft import ui  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import canvas_engine as ce  # noqa: E402
+from roodini_photocraft import ui  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 
 def children(frame):

@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from urllib.error import URLError
 
-from openfill import catalog as cat
-from openfill import hardware, hub
+from roodini import catalog as cat
+from roodini import hardware, hub
 
 FIXTURES = json.loads((Path(__file__).resolve().parent / "data" / "hub-fixtures.json").read_text(encoding="utf-8"))
 RESPONSES = FIXTURES["responses"]

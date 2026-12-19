@@ -22,14 +22,14 @@ except ImportError as err:
     raise unittest.SkipTest("Tk is unavailable") from err
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import scale, ui  # noqa: E402
-from openfill_photocraft.bar import Bar  # noqa: E402
-from openfill_photocraft.select_view import AWAY, AWAY_CLICK, pointer_is_followed  # noqa: E402
-from openfill_photocraft.selection import STALE  # noqa: E402
+from roodini_photocraft import scale, ui  # noqa: E402
+from roodini_photocraft.bar import Bar  # noqa: E402
+from roodini_photocraft.select_view import AWAY, AWAY_CLICK, pointer_is_followed  # noqa: E402
+from roodini_photocraft.selection import STALE  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 
 def png() -> str:
@@ -76,17 +76,17 @@ class LazySelectPreviewTests(unittest.TestCase):
             self.addCleanup(self.close_root, root)
             return root
 
-        followed = patch("openfill_photocraft.select_view.pointer_is_followed", return_value=True)
+        followed = patch("roodini_photocraft.select_view.pointer_is_followed", return_value=True)
         followed.start()  # as on Windows, macOS and X11, whatever session the tests run in
         self.addCleanup(followed.stop)
-        message = patch("openfill_photocraft.ui.message")  # a dialog must never open in a test
+        message = patch("roodini_photocraft.ui.message")  # a dialog must never open in a test
         self.message = message.start()
         self.addCleanup(message.stop)
         with (
             patch("tkinter.Tk", side_effect=hidden_root),
-            patch("openfill_photocraft.bar.Refresher", return_value=refresher),
-            patch("openfill_photocraft.tether.Tether"),
-            patch("openfill_photocraft.ui.make_borderless", return_value=False),
+            patch("roodini_photocraft.bar.Refresher", return_value=refresher),
+            patch("roodini_photocraft.tether.Tether"),
+            patch("roodini_photocraft.ui.make_borderless", return_value=False),
             patch.object(scale, "screen_aware", return_value=False),
             patch.object(Bar, "_tick", lambda self: None),
             patch.object(Bar, "_drain", lambda self: None),
@@ -150,7 +150,7 @@ class LazySelectPreviewTests(unittest.TestCase):
         for under, focus, expected in cases:
             with (
                 self.subTest(under=under, focus=focus),
-                patch("openfill_photocraft.select_view.pointer_is_followed", return_value=True),
+                patch("roodini_photocraft.select_view.pointer_is_followed", return_value=True),
                 patch.object(root, "winfo_pointerxy", return_value=(5, 5)),
                 patch.object(root, "winfo_containing", side_effect=[under]),
                 patch.object(root, "focus_displayof", side_effect=[focus]),
@@ -161,7 +161,7 @@ class LazySelectPreviewTests(unittest.TestCase):
         view, root = self.view, self.bar.root
         del view._artist_here
         with (
-            patch("openfill_photocraft.select_view.pointer_is_followed", return_value=True),
+            patch("roodini_photocraft.select_view.pointer_is_followed", return_value=True),
             patch.object(root, "winfo_pointerxy", return_value=(5, 5)),
             patch.object(root, "focus_displayof", return_value=None),
             patch.object(root, "winfo_containing", return_value=root) as under,
@@ -184,7 +184,7 @@ class LazySelectPreviewTests(unittest.TestCase):
         view, root = self.view, self.bar.root
         del view._artist_here
         with (
-            patch("openfill_photocraft.select_view.pointer_is_followed", return_value=False),
+            patch("roodini_photocraft.select_view.pointer_is_followed", return_value=False),
             patch.object(root, "winfo_pointerxy", return_value=(5, 5)),
             patch.object(root, "winfo_containing", return_value=root) as under,
             patch.object(root, "focus_displayof", return_value=None) as focus,
@@ -227,7 +227,7 @@ class LazySelectPreviewTests(unittest.TestCase):
         for platform, environment, expected in cases:
             with (
                 self.subTest(platform=platform, environment=environment),
-                patch("openfill_photocraft.select_view.sys.platform", platform),
+                patch("roodini_photocraft.select_view.sys.platform", platform),
                 patch.dict("os.environ", environment, clear=True),
             ):
                 self.assertIs(pointer_is_followed(), expected)

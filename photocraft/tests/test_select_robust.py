@@ -18,12 +18,12 @@ from urllib.error import URLError
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import comfy_connection, engine_routes, wevisone  # noqa: E402
-from openfill_photocraft.engine_routes import ExternalServer, RoutedSettings  # noqa: E402
-from openfill_photocraft.selection import Selection  # noqa: E402
-from openfill_photocraft.wevisone import (  # noqa: E402
+from roodini_photocraft import comfy_connection, engine_routes, wevisone  # noqa: E402
+from roodini_photocraft.engine_routes import ExternalServer, RoutedSettings  # noqa: E402
+from roodini_photocraft.selection import Selection  # noqa: E402
+from roodini_photocraft.wevisone import (  # noqa: E402
     DEFAULT_QUERY,
     EngineBusy,
     EngineNotRunning,
@@ -33,11 +33,11 @@ from openfill_photocraft.wevisone import (  # noqa: E402
     clean_matte,
 )
 
-from openfill.backend import BackendUnavailable, GenerationCancelled  # noqa: E402
-from openfill.comfy_api import ComfyApiError, ComfyExecutionError  # noqa: E402
-from openfill.config import Paths, Settings  # noqa: E402
-from openfill.server import ServerManager  # noqa: E402
-from openfill.sources import Source  # noqa: E402
+from roodini.backend import BackendUnavailable, GenerationCancelled  # noqa: E402
+from roodini.comfy_api import ComfyApiError, ComfyExecutionError  # noqa: E402
+from roodini.config import Paths, Settings  # noqa: E402
+from roodini.server import ServerManager  # noqa: E402
+from roodini.sources import Source  # noqa: E402
 
 STUDIO = Source("studio", "Studio", "http://127.0.0.1:8000")   # a saved server reached at its own address
 SIZE = (400, 300)
@@ -66,7 +66,7 @@ def selection_run(model, params, has_selection=False):
     bridge.client.call.return_value = {"document": doc, "session": {"active": 0}}
     bridge.client.run.return_value = doc
     selection.bridge = bridge
-    from openfill_photocraft import selection as module
+    from roodini_photocraft import selection as module
 
     said = []
     with patch.object(module, "key_for", lambda index, d: "key"):
@@ -220,7 +220,7 @@ class AttachedPartsTests(unittest.TestCase):
         helper.parts_missed = True   # from the selection before
         helper._client = Mock(return_value=Mock())
         with patch.object(wevisone, "questions", lambda *a: ("ask", "segment")), patch.object(wevisone, "encoder", lambda c: "enc"), \
-                patch("openfill_photocraft.whole.complete", lambda *a: None):
+                patch("roodini_photocraft.whole.complete", lambda *a: None):
             helper.whole(Mock(), Image.new("RGB", SIZE), matte(SPOON), "", lambda: False)
         self.assertIs(helper.parts_missed, False)
 
@@ -531,7 +531,7 @@ class TunnelTests(unittest.TestCase):
 
     def test_a_stopped_engine_behind_a_real_open_tunnel_is_given_up_in_well_under_a_second(self):
         # A loopback listener that takes each connection and closes it, as ssh does when the far ComfyUI is stopped,
-        # and openfill's own server manager for the shared engine set to a saved server behind that tunnel, which
+        # and the core's own server manager for the shared engine set to a saved server behind that tunnel, which
         # this companion opened earlier (its ssh is still running).
         with socket.socket() as listener, tempfile.TemporaryDirectory() as folder:
             listener.bind(("127.0.0.1", 0))

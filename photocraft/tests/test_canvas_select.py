@@ -17,15 +17,15 @@ except ImportError as exc:
     raise unittest.SkipTest("Tk is not installed") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
-from openfill_photocraft import canvas_select as select  # noqa: E402
-from openfill_photocraft import ui  # noqa: E402
-from openfill_photocraft.selection import key_for  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import canvas_select as select  # noqa: E402
+from roodini_photocraft import ui  # noqa: E402
+from roodini_photocraft.selection import key_for  # noqa: E402
 
 
 class MaskTests(unittest.TestCase):
     def test_area_weights_soft_edges_and_rejects_stale_or_missing_masks(self):
-        from openfill_photocraft.selection_advice import area_label, remember_area
+        from roodini_photocraft.selection_advice import area_label, remember_area
 
         bridge = Mock()
         doc = {"name": "Soft", "width": 4, "height": 4, "revision": 8,
@@ -46,7 +46,7 @@ class MaskTests(unittest.TestCase):
         bridge.client.run.assert_not_called()
 
     def test_area_does_not_round_tiny_masks_to_empty_or_full(self):
-        from openfill_photocraft.selection_advice import area_label, remember_area
+        from roodini_photocraft.selection_advice import area_label, remember_area
 
         bridge = Mock()
         doc = {"name": "Tiny", "width": 100, "height": 100, "revision": 8,
@@ -62,8 +62,8 @@ class MaskTests(unittest.TestCase):
         self.assertEqual(area_label(bridge, pc), "<0.1%")
 
     def test_import_area_requires_exactly_the_new_selection_revision(self):
-        from openfill_photocraft.selection import Selection
-        from openfill_photocraft.selection_advice import area_label
+        from roodini_photocraft.selection import Selection
+        from roodini_photocraft.selection_advice import area_label
 
         selected = Selection.__new__(Selection)
         selected.bridge = Mock()

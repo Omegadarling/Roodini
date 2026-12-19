@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from openfill import catalog, comfy_setup, downloads
-from openfill.comfy_setup import SetupError
-from openfill.hardware import Hardware
+from roodini import catalog, comfy_setup, downloads
+from roodini.comfy_setup import SetupError
+from roodini.hardware import Hardware
 
 GB = 1024**3
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,7 +82,7 @@ class PathTests(unittest.TestCase):
     def test_default_install_dir(self):
         self.assertEqual(
             comfy_setup.default_install_dir({"LOCALAPPDATA": "C:/Users/a/AppData/Local"}),
-            Path("C:/Users/a/AppData/Local/OpenFill/ComfyUI"),
+            Path("C:/Users/a/AppData/Local/Roodini/ComfyUI"),
         )
 
     def test_overall_fraction_is_monotonic(self):
@@ -169,10 +169,11 @@ class DetectTests(unittest.TestCase):
         self.assertEqual([(c.path, c.source) for c in self.found()], [(app, "Pinokio")])
 
     def test_openfill_install_is_listed_first_and_not_duplicated(self):
+        # An engine OpenFill downloaded before the rename keeps working where it is, as Roodini's own.
         make_portable(Path(self.env["LOCALAPPDATA"]) / "OpenFill" / "ComfyUI" / "ComfyUI_windows_portable")
         make_portable(self.home / "Desktop" / "ComfyUI_windows_portable")
         found = self.found()
-        self.assertEqual([c.source for c in found], ["installed by OpenFill", "portable folder"])
+        self.assertEqual([c.source for c in found], ["installed by Roodini", "portable folder"])
 
     def test_checkout_in_home_folder(self):
         # The layout macOS and Linux users get from git clone + python3 -m venv venv.
@@ -529,8 +530,8 @@ if __name__ == "__main__":
 
 class SupervisorSetupTaskTests(unittest.TestCase):
     def setUp(self):
-        from openfill import supervisor
-        from openfill.config import Settings
+        from roodini import supervisor
+        from roodini.config import Settings
 
         self.sup = supervisor
         self.tmp = tempfile.TemporaryDirectory()
@@ -549,7 +550,7 @@ class SupervisorSetupTaskTests(unittest.TestCase):
         return {"id": "t1", "type": "setup_comfy", "install_dir": str(Path(self.tmp.name) / "ComfyUI"), **extra}
 
     def test_success_saves_comfy_dir_and_cpu_flag(self):
-        from openfill.config import Settings
+        from roodini.config import Settings
 
         target = Path(self.tmp.name) / "ComfyUI" / "ComfyUI_windows_portable"
 
@@ -710,8 +711,8 @@ class AmdBuildTests(unittest.TestCase):
                     comfy_setup.parse_manifest(bad)
 
     def test_supervisor_task_downloads_the_amd_build_without_cpu(self):
-        from openfill import supervisor
-        from openfill.config import Settings
+        from roodini import supervisor
+        from roodini.config import Settings
 
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp) / "openfill"

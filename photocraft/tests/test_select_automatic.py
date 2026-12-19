@@ -11,13 +11,13 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import selection_cache  # noqa: E402
-from openfill_photocraft import wevisone as w  # noqa: E402
-from openfill_photocraft.selection_description import at_position, position  # noqa: E402
+from roodini_photocraft import selection_cache  # noqa: E402
+from roodini_photocraft import wevisone as w  # noqa: E402
+from roodini_photocraft.selection_description import at_position, position  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
 
 SIZE = 600, 400
 CENTER = 300, 200
@@ -341,7 +341,7 @@ class DescriptionTests(unittest.TestCase):
         self.assertEqual(self.model._instances.call_args.args[3], "the blue mug")
 
     def test_an_extreme_must_not_be_a_pair_of_separate_objects(self):
-        from openfill_photocraft.selection_description import counted_masks
+        from roodini_photocraft.selection_description import counted_masks
 
         pair = mask((20, 100, 55, 150))
         pair.paste(255, (75, 100, 110, 150))

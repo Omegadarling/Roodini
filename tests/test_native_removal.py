@@ -8,12 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from openfill import catalog as cat
-from openfill import downloads
-from openfill import geometry as g
-from openfill import workflow as w
-from openfill.backend import ModelSpec, Sampling
-from openfill.comfy_nodes import plan as native
+from roodini import catalog as cat
+from roodini import downloads
+from roodini import geometry as g
+from roodini import workflow as w
+from roodini.backend import ModelSpec, Sampling
+from roodini.comfy_nodes import plan as native
 
 ROOT = Path(__file__).resolve().parent.parent
 LAMA = ModelSpec(arch="inpaint_model", inpaint_model="big-lama.pt")
@@ -83,7 +83,7 @@ class BlendTests(unittest.TestCase):
 
         cls.torch = torch
         spec = importlib.util.spec_from_file_location(
-            "ofnodes", ROOT / "gimp-openfill/openfill/comfy_nodes/__init__.py"
+            "ofnodes", ROOT / "gimp-roodini/roodini/comfy_nodes/__init__.py"
         )
         cls.nodes = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.nodes)
@@ -111,7 +111,7 @@ class BlendTests(unittest.TestCase):
         msk[:, :, 80:120, 30:270] = 1
         p = native.plan_native(300, 200, native.Box(30, 80, 240, 40), 160 * 168, overlap=64)
         self.assertGreater(len(p.windows), 1)
-        out = self.nodes.OpenFillLamaNative()._windows(img, msk, p, Fake(), torch.device("cpu"), torch.float32, native)
+        out = self.nodes.RoodiniLamaNative()._windows(img, msk, p, Fake(), torch.device("cpu"), torch.float32, native)
         self.assertTrue(torch.equal(out * (1 - msk), img * (1 - msk)))  # outside the hole: untouched
         self.assertTrue(bool(((out - img).abs().sum(dim=1) > 0)[0][msk[0, 0] > 0].all()))  # all filled
         # the second window's colour reaches into the first's part over a ramp, not a hard edge
@@ -182,10 +182,10 @@ class EraserTests(unittest.TestCase):
         self.assertEqual(self.flux.requires_models, ("flux1-fill-dev-gguf-q4",))
         self.assertGreater(self.rorem.total_size, 6 * GB)
 
-    def test_lama_needs_openfills_node_pack(self):
+    def test_lama_needs_roodinis_node_pack(self):
         lama = cat.by_id(self.entries, "lama-big")
         bundled = [n for n in lama.requires_nodes if n.bundled]
-        self.assertEqual([n.folder for n in bundled], ["openfill-nodes"])
+        self.assertEqual([n.folder for n in bundled], ["roodini-nodes"])
         self.assertEqual(bundled[0].commit, downloads.bundled_node_version())
 
     def test_flux_eraser_runs_on_the_fill_model_files(self):
@@ -273,7 +273,7 @@ class BundledNodeInstallTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.nodes = Path(self.tmp.name)
-        self.spec = cat.NodeSpec(cat.BUNDLED_REPO, "openfill-nodes", downloads.bundled_node_version())
+        self.spec = cat.NodeSpec(cat.BUNDLED_REPO, "roodini-nodes", downloads.bundled_node_version())
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -293,29 +293,30 @@ class BundledNodeInstallTests(unittest.TestCase):
         self.assertTrue(downloads.ensure_bundled_nodes(self.nodes))
         self.assertFalse(cat.node_missing(self.nodes, self.spec))
 
-    def test_a_folder_openfill_did_not_make_is_left_alone(self):
-        (self.nodes / "openfill-nodes").mkdir()
-        (self.nodes / "openfill-nodes" / "mine.py").write_text("x = 1\n", encoding="utf-8")
+    def test_a_folder_roodini_did_not_make_is_left_alone(self):
+        (self.nodes / "roodini-nodes").mkdir()
+        (self.nodes / "roodini-nodes" / "mine.py").write_text("x = 1\n", encoding="utf-8")
         with self.assertRaises(RuntimeError):
-            downloads.install_bundled_node("openfill-nodes", self.spec.commit, self.nodes)
+            downloads.install_bundled_node("roodini-nodes", self.spec.commit, self.nodes)
         self.assertFalse(downloads.ensure_bundled_nodes(self.nodes))
-        self.assertTrue((self.nodes / "openfill-nodes" / "mine.py").is_file())
+        self.assertTrue((self.nodes / "roodini-nodes" / "mine.py").is_file())
 
     def test_wrong_version_is_refused(self):
         with self.assertRaises(RuntimeError):
-            downloads.install_bundled_node("openfill-nodes", "999", self.nodes)
+            downloads.install_bundled_node("roodini-nodes", "999", self.nodes)
 
 
 class NodePackOnFirstUseTests(unittest.TestCase):
-    """A ComfyUI the user already had lacks OpenFill's node pack: the first Remove with LaMa
+    """A ComfyUI the user already had lacks Roodini's node pack: the first Remove with LaMa
     must put it in place (as the supervisor does before ComfyUI starts), not fail with
-    "needs the custom node pack(s) openfill-nodes"."""
+    "needs the custom node pack(s) roodini-nodes". The settings are OpenFill's (profile/openfill),
+    copied to profile/roodini by the first start."""
 
     def setUp(self):
         import json
         from types import SimpleNamespace
 
-        from openfill import app as app_mod
+        from roodini import app as app_mod
 
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -341,7 +342,7 @@ class NodePackOnFirstUseTests(unittest.TestCase):
         )
         io = SimpleNamespace(profile_dir=lambda: str(profile), message=lambda _t: None)
         self.app = app_mod.App(interactive=False, io=io, runner_cls=object)
-        self.log_file = str(profile / "openfill" / "openfill.log")
+        self.log_file = str(profile / "roodini" / "roodini.log")
 
     def tearDown(self):
         # The App's log file stays open (Windows cannot delete an open file): close our handler.
@@ -352,22 +353,22 @@ class NodePackOnFirstUseTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_the_pack_is_put_in_place_while_comfyui_is_not_running(self):
-        self.assertFalse((self.nodes / "openfill-nodes").exists())
+        self.assertFalse((self.nodes / "roodini-nodes").exists())
         entry, _spec = self.app.resolve_model("lama-big")
         self.assertEqual(entry.id, "lama-big")
         self.assertEqual(
-            (self.nodes / "openfill-nodes" / "VERSION").read_text(encoding="utf-8").strip(),
+            (self.nodes / "roodini-nodes" / "VERSION").read_text(encoding="utf-8").strip(),
             downloads.bundled_node_version(),
         )
 
     def test_a_running_comfyui_keeps_the_install_nodes_message(self):
-        from openfill.backend import ModelMissing
+        from roodini.backend import ModelMissing
 
         self.app.server.is_healthy = lambda url=None: True
         with self.assertRaises(ModelMissing) as caught:
             self.app.resolve_model("lama-big")
         self.assertIn("Install nodes", str(caught.exception))
-        self.assertFalse((self.nodes / "openfill-nodes").exists())
+        self.assertFalse((self.nodes / "roodini-nodes").exists())
 
 
 class InpaintRequestTests(unittest.TestCase):

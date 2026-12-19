@@ -12,7 +12,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" if (ROOT / "src").exists() else ROOT))
 
-from openfill_photocraft import cloud_advice as advice  # noqa: E402
+from roodini_photocraft import cloud_advice as advice  # noqa: E402
 
 
 def claude(text, reason="end_turn"):

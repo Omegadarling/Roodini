@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from openfill_photocraft import canvas_cloud, canvas_results  # noqa: E402
+from roodini_photocraft import canvas_cloud, canvas_results  # noqa: E402
 
 CLOUD = "cloud:openai:gpt-image-2.5-flare"
 

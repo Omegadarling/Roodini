@@ -9,9 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import canvas_batch, canvas_recents
+    from roodini_photocraft import canvas_batch, canvas_recents
 finally:
     del sys.path[:3]
 
@@ -204,7 +204,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(editor.calls, ["ui.inspect", "layer.list", "ui.inspect"])
 
     def test_sequence_serializes_polling_and_permits_nested_calls(self):
-        from openfill_photocraft.control import ControlClient
+        from roodini_photocraft.control import ControlClient
         client = ControlClient(0, Path("unused"))
         seen = []
 

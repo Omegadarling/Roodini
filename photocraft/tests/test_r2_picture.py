@@ -1,12 +1,12 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 3 #19: let me click on the picture itself.
 
 (1) "Select what is inside my selection": a rough marquee or lasso becomes the exact object, a box pick on the
-selection's bounds. (2) While Select's pick arrow is on (the Refine card picks with the dot or the box), OpenFill's own
+selection's bounds. (2) While Select's pick arrow is on (the Refine card picks with the dot or the box), Roodini's own
 windows over PhotoCraft's canvas take clicks and boxes at the artist's zoom and hand them to the same finder; they map
 the screen to the picture with what PhotoCraft reports of its view, and stay away without it, when the arrow is off,
-while a dialog is open or OpenFill is hidden. (3) After a miss the card stays open, and the picture shows where the
+while a dialog is open or Roodini is hidden. (3) After a miss the card stays open, and the picture shows where the
 click landed. (4) "Brush on the picture": PhotoCraft's Selection Brush, which shows the selection on the picture.
 
 No live PhotoCraft, engine or network: the Refine card over stand-ins, the Canvas bar over test_canvas_bar's mock
@@ -28,14 +28,14 @@ except ImportError as exc:
     raise unittest.SkipTest("Tk unavailable") from exc
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_r1_drafts as drafts  # noqa: E402
 import test_r2_extras as extras  # noqa: E402  (the Canvas bar over a mock editor and service, "studio")
-from openfill_photocraft import canvas_layout, canvas_pick, menu, ui  # noqa: E402
-from openfill_photocraft import canvas_select as select  # noqa: E402
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
-from openfill_photocraft.tether import Tether  # noqa: E402
+from roodini_photocraft import canvas_layout, canvas_pick, menu, ui  # noqa: E402
+from roodini_photocraft import canvas_select as select  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft.tether import Tether  # noqa: E402
 from test_r2_spot import inspect_reply  # noqa: E402  (a ui.inspect reply with a view of Lake.pcraft)
 
 # PhotoCraft's client area on a screen at 125%: 2000 x 1100 window points are 2500 x 1375 pixels, from (100, 50).
@@ -246,7 +246,7 @@ class PickOnThePicture(drafts.TkCase):
         self.service.start.assert_called_once()
         self.ws.notice.assert_called_with(select.FINDING_WAIT)
 
-    def test_a_click_puts_openfills_bars_and_cards_back_above_the_catching_window(self):
+    def test_a_click_puts_roodinis_bars_and_cards_back_above_the_catching_window(self):
         # Live (round 3): Windows raised the catching window it activated on a click, above the Select card
         # and the toolbars that lie over the canvas, so their next click became a pick.
         strip = SimpleNamespace(point=(10, 10), window=Mock())
@@ -300,7 +300,7 @@ class PickOnThePicture(drafts.TkCase):
             "no view (an older PhotoCraft)": lambda: self.pc.update(view=None),
             "a dialog is open": lambda: self.pc.update(view=dict(lake_view(), dialog=True)),
             "another picture in front": lambda: self.pc.update(view=dict(lake_view(), document=[0, "A.png"])),
-            "OpenFill is hidden": lambda: setattr(self.bar, "gui_hidden", True),
+            "Roodini is hidden": lambda: setattr(self.bar, "gui_hidden", True),
             "not tied to PhotoCraft's window": lambda: setattr(self.bar, "tied", False),
             "the arrow is off": lambda: setattr(self.panel, "tool", "paint"),
             "results wait": lambda: setattr(self.service, "layers", [1]),
@@ -413,7 +413,7 @@ class OnTheCanvasBar(extras.CanvasFixture):
         self.assertEqual(panel.hint["text"], "Click the object in this preview.")
 
     @unittest.skipUnless(WINDOWS, "the pick on the picture is for PhotoCraft's window on Windows")
-    def test_with_the_view_the_picture_takes_picks_until_openfill_hides(self):
+    def test_with_the_view_the_picture_takes_picks_until_roodini_hides(self):
         self.pc["document"]["index"] = 1
         self.pc["view"] = dict(lake_view(), document=[1, "Lake.pcraft"])
         self.fixture.tether.client_rect.return_value = (0, 0, 1920, 1080)

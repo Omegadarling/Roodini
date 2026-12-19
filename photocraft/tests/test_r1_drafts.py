@@ -29,13 +29,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_quiet_reads as quiet  # noqa: E402  (its in-memory PhotoCraft)
-from openfill_photocraft import canvas_expand as expand  # noqa: E402
-from openfill_photocraft import canvas_select as select  # noqa: E402
-from openfill_photocraft import canvas_tools, ui  # noqa: E402
-from openfill_photocraft.bar import Bar  # noqa: E402
-from openfill_photocraft.bridge import PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.menu import DocInfo  # noqa: E402
-from openfill_photocraft.selection import (  # noqa: E402
+from roodini_photocraft import canvas_expand as expand  # noqa: E402
+from roodini_photocraft import canvas_select as select  # noqa: E402
+from roodini_photocraft import canvas_tools, ui  # noqa: E402
+from roodini_photocraft.bar import Bar  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.menu import DocInfo  # noqa: E402
+from roodini_photocraft.selection import (  # noqa: E402
     OPERATIONS,
     PICK_STALE,
     PICTURE_CHANGED,
@@ -44,8 +44,8 @@ from openfill_photocraft.selection import (  # noqa: E402
     key_for,
     pick_key,
 )
-from openfill_photocraft.selection_advice import picture_key  # noqa: E402
-from openfill_photocraft.service import Service  # noqa: E402
+from roodini_photocraft.selection_advice import picture_key  # noqa: E402
+from roodini_photocraft.service import Service  # noqa: E402
 
 
 class TkCase(unittest.TestCase):

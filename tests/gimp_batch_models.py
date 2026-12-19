@@ -9,11 +9,11 @@ custom node pack through the supervisor (backend restart), then switches back
 to SD 1.5 and runs a normal fill.
 
 Environment:
-    OPENFILL_REPO, OPENFILL_TEST_OUT, OPENFILL_TEST_IMAGE  as in gimp_batch_fill.py
-    OPENFILL_TEST_DOWNLOAD_ID   catalog id to download (default mat-places512)
-    OPENFILL_TEST_NODES_ID      catalog id whose nodes to install (default flux1-fill-dev-gguf-q4)
-    OPENFILL_TEST_SETTINGS      "1" to open the Settings dialog on the Models tab at the end
-                          (auto-closes after OPENFILL_TEST_AUTOCLOSE seconds, default 8)
+    ROODINI_REPO, ROODINI_TEST_OUT, ROODINI_TEST_IMAGE  as in gimp_batch_fill.py
+    ROODINI_TEST_DOWNLOAD_ID   catalog id to download (default mat-places512)
+    ROODINI_TEST_NODES_ID      catalog id whose nodes to install (default flux1-fill-dev-gguf-q4)
+    ROODINI_TEST_SETTINGS      "1" to open the Settings dialog on the Models tab at the end
+                          (auto-closes after ROODINI_TEST_AUTOCLOSE seconds, default 8)
 """
 
 import hashlib
@@ -28,12 +28,12 @@ import gi
 gi.require_version("Gimp", "3.0")
 from gi.repository import Gimp, Gio
 
-REPO = os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy")
-sys.path.insert(0, os.path.join(REPO, "gimp-openfill"))
+REPO = (os.environ.get("ROODINI_REPO") or os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy"))
+sys.path.insert(0, os.path.join(REPO, "gimp-roodini"))
 IMAGE = os.environ.get("OPENFILL_TEST_IMAGE", os.path.join(REPO, "tests", "data", "test-scene.png"))
 OUT = os.environ.get("OPENFILL_TEST_OUT", os.path.join(REPO, "docs", "evidence", "models"))
-DOWNLOAD_ID = os.environ.get("OPENFILL_TEST_DOWNLOAD_ID", "mat-places512")
-NODES_ID = os.environ.get("OPENFILL_TEST_NODES_ID", "flux1-fill-dev-gguf-q4")
+DOWNLOAD_ID = (os.environ.get("ROODINI_TEST_DOWNLOAD_ID") or os.environ.get("OPENFILL_TEST_DOWNLOAD_ID", "mat-places512"))
+NODES_ID = (os.environ.get("ROODINI_TEST_NODES_ID") or os.environ.get("OPENFILL_TEST_NODES_ID", "flux1-fill-dev-gguf-q4"))
 SELECTION = (420, 300, 260, 200)
 os.makedirs(OUT, exist_ok=True)
 
@@ -56,7 +56,7 @@ def describe_layers(image):
 
 
 def run_fill(image, prompt, model):
-    proc = Gimp.get_pdb().lookup_procedure("python-fu-openfill-generative-fill")
+    proc = Gimp.get_pdb().lookup_procedure("python-fu-roodini-generative-fill")
     config = proc.create_config()
     config.set_property("run-mode", Gimp.RunMode.NONINTERACTIVE)
     config.set_property("image", image)
@@ -95,8 +95,8 @@ def wait_task(app, task_id, timeout=900):
 
 
 try:
-    from openfill import catalog as cat
-    from openfill.app import App
+    from roodini import catalog as cat
+    from roodini.app import App
 
     app = App()
     rows = app.model_rows()
@@ -158,7 +158,7 @@ try:
         tid = app.queue_node_install(NODES_ID)
         result3, _ = wait_task(app, tid, timeout=900)
         step("nodes-installed", result=result3, folder_exists=(app.custom_nodes_dir / nodes[0].folder).is_dir())
-        from openfill.comfy_api import ComfyClient
+        from roodini.comfy_api import ComfyClient
 
         client = ComfyClient(app.server.url())
         seen = False
@@ -178,12 +178,12 @@ try:
     final = {r["id"]: r["status"] for r in App().model_rows(App().server_model_files())}
     step("status-final", all=final)
 
-    if os.environ.get("OPENFILL_TEST_SETTINGS") == "1":
+    if (os.environ.get("ROODINI_TEST_SETTINGS") or os.environ.get("OPENFILL_TEST_SETTINGS")) == "1":
         os.environ["OPENFILL_SETTINGS_TAB"] = "models"
         os.environ.setdefault("OPENFILL_TEST_AUTOCLOSE", "8")
         with open(os.path.join(OUT, "dialog-open.marker"), "w") as fh:
             fh.write(str(time.time()))
-        proc = Gimp.get_pdb().lookup_procedure("python-fu-openfill-settings")
+        proc = Gimp.get_pdb().lookup_procedure("python-fu-roodini-settings")
         config = proc.create_config()
         config.set_property("run-mode", Gimp.RunMode.INTERACTIVE)
         res = proc.run(config)
@@ -198,7 +198,7 @@ finally:
     report["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     with open(os.path.join(OUT, "batch-report.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2, default=str)
-    if os.environ.get("OPENFILL_TEST_QUIT", "1") == "1":
+    if (os.environ.get("ROODINI_TEST_QUIT") or os.environ.get("OPENFILL_TEST_QUIT", "1")) == "1":
         q = Gimp.get_pdb().lookup_procedure("gimp-quit")
         cfg = q.create_config()
         cfg.set_property("force", True)

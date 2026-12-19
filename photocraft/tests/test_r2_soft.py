@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 2, #18: say when a result will be soft.
 
@@ -21,17 +21,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_outpaint as op  # noqa: E402  (its outpaint stand-ins, and through it the removal plan's job harness)
-from openfill_photocraft import generate_size, outpaint, sharpness  # noqa: E402
-from openfill_photocraft.bridge import PCLayer, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft import generate_size, outpaint, sharpness  # noqa: E402
+from roodini_photocraft.bridge import PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
 
-from openfill import geometry, workflow  # noqa: E402
-from openfill.app import App  # noqa: E402
-from openfill.backend import (  # noqa: E402
+from roodini import geometry, workflow  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import (  # noqa: E402
     FLUX3_KLEIN_EDIT_TEMPLATE,
     H3_IMAGE_EDIT_TEMPLATE,
     MOSS_ANYPAINT_TEMPLATE,
@@ -39,10 +39,10 @@ from openfill.backend import (  # noqa: E402
     GenerationResult,
     ModelSpec,
 )
-from openfill.config import Settings  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
-from openfill.sources import Source  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
+from roodini.sources import Source  # noqa: E402
 
 plan_harness = op.plan
 
@@ -480,7 +480,7 @@ class OutpaintResultTests(unittest.TestCase):
         self.assertEqual(sharpness.figure(layers[0].drawn), "51%")
 
     def test_cancel_stops_between_parts(self):
-        from openfill.backend import GenerationCancelled
+        from roodini.backend import GenerationCancelled
 
         canvas = frame((1000, 1000), (0, 0, 4096, 0))   # three parts
 
@@ -571,10 +571,10 @@ class GenerateLayerTests(unittest.TestCase):
         self.assertIsNone(generate_size.layer(app, "gone", 6000, 4000))
 
     def test_automatic_sizes_the_layer_with_the_model_it_runs(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
-        from openfill.backend import IDEOGRAM46_TEMPLATE
-        from openfill.remote_models import IDEOGRAM46_INT8_ID
+        from roodini.backend import IDEOGRAM46_TEMPLATE
+        from roodini.remote_models import IDEOGRAM46_INT8_ID
 
         ideogram = entry(IDEOGRAM46_INT8_ID, IDEOGRAM46_TEMPLATE, "ideogram46", ("txt2img",))
         app = SimpleNamespace(settings=Settings(remote_fibo=True, fibo_source="studio"), io=PhotoCraftBridge,
@@ -601,7 +601,7 @@ class GenerateLayerTests(unittest.TestCase):
 
 class BrowserRouteTests(unittest.TestCase):
     def test_the_browser_gets_the_edit_cards_words(self):
-        from openfill_photocraft import web
+        from roodini_photocraft import web
 
         app = engine(QWEN, TURBO)
         api = web.Api.__new__(web.Api)
@@ -639,7 +639,7 @@ class BrowserPageTests(unittest.TestCase):
 Object.defineProperty(El.prototype, "classList", {get(){return {toggle(){}}}});
 Object.defineProperty(El.prototype, "lastChild", {get(){return this._last || (this._last = new El())}});
 let pendingVariations=false, variationSet=null, spotKey="", busy=false, mode="fill", doc={name:"a"}, sel=[0,0,9,9];
-let pc={documentKey:"d", selectionKey:"s"}; const H={}, posts=[], AUTO_EDIT="openfill-auto-edit";
+let pc={documentKey:"d", selectionKey:"s"}; const H={}, posts=[], AUTO_EDIT="roodini-auto-edit";
 function fetch(){return Promise.resolve({status:204})}
 function post(path, body){
   posts.push([path, body]);
@@ -653,11 +653,11 @@ assert.equal(one.attrs["aria-label"], "Variation 1, Qwen, drawn at 58%");
 assert.ok(one._html.includes('class="drawn"'));
 assert.equal(two.attrs["aria-label"], "Variation 2, FIBO Replace");
 assert.ok(!two._html.includes("drawn"));
-$("model").value = "openfill-auto-edit"; $("prompt").value = " Replace the boat with a swan. ";
+$("model").value = "roodini-auto-edit"; $("prompt").value = " Replace the boat with a swan. ";
 updateDrawn(); updateDrawn();   // the same key asks once
 setTimeout(() => {
   assert.equal(posts.length, 1);
-  assert.deepEqual(posts[0], ["/api/edit/drawn", {model:"openfill-auto-edit", prompt:"Replace the boat with a swan."}]);
+  assert.deepEqual(posts[0], ["/api/edit/drawn", {model:"roodini-auto-edit", prompt:"Replace the boat with a swan."}]);
   assert.equal($("drawn").textContent, "This area will be drawn at 58%.");
   assert.equal($("drawn").hidden, false);
   $("model").value = "qwen"; updateDrawn();   // a model picked by hand draws the same whatever the words
@@ -685,7 +685,7 @@ class ResultsCardTests(unittest.TestCase):
             layer.drawn = drawn
 
     def test_a_soft_result_says_by_how_much(self):
-        from openfill_photocraft import canvas_results, ui
+        from roodini_photocraft import canvas_results, ui
 
         review = canvas_results.results(self.card).__self__
         self.assertEqual(review.title.cget("text"), "Method 1 · 58%")
@@ -713,7 +713,7 @@ class ResultsCardTests(unittest.TestCase):
         review.cleanup()
 
     def test_the_card_keeps_its_width_with_figures(self):
-        from openfill_photocraft import canvas_results
+        from roodini_photocraft import canvas_results
 
         for width in (480, 680, 1440):
             with self.subTest(width=width):
@@ -779,7 +779,7 @@ class CardRig(unittest.TestCase):
 
     def amber(self):
         """The line under the run button while it is in the cards' amber, else None."""
-        from openfill_photocraft import canvas_cloud
+        from roodini_photocraft import canvas_cloud
 
         lines = [w for w in widgets(self.ws.main.body, tk.Label) if w.cget("fg") == canvas_cloud.PAID]
         return lines[0] if lines and lines[0].winfo_manager() and lines[0].master.winfo_manager() else None
@@ -793,7 +793,7 @@ class CardRig(unittest.TestCase):
 
 class EditCardTests(CardRig):
     def test_a_large_area_says_how_soft_and_still_runs(self):
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         self.open("fill", "Make the shirt green.", AUTO_EDIT)
         line = self.amber()
@@ -855,8 +855,8 @@ class PaidEditCardTests(CardRig):
     def setUp(self):
         super().setUp()
         import test_r1_review_words as words
-        from openfill_photocraft import cloud_settings, edit_plan, generate
-        from openfill_photocraft.cloud_settings import CloudSettings
+        from roodini_photocraft import cloud_settings, edit_plan, generate
+        from roodini_photocraft.cloud_settings import CloudSettings
 
         for target in (patch.object(cloud_settings, "_key", return_value=("fake", "environment")),
                        patch.object(generate, "offered", return_value=True),
@@ -871,7 +871,7 @@ class PaidEditCardTests(CardRig):
     def test_the_paid_line_wins(self):
         self.open("fill", "Replace the boat with a swan.", AUTO_EDIT)   # an edit fal.ai may make
         self.assertEqual(self.text(self.amber()), self.paid)
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         self.assertEqual(ui.tip_of(self.amber(), None), "")
         # Without the paid switch the same run says how soft it will be, its edits in the order Automatic makes them.
@@ -884,7 +884,7 @@ class PaidEditCardTests(CardRig):
         self.assertEqual(ui.tip_of(line, None), f"FIBO Replace 36% · Qwen 58% · FIBO Preserve 25%. {ENLARGED}")
 
     def test_a_layer_that_may_go_to_a_paid_service_shows_no_figure(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
         self.pc["document"] = {"name": "Lake.pcraft", "width": 5000, "height": 3000}   # under the 20 MP cloud limit
         self.pc["selection"] = None
@@ -916,7 +916,7 @@ class GenerateCardTests(CardRig):
         line = self.amber()
         self.assertEqual(self.text(line), "This picture will be drawn at 42% and enlarged to fit. A smaller area comes "
                                           "out sharper.")
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         self.assertTrue(ui.tip_of(line, None).startswith("FLUX 3 Klein draws this layer at 2512 × 1680 px."))
         self.assertEqual(str(self.run_button("Generate")["state"]), "normal")
@@ -940,7 +940,7 @@ class ExpandCardTests(unittest.TestCase):
     """The Expand card says before the run when its new area will be drawn soft, worked out off the UI thread."""
 
     def setUp(self):
-        from openfill_photocraft import canvas_expand, ui
+        from roodini_photocraft import canvas_expand, ui
 
         try:
             self.root = tk.Tk()

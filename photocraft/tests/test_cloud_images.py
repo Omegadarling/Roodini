@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Check model routing and wire payloads without accounts, network access or paid requests."""
 
@@ -14,8 +14,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
-from openfill_photocraft import cloud_images as api  # noqa: E402
-from openfill_photocraft.cloud_http import Client, CloudError  # noqa: E402
+from roodini_photocraft import cloud_images as api  # noqa: E402
+from roodini_photocraft.cloud_http import Client, CloudError  # noqa: E402
 
 
 def png(data):

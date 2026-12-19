@@ -8,9 +8,9 @@ from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from openfill import remote_models
-from openfill.app import App
-from openfill.backend import BackendUnavailable, ModelMissing
+from roodini import remote_models
+from roodini.app import App
+from roodini.backend import BackendUnavailable, ModelMissing
 
 
 class DiscoveryTests(unittest.TestCase):

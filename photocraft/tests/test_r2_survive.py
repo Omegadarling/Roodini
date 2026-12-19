@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Round 2, survive (#13 with Codex C5 and P6): the results card survives Undo, Save As and a long session, and OpenFill
+"""Round 2, survive (#13 with Codex C5 and P6): the results card survives Undo, Save As and a long session, and Roodini
 never mixes up two pictures with the same name.
 
 The real Service and PhotoCraftBridge run against round 1's in-memory PhotoCraft (test_r1_results.Editor), extended
@@ -13,21 +13,21 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_first_edit_revision as keepwork  # noqa: E402 (held, answer: a job whose results wait for the artist)
 import test_r1_results as results  # noqa: E402
-from openfill_photocraft import menu  # noqa: E402
-from openfill_photocraft import service as service_module  # noqa: E402
-from openfill_photocraft.bridge import (  # noqa: E402
+from roodini_photocraft import menu  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
+from roodini_photocraft.bridge import (  # noqa: E402
     PCImage,
     PictureGone,
     PicturesAlike,
     history_added,
     history_dropped,
 )
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.service import (  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.service import (  # noqa: E402
     CANVAS_STAYS,
     DISCARDED,
     MORE_ELSEWHERE,
@@ -232,11 +232,11 @@ class DuringAJobTests(Rig):
                 self.job(svc, kind, params)
                 self.assertEqual(image["it"].steps, steps)
 
-    def test_no_collapsed_step_is_named_openfill(self):
+    def test_no_collapsed_step_is_named_roodini(self):
         svc, pc = self.service()
         self.job(svc, "expand", {"prompt": "", "left": 8, "variations": 1})
-        self.assertEqual(pc.artist["history"][-1], "OpenFill result")
-        self.assertNotIn("OpenFill", pc.artist["history"])  # the menu watcher deletes a step of that name
+        self.assertEqual(pc.artist["history"][-1], "Roodini result")
+        self.assertNotIn("Roodini", pc.artist["history"])  # the menu watcher deletes a step of that name
 
 
 class TheCardFollowsTests(Rig):

@@ -4,9 +4,9 @@
 import unittest
 from types import SimpleNamespace
 
-from openfill import quality
-from openfill.app import App
-from openfill.geometry import Rect
+from roodini import quality
+from roodini.app import App
+from roodini.geometry import Rect
 
 W, H = 200, 160
 HOLE = (60, 40, 140, 120)

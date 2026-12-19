@@ -16,11 +16,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import tips  # noqa: E402
+from roodini_photocraft import tips  # noqa: E402
 
-PAGE = ROOT / "photocraft" / "openfill_photocraft" / "static" / "index.html"
+PAGE = ROOT / "photocraft" / "roodini_photocraft" / "static" / "index.html"
 STALE = "The document or selection changed. Use the updated preview and try again."
 
 # Stand-ins for the page: every element exists, lists what is appended, and forgets it when its HTML is cleared.
@@ -71,7 +71,7 @@ class GenerateBrowserTests(unittest.TestCase):
 
     def test_both_panels_say_the_same_while_the_preview_waits_for_the_artist(self):
         try:
-            from openfill_photocraft.select_view import AWAY
+            from roodini_photocraft.select_view import AWAY
         except ImportError:  # the native panel needs Tk; the page does not
             self.skipTest("Tk is unavailable")
 
@@ -263,7 +263,7 @@ assert.deepStrictEqual(posted,[]);
 (async()=>{
 const pending=[];
 lookup=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));
-$("model").value="openfill-auto-generate";
+$("model").value="roodini-auto-generate";
 for(const value of ["", "-1", "0", ".", "1.2.3", "NaN", "Infinity"]){
   $("size-mp").value=value; $("size-mp").oninput(); await $("go").onclick();
   assert.equal($("size-mp").attrs["aria-invalid"],"true");
@@ -317,7 +317,7 @@ assert.equal(posted[2][1].height,720); assert.equal(posted[2][1].target,"image")
             r"""
 let mode="generate", remoteFibo=false, autoEdit=true, editAuto=true, activeId="qwen", removal="", busy=false, comfy=true;
 let generateId="", generateDefault="";
-const AUTO_EDIT="openfill-auto-edit", H3_IMAGE_ID="remote-minimax-h3-image";
+const AUTO_EDIT="roodini-auto-edit", H3_IMAGE_ID="remote-minimax-h3-image";
 const ready={installed:true,runnable:true};
 let models=[
   {id:"fill-a",name:"Fill A",capabilities:["fill"],...ready},
@@ -386,7 +386,7 @@ const post=(path,body)=>{posts.push([path,body]);return results.shift()};
             + self.part("const referenceLists =", "const referenceDropzone")
             + r"""
 (async()=>{
-  $("model").value="openfill-auto-generate";
+  $("model").value="roodini-auto-generate";
   assert.equal(referenceLimit(),3);
   $("model").value="studio";
   let gen=loadReferences();
@@ -486,7 +486,7 @@ mode="select"; setupCard(s); assert.equal(card.hidden,true);       // Select nee
         self.run_node(code)
 
     def test_the_setup_cards_words_are_taken_from_the_model_lists_answer(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
         words = json.dumps(
             {"title": generate.NO_MODELS_TITLE, "managed": generate.NO_MODELS, "server": generate.NO_MODELS_SERVER}

@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Geometry checks for the canvas bars. No graphical session or editor needed."""
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" if (ROOT / "src").exists() else ROOT))
-from openfill_photocraft import canvas_layout as layout  # noqa: E402
+from roodini_photocraft import canvas_layout as layout  # noqa: E402
 
 # The one bar (round 3 #20): the tools' row (five tools), the computer and the Remove bar. No file-name, Undo or size
 # label bars any more.

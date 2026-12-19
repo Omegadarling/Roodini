@@ -13,15 +13,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import cast, edit_plan, scale, ui  # noqa: E402
-from openfill_photocraft.bar import Bar  # noqa: E402
-from openfill_photocraft.references import ReferenceImages  # noqa: E402
-from openfill_photocraft.service import JobState  # noqa: E402
-from openfill_photocraft.web import Api  # noqa: E402
+from roodini_photocraft import cast, edit_plan, scale, ui  # noqa: E402
+from roodini_photocraft.bar import Bar  # noqa: E402
+from roodini_photocraft.references import ReferenceImages  # noqa: E402
+from roodini_photocraft.service import JobState  # noqa: E402
+from roodini_photocraft.web import Api  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
+from roodini.config import Settings  # noqa: E402
 
 
 def bar_for(test, service, profile):
@@ -44,9 +44,9 @@ def bar_for(test, service, profile):
         return root
 
     with patch("tkinter.Tk", side_effect=hidden_root), \
-         patch("openfill_photocraft.bar.Refresher", return_value=refresher), \
-         patch("openfill_photocraft.tether.Tether"), \
-         patch("openfill_photocraft.ui.make_borderless", return_value=False), \
+         patch("roodini_photocraft.bar.Refresher", return_value=refresher), \
+         patch("roodini_photocraft.tether.Tether"), \
+         patch("roodini_photocraft.ui.make_borderless", return_value=False), \
          patch.object(scale, "screen_aware", return_value=False), \
          patch.object(Bar, "_tick", lambda self: None), \
          patch.object(Bar, "_drain", lambda self: None), \
@@ -70,9 +70,9 @@ class NativeNoticeTests(unittest.TestCase):
         profile = Path(tmp.name)
         self.service = service = Mock()
         service.app.settings = Settings(remote_fibo=True, active_model="qwen")
-        service.app.paths.config = profile / "openfill" / "config.json"
+        service.app.paths.config = profile / "roodini" / "config.json"
         service.app.source_label.return_value = "Studio"
-        from openfill_photocraft.engine_routes import EngineRoutes
+        from roodini_photocraft.engine_routes import EngineRoutes
 
         service.routes = EngineRoutes(service.app, profile)
         service.app_for.side_effect = service.routes.app_for

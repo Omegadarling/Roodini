@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Canvas review tests with a withdrawn window and an in-memory bridge."""
 
@@ -21,10 +21,10 @@ except ImportError as exc:
     raise unittest.SkipTest("Tk not installed") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import canvas_results, ui
-    from openfill_photocraft.service import JobState
+    from roodini_photocraft import canvas_results, ui
+    from roodini_photocraft.service import JobState
 finally:
     del sys.path[:3]
 
@@ -221,10 +221,10 @@ class ReviewTests(unittest.TestCase):
 
     def use_review(self, size=(900, 600), square=(400, 250, 480, 330)):
         """Real results over a real original: red squares over blue, the job's first read (spot.Review)."""
-        from openfill_photocraft import spot
-        from openfill_photocraft.bridge import PCLayer
+        from roodini_photocraft import spot
+        from roodini_photocraft.bridge import PCLayer
 
-        from openfill.geometry import Rect
+        from roodini.geometry import Rect
 
         mask = Image.new("L", size, 0)
         mask.paste(255, square)
@@ -311,7 +311,7 @@ class ReviewTests(unittest.TestCase):
         held.cleanup()
 
     def test_thumbnails_show_the_changed_area(self):
-        from openfill_photocraft import spot
+        from roodini_photocraft import spot
 
         # A red square in a corner of a wide result: the old thumbnail, cut from the middle, showed blue.
         self.use_review(size=(1600, 400), square=(1450, 300, 1550, 380))

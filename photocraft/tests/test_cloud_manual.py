@@ -14,14 +14,14 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import canvas_submit, cloud_advice, cloud_catalog, cloud_images, generate
-    from openfill_photocraft.bridge import PCImage
-    from openfill_photocraft.cloud_settings import PROVIDERS, CloudSettings
-    from openfill_photocraft.service import JobState, Service
+    from roodini_photocraft import canvas_submit, cloud_advice, cloud_catalog, cloud_images, generate
+    from roodini_photocraft.bridge import PCImage
+    from roodini_photocraft.cloud_settings import PROVIDERS, CloudSettings
+    from roodini_photocraft.service import JobState, Service
 
-    from openfill.geometry import Rect
+    from roodini.geometry import Rect
 finally:
     del sys.path[:3]
 
@@ -111,7 +111,7 @@ class ManualCloudTests(unittest.TestCase):
         self.bridge.new_image_from_pngs.assert_called_once()
 
     def test_generate_new_canvas_with_router_metadata_ignores_active_image(self):
-        from openfill_photocraft.canvas_work import CanvasRequest
+        from roodini_photocraft.canvas_work import CanvasRequest
 
         self.svc.app.settings.remote_fibo = False
         self.svc.configure_cloud({"allow_images": False, "providers": {"openrouter": {"enabled": True}}})

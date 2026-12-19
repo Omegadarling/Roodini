@@ -15,17 +15,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import removal_plan, removal_table  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.removal_advice import H3_TIP, TEXTURE_REMOVAL, recommend  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL, TIP  # noqa: E402
-from openfill_photocraft.service import LAST_METHOD, JobState, Service, selection_share  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft import removal_plan, removal_table  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.removal_advice import H3_TIP, TEXTURE_REMOVAL, recommend  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL, TIP  # noqa: E402
+from roodini_photocraft.service import LAST_METHOD, JobState, Service, selection_share  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import (  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import (  # noqa: E402
     DEV_ID,
     FLUX3_KLEIN_ID,
     H3_IMAGE_ID,
@@ -394,7 +394,7 @@ class AdviceTests(Pinned):
 
 class StartTests(Pinned):
     def started(self, svc, **params):
-        with patch("openfill_photocraft.service.threading.Thread") as thread:
+        with patch("roodini_photocraft.service.threading.Thread") as thread:
             svc._start("fill", {"remove": True, **params})
         return thread.call_args.kwargs["args"][1]["removal"]
 
@@ -410,7 +410,7 @@ class StartTests(Pinned):
     def test_the_panels_automatic_passes_the_check_that_the_advice_is_unchanged(self):
         for share in (0.03, 0.005):
             svc = service(FLUX3_AND_QWEN, BOXES[share])
-            with patch("openfill_photocraft.service.live_selection_key", return_value="selection-1"):
+            with patch("roodini_photocraft.service.live_selection_key", return_value="selection-1"):
                 removal = self.started(svc, removal=AUTO_REMOVAL, adviceKey="selection-1", adviceSource="studio")
             self.assertEqual(removal, AUTO_REMOVAL)
 

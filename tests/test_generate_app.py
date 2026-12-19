@@ -6,17 +6,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from openfill import workflow
-from openfill.app import GENERATE_SIZE, App
-from openfill.backend import (
+from roodini import workflow
+from roodini.app import GENERATE_SIZE, App
+from roodini.backend import (
     FLUX3_KLEIN_EDIT_TEMPLATE,
     H3_IMAGE_EDIT_TEMPLATE,
     GenerationResult,
     ModelMissing,
     ModelSpec,
 )
-from openfill.config import Settings
-from openfill.geometry import Rect
+from roodini.config import Settings
+from roodini.geometry import Rect
 
 KLEIN = ModelSpec(
     arch="flux3_klein",

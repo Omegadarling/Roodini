@@ -26,13 +26,13 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from openfill_photocraft import canvas_work  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft import canvas_work  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import ROREM_ID  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import ROREM_ID  # noqa: E402
 
 SEVERAL_VISIBLE = Service.SEVERAL_VISIBLE
 SIZE = (32, 24)
@@ -374,7 +374,7 @@ class Editor:
 
 
 class App:
-    """openfill.app.App as the service's jobs use it: each stages plain results through the real bridge."""
+    """roodini.app.App as the service's jobs use it: each stages plain results through the real bridge."""
 
     def __init__(self, bridge):
         self.bridge = bridge
@@ -662,7 +662,7 @@ class ToolsOnAFolderTests(Rig):
         base = list(pc.artist["history"])
         self.job(svc, "expand", {"prompt": "", "model": "active", "left": 8, "variations": 2, "seed": 7})
         self.assert_on_top(pc, svc.layers[0].group, "Generative Expand")
-        self.assertEqual(pc.artist["history"], [*base, "OpenFill result"])  # the crop and the layers made one step
+        self.assertEqual(pc.artist["history"], [*base, "Roodini result"])  # the crop and the layers made one step
         svc.keep("selected")
         self.assertEqual(pc.root_names()[1:], ["Logos", "Background"])
         self.assert_artist_untouched(pc)
@@ -788,11 +788,11 @@ class KeepTheVisibleResultTests(Rig):
         pc.eye(svc.layers[0].id, False)
         self.assertEqual(svc.keep("selected"), "Kept the result. It is hidden in PhotoCraft's Layers panel.")
 
-    def test_an_undo_of_openfills_own_switch_keeps_the_result_on_screen(self):
+    def test_an_undo_of_roodinis_own_switch_keeps_the_result_on_screen(self):
         svc, pc = self.removed()
         svc.show_variation(1)
         pc.undo()
-        pc.undo()  # PhotoCraft's Undo shows result 1 again; OpenFill's picker still says 2
+        pc.undo()  # PhotoCraft's Undo shows result 1 again; Roodini's picker still says 2
         self.assertTrue(pc.row(svc.layers[0].id)["visible"])
         first = svc.layers[0]
         self.assertEqual(svc.keep("selected"), "Kept result 1, the one visible in PhotoCraft.")
@@ -873,7 +873,7 @@ class KeepButtonTests(unittest.TestCase):
     """Item 2: the review card's Keep names the result it keeps, and says which one was kept when it was another."""
 
     def setUp(self):
-        from openfill_photocraft import canvas_results, ui
+        from roodini_photocraft import canvas_results, ui
 
         self.canvas_results, self.ui = canvas_results, ui
         try:

@@ -6,10 +6,10 @@ import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 
-from openfill import remote_models, workflow
-from openfill.app import App
-from openfill.backend import FLUX3_KLEIN_EDIT_TEMPLATE, InpaintRequest, ModelSpec, Sampling
-from openfill.workflow import Capabilities, build_fill, flux3_klein_size
+from roodini import remote_models, workflow
+from roodini.app import App
+from roodini.backend import FLUX3_KLEIN_EDIT_TEMPLATE, InpaintRequest, ModelSpec, Sampling
+from roodini.workflow import Capabilities, build_fill, flux3_klein_size
 
 UNET = "FLUX-3-Image-Klein/flux3-image-klein-nvfp4.safetensors"
 ENCODER = "FLUX-3-Image-Klein/qwen3vl_4b_bf16.safetensors"
@@ -33,7 +33,7 @@ def request(**changes):
 
 
 def graph(req):
-    return build_fill(req, "openfill-test/source.png", "openfill-test/selection.png", 42, Capabilities())
+    return build_fill(req, "roodini-test/source.png", "roodini-test/selection.png", 42, Capabilities())
 
 
 class FakeEngine:

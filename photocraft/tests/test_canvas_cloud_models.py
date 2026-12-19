@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Withdrawn Canvas controls, real offline inventory and a mock job service."""
 
@@ -13,7 +13,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import canvas_bar, canvas_cloud, canvas_widgets, cloud_catalog, cloud_settings
+from roodini_photocraft import canvas_bar, canvas_cloud, canvas_widgets, cloud_catalog, cloud_settings
 
 MODEL = "cloud:openai:gpt-image-2.5-flare"
 

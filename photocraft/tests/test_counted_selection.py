@@ -9,12 +9,12 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import wevisone as w  # noqa: E402
-from openfill_photocraft.selection_description import counted_masks, counted_position  # noqa: E402
+from roodini_photocraft import wevisone as w  # noqa: E402
+from roodini_photocraft.selection_description import counted_masks, counted_position  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
 
 
 def square(x, y, width=48, alpha=235):

@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Exercise real Canvas controls and Tk menu commands without a visible desktop."""
 
@@ -11,8 +11,8 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import canvas_widgets as cw
-from openfill_photocraft import names
+from roodini_photocraft import canvas_widgets as cw
+from roodini_photocraft import names
 
 
 class DropdownTests(unittest.TestCase):
@@ -51,8 +51,8 @@ class DropdownTests(unittest.TestCase):
 
     def view_menu(self):
         """The Fit and zoom menu. Its file-name bar is gone (round 3 #20, PhotoCraft has View > Fit on Screen and
-        zoom); the menu itself is still OpenFill's, opened here as a toolbar would."""
-        from openfill_photocraft import canvas_dropdown
+        zoom); the menu itself is still Roodini's, opened here as a toolbar would."""
+        from roodini_photocraft import canvas_dropdown
 
         strip = self.ws.strips["operations"]
         menu, _anchor = self.open_menu(lambda: canvas_dropdown.show(self.ws, strip.cv, "view", (10, 40)))
@@ -87,7 +87,7 @@ class DropdownTests(unittest.TestCase):
 
     def test_grow_sets_only_the_amount_custom_is_explicit(self):
         self.ws._amount(17)
-        with patch("openfill_photocraft.canvas_actions.grow_selection") as grow:
+        with patch("roodini_photocraft.canvas_actions.grow_selection") as grow:
             menu = self.strip_menu("remove", "pixels")
             self.assertEqual(menu.selected.get(), 17)
             self.assertEqual(menu.type("17 px"), "radiobutton")
@@ -126,7 +126,7 @@ class DropdownTests(unittest.TestCase):
             editor.assert_called_once_with("fit", "doc")
             self.dismiss(menu)
         # The method, pixels and computer menus still wait for the results to be kept or discarded.
-        from openfill_photocraft import canvas_dropdown
+        from roodini_photocraft import canvas_dropdown
 
         strip = self.ws.strips["remove"]
         for action in ("method", "pixels", "engine"):

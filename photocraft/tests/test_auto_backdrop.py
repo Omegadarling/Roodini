@@ -8,11 +8,11 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.backdrop import backdrop  # noqa: E402
-from openfill_photocraft.contact_shadow import footprint  # noqa: E402
-from openfill_photocraft.removal_check import _sparse_across_frame  # noqa: E402
+from roodini_photocraft.backdrop import backdrop  # noqa: E402
+from roodini_photocraft.contact_shadow import footprint  # noqa: E402
+from roodini_photocraft.removal_check import _sparse_across_frame  # noqa: E402
 
 
 def fixture():

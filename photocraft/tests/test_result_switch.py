@@ -10,10 +10,10 @@ from pathlib import Path
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge
-    from openfill_photocraft.service import JobState, Service
+    from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge
+    from roodini_photocraft.service import JobState, Service
 finally:
     del sys.path[:3]
 

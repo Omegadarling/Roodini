@@ -12,11 +12,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.selection import (  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.selection import (  # noqa: E402
     COPY_NAME,
     NO_COPY,
     PROBE_DOUBTS,
@@ -28,7 +29,6 @@ from openfill_photocraft.selection import (  # noqa: E402
     plain,
     same_pixels,
 )
-from PIL import Image, ImageDraw  # noqa: E402
 
 SIZE = (64, 48)
 FLATTENED = "1 layer(s) flattened; layers, masks and blend modes are not kept"

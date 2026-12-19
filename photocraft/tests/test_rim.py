@@ -10,9 +10,9 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import rim  # noqa: E402
+from roodini_photocraft import rim  # noqa: E402
 
 SIZE = (400, 300)
 WALL = (196, 202, 188)

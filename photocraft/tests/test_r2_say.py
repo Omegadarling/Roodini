@@ -16,16 +16,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from openfill_photocraft import canvas_layout, canvas_say, cast, comfy_connection, engine_link, outcome  # noqa: E402
-from openfill_photocraft.bridge import BridgeError  # noqa: E402
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.service import JobState, Service, _check_scope, _missed, _tool_of  # noqa: E402
-from openfill_photocraft.wevisone import NothingFound, SelectModelMissing  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
+from roodini_photocraft import canvas_layout, canvas_say, cast, comfy_connection, engine_link, outcome  # noqa: E402
+from roodini_photocraft.bridge import BridgeError  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.service import JobState, Service, _check_scope, _missed, _tool_of  # noqa: E402
+from roodini_photocraft.wevisone import NothingFound, SelectModelMissing  # noqa: E402
 
-from openfill.backend import (  # noqa: E402
+from roodini.backend import (  # noqa: E402
     BackendError,
     BackendUnavailable,
     GenerationTimeout,
@@ -34,11 +34,11 @@ from openfill.backend import (  # noqa: E402
     UnsupportedGpu,
     WorkflowRejected,
 )
-from openfill.backends.comfy import CONNECTION_LOST  # noqa: E402
-from openfill.server import port_in_use_message  # noqa: E402
+from roodini.backends.comfy import CONNECTION_LOST  # noqa: E402
+from roodini.server import port_in_use_message  # noqa: E402
 
 URL = "http://127.0.0.1:8000"
-BANNED = ("Filters >", "Engine >", "GIMP", "openfill.log", "RuntimeError", "Error:", "backend", " node")
+BANNED = ("Filters >", "Engine >", "GIMP", "openfill.log", "roodini.log", "RuntimeError", "Error:", "backend", " node")
 
 
 def remote_app(label="Studio"):
@@ -74,7 +74,8 @@ class Clean(unittest.TestCase):
         for banned in BANNED:
             self.assertNotIn(banned, told.text)
         self.assertLessEqual(len(told.text.split()), words, told.text)
-        for banned in ("Filters > OpenFill", "Engine > Check", "GIMP profile", "openfill.log"):
+        for banned in ("Filters > Roodini", "Filters > OpenFill", "Engine > Check", "GIMP profile", "roodini.log",
+                       "openfill.log"):
             self.assertNotIn(banned, told.detail)
 
 
@@ -108,7 +109,7 @@ class ExplainTests(Clean):
         cases = (
             (BackendUnavailable(port_in_use_message("127.0.0.1", 8188)), "port", ("setup",)),
             (BackendUnavailable(f"ComfyUI is not running at {URL}. Start ComfyUI yourself, or turn on 'Start backend "
-                                "automatically' in Filters > OpenFill > Generative Fill Settings, then press Check "
+                                "automatically' in Filters > Roodini > Generative Fill Settings, then press Check "
                                 "backend."), "not running", ("setup", "again")),
             (BackendUnavailable(f"ComfyUI did not start at {URL} (gave up after 90 s). Check the ComfyUI folder."
                                 "\nlog line\n" * 40), "did not start", ("log", "again")),
@@ -142,7 +143,7 @@ class ExplainTests(Clean):
                 self.assertIn(type(error).__name__, told.detail)
 
     def test_photocraft_and_the_picture(self):
-        closed = outcome.explain(raised(BridgeError("the picture 'Lake.pcraft' that OpenFill opened is no longer open "
+        closed = outcome.explain(raised(BridgeError("the picture 'Lake.pcraft' that Roodini opened is no longer open "
                                                     "in PhotoCraft")))
         self.assertEqual(closed.text, "“Lake.pcraft” was closed while this ran, so nothing was added.")
         quiet = outcome.explain(raised(ControlError("timed out")))
@@ -153,7 +154,7 @@ class ExplainTests(Clean):
 
     def test_own_sentences_are_shown_as_written_and_anything_else_is_plain(self):
         try:
-            _check_scope({"scope": "nowhere"})  # a refusal raised inside openfill_photocraft
+            _check_scope({"scope": "nowhere"})  # a refusal raised inside roodini_photocraft
         except ValueError as err:
             own = err
         told = outcome.explain(own)
@@ -220,7 +221,7 @@ class CloudTests(unittest.TestCase):
                 self.assertEqual((told.text, told.actions), (str(said), actions))
 
     def test_a_reply_never_reaches_the_words(self):
-        from openfill_photocraft import cloud_jobs
+        from roodini_photocraft import cloud_jobs
 
         # Only a CloudError's text is kept; anything else by its type name alone.
         svc = SimpleNamespace(state=JobState(), cloud=Mock(), _check_document=lambda: None, _notice=Mock())
@@ -228,7 +229,7 @@ class CloudTests(unittest.TestCase):
         svc.cloud.manual.return_value = {"id": "m", "provider": "fal", "tasks": ["edit"], "name": "Flux"}
         session = cloud_jobs._ManualSession(svc, 1, {"fal": "sk-secret"}, "m")
         with patch.object(cloud_jobs.cloud_http, "Client", Mock()), \
-                patch("openfill_photocraft.cloud_catalog.render",
+                patch("roodini_photocraft.cloud_catalog.render",
                       side_effect=RuntimeError("reply https://example.invalid/x?sig=1 sk-secret")), \
                 self.assertRaises(outcome.Said) as caught:
             session.attempt("edit", "blue", (64, 64))
@@ -266,7 +267,7 @@ class ProgressTests(unittest.TestCase):
                 self.assertNotIn(banned, text)
 
     def test_the_runner_keeps_its_fraction_and_says_drawing_then_finishing(self):
-        from openfill_photocraft.service import WebRunner
+        from roodini_photocraft.service import WebRunner
 
         state = JobState(state="running", stage=(1, 2), stage_word="Edit")
         app = SimpleNamespace(job_state=state, settings=SimpleNamespace(remote_fibo=False))
@@ -318,7 +319,7 @@ def service_with(app):
     svc._warm = None
     svc.layers, svc.image = [], None
     svc.engine = ""
-    from openfill_photocraft.references import ReferenceImages
+    from roodini_photocraft.references import ReferenceImages
 
     svc.references, svc.generate_references = ReferenceImages(), ReferenceImages()
     return svc
@@ -361,7 +362,7 @@ class CastTests(Clean):
         self.assertEqual(_missed(ValueError("This ComfyUI cannot return the selection model's answers in words.")), "")
 
     def removal(self, *, casts=None, fail=None, chosen=None, how="rorem", cast_on=True):
-        from openfill_photocraft.bridge import PCImage
+        from roodini_photocraft.bridge import PCImage
         from test_cast import OBJECT, matte, model, picture
 
         svc = Service.__new__(Service)
@@ -421,7 +422,7 @@ class CastTests(Clean):
         svc.app = svc._job_app = Mock()
         svc._take_rim_along = Mock()
         svc._check_document = lambda: None
-        from openfill_photocraft import cloud_jobs
+        from roodini_photocraft import cloud_jobs
 
         with patch.object(cloud_jobs, "fill", return_value=["layer"]):
             svc._remove(SimpleNamespace(widened=None), {"removal": "cloud:x", "cast": True}, 7, 1)
@@ -536,7 +537,7 @@ class WorkspaceTests(unittest.TestCase):
     """The workspace keeps a job's line with its tool until it is closed or a run starts."""
 
     def ws(self, mode="fill"):
-        from openfill_photocraft.canvas_bar import Workspace
+        from roodini_photocraft.canvas_bar import Workspace
 
         ws = Workspace.__new__(Workspace)
         ws.mode, ws.told, ws.said, ws._done_key, ws._was_running = mode, None, None, None, False
@@ -584,8 +585,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(ws.told_here()["text"], "Kept result 2, the one visible in PhotoCraft.")
 
     def test_the_toast_is_amber_lives_by_its_words_and_waits_for_the_pointer(self):
-        from openfill_photocraft import canvas_bar
-        from openfill_photocraft import canvas_widgets as cw
+        from roodini_photocraft import canvas_bar
+        from roodini_photocraft import canvas_widgets as cw
 
         made = []
 

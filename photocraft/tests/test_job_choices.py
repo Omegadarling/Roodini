@@ -9,15 +9,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import removal_plan  # noqa: E402
-from openfill_photocraft.removal_advice import TEXTURE_REMOVAL  # noqa: E402
-from openfill_photocraft.service import Service, _choices  # noqa: E402
+from roodini_photocraft import removal_plan  # noqa: E402
+from roodini_photocraft.removal_advice import TEXTURE_REMOVAL  # noqa: E402
+from roodini_photocraft.service import Service, _choices  # noqa: E402
 
-from openfill.app import App  # noqa: E402
-from openfill.config import Settings  # noqa: E402
-from openfill.remote_models import ROREM_ID  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.remote_models import ROREM_ID  # noqa: E402
 
 CHOSEN = ("seam_correction", "grain_match", "fibo_edit_mode", "fibo_context_mode", "fibo_context_percent",
           "fibo_boundary_match", "fibo_boundary_strength", "auto_feather", "auto_feather_percent")
@@ -52,7 +52,7 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(app.option("fibo_context_mode"), "local")
 
     def test_a_job_may_choose_how_much_a_fill_sees_around_the_selection(self):
-        from openfill import geometry
+        from roodini import geometry
 
         app = bare_app()
         self.assertEqual(app._job_padding(False, False), geometry.fill_padding(False, False))
@@ -60,7 +60,7 @@ class OptionTests(unittest.TestCase):
         with app.choosing(context_padding=0.2):
             self.assertEqual(app._job_padding(False, False), 0.2)
         self.assertEqual(app._job_padding(False, False), geometry.PROMPT_PADDING)
-        tree = ast.parse((ROOT / "gimp-openfill/openfill/app.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "gimp-roodini/roodini/app.py").read_text(encoding="utf-8"))
         fill = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "generative_fill")
         calls = {node.func.attr for node in ast.walk(fill) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
         self.assertIn("_job_padding", calls)
@@ -68,7 +68,7 @@ class OptionTests(unittest.TestCase):
 
     def test_the_fill_reads_every_such_setting_through_the_job(self):
         # A setting a job may choose must not be read straight from the saved settings inside generative_fill.
-        tree = ast.parse((ROOT / "gimp-openfill/openfill/app.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "gimp-roodini/roodini/app.py").read_text(encoding="utf-8"))
         fill = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "generative_fill")
         direct = [node.attr for node in ast.walk(fill)
                   if isinstance(node, ast.Attribute) and node.attr in CHOSEN
@@ -121,7 +121,7 @@ class RemovalTests(unittest.TestCase):
 
     def test_local_repair_needs_no_engine_settings(self):
         self.assertNotEqual(TEXTURE_REMOVAL, ROREM_ID)
-        source = (ROOT / "photocraft/openfill_photocraft/service.py").read_text(encoding="utf-8")
+        source = (ROOT / "photocraft/roodini_photocraft/service.py").read_text(encoding="utf-8")
         self.assertIn("with _choices(app, **removal_plan.SETTINGS):", source)
 
 
@@ -129,11 +129,11 @@ class EditChoicesTests(unittest.TestCase):
     """Automatic Edit runs FIBO in the mode that suits the edit, and the other mode as a third result."""
 
     def automatic(self, prompt, chosen, saved_mode="preserve"):
-        from openfill_photocraft.bridge import PCImage
-        from openfill_photocraft.service import JobState
         from PIL import Image
+        from roodini_photocraft.bridge import PCImage
+        from roodini_photocraft.service import JobState
 
-        from openfill.remote_models import H3_IMAGE_ID, QWEN21_LIGHTNING_ID, TURBO_ID
+        from roodini.remote_models import H3_IMAGE_ID, QWEN21_LIGHTNING_ID, TURBO_ID
 
         seen = []
 
@@ -169,7 +169,7 @@ class EditChoicesTests(unittest.TestCase):
         return chosen
 
     def test_a_new_look_runs_fibo_in_preserve_and_then_in_replace(self):
-        from openfill.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID
+        from roodini.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID
 
         labels, seen = self.automatic("Make the sofa mustard yellow velvet.", self.blob(), saved_mode="replace")
         self.assertEqual(labels, ["Qwen", "FIBO Preserve", "FIBO Replace"])
@@ -179,7 +179,7 @@ class EditChoicesTests(unittest.TestCase):
         self.assertEqual({(feather, boundary) for _m, _mode, _c, feather, boundary in seen}, {(True, 25.0)})   # as rated
 
     def test_a_different_object_runs_fibo_in_replace_first(self):
-        from openfill.remote_models import TURBO_ID
+        from roodini.remote_models import TURBO_ID
 
         labels, seen = self.automatic("Replace the bicycle with a red Vespa scooter.", self.blob())
         self.assertEqual(labels, ["FIBO Replace", "Qwen", "FIBO Preserve"])
@@ -192,7 +192,7 @@ class EditChoicesTests(unittest.TestCase):
         ImageDraw.Draw(box).rectangle((40, 30, 120, 120), fill=255)
         self.assertEqual(self.automatic("Add a framed print on the wall here.", box)[0][0], "FIBO Replace")
         self.assertEqual(self.automatic("Add round glasses to her face.", self.blob())[0][0], "FIBO Preserve")
-        from openfill_photocraft import edit_plan
+        from roodini_photocraft import edit_plan
 
         self.assertTrue(edit_plan.drawn_box(box))
         self.assertFalse(edit_plan.drawn_box(self.blob()))
@@ -202,11 +202,11 @@ class EditChoicesTests(unittest.TestCase):
 
     def padded(self, prompt, seed=7):
         """(model, words, seed, context_padding) for each edit of ``prompt`` in a drawn box, and what is chosen after."""
-        from openfill_photocraft.bridge import PCImage
-        from openfill_photocraft.service import JobState
         from PIL import Image, ImageDraw
+        from roodini_photocraft.bridge import PCImage
+        from roodini_photocraft.service import JobState
 
-        from openfill.remote_models import H3_IMAGE_ID, QWEN21_LIGHTNING_ID, TURBO_ID
+        from roodini.remote_models import H3_IMAGE_ID, QWEN21_LIGHTNING_ID, TURBO_ID
 
         box = Image.new("L", (200, 160))
         ImageDraw.Draw(box).rectangle((40, 30, 120, 120), fill=255)
@@ -228,9 +228,9 @@ class EditChoicesTests(unittest.TestCase):
         return seen, app.job_options
 
     def test_only_qwen_in_a_drawn_box_gets_the_tight_crop_and_it_ends_with_its_edit(self):
-        from openfill_photocraft import edit_plan
+        from roodini_photocraft import edit_plan
 
-        from openfill.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID
+        from roodini.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID
 
         seen, after = self.padded("Add a potted cactus here.")
         self.assertEqual([(model, padding) for model, _words, _seed, padding in seen],
@@ -247,7 +247,7 @@ class EditChoicesTests(unittest.TestCase):
         self.assertEqual([seed for _model, _words, seed, _padding in seen], [-1, -1, -1])
 
     def test_fibo_reads_its_own_context_and_never_the_jobs_padding(self):
-        tree = ast.parse((ROOT / "gimp-openfill/openfill/app.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "gimp-roodini/roodini/app.py").read_text(encoding="utf-8"))
         fill = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "generative_fill")
         chosen = [node for node in ast.walk(fill) if isinstance(node, ast.IfExp)
                   and isinstance(node.orelse, ast.Call) and getattr(node.orelse.func, "attr", "") == "_job_padding"]

@@ -17,12 +17,12 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 
-from openfill_photocraft import cloud_http, cloud_route  # noqa: E402
-from openfill_photocraft import cloud_settings as cfg  # noqa: E402
+from roodini_photocraft import cloud_http, cloud_route  # noqa: E402
+from roodini_photocraft import cloud_settings as cfg  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
 
 
 class ConsentTests(unittest.TestCase):

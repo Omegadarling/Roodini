@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Round 2, keep work (#12 "Never throw finished work away").
 
-Finished results are never thrown away without the artist's word: a PhotoCraft dialog makes OpenFill wait, a picture
+Finished results are never thrown away without the artist's word: a PhotoCraft dialog makes Roodini wait, a picture
 that was closed or changed size offers "Open as new picture", a refused copy offers Try again, and only Discard drops
 them. Helper tabs a refused close left open are closed later. The real Service and PhotoCraftBridge run against round
 1's in-memory PhotoCraft (test_r1_results.Editor), here with the dialogs PhotoCraft lists in ui.inspect and its
@@ -18,12 +18,12 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_first_edit_revision as fer  # noqa: E402
 import test_r1_results as results  # noqa: E402
-from openfill_photocraft import canvas_results  # noqa: E402
-from openfill_photocraft.bridge import (  # noqa: E402
+from roodini_photocraft import canvas_results  # noqa: E402
+from roodini_photocraft.bridge import (  # noqa: E402
     LEFT_OPEN,
     PCImage,
     PCLayer,
@@ -31,8 +31,8 @@ from openfill_photocraft.bridge import (  # noqa: E402
     helper_name,
     history_steps,
 )
-from openfill_photocraft.control import ControlError  # noqa: E402
-from openfill_photocraft.service import (  # noqa: E402
+from roodini_photocraft.control import ControlError  # noqa: E402
+from roodini_photocraft.service import (  # noqa: E402
     DIALOG_FIRST,
     DISCARDED,
     HELD_FIRST,
@@ -43,7 +43,7 @@ from openfill_photocraft.service import (  # noqa: E402
     Service,
 )
 
-from openfill.geometry import Rect  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 MODAL = "engine.execute: command is unavailable while a modal dialog is open"
 EDIT, REMOVAL, GENERATE, SIZE = results.EDIT, results.REMOVAL, results.GENERATE, results.SIZE
@@ -133,7 +133,7 @@ class HistoryStepsTests(unittest.TestCase):
 
 
 class DialogTests(Rig):
-    """A PhotoCraft dialog open when the results are finished: OpenFill waits, then adds them once."""
+    """A PhotoCraft dialog open when the results are finished: Roodini waits, then adds them once."""
 
     def test_the_results_wait_for_the_dialog_and_go_in_once_when_it_closes(self):
         svc, pc = self.service()
@@ -168,7 +168,7 @@ class DialogTests(Rig):
     def test_unlisted_refusals_are_tried_again_then_the_artist_is_asked(self):
         svc, pc = self.service()
         self.during(svc, lambda: pc.refuse.update({"layer.copyToDocument": 99}))
-        thread = held(svc, "fill", REMOVAL, patches=[patch("openfill_photocraft.service.time.sleep")])
+        thread = held(svc, "fill", REMOVAL, patches=[patch("roodini_photocraft.service.time.sleep")])
         st = svc.state.snapshot()
         self.assertEqual((st["held"], st["text"]), ("blocked", QUESTIONS["blocked"](3)))
         self.assertEqual(st["heldChoices"], ["add", "discard"])   # no copy of the picture was kept: no new one
@@ -181,7 +181,7 @@ class DialogTests(Rig):
     def test_generate_on_a_layer_refused_is_asked_too(self):
         svc, pc = self.service()
         self.during(svc, lambda: pc.refuse.update({"layer.copyToDocument": 99}))
-        thread = held(svc, "generate", GENERATE, patches=[patch("openfill_photocraft.service.time.sleep")])
+        thread = held(svc, "generate", GENERATE, patches=[patch("roodini_photocraft.service.time.sleep")])
         self.assertEqual(svc.state.held, "blocked")
         self.assertEqual(svc.state.held_name, "photo.pcraft")
         pc.refuse.clear()
@@ -337,7 +337,7 @@ class BridgeTests(Rig):
         self.assertEqual(bridge.commit.call_count, 1)
         self.assertIsNotNone(image._snapshot)   # kept for another try or a new picture
         bridge.commit = Mock(side_effect=[ControlError("engine.execute: busy"), None])
-        with patch("openfill_photocraft.bridge.time.sleep"):
+        with patch("roodini_photocraft.bridge.time.sleep"):
             bridge.finish(image)
         self.assertEqual(bridge.commit.call_count, 2)
         self.assertIsNone(image._snapshot)
@@ -406,14 +406,14 @@ class ServiceWithoutBridgeTests(unittest.TestCase):
 
 class BrowserTests(unittest.TestCase):
     def test_the_held_route_answers_the_question(self):
-        from openfill_photocraft.web import Api
+        from roodini_photocraft.web import Api
 
         svc = SimpleNamespace(decide=Mock(), app=Mock())
         self.assertEqual(Api(svc).post("/api/held", {"choice": "new"}), {"ok": True})
         svc.decide.assert_called_once_with("new")
 
     def test_the_page_has_the_held_block_and_its_route(self):
-        page = (ROOT / "photocraft" / "openfill_photocraft" / "static" / "index.html").read_text(encoding="utf-8")
+        page = (ROOT / "photocraft" / "roodini_photocraft" / "static" / "index.html").read_text(encoding="utf-8")
         for needle in ('id="held"', 'data-held="discard"', 'data-held="new"', 'data-held="add"', '"/api/held"',
                        "!!j.ready", "j.heldChoices"):
             self.assertIn(needle, page)
@@ -421,7 +421,7 @@ class BrowserTests(unittest.TestCase):
 
 class SubmitTests(unittest.TestCase):
     def setUp(self):
-        from openfill_photocraft.canvas_submit import submit
+        from roodini_photocraft.canvas_submit import submit
 
         self.submit = submit
         ws = self.ws = Mock(active=True, pending=False, document_key="doc", selection_key="mask", mode="generate",
@@ -468,7 +468,7 @@ class CardTests(unittest.TestCase):
     def setUp(self):
         import tkinter as tk
 
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         try:
             self.root = tk.Tk()
@@ -476,7 +476,7 @@ class CardTests(unittest.TestCase):
             raise unittest.SkipTest("Tk needs a display") from exc
         self.root.withdraw()
         # Cleanups run last first: the window goes, then its Python objects. The root sits in reference cycles
-        # (ui.Tips on root._openfill_tips, the cards' closures), so only the cyclic collector frees it. Collect here,
+        # (ui.Tips on root._roodini_tips, the cards' closures), so only the cyclic collector frees it. Collect here,
         # on the thread that made it: left to chance, a later test's worker thread runs the collection and Tcl
         # aborts ("Tcl_AsyncDelete: async handler deleted by the wrong thread").
         self.addCleanup(self.free_widgets)
@@ -493,7 +493,7 @@ class CardTests(unittest.TestCase):
         self.card = SimpleNamespace(body=body, ws=self.ws, bar=self.bar, close=Mock())
 
     def dispose(self):
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         self.root.update_idletasks()   # run the window's pending idle work (ttk::ThemeChanged) while it exists
         ui._cache.clear()
@@ -535,7 +535,7 @@ class CardTests(unittest.TestCase):
         self.assertEqual(cancel["state"], "disabled")
 
     def test_the_workspace_shows_the_waiting_card_and_esc_leaves_it(self):
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         ws = SimpleNamespace(growing=False, bar=SimpleNamespace(service=self.service), sync=Mock())
         self.assertEqual(canvas_bar.Workspace._job_view(ws, self.service.state.snapshot()), "held")

@@ -10,10 +10,10 @@ from unittest.mock import patch
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import recolor  # noqa: E402
-from openfill_photocraft.bridge import PCLayer, PhotoCraftBridge  # noqa: E402
+from roodini_photocraft import recolor  # noqa: E402
+from roodini_photocraft.bridge import PCLayer, PhotoCraftBridge  # noqa: E402
 
 
 def flat(visible, layer):

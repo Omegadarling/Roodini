@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Review of round 1, identity. Two open pictures can share a name and a canvas size (IMG_0001.JPG from two
 folders or cameras). Refine mask strokes, Expand margins and quick Undo, Redo or Grow clicks belong to the picture they
@@ -27,13 +27,13 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_quiet_reads as quiet  # noqa: E402  (its in-memory PhotoCraft)
 import test_r1_hand as hand  # noqa: E402  (the Canvas bar with a stand-in service)
-from openfill_photocraft import canvas_actions, selection_advice, ui  # noqa: E402
-from openfill_photocraft import canvas_expand as expand  # noqa: E402
-from openfill_photocraft import canvas_select as select  # noqa: E402
-from openfill_photocraft.bridge import PhotoCraftBridge  # noqa: E402
-from openfill_photocraft.menu import DocInfo, Watcher  # noqa: E402
-from openfill_photocraft.selection import Selection, key_for  # noqa: E402
-from openfill_photocraft.selection_advice import picture_key  # noqa: E402
+from roodini_photocraft import canvas_actions, selection_advice, ui  # noqa: E402
+from roodini_photocraft import canvas_expand as expand  # noqa: E402
+from roodini_photocraft import canvas_select as select  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
+from roodini_photocraft.menu import DocInfo, Watcher  # noqa: E402
+from roodini_photocraft.selection import Selection, key_for  # noqa: E402
+from roodini_photocraft.selection_advice import picture_key  # noqa: E402
 from test_r1_drafts import ExpandCase, TkCase, _Service, sync_run  # noqa: E402
 
 NAME = "IMG_0001.JPG"
@@ -333,7 +333,7 @@ class QueuedClickTabTests(hand.Fixture):
         self.ws.sync()
 
     def click_undo_twice(self):
-        # Undo is PhotoCraft's own now (round 3 #20); OpenFill's queued quick commands still keep to their tab.
+        # Undo is PhotoCraft's own now (round 3 #20); Roodini's queued quick commands still keep to their tab.
         for _ in range(2):
             self.ws.invoke("undo", None, None)
         end = time.monotonic() + 5
@@ -398,7 +398,7 @@ class SameTabTests(unittest.TestCase):
         self.key = key_for(0, self.tabs.docs[0])
 
     def test_a_queued_click_needs_its_own_tab_as_well_as_the_name(self):
-        self.tabs.docs[0]["revision"] += 1  # OpenFill's own Undo before it moved the picture on
+        self.tabs.docs[0]["revision"] += 1  # Roodini's own Undo before it moved the picture on
         canvas_actions.run_editor(self.service, "undo", self.key, name=NAME, tab=(0, CAMERA_A))
         self.client.run.assert_called_once_with("history.undo")
         self.tabs.active = 1

@@ -10,13 +10,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import generate  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
-from openfill_photocraft.web import Api  # noqa: E402
+from roodini_photocraft import generate  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft.web import Api  # noqa: E402
 
-from openfill.remote_models import FLUX3_KLEIN_ID, QWEN21_FULL_ID  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, QWEN21_FULL_ID  # noqa: E402
 
 BODY = {
     "prompt": "A red kite over the sea",
@@ -156,7 +156,7 @@ class ApiTests(unittest.TestCase):
         app.server.pending_tasks.return_value = []
         app.source_label.return_value = "Studio"
         api = Api(SimpleNamespace(app=app, start=Mock()))
-        with patch("openfill_photocraft.web.cat.row_status", return_value=""):
+        with patch("roodini_photocraft.web.cat.row_status", return_value=""):
             return api.models(mode)
 
     def test_models_offer_the_preferred_generate_model_first(self):
@@ -175,12 +175,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.models([])["generateDefault"], "")
 
     def test_the_generate_cards_words_come_with_the_models_and_fit_the_engine(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
         rows = [self.row("edit-only", ("fill",))]
         self.assertEqual(self.models(rows)["generateNone"], [generate.NO_MODELS_TITLE, generate.NO_MODELS_SERVER])
         self.assertIn("that computer's ComfyUI", generate.NO_MODELS_SERVER)  # another computer: the model goes there
-        with patch("openfill.hardware.detect", side_effect=RuntimeError("no hardware in a test")):
+        with patch("roodini.hardware.detect", side_effect=RuntimeError("no hardware in a test")):
             local = self.models(rows, remote=False)
         self.assertEqual(local["generateNone"], [generate.NO_MODELS_TITLE, generate.NO_MODELS])
         app = Mock()
@@ -215,7 +215,7 @@ class NewImageSizeTests(unittest.TestCase):
             return picture.size
 
     def test_a_picture_of_another_size_is_fitted_and_one_of_the_right_size_is_left_alone(self):
-        from openfill_photocraft.bridge import PhotoCraftBridge
+        from roodini_photocraft.bridge import PhotoCraftBridge
 
         large, right = self.png(2048, 2048), self.png(1024, 1024)
         self.assertEqual(self.size_of(PhotoCraftBridge._sized_png(large, (1024, 1024))), (1024, 1024))
@@ -224,8 +224,8 @@ class NewImageSizeTests(unittest.TestCase):
     def test_the_new_document_opens_at_the_picked_size(self):
         import tempfile
 
-        from openfill_photocraft.bridge import PhotoCraftBridge
         from PIL import Image
+        from roodini_photocraft.bridge import PhotoCraftBridge
 
         with tempfile.TemporaryDirectory() as folder:
             exchange, profile = Path(folder) / "exchange", Path(folder) / "profile"

@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 4 #31, "Help inside the app, and a README that matches it": Settings > Help and shortcuts, Go back to the
 previous version (in temporary folders only), what is new at the first start after an update, and the README.
@@ -16,11 +16,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_canvas_bar as canvas  # noqa: E402
-from openfill_photocraft import __version__, canvas_help, canvas_layout, canvas_tools, install, versions  # noqa: E402
-from openfill_photocraft.tips import TOGGLE_KEYS  # noqa: E402
+from roodini_photocraft import __version__, canvas_help, canvas_layout, canvas_tools, install, versions  # noqa: E402
+from roodini_photocraft.tips import TOGGLE_KEYS  # noqa: E402
 
 OLDEST, PREVIOUS, RUNNING = "0.45.0-fibo.1", "0.46.1-fibo.1", "0.47.0-fibo.1"
 STAMP = "20261217-120000"
@@ -47,7 +47,7 @@ def make_install(root, *, backup=True, receipt=True, names=(OLDEST, PREVIOUS, RU
     home = Path(root) / "home"
     app = home / "app"
     for name in names:
-        for package in ("openfill_photocraft", "openfill"):
+        for package in ("roodini_photocraft", "roodini"):
             (app / ".versions" / name / package).mkdir(parents=True)
             (app / ".versions" / name / package / "__init__.py").write_text("", encoding="utf-8")
     (app / versions.LAUNCHER).write_text(launcher_for(RUNNING, PREVIOUS), encoding="utf-8")
@@ -64,7 +64,7 @@ def make_install(root, *, backup=True, receipt=True, names=(OLDEST, PREVIOUS, RU
 
 class Folders(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="OpenFill going back ")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Roodini going back ")))
 
 
 class GoingBack(Folders):
@@ -84,7 +84,7 @@ class GoingBack(Folders):
         self.assertIsNone(versions.layout())  # this checkout: not a .versions folder
         self.assertIsNone(versions.layout(self.root / "app"))
         runtime = make_install(self.root)
-        (runtime.parents[1] / versions.LAUNCHER).write_text("from openfill_photocraft.__main__ import main\n",
+        (runtime.parents[1] / versions.LAUNCHER).write_text("from roodini_photocraft.__main__ import main\n",
                                                             encoding="utf-8")
         self.assertIsNone(versions.layout(runtime))
 
@@ -129,7 +129,7 @@ class GoingBack(Folders):
 
     def test_an_incomplete_older_folder_is_not_offered(self):
         runtime = make_install(self.root, backup=False, receipt=False)
-        (runtime.parent / PREVIOUS / "openfill" / "__init__.py").unlink()
+        (runtime.parent / PREVIOUS / "roodini" / "__init__.py").unlink()
         self.assertEqual(versions.layout(runtime).previous, OLDEST)
         runtime = make_install(self.root / "only", backup=False, receipt=False, names=(RUNNING,))
         self.assertIsNone(versions.layout(runtime).previous)
@@ -209,8 +209,8 @@ class WhatIsNew(unittest.TestCase):
 class Installer(Folders):
     def test_the_plain_installer_copies_the_changelog_for_the_news(self):
         source = self.root / "release"
-        (source / "openfill_photocraft").mkdir(parents=True)
-        (source / "openfill").mkdir()
+        (source / "roodini_photocraft").mkdir(parents=True)
+        (source / "roodini").mkdir()
         (source / "models").mkdir()
         for name in ("catalog.json", "comfy_setup.json"):
             (source / "models" / name).write_text("{}", encoding="utf-8")
@@ -228,8 +228,9 @@ class PublicInstaller(Folders):
     def install(self):
         home = self.root / "home"
         with (patch.object(install, "windows_home", return_value=home),
-              patch("openfill_photocraft.__main__.find_photocraft", return_value=["PhotoCraft.exe"]),
-              patch.object(install, "make_shortcut"),
+              patch("roodini_photocraft.__main__.find_photocraft", return_value=["PhotoCraft.exe"]),
+              patch.object(install, "make_shortcut", side_effect=self.made),
+              patch.object(install, "common_shortcut_folders", return_value=[]),
               patch.object(install, "windows_shortcut_paths", return_value=[self.root / "links" / "a.lnk"]),
               patch.object(install, "windows_uninstall_shortcut", return_value=self.root / "links" / "u.lnk"),
               patch.object(sys, "path", list(sys.path)),
@@ -237,12 +238,17 @@ class PublicInstaller(Folders):
             self.assertEqual(install.install_windows(sys.executable), 0)
         return home / "app"
 
+    @staticmethod
+    def made(link, *_args):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.write_bytes(b"")
+
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
     def test_the_installers_copy_has_no_earlier_version(self):
         app = self.install()
-        self.assertTrue((app / "openfill_photocraft" / "__init__.py").is_file())
+        self.assertTrue((app / "roodini_photocraft" / "__init__.py").is_file())
         self.assertTrue((app / "CHANGELOG.md").is_file())
         self.assertFalse((app / versions.VERSIONS).exists())
         self.assertIsNone(versions._starts(app / versions.LAUNCHER))  # not a launcher of the versioned form
@@ -309,7 +315,7 @@ class HelpCard(Rig):
             self.assertIn(line, words)
         self.assertIn(TOGGLE_KEYS, words)
         self.assertIn(canvas_help.RESULTS, words)
-        self.assertEqual(card.version_label.cget("text"), f"OpenFill for PhotoCraft {__version__}")
+        self.assertEqual(card.version_label.cget("text"), f"Roodini for PhotoCraft {__version__}")
         self.assertLessEqual(len(canvas_help.TOOLS) + len(canvas_help.SHORTCUTS) + 1, 12)   # about ten lines
 
     def test_a_copy_without_earlier_versions_says_so(self):
@@ -320,7 +326,7 @@ class HelpCard(Rig):
         self.assertIn(canvas_help.NO_BACK, texts(card.body))
 
     def test_going_back_asks_first_then_offers_to_stay(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="OpenFill going back ")))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Roodini going back ")))
         runtime = make_install(root)
         real = versions.layout
         self.enterContext(patch.object(versions, "layout", lambda runtime_=None: real(runtime)))
@@ -425,7 +431,7 @@ class Readme(unittest.TestCase):
 
     def test_it_matches_the_app_as_it_is_now(self):
         # Live round 4: the first start opens the setup card by itself; the page says so and names its buttons.
-        self.assertIn("**Set up OpenFill** card opens by itself", self.text)
+        self.assertIn("**Set up Roodini** card opens by itself", self.text)
         self.assertIn("**Download the AI engine**", self.text)
         for stale in ("0.29.4", "does not offer Expand", "Engine** section", "Engine section", "Image Edit** panel"):
             self.assertNotIn(stale, self.text)
@@ -439,7 +445,7 @@ class Readme(unittest.TestCase):
     def test_it_says_this_installer_keeps_no_earlier_version(self):
         top = self.text.partition("# Technical details")[0]
         self.assertIn("keeps no earlier version", top)
-        self.assertIn("Install OpenFill for PhotoCraft.cmd", top)
+        self.assertIn("Install Roodini for PhotoCraft.cmd", top)
         self.assertIn("sh install.sh", top)
 
 

@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from openfill import catalog as cat
-from openfill import local_models as lm
+from roodini import catalog as cat
+from roodini import local_models as lm
 
 ENTRIES = cat.load_catalog()
 

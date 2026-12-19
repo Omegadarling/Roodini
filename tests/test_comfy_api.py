@@ -7,9 +7,9 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from openfill.backend import InpaintRequest, ModelMissing, ModelSpec, OutOfMemory, Sampling, WorkflowRejected
-from openfill.backends.comfy import ComfyBackend
-from openfill.comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError
+from roodini.backend import InpaintRequest, ModelMissing, ModelSpec, OutOfMemory, Sampling, WorkflowRejected
+from roodini.backends.comfy import ComfyBackend
+from roodini.comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError
 
 
 class StubState:
@@ -337,7 +337,7 @@ class GpuErrorClassificationTests(unittest.TestCase):
     """Issue #2: a GTX 1060 with a CUDA 13 PyTorch failed with a CUDA error that was shown as out of memory."""
 
     def err(self, message, exception_type="RuntimeError", traceback=""):
-        from openfill.comfy_api import ComfyExecutionError
+        from roodini.comfy_api import ComfyExecutionError
 
         return ComfyExecutionError(message, exception_type, "INPAINT_InpaintWithModel", traceback)
 
@@ -357,7 +357,7 @@ class GpuErrorClassificationTests(unittest.TestCase):
         self.assertFalse(e.is_unsupported_gpu)
 
     def test_amd_card_without_rocm_code(self):
-        from openfill import ui_text
+        from roodini import ui_text
 
         e = self.err("HIP error: invalid device function")
         self.assertTrue(e.is_unsupported_gpu)
@@ -372,7 +372,7 @@ class GpuErrorClassificationTests(unittest.TestCase):
         self.assertIn("cu126", ui_text.unsupported_gpu_message("sm_61 is not compatible"))
 
     def test_startup_warning_in_the_log(self):
-        from openfill.comfy_api import unsupported_gpu_line
+        from roodini.comfy_api import unsupported_gpu_line
 
         log = (
             "[INFO] Total VRAM 6144 MB\n"

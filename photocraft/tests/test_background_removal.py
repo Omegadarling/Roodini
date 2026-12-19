@@ -8,14 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.removal_blend import blend_reconstruction  # noqa: E402
 from PIL import Image, ImageChops  # noqa: E402
+from roodini_photocraft.removal_blend import blend_reconstruction  # noqa: E402
 
-from openfill import workflow  # noqa: E402
-from openfill.app import App  # noqa: E402
-from openfill.backend import (  # noqa: E402
+from roodini import workflow  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import (  # noqa: E402
     H3_IMAGE_EDIT_TEMPLATE,
     MOSS_ANYPAINT_TEMPLATE,
     QWEN21_EDIT_TEMPLATE,
@@ -24,8 +24,8 @@ from openfill.backend import (  # noqa: E402
     GenerationResult,
     ModelSpec,
 )
-from openfill.config import Settings  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 
 class BackgroundRemovalTests(unittest.TestCase):

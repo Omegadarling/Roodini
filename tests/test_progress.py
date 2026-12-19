@@ -3,7 +3,7 @@ import json
 import struct
 import unittest
 
-from openfill import progress as pr
+from roodini import progress as pr
 
 
 class PreviewFrameTests(unittest.TestCase):

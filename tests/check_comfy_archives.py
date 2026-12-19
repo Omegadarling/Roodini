@@ -11,13 +11,13 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gimp-openfill"))
-from openfill.comfy_setup import load_manifest  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gimp-roodini"))
+from roodini.comfy_setup import load_manifest  # noqa: E402
 
 
 def head(url: str) -> tuple[int | None, int | None]:
     """HEAD ``url`` (following GitHub's redirects); ``(status, Content-Length)``."""
-    req = Request(url, headers={"User-Agent": "openfill archive check"}, method="HEAD")
+    req = Request(url, headers={"User-Agent": "roodini archive check"}, method="HEAD")
     try:
         with urlopen(req, timeout=60) as r:
             length = r.headers.get("Content-Length")

@@ -1,11 +1,11 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Build the PhotoCraft companion's release zip.
 
     python tools/make_photocraft_zip.py [--out dist]
 
-``openfill-photocraft-<version>.zip`` holds one folder with the companion package,
-the shared OpenFill core, the model catalog and the launchers.
+``roodini-photocraft-<version>.zip`` holds one folder with the companion package,
+the shared Roodini core, the model catalog and the launchers.
 """
 
 from __future__ import annotations
@@ -29,12 +29,13 @@ GIMP_ONLY = {
     "models_ui.py",
     "ui_setup.py",
     "ui_picker.py",
+    "registration.py",
 }
-EXECUTABLE = {"openfill-photocraft.sh", "install.sh"}
+EXECUTABLE = {"roodini-photocraft.sh", "install.sh"}
 
 
 def version(root: Path = ROOT) -> str:
-    text = (root / "photocraft" / "openfill_photocraft" / "__init__.py").read_text(encoding="utf-8")
+    text = (root / "photocraft" / "roodini_photocraft" / "__init__.py").read_text(encoding="utf-8")
     return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
 
 
@@ -48,14 +49,14 @@ def files(root: Path = ROOT) -> list[tuple[Path, str]]:
                 continue
             out.append((p, f"{dest}/{rel.as_posix()}"))
 
-    add_tree(root / "photocraft" / "openfill_photocraft", "openfill_photocraft")
-    add_tree(root / "gimp-openfill" / "openfill", "openfill", GIMP_ONLY)
+    add_tree(root / "photocraft" / "roodini_photocraft", "roodini_photocraft")
+    add_tree(root / "gimp-roodini" / "roodini", "roodini", GIMP_ONLY)
     for name in ("catalog.json", "comfy_setup.json"):
         out.append((root / "models" / name, f"models/{name}"))
     for src, dest in (
-        ("photocraft/openfill-photocraft.sh", "openfill-photocraft.sh"),
+        ("photocraft/roodini-photocraft.sh", "roodini-photocraft.sh"),
         ("photocraft/install.sh", "install.sh"),
-        ("photocraft/Install OpenFill for PhotoCraft.cmd", "Install OpenFill for PhotoCraft.cmd"),
+        ("photocraft/Install Roodini for PhotoCraft.cmd", "Install Roodini for PhotoCraft.cmd"),
         ("photocraft/README.md", "README.md"),
         ("photocraft/CHANGELOG.md", "CHANGELOG.md"),
     ):
@@ -69,7 +70,7 @@ def files(root: Path = ROOT) -> list[tuple[Path, str]]:
 
 def build(out_dir: Path, root: Path = ROOT) -> Path:
     ver = version(root)
-    folder = f"openfill-photocraft-{ver}"
+    folder = f"roodini-photocraft-{ver}"
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"{folder}.zip"
     stamp = time.localtime()[:6]

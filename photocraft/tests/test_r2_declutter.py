@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 3, #21 "Take away what only puzzles people": the size label leaves the picture for the Remove bar, the
 small diamond (pin this card) moves to the card's right-click menu, and the stars and note on results sit behind
@@ -19,8 +19,8 @@ else:
     import test_canvas_bar as canvas
     import test_canvas_results as review_rig
 
-from openfill_photocraft import canvas_bar, canvas_results, canvas_strip
-from openfill_photocraft import canvas_widgets as cw
+from roodini_photocraft import canvas_bar, canvas_results, canvas_strip
+from roodini_photocraft import canvas_widgets as cw
 
 event = canvas.event
 DIAMONDS = ("◇", "◆")

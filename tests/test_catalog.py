@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from openfill import catalog as cat
-from openfill import downloads
+from roodini import catalog as cat
+from roodini import downloads
 
 REPO = Path(__file__).resolve().parent.parent
 CATALOG = REPO / "models" / "catalog.json"
@@ -69,7 +69,7 @@ class ShippedCatalogTests(unittest.TestCase):
         self.assertRegex(entry.file_by_role("unet").url, r"/resolve/[0-9a-f]{40}/")
 
     def test_search_paths(self):
-        paths = cat.catalog_search_paths(REPO / "gimp-openfill")
+        paths = cat.catalog_search_paths(REPO / "gimp-roodini")
         self.assertEqual(paths[1], CATALOG)
 
 

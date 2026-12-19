@@ -9,12 +9,12 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import wevisone  # noqa: E402
-from openfill_photocraft.wevisone import DEFAULT_QUERY, POINT_QUESTION, WeVisOne, close_up, cut_off  # noqa: E402
+from roodini_photocraft import wevisone  # noqa: E402
+from roodini_photocraft.wevisone import DEFAULT_QUERY, POINT_QUESTION, WeVisOne, close_up, cut_off  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
 
 SIZE = (2000, 1000)
 SWAN = (900, 400, 1100, 600)   # around the click at the picture's centre

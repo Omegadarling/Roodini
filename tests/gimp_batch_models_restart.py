@@ -21,8 +21,8 @@ import gi
 gi.require_version("Gimp", "3.0")
 from gi.repository import Gimp
 
-REPO = os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy")
-sys.path.insert(0, os.path.join(REPO, "gimp-openfill"))
+REPO = (os.environ.get("ROODINI_REPO") or os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy"))
+sys.path.insert(0, os.path.join(REPO, "gimp-roodini"))
 OUT = os.environ.get("OPENFILL_TEST_OUT", os.path.join(REPO, "docs", "evidence", "models"))
 os.makedirs(OUT, exist_ok=True)
 report = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "gimp_pid": os.getpid(), "steps": []}
@@ -35,10 +35,10 @@ def step(name, **info):
 
 
 try:
-    from openfill import catalog as cat
-    from openfill.app import App
-    from openfill.comfy_api import ComfyClient
-    from openfill.config import comfy_layout
+    from roodini import catalog as cat
+    from roodini.app import App
+    from roodini.comfy_api import ComfyClient
+    from roodini.config import comfy_layout
 
     app = App()
     url = app.server.ensure_running(lambda f, t: None)
@@ -103,7 +103,7 @@ try:
     os.environ.setdefault("OPENFILL_TEST_AUTOCLOSE", "10")
     with open(os.path.join(OUT, "dialog-open.marker"), "w") as fh:
         fh.write(str(time.time()))
-    proc = Gimp.get_pdb().lookup_procedure("python-fu-openfill-settings")
+    proc = Gimp.get_pdb().lookup_procedure("python-fu-roodini-settings")
     config = proc.create_config()
     config.set_property("run-mode", Gimp.RunMode.INTERACTIVE)
     res = proc.run(config)
@@ -118,7 +118,7 @@ finally:
     report["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     with open(os.path.join(OUT, "restart-report.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2, default=str)
-    if os.environ.get("OPENFILL_TEST_QUIT", "1") == "1":
+    if (os.environ.get("ROODINI_TEST_QUIT") or os.environ.get("OPENFILL_TEST_QUIT", "1")) == "1":
         q = Gimp.get_pdb().lookup_procedure("gimp-quit")
         cfg = q.create_config()
         cfg.set_property("force", True)

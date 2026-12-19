@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """End-to-end check against a running companion and PhotoCraft (not a unit test).
 
@@ -23,10 +23,10 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent / "gimp-openfill")]
+sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent / "gimp-roodini")]
 
-from openfill_photocraft.bridge import default_profile  # noqa: E402
-from openfill_photocraft.control import ControlClient  # noqa: E402
+from roodini_photocraft.bridge import default_profile  # noqa: E402
+from roodini_photocraft.control import ControlClient  # noqa: E402
 
 PROFILE = default_profile()
 URL = (PROFILE / "page-url.txt").read_text().strip()
@@ -40,7 +40,7 @@ def api(path: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(
         BASE + path,
         data=None if body is None else json.dumps(body).encode(),
-        headers={"X-OpenFill-Key": KEY, "Content-Type": "application/json"},
+        headers={"X-Roodini-Key": KEY, "Content-Type": "application/json"},
         method="GET" if body is None else "POST",
     )
     with urllib.request.urlopen(req, timeout=60) as r:

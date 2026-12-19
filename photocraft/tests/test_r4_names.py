@@ -1,9 +1,9 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 4, names: #29 "One name for each thing".
 
 Computer, model, result, tool and selection, one word each wherever the artist reads: the computer that runs the
-work is never an engine, a server, a source or a backend ("the AI engine" is only the program OpenFill installs on
+work is never an engine, a server, a source or a backend ("the AI engine" is only the program Roodini installs on
 this computer); results are never choices, variations, repairs or candidates. A model is a few plain words in every
 list, "FLUX 3 · medium and large objects", with its codes (NVFP4, INT8, GGUF…) and its computer in the details. The
 computer list says which computers are on and where they are. Stand-in bars and menus, no network."""
@@ -17,9 +17,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_bar,
     canvas_dropdown,
     canvas_engine,
@@ -30,10 +30,10 @@ from openfill_photocraft import (  # noqa: E402
     names,
     removal_plan,
 )
-from openfill_photocraft.service import TEXTURE_LABEL, TEXTURE_REMOVAL  # noqa: E402
+from roodini_photocraft.service import TEXTURE_LABEL, TEXTURE_REMOVAL  # noqa: E402
 
-from openfill.config import Settings  # noqa: E402
-from openfill.remote_models import (  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.remote_models import (  # noqa: E402
     FLUX3_KLEIN_ID,
     IDEOGRAM46_BF16_ID,
     IDEOGRAM46_INT8_ID,
@@ -42,9 +42,9 @@ from openfill.remote_models import (  # noqa: E402
     ROREM_ID,
     TURBO_ID,
 )
-from openfill.sources import SOURCES  # noqa: E402
+from roodini.sources import SOURCES  # noqa: E402
 
-SRC = ROOT / "photocraft" / "openfill_photocraft"
+SRC = ROOT / "photocraft" / "roodini_photocraft"
 HERE = "Studio"
 # What the review's participants read: full names with codes and the computer behind each.
 REMOTE = {
@@ -88,7 +88,7 @@ class ModelNames(unittest.TestCase):
         self.assertEqual(names.model("myCheckpoint FP8 · Workshop", "remote-sdxl-my", "fill", ("Workshop",)),
                          "myCheckpoint")
         self.assertEqual(names.model("NVFP4", "remote-x", "fill"), "NVFP4")  # never empty
-        # The models OpenFill downloads have words of their own, the same in every tool.
+        # The models Roodini downloads have words of their own, the same in every tool.
         self.assertEqual(names.model("FLUX.1 Fill [dev] GGUF Q4_0 (+ T5 GGUF, CLIP-L, FLUX VAE)",
                                      "flux1-fill-dev-gguf-q4", "fill"), "FLUX.1 Fill · finest detail, slow")
         # Automatic, a cloud model and a word that is no model stay as they are.
@@ -167,7 +167,7 @@ class DetailsCard(unittest.TestCase):
             from . import test_canvas_bar as canvas
         else:
             import test_canvas_bar as canvas
-        from openfill_photocraft import ui
+        from roodini_photocraft import ui
 
         fixture = canvas.CanvasTests()
         self.addCleanup(fixture.doCleanups)
@@ -189,7 +189,7 @@ class DetailsCard(unittest.TestCase):
 
 
 class ComputerList(unittest.TestCase):
-    """The computer menu says where each computer is and whether it is on; OpenFill's own engine is "This
+    """The computer menu says where each computer is and whether it is on; Roodini's own engine is "This
     computer"."""
 
     def setUp(self):
@@ -231,7 +231,7 @@ class ComputerList(unittest.TestCase):
         self.assertNotIn(names.CLOUD, labels)
 
     def test_the_built_in_comfyui_and_openfills_own_engine_are_on_this_computer(self):
-        # The built-in source (openfill.sources.SOURCES) is a ComfyUI on this computer's loopback address.
+        # The built-in source (roodini.sources.SOURCES) is a ComfyUI on this computer's loopback address.
         (local,) = SOURCES
         self.service.routes.sources[local.id] = SimpleNamespace(url=local.url, ssh_alias=None)
         self.assertEqual(canvas_engine._place(self.service, local.id), names.THIS_COMPUTER)
@@ -260,7 +260,7 @@ class ComputerList(unittest.TestCase):
         self.assertEqual(names.place_of("http://studio.local:8188"), names.NETWORK)
         self.assertEqual(names.place_of(None, here=True), names.THIS_COMPUTER)
 
-    def test_openfills_own_engine_is_this_computer(self):
+    def test_roodinis_own_engine_is_this_computer(self):
         service = Mock(engine="ready")
         app = SimpleNamespace(settings=Settings(remote_fibo=False))
         own = engine_link._own(service, app, "edit", {"comfy_ok": True})
@@ -275,7 +275,7 @@ class ComputerList(unittest.TestCase):
 
 # The words the review counted ("Ran a count over the strings"): never in what the cards, bars and notices say.
 WORDS = re.compile(r"\b(engines?|servers?|backends?|sources?|variations?|repairs?|candidates?|choices)\b", re.I)
-AI_ENGINE = re.compile(r"\bAI engine\b", re.I)  # the program OpenFill installs: its one name
+AI_ENGINE = re.compile(r"\bAI engine\b", re.I)  # the program Roodini installs: its one name
 FILES = ("canvas_*.py", "engine_link.py", "removal_plan.py", "removal_advice.py", "cloud_jobs.py", "generate.py",
          "selection.py", "cast.py")
 # Matched or kept on purpose: the GIMP sentences outcome recognises, and the saved key of the patch without AI.

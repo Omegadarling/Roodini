@@ -11,17 +11,17 @@ from unittest.mock import patch
 from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_auto_removal as auto  # noqa: E402
-from openfill_photocraft import removal_check as check  # noqa: E402
-from openfill_photocraft import removal_table  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft import removal_check as check  # noqa: E402
+from roodini_photocraft import removal_table  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
 
-from openfill import quality  # noqa: E402
-from openfill.geometry import Rect, plan_native_removal  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, ROREM_ID  # noqa: E402
+from roodini import quality  # noqa: E402
+from roodini.geometry import Rect, plan_native_removal  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, ROREM_ID  # noqa: E402
 
 TRIO = [FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, ROREM_ID]
 

@@ -16,16 +16,16 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import removal_advice  # noqa: E402
-from openfill_photocraft.references import ReferenceImages  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
-from openfill_photocraft.web import NATIVE_FILE, OPTIONS_FILE, Api  # noqa: E402
+from roodini_photocraft import removal_advice  # noqa: E402
+from roodini_photocraft.references import ReferenceImages  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft.web import NATIVE_FILE, OPTIONS_FILE, Api  # noqa: E402
 
-from openfill.config import PANEL_SECTIONS, Settings  # noqa: E402
+from roodini.config import PANEL_SECTIONS, Settings  # noqa: E402
 
-PAGE = ROOT / "photocraft/openfill_photocraft/static/index.html"
+PAGE = ROOT / "photocraft/roodini_photocraft/static/index.html"
 
 
 def png(color):

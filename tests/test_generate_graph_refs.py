@@ -5,8 +5,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock
 
-from openfill import catalog, png, remote_models, workflow
-from openfill.backend import (
+from roodini import catalog, png, remote_models, workflow
+from roodini.backend import (
     BackendError,
     BackendUnavailable,
     GenerationCancelled,
@@ -14,10 +14,10 @@ from openfill.backend import (
     Txt2ImgRequest,
     WorkflowRejected,
 )
-from openfill.backends.a1111 import A1111Backend
-from openfill.backends.comfy import ComfyBackend
-from openfill.comfy_api import ComfyApiError
-from openfill.geometry import Rect
+from roodini.backends.a1111 import A1111Backend
+from roodini.backends.comfy import ComfyBackend
+from roodini.comfy_api import ComfyApiError
+from roodini.geometry import Rect
 from tests.test_generate_app import FakeIO, app_with
 from tests.test_txt2img_graphs import FIBO, H3, IDEOGRAM, IDEOGRAM_MAGIC, KLEIN, LIGHTNING, MOSS, QWEN, SDXL
 

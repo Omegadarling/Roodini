@@ -9,19 +9,19 @@ from pathlib import Path
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.removal_advice import TEXTURE_REMOVAL, recommend  # noqa: E402
-from openfill_photocraft.selection_advice import SelectionSampler, inspect_pixels, live_selection_key  # noqa: E402
+from roodini_photocraft.removal_advice import TEXTURE_REMOVAL, recommend  # noqa: E402
+from roodini_photocraft.selection_advice import SelectionSampler, inspect_pixels, live_selection_key  # noqa: E402
 
-from openfill.remote_models import LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID  # noqa: E402
+from roodini.remote_models import LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID  # noqa: E402
 
 
 class AdviceTests(unittest.TestCase):
     def test_automatic_h3_uses_current_visible_engine_and_preserves_fallback(self):
-        from openfill_photocraft.service import Service
+        from roodini_photocraft.service import Service
 
-        from openfill.remote_models import H3_IMAGE_ID
+        from roodini.remote_models import H3_IMAGE_ID
 
         service = Mock(layers=[])
         service.busy.return_value = False

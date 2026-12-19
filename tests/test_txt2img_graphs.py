@@ -4,8 +4,8 @@
 import unittest
 from dataclasses import replace
 
-from openfill import workflow
-from openfill.backend import (
+from roodini import workflow
+from roodini.backend import (
     FLUX3_KLEIN_EDIT_TEMPLATE,
     H3_IMAGE_EDIT_TEMPLATE,
     IDEOGRAM46_TEMPLATE,
@@ -18,7 +18,7 @@ from openfill.backend import (
     Sampling,
     Txt2ImgRequest,
 )
-from openfill.workflow import build_txt2img, total_steps, txt2img_size
+from roodini.workflow import build_txt2img, total_steps, txt2img_size
 
 PROMPT = "A red fox on a mossy log"
 # Nodes that bring a picture into a graph. Generate sends none.
@@ -65,7 +65,7 @@ SERVER_MODELS = {
 
 def graph(model, width=1024, height=1024, prompt=PROMPT, negative="", seed=42, **sampling):
     request = Txt2ImgRequest(width, height, prompt, negative, model, Sampling(**sampling))
-    return build_txt2img(request, seed, filename_prefix="openfill/test")
+    return build_txt2img(request, seed, filename_prefix="roodini/test")
 
 
 def kinds(g):
@@ -82,10 +82,10 @@ class EveryServerModelTests(unittest.TestCase):
                 self.assertEqual(
                     g[workflow.OUTPUT_NODE], {"class_type": "PreviewImage", "inputs": {"images": ["decode", 0]}}
                 )
-                saved = workflow.saved_results(g, "openfill/test")[workflow.OUTPUT_NODE]
+                saved = workflow.saved_results(g, "roodini/test")[workflow.OUTPUT_NODE]
                 self.assertEqual(
                     saved,
-                    {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "openfill/test"}},
+                    {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "roodini/test"}},
                 )
 
     def test_the_server_spelling_of_each_file_reaches_its_loader(self):
@@ -363,7 +363,7 @@ class IdeogramTests(unittest.TestCase):
     def test_the_app_runs_it_with_the_published_recipe_whatever_the_settings_say(self):
         from types import SimpleNamespace
 
-        from openfill.app import App
+        from roodini.app import App
 
         app = SimpleNamespace(
             settings=SimpleNamespace(steps=20, cfg=7.0, sampler="dpmpp_2m", scheduler="karras", denoise=0.6)
@@ -377,7 +377,7 @@ class IdeogramTests(unittest.TestCase):
         self.assertEqual(workflow.IDEOGRAM46_STEPS, 12)
 
     def test_a_cold_start_gets_the_long_timeout_of_the_large_models(self):
-        from openfill.backends.comfy import SLOW_ARCHS
+        from roodini.backends.comfy import SLOW_ARCHS
 
         self.assertIn(IDEOGRAM.arch, SLOW_ARCHS)
 

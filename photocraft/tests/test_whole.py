@@ -11,13 +11,13 @@ from unittest.mock import Mock
 from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import cast, tips, wevisone, whole  # noqa: E402
-from openfill_photocraft.local_removal import grow_support  # noqa: E402
-from openfill_photocraft.selection import Selection  # noqa: E402
+from roodini_photocraft import cast, tips, wevisone, whole  # noqa: E402
+from roodini_photocraft.local_removal import grow_support  # noqa: E402
+from roodini_photocraft.selection import Selection  # noqa: E402
 
-from openfill.backend import GenerationCancelled  # noqa: E402
+from roodini.backend import GenerationCancelled  # noqa: E402
 
 SIZE = (400, 300)
 BODY = (150, 80, 230, 200)      # the bin
@@ -303,12 +303,12 @@ class RuleTests(unittest.TestCase):
                         self.assertIsNone(whole.strand(chosen, [answer]))
 
     def test_both_panels_offer_the_option_with_a_tip(self):
-        page = (ROOT / "photocraft/openfill_photocraft/static/index.html").read_text(encoding="utf-8")
+        page = (ROOT / "photocraft/roodini_photocraft/static/index.html").read_text(encoding="utf-8")
         self.assertIn(f"<span>{whole.OPTION}</span>", page)
         self.assertIn('id="select-whole" checked', page)
         self.assertIn('whole:$("select-whole").checked', page)
         self.assertIn("attached", tips.CONTROLS["select.whole"])
-        view = (ROOT / "photocraft/openfill_photocraft/select_view.py").read_text(encoding="utf-8")
+        view = (ROOT / "photocraft/roodini_photocraft/select_view.py").read_text(encoding="utf-8")
         self.assertIn('"whole": self.whole.get()', view)
         self.assertIn('bar.prefs.get("selectWhole", True)', view)
 
@@ -536,7 +536,7 @@ class SelectTests(unittest.TestCase):
         bridge.client.call.return_value = {"document": doc, "session": {"active": 0}}
         bridge.client.run.return_value = doc
         selection.bridge = bridge
-        from openfill_photocraft import selection as module
+        from roodini_photocraft import selection as module
 
         with unittest.mock.patch.object(module, "key_for", lambda index, d: "key"):
             message = selection.run(Mock(), {"key": "key", "operation": "replace", **params}, lambda *a: None, lambda: False, lambda: None)
@@ -571,7 +571,7 @@ class StartTests(unittest.TestCase):
     def started(self, params):
         import threading
 
-        from openfill_photocraft.service import JobState, Service
+        from roodini_photocraft.service import JobState, Service
 
         svc = Service.__new__(Service)
         svc.state = JobState()
@@ -600,7 +600,7 @@ class StartTests(unittest.TestCase):
         selection.bridge = Mock()
         doc = {"name": "doc", "width": SIZE[0], "height": SIZE[1], "revision": 1, "hasSelection": False}
         selection.bridge.client.call.return_value = {"document": doc, "session": {"active": 0}}
-        from openfill_photocraft import selection as module
+        from roodini_photocraft import selection as module
 
         with unittest.mock.patch.object(module, "key_for", lambda index, d: "key"):
             selection.validate({"action": "click", "key": "key", "point": [0.5, 0.5], "whole": True})
@@ -683,7 +683,7 @@ class AlongTheEdgeTests(unittest.TestCase):
                 self.assertGreater(self.run_complete(size, body, bags[0], skis, *bags[1:]), 0.95)   # and the bag
 
     def test_a_loose_ring_with_a_handle_still_brings_only_the_handle(self):
-        from openfill_photocraft.local_removal import grow_support
+        from roodini_photocraft.local_removal import grow_support
 
         size = (800, 600)
         square = matte((385, 285, 415, 315), size=size)

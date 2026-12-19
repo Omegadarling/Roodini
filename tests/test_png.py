@@ -3,7 +3,7 @@ import struct
 import unittest
 import zlib
 
-from openfill import png
+from roodini import png
 
 
 def _decode_idat(data: bytes) -> bytes:

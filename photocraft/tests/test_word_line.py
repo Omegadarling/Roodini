@@ -8,9 +8,9 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft.word_line import space_for_letters  # noqa: E402
+from roodini_photocraft.word_line import space_for_letters  # noqa: E402
 
 
 class LineTests(unittest.TestCase):

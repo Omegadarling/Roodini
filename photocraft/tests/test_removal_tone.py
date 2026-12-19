@@ -9,10 +9,10 @@ from types import SimpleNamespace
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import removal_check as checks
-    from openfill_photocraft.removal_tone import prefer_alternative
+    from roodini_photocraft import removal_check as checks
+    from roodini_photocraft.removal_tone import prefer_alternative
 finally:
     del sys.path[:3]
 

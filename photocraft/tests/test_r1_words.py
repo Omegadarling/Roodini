@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Words where people look: grey examples in empty boxes, tool hints, dark switched-off buttons that say why,
 and the cursor in the prompt after a toolbar click. Withdrawn Tk windows and the Canvas tests' in-memory editor."""
@@ -15,8 +15,8 @@ else:
 
 tk = canvas.tk
 event = canvas.event
-from openfill_photocraft import canvas_strip, tips, ui  # noqa: E402
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft import canvas_strip, tips, ui  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 
 TOOLS = {"generate": 180, "select": 300, "fill": 390, "remove": 600}  # x of each tool on the wide toolbar (Expand is
 # the fourth since round 4 #28, so Remove moved right)
@@ -166,7 +166,7 @@ class PlaceholderTests(Fixture):
         self.assertEqual(bar.prefs.get("prompts", []), history)
 
     def test_results_note_shows_an_example(self):
-        from openfill_photocraft import canvas_results
+        from roodini_photocraft import canvas_results
 
         self.service.layers = [SimpleNamespace(id=1, origin=SimpleNamespace(width=4, height=4), rgba=bytes(64),
                                                label="Method 1")]
@@ -227,7 +227,7 @@ class HintTests(Fixture):
         self.assertIn("With nothing typed", ui.tip_of(self.button(self.ws.main, "Select"), None))
 
     def test_no_file_name_bar_photocraft_shows_the_name(self):
-        # Round 3 #20: PhotoCraft's own tab says the file name, so OpenFill has no bar for it.
+        # Round 3 #20: PhotoCraft's own tab says the file name, so Roodini has no bar for it.
         name = "2026-12 Client campaign, second round, final retouch.pcraft"
         self.pc["document"] = dict(self.pc["document"], name=name)
         self.ws.sync()
@@ -330,7 +330,7 @@ class SwitchedOffTests(Fixture):
     def wait_for_results(self):
         self.service.layers = [SimpleNamespace(label="Edit")]
         self.service.state.snapshot.return_value.update(state="done", variations=["Edit"], variationSet=1, shown=0)
-        with patch("openfill_photocraft.canvas_results.threading.Thread"):
+        with patch("roodini_photocraft.canvas_results.threading.Thread"):
             self.ws.sync()
 
     def test_toolbar_says_why_while_results_wait_and_still_drags(self):
@@ -475,7 +475,7 @@ class CursorTests(Fixture):
         focus.assert_not_called()
 
     def test_focus_returning_to_the_card_is_put_back_in_the_box(self):
-        from openfill_photocraft.canvas_bar import _settle_focus
+        from roodini_photocraft.canvas_bar import _settle_focus
 
         ws = self.ws
         ws.navigate("fill")

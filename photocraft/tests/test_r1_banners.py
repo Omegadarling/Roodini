@@ -15,13 +15,13 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from openfill_photocraft import generate, generate_size  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
 from PIL import Image, ImageChops, ImageDraw  # noqa: E402
+from roodini_photocraft import generate, generate_size  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PhotoCraftBridge  # noqa: E402
 
-from openfill import geometry, workflow  # noqa: E402
-from openfill.app import App  # noqa: E402
-from openfill.backend import (  # noqa: E402
+from roodini import geometry, workflow  # noqa: E402
+from roodini.app import App  # noqa: E402
+from roodini.backend import (  # noqa: E402
     FLUX3_KLEIN_EDIT_TEMPLATE,
     H3_IMAGE_EDIT_TEMPLATE,
     IDEOGRAM46_TEMPLATE,
@@ -30,9 +30,9 @@ from openfill.backend import (  # noqa: E402
     GenerationResult,
     ModelSpec,
 )
-from openfill.config import Settings  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, IDEOGRAM46_INT8_ID  # noqa: E402
+from roodini.config import Settings  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, H3_IMAGE_ID, IDEOGRAM46_INT8_ID  # noqa: E402
 
 
 def spec(template, arch):
@@ -83,8 +83,8 @@ BEFORE = {
     "ideogram": [(3168, 800), (2048, 512), (2048, 512), (2048, 512), (2048, 512), (2112, 512), (2048, 512),
                  (800, 3168), (512, 2048), (512, 2048), (512, 2048)],
 }
-WIDE = "This area is very wide. OpenFill draws a 4:1 picture and crops it to fit."
-TALL = "This area is very tall. OpenFill draws a 1:4 picture and crops it to fit."
+WIDE = "This area is very wide. Roodini draws a 4:1 picture and crops it to fit."
+TALL = "This area is very tall. Roodini draws a 1:4 picture and crops it to fit."
 
 
 def ball(size, diameter):
@@ -196,7 +196,7 @@ class RatioTests(unittest.TestCase):
         self.assertEqual(workflow.txt2img_size(KLEIN, 3000, 200), (2048, 512))
 
     def test_only_the_photocraft_bridge_asks_for_the_crop(self):
-        from openfill_photocraft.bridge import PhotoCraftBridge
+        from roodini_photocraft.bridge import PhotoCraftBridge
 
         self.assertIs(PhotoCraftBridge.crops_long_boxes, True)
 
@@ -403,11 +403,11 @@ class GenerateCardTests(unittest.TestCase):
     """The Canvas Generate card on a withdrawn Tk window, with a pretend editor."""
 
     def setUp(self):
-        from openfill_photocraft import scale, ui
-        from openfill_photocraft.bar import Bar
-        from openfill_photocraft.engine_routes import EngineRoutes
-        from openfill_photocraft.references import ReferenceImages
-        from openfill_photocraft.service import TEXTURE_REMOVAL
+        from roodini_photocraft import scale, ui
+        from roodini_photocraft.bar import Bar
+        from roodini_photocraft.engine_routes import EngineRoutes
+        from roodini_photocraft.references import ReferenceImages
+        from roodini_photocraft.service import TEXTURE_REMOVAL
 
         self.ui = ui
         self.addCleanup(self.free_widgets)
@@ -418,7 +418,7 @@ class GenerateCardTests(unittest.TestCase):
         (folder / "bar.json").write_text(prefs, encoding="utf-8")
         service = self.service = Mock()
         service.app.settings = Settings(remote_fibo=True, active_model="test")
-        service.app.paths.config = folder / "openfill/config.json"
+        service.app.paths.config = folder / "roodini/config.json"
         service.app.source_label.return_value = "Studio"
         service.routes = EngineRoutes(service.app, folder)
         service.app_for.side_effect = service.routes.app_for
@@ -468,11 +468,11 @@ class GenerateCardTests(unittest.TestCase):
 
         stub("tkinter.Tk", side_effect=hidden)
         stub("tkinter.Wm.deiconify")
-        stub("openfill_photocraft.bar.Refresher", return_value=refresher)
-        stub("openfill_photocraft.canvas_expand._thumbnail", side_effect=lambda _svc, _key, done: done(None))
-        stub("openfill_photocraft.ui.message")
-        stub("openfill_photocraft.canvas_bar.work_area", side_effect=lambda r: r)
-        self.tether = stub("openfill_photocraft.tether.Tether").return_value
+        stub("roodini_photocraft.bar.Refresher", return_value=refresher)
+        stub("roodini_photocraft.canvas_expand._thumbnail", side_effect=lambda _svc, _key, done: done(None))
+        stub("roodini_photocraft.ui.message")
+        stub("roodini_photocraft.canvas_bar.work_area", side_effect=lambda r: r)
+        self.tether = stub("roodini_photocraft.tether.Tether").return_value
         self.tether.available, self.tether.hwnd = True, 123
         self.tether.attach.return_value = True
         self.tether.rect.return_value = (0, 0, 1920, 1080)

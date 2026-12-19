@@ -5,9 +5,9 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock
 
-from openfill import png, workflow
-from openfill.backend import GenerationCancelled, InpaintRequest, ModelSpec, WorkflowRejected, edit_reference_options
-from openfill.backends.comfy import ComfyBackend
+from roodini import png, workflow
+from roodini.backend import GenerationCancelled, InpaintRequest, ModelSpec, WorkflowRejected, edit_reference_options
+from roodini.backends.comfy import ComfyBackend
 
 
 def rgb(color: bytes) -> bytes:

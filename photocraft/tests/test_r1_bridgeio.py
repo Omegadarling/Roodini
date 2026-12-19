@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What passes between OpenFill and PhotoCraft as files, on an in-memory PhotoCraft (no editor, no engine).
+"""What passes between Roodini and PhotoCraft as files, on an in-memory PhotoCraft (no editor, no engine).
 
-- Recent Files: the helper pictures OpenFill opens take a few fixed names, so PhotoCraft's Recent Files list keeps the
+- Recent Files: the helper pictures Roodini opens take a few fixed names, so PhotoCraft's Recent Files list keeps the
   artist's own files; two open tabs never share a name, and a second try of one prompt gets a name of its own.
 - 16 bit: a 16-bit document's selection and grey picture arrive scaled to 8 bits, not cut off, so soft edges stay soft
   and greys stay grey.
@@ -26,9 +26,9 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from openfill_photocraft import bridge as bridge_module  # noqa: E402
-from openfill_photocraft import canvas_batch  # noqa: E402
-from openfill_photocraft.bridge import (  # noqa: E402
+from roodini_photocraft import bridge as bridge_module  # noqa: E402
+from roodini_photocraft import canvas_batch  # noqa: E402
+from roodini_photocraft.bridge import (  # noqa: E402
     CONVERTED,
     HELPER_NAMES,
     NO_LAYERS,
@@ -38,13 +38,13 @@ from openfill_photocraft.bridge import (  # noqa: E402
     eight_bit,
     helper_tab,
 )
-from openfill_photocraft.menu import SCRATCH_NAME, Watcher  # noqa: E402
-from openfill_photocraft.selection import Selection, key_for  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft.menu import SCRATCH_NAME, Watcher  # noqa: E402
+from roodini_photocraft.selection import Selection, key_for  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.app import UnsupportedImage  # noqa: E402
-from openfill.backend import describe_error  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
+from roodini.app import UnsupportedImage  # noqa: E402
+from roodini.backend import describe_error  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
 
 SIZE = (64, 48)
 IDS = itertools.count(1000)
@@ -387,13 +387,13 @@ class ColourModeTests(BridgeCase):
 
     def service(self, mode):
         pc, bridge = self.rig(mode=mode, selection=soft_selection())
-        module = "openfill_photocraft.service."
+        module = "roodini_photocraft.service."
         with patch(module + "App"), patch(module + "EngineRoutes"), patch(module + "process_name"):
             svc = Service(pc, bridge)
         return pc, bridge, svc
 
     def test_a_removal_on_an_indexed_picture_stops_before_any_work(self):
-        from openfill_photocraft.removal_advice import TEXTURE_REMOVAL
+        from roodini_photocraft.removal_advice import TEXTURE_REMOVAL
 
         pc, _bridge, svc = self.service("Indexed")
         svc.state = JobState(kind="fill", state="running")
@@ -422,9 +422,9 @@ class HelperNameTests(BridgeCase):
         pc, bridge = self.rig()
         for _ in range(3):
             index, _layer = bridge._open(self.picture(), "layer")
-            self.assertEqual(pc.docs[index].name, "OpenFill layer.png")
+            self.assertEqual(pc.docs[index].name, "Roodini layer.png")
             bridge._close(index)
-        self.assertEqual(pc.opened, ["OpenFill layer.png"] * 3)
+        self.assertEqual(pc.opened, ["Roodini layer.png"] * 3)
         self.assertEqual(len(pc.recent), 1)
         self.assertEqual(self.leftovers(), [])
 
@@ -433,36 +433,36 @@ class HelperNameTests(BridgeCase):
         first, _ = bridge._open(self.picture(), "layer")
         second, _ = bridge._open(self.picture(), "layer")
         mask, _ = bridge._open(self.picture(), "mask")
-        self.assertEqual(pc.names(), ["photo.png", "OpenFill layer.png", "OpenFill layer 2.png", "OpenFill mask.png"])
+        self.assertEqual(pc.names(), ["photo.png", "Roodini layer.png", "Roodini layer 2.png", "Roodini mask.png"])
         for index in sorted((first, second, mask), reverse=True):
             bridge._close(index)
         bridge._open(self.picture(), "layer")
-        self.assertEqual(pc.opened[-1], "OpenFill layer.png")  # the lowest free one again
+        self.assertEqual(pc.opened[-1], "Roodini layer.png")  # the lowest free one again
         self.assertEqual(pc.clashes, [])
 
     def test_a_name_another_tab_has_is_left_to_it(self):
         pc, bridge = self.rig()
-        pc.add(Doc("OpenFill layer.png", self.picture()))   # the artist opened a file of that name
-        pc.add(Doc("openfill LAYER 2.png", self.picture()))  # and one that differs only in case
+        pc.add(Doc("Roodini layer.png", self.picture()))   # the artist opened a file of that name
+        pc.add(Doc("roodini LAYER 2.png", self.picture()))  # and one that differs only in case
         index, _ = bridge._open(self.picture(), "layer")
-        self.assertEqual(pc.docs[index].name, "OpenFill layer 3.png")
+        self.assertEqual(pc.docs[index].name, "Roodini layer 3.png")
         self.assertEqual(pc.clashes, [])
 
     def test_a_file_left_behind_is_skipped_and_kept(self):
         pc, bridge = self.rig()
-        left = self.root / "exchange" / "OpenFill mask.png"
+        left = self.root / "exchange" / "Roodini mask.png"
         left.write_bytes(b"left behind")
         index, _ = bridge._open(self.picture(), "mask")
-        self.assertEqual(pc.docs[index].name, "OpenFill mask 2.png")
+        self.assertEqual(pc.docs[index].name, "Roodini mask 2.png")
         self.assertEqual(left.read_bytes(), b"left behind")
 
     def test_when_every_fixed_name_is_taken_a_one_off_name_is_used(self):
         pc, bridge = self.rig()
         for number in range(1, HELPER_NAMES + 1):
-            pc.add(Doc("OpenFill layer.png" if number == 1 else f"OpenFill layer {number}.png", self.picture()))
+            pc.add(Doc("Roodini layer.png" if number == 1 else f"Roodini layer {number}.png", self.picture()))
         index, _ = bridge._open(self.picture(), "layer")
         name = pc.docs[index].name
-        self.assertRegex(name, r"^OpenFill layer \d+-\d+\.png$")
+        self.assertRegex(name, r"^Roodini layer \d+-\d+\.png$")
         self.assertTrue(helper_tab(name, "layer") and SCRATCH_NAME.fullmatch(name))
         self.assertEqual(pc.clashes, [])
 
@@ -501,7 +501,7 @@ class HelperNameTests(BridgeCase):
         first.join(10)
         second.join(10)
         self.assertEqual(errors, [])
-        self.assertEqual(pc.opened, ["OpenFill layer.png", "OpenFill layer 2.png"])
+        self.assertEqual(pc.opened, ["Roodini layer.png", "Roodini layer 2.png"])
         self.assertEqual(pc.clashes, [])
 
     def layers(self, count, image):
@@ -526,8 +526,8 @@ class HelperNameTests(BridgeCase):
             index, _layer = bridge._open(guide, "mask")  # Select's import of a refined mask
             bridge._close(index)
         helpers = sorted(Path(entry).name for entry in pc.recent if entry not in own)
-        self.assertEqual(helpers, ["openfill layer 2.png", "openfill layer.png", "openfill mask 2.png",
-                                   "openfill mask.png"])
+        self.assertEqual(helpers, ["roodini layer 2.png", "roodini layer.png", "roodini mask 2.png",
+                                   "roodini mask.png"])
         self.assertEqual([entry for entry in pc.recent if entry in own], own)  # the artist's files are all still there
         self.assertGreater(len(pc.opened), 40)
         self.assertEqual(pc.clashes, [])
@@ -562,7 +562,7 @@ class HelperNameTests(BridgeCase):
 
 class SelectImportTests(unittest.TestCase):
     def apply(self, open_tabs, opened):
-        from openfill_photocraft import canvas_select
+        from roodini_photocraft import canvas_select
 
         service = Mock()
         service._operation_lock = threading.Lock()

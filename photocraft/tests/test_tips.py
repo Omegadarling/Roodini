@@ -8,13 +8,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import tips, ui  # noqa: E402
-from openfill_photocraft.removal_advice import AUTO, SCENE_PLACEHOLDER, TEXTURE_REMOVAL, removal_scenes  # noqa: E402
-from openfill_photocraft.removal_plan import AUTO_REMOVAL, FAMILIES  # noqa: E402
+from roodini_photocraft import tips, ui  # noqa: E402
+from roodini_photocraft.removal_advice import AUTO, SCENE_PLACEHOLDER, TEXTURE_REMOVAL, removal_scenes  # noqa: E402
+from roodini_photocraft.removal_plan import AUTO_REMOVAL, FAMILIES  # noqa: E402
 
-from openfill import catalog, remote_models  # noqa: E402
+from roodini import catalog, remote_models  # noqa: E402
 
 PAGE = Path(tips.__file__).with_name("static") / "index.html"
 REMOTE_IDS = [value for name, value in vars(remote_models).items() if name.endswith("_ID") and isinstance(value, str)]
@@ -73,7 +73,7 @@ class TipTextTests(unittest.TestCase):
         self.assertTrue(tips.scene_tip(lettering["scene"], lettering).startswith("Picks no method"))
 
     def test_in_generate_a_models_tip_is_about_drawing_not_editing(self):
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
         can = [
             remote_models.FLUX3_KLEIN_ID,
@@ -105,8 +105,8 @@ class TipTextTests(unittest.TestCase):
         # The steps each tip names are the ones the app runs the model with: asked of the sampler, not written twice.
         from types import SimpleNamespace
 
-        from openfill.app import App
-        from openfill.backend import (
+        from roodini.app import App
+        from roodini.backend import (
             FLUX3_KLEIN_EDIT_TEMPLATE,
             H3_IMAGE_EDIT_TEMPLATE,
             IDEOGRAM46_TEMPLATE,
@@ -174,7 +174,7 @@ class TipTextTests(unittest.TestCase):
         self.assertIn("pick one", tips.CONTROLS["variations"])
         self.assertNotIn("pick", tips.CONTROLS["variations.generate"])
         self.assertIn("Layers panel", tips.CONTROLS["variations.generate"])
-        from openfill_photocraft import generate
+        from roodini_photocraft import generate
 
         self.assertEqual(tips.page()["generateNone"], [generate.NO_MODELS_TITLE, generate.NO_MODELS])
         self.assertIn("Manage Models", generate.NO_MODELS)  # the managed engine: what to do next
@@ -209,7 +209,7 @@ class BrowserViewTests(unittest.TestCase):
             self.assertIn(f"go.{mode}", tips.CONTROLS)
 
     def test_every_mode_and_tool_the_page_offers_has_a_mode_and_go_tip(self):
-        from openfill_photocraft.bar import EDIT_TOOLS, TABS
+        from roodini_photocraft.bar import EDIT_TOOLS, TABS
 
         modes = set(re.findall(r'data-mode="([^"$]+)"', self.html)) | {key for key, _label in TABS}
         tools = set(re.findall(r'data-tool="([^"$]+)"', self.html)) | {key for key, _label in EDIT_TOOLS}
@@ -228,7 +228,7 @@ class ServedTipTests(unittest.TestCase):
         import urllib.request
         from unittest.mock import Mock
 
-        from openfill_photocraft.web import Api, serve
+        from roodini_photocraft.web import Api, serve
 
         api = Api(Mock())
         rows = [

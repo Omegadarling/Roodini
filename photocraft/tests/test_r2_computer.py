@@ -23,22 +23,22 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
-from openfill_photocraft import comfy_connection  # noqa: E402
-from openfill_photocraft import service as service_module  # noqa: E402
-from openfill_photocraft.references import ReferenceImages  # noqa: E402
-from openfill_photocraft.service import TEXTURE_REMOVAL, JobState, Service  # noqa: E402
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
+from roodini_photocraft import comfy_connection  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
+from roodini_photocraft.references import ReferenceImages  # noqa: E402
+from roodini_photocraft.service import TEXTURE_REMOVAL, JobState, Service  # noqa: E402
 
-from openfill import comfy_api  # noqa: E402
-from openfill.backend import BackendUnavailable, HealthStatus  # noqa: E402
-from openfill.backends.comfy import ComfyBackend  # noqa: E402
-from openfill.comfy_api import ComfyApiError, ComfyClient  # noqa: E402
-from openfill.config import Paths, Settings  # noqa: E402
-from openfill.remote_models import RemoteModels  # noqa: E402
-from openfill.sources import Source, new_source  # noqa: E402
+from roodini import comfy_api  # noqa: E402
+from roodini.backend import BackendUnavailable, HealthStatus  # noqa: E402
+from roodini.backends.comfy import ComfyBackend  # noqa: E402
+from roodini.comfy_api import ComfyApiError, ComfyClient  # noqa: E402
+from roodini.config import Paths, Settings  # noqa: E402
+from roodini.remote_models import RemoteModels  # noqa: E402
+from roodini.sources import Source, new_source  # noqa: E402
 
 try:
-    from openfill_photocraft import engine_link
+    from roodini_photocraft import engine_link
 except ImportError:  # the code before round 2: each test then fails on its own, for its own reason
     engine_link = None
 CONNECTING, NOT_ANSWERING, READY = "connecting", "not answering", "ready"
@@ -221,7 +221,7 @@ class LinkTests(Clean):
         self.fail(link, "refused", 2.5)
         self.assertEqual(link.state(), NOT_ANSWERING)
         self.assertTrue(link.dead())  # a clear stop ends a waiting job early
-        self.assertEqual(link.sentence(), "ComfyUI is not running on Studio. Start it there, and OpenFill connects "
+        self.assertEqual(link.sentence(), "ComfyUI is not running on Studio. Start it there, and Roodini connects "
                                           "by itself.")
 
     def test_timeouts_need_ten_seconds_and_never_end_a_job(self):
@@ -233,7 +233,7 @@ class LinkTests(Clean):
         self.assertEqual(link.state(), NOT_ANSWERING)
         self.assertFalse(link.dead())  # the job keeps waiting: a result may still come
         self.assertEqual(link.sentence(), "Studio does not answer. It may be busy, asleep or off the network. "
-                                          "OpenFill keeps trying.")
+                                          "Roodini keeps trying.")
         self.assertGreaterEqual(link.quiet(), 10)
 
     def test_failure_started_before_an_answer_is_ignored(self):
@@ -271,13 +271,13 @@ class LinkTests(Clean):
         self.assertEqual(link.state(), NOT_ANSWERING)
         self.assertFalse(link.dead())
         self.assertEqual(link.cause(), "unreachable")
-        self.assertIn("OpenFill cannot reach Studio", link.sentence())
+        self.assertIn("Roodini cannot reach Studio", link.sentence())
         closed = engine_link.link_for("http://127.0.0.1:18504", "Desk", tunnelled=True)
         closed.seen(True, "", self.clock.now)
         self.fail(closed, "closed", 0.5)  # the tunnel listens, ComfyUI behind it is off
         self.fail(closed, "closed", 3.5)
         self.assertTrue(closed.dead())
-        self.assertEqual(closed.sentence(), "ComfyUI is not running on Desk. Start it there, and OpenFill connects "
+        self.assertEqual(closed.sentence(), "ComfyUI is not running on Desk. Start it there, and Roodini connects "
                                             "by itself.")
 
     def test_episode_counts_each_outage_once_with_a_minute_of_ready_between(self):
@@ -304,10 +304,10 @@ class LinkTests(Clean):
     def test_sentences_name_the_computer_and_cause(self):
         comfy_connection._OUTCOMES[URL] = {"started": self.clock.now, "ended": self.clock.now + 1, "ok": False, "cause": ""}
         link = self.link()
-        for cause, words in (("port-taken", "Another program is using the connection OpenFill needs for Studio."),
+        for cause, words in (("port-taken", "Another program is using the connection Roodini needs for Studio."),
                              ("unreachable", "(a VPN can block it), then press Try again."),
                              ("slow", "Studio does not answer."),
-                             ("comfyui-off", "Start it there, and OpenFill connects by itself.")):
+                             ("comfyui-off", "Start it there, and Roodini connects by itself.")):
             with self.subTest(cause=cause):
                 comfy_connection._OUTCOMES[URL]["cause"] = cause
                 self.assertEqual(link.state(), NOT_ANSWERING)
@@ -432,7 +432,7 @@ class TunnelTests(Clean):
         launch, err = self.connect(TUNNEL, "closed", Mock(), occupied=0)
         ours.terminate.assert_not_called()
         launch.assert_not_called()
-        self.assertEqual(str(err), "ComfyUI is not running on Studio. Start it there, and OpenFill connects by itself.")
+        self.assertEqual(str(err), "ComfyUI is not running on Studio. Start it there, and Roodini connects by itself.")
 
     def test_direct_address_refusal_is_comfyui_off(self):
         launch, _err = self.connect(DIRECT, "refused")
@@ -510,7 +510,7 @@ class ServiceTests(Clean):
         fail_attempt(link)
         with self.assertRaises(RuntimeError) as caught:
             svc.start("fill", {"remove": True, "removal": "flux3-remove", "variations": 1})
-        self.assertEqual(str(caught.exception), "ComfyUI is not running on Studio. Start it there, and OpenFill "
+        self.assertEqual(str(caught.exception), "ComfyUI is not running on Studio. Start it there, and Roodini "
                                                 "connects by itself.")
         self.assertIsNone(svc._thread)
         svc.start("fill", {"remove": True, "removal": TEXTURE_REMOVAL, "variations": 1})
@@ -594,7 +594,7 @@ class StopLoop(Exception):
 
 class RefresherTests(Clean):
     def refresher(self, app, inventories):
-        from openfill_photocraft.bar import Refresher
+        from roodini_photocraft.bar import Refresher
 
         refresher = Refresher.__new__(Refresher)
         refresher.service = SimpleNamespace(app_for=lambda mode: app, app=app)
@@ -622,7 +622,7 @@ class RefresherTests(Clean):
         self.assertIn("Studio", kept["error"])
 
     def test_probes_skip_tunnels_never_opened(self):
-        from openfill_photocraft.bar import Refresher
+        from roodini_photocraft.bar import Refresher
 
         tunnel = engine_link.link_for(TUNNEL.url, "Studio", tunnelled=True)
         self.assertTrue(Refresher._may_probe(engine_link.link_for(URL, "Desk")))
@@ -789,12 +789,12 @@ class StartupTests(Clean):
         return io_, server
 
     def test_app_start_never_contacts_a_remote_engine(self):
-        from openfill.app import App
+        from roodini.app import App
 
         io_, _server = self.profile()
         # The public RemoteModels asks whether the computer answers before it reads its models: here it does.
-        with patch("openfill.remote_models.discover", return_value=[entry()]) as discover, \
-                patch.object(ComfyClient, "is_alive", return_value=True), patch("openfill.app.get_logger"):
+        with patch("roodini.remote_models.discover", return_value=[entry()]) as discover, \
+                patch.object(ComfyClient, "is_alive", return_value=True), patch("roodini.app.get_logger"):
             app = App(io=io_, runner_cls=Mock())
             discover.assert_not_called()
             self.assertEqual(app.catalog, [])
@@ -802,17 +802,17 @@ class StartupTests(Clean):
             discover.assert_called_once()
 
     def test_set_active_reads_the_models_first(self):
-        from openfill.app import App
+        from roodini.app import App
 
         io_, _server = self.profile()
-        with patch("openfill.remote_models.discover", return_value=[entry()]), \
-                patch.object(ComfyClient, "is_alive", return_value=True), patch("openfill.app.get_logger"):
+        with patch("roodini.remote_models.discover", return_value=[entry()]), \
+                patch.object(ComfyClient, "is_alive", return_value=True), patch("roodini.app.get_logger"):
             app = App(io=io_, runner_cls=Mock())
             self.assertEqual(app.set_active("studio-model").id, "studio-model")
 
     def test_non_forced_refresh_never_waits_behind_a_running_look(self):
         models = RemoteModels("http://studio:8188", client=Mock(), source_label="Studio")
-        with patch("openfill.remote_models.discover", return_value=[entry("first")]):
+        with patch("roodini.remote_models.discover", return_value=[entry("first")]):
             models.refresh()
         models.checked -= 20  # the cache ran out
         entered, gate = threading.Event(), threading.Event()
@@ -822,7 +822,7 @@ class StartupTests(Clean):
             gate.wait(2)
             return [entry("second")]
 
-        with patch("openfill.remote_models.discover", side_effect=slow):
+        with patch("roodini.remote_models.discover", side_effect=slow):
             look = threading.Thread(target=models.refresh, kwargs={"force": True})
             look.start()
             self.assertTrue(entered.wait(2))
@@ -834,7 +834,7 @@ class StartupTests(Clean):
         self.assertEqual([e.id for e in models.refresh()], ["second"])
 
     def test_routed_first_connection_runs_outside_the_source_lock(self):
-        from openfill_photocraft.engine_routes import RoutedApp
+        from roodini_photocraft.engine_routes import RoutedApp
 
         base = Mock()
         base.settings = Settings(remote_fibo=True)
@@ -866,7 +866,7 @@ class StartupTests(Clean):
             worker.join(2)
 
     def main(self, running=None):
-        from openfill_photocraft import __main__ as start
+        from roodini_photocraft import __main__ as start
 
         _io, _server = self.profile()
         (self.folder / "control.token").write_text("token", encoding="utf-8")
@@ -894,7 +894,7 @@ class StartupTests(Clean):
                 patch.object(start, "plain_photocraft_running", return_value=False), \
                 patch.object(start, "launch", side_effect=lambda *a, **k: events.append(("launch", None)) or process), \
                 patch.object(start, "ControlClient"), patch.object(start, "PhotoCraftBridge", side_effect=Stop), \
-                patch("openfill_photocraft.comfy_connection.ensure_connection", side_effect=connect), \
+                patch("roodini_photocraft.comfy_connection.ensure_connection", side_effect=connect), \
                 patch("sys.stdout", new=TTY()):
             try:
                 start.main([])
@@ -910,7 +910,7 @@ class StartupTests(Clean):
         while ("connected", None) not in events and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertEqual(events[0], ("launch", None))
-        self.assertEqual(events[1], ("connect", "OpenFill first connection"))
+        self.assertEqual(events[1], ("connect", "Roodini first connection"))
 
     def test_hand_over_still_happens_before_any_tunnel(self):
         events, hand_over = self.main(running={"pid": 1, "base": "http://127.0.0.1:1", "key": "k"})
@@ -975,7 +975,7 @@ class CanvasComputerTests(Clean):
         self.ws.sync()
         state = self.ws.strips["engine"].state
         self.assertEqual(state.status, "not answering")
-        self.assertEqual(state.engine_tip, "ComfyUI is not running on Studio. Start it there, and OpenFill connects "
+        self.assertEqual(state.engine_tip, "ComfyUI is not running on Studio. Start it there, and Roodini connects "
                                            "by itself. Click to reconnect or choose another computer.")
 
     def test_engine_strip_draws_name_and_words_inside_its_width(self):
@@ -1052,7 +1052,7 @@ class CanvasComputerTests(Clean):
         self.service.connecting.return_value = "Studio"
         self.assertTrue(self.ws.navigate("generate"))
         self.assertEqual(self.ws.mode, "generate")
-        from openfill_photocraft import canvas_dropdown
+        from roodini_photocraft import canvas_dropdown
 
         canvas_dropdown.show(self.ws, self.ws.strips["engine"].cv, "engine")
         self.assertEqual(self.notices[-1], "Connecting to Studio. One moment.")
@@ -1102,7 +1102,7 @@ class CanvasComputerTests(Clean):
         self.bar._fill_models()
         self.assertEqual(self.bar._advice.get("status"), "offline")
         self.assertTrue(self.bar.go.disabled)
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
         self.assertEqual(display.count, "Studio is not answering")
@@ -1127,7 +1127,7 @@ class CanvasComputerTests(Clean):
         self.bar._fill_models()
         self.assertEqual(self.bar.model_choice.get(), "FLUX 3 Image Klein")
         self.assertTrue(self.bar.go.disabled)
-        from openfill_photocraft import canvas_bar
+        from roodini_photocraft import canvas_bar
 
         display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
         self.assertEqual(display.count, "Not on Studio · choose a method")
@@ -1146,7 +1146,7 @@ class CanvasComputerTests(Clean):
         self.down()
         self.ws.navigate("fill")
         self.ws.sync()
-        sentence = "ComfyUI is not running on Studio. Start it there, and OpenFill connects by itself."
+        sentence = "ComfyUI is not running on Studio. Start it there, and Roodini connects by itself."
         self.assertTrue(any(text.startswith("ComfyUI is not running on Studio") for text in self.texts(self.ws.main)))
         self.ws.submit()
         self.assertEqual(self.notices[-1], sentence)
@@ -1160,8 +1160,8 @@ class CanvasComputerTests(Clean):
 class EngineCardTests(Clean):
     def setUp(self):
         super().setUp()
-        from openfill_photocraft import canvas_engine as ce
-        from openfill_photocraft import ui
+        from roodini_photocraft import canvas_engine as ce
+        from roodini_photocraft import ui
 
         self.ce, self.ui = ce, ui
         try:
@@ -1219,7 +1219,7 @@ class EngineCardTests(Clean):
         self.ce.reconnect(self.card)
         texts = self.texts()
         self.assertIn("Studio is not answering", texts)
-        self.assertIn("ComfyUI is not running on Studio. Start it there, and OpenFill connects by itself.", texts)
+        self.assertIn("ComfyUI is not running on Studio. Start it there, and Roodini connects by itself.", texts)
         self.assertFalse(any("stopped. Nothing was changed" in t for t in texts))
         for child in self.card.body.winfo_children():
             child.destroy()
@@ -1260,7 +1260,7 @@ class EngineCardTests(Clean):
             commands["Check connection"]()
             thread.call_args.kwargs["target"]()
         self.ws.notice.assert_called_once_with(
-            "OpenFill is busy with the picture. Try again in a moment. Still using Studio.")
+            "Roodini is busy with the picture. Try again in a moment. Still using Studio.")
 
     def test_menu_marks_reconnect_item_and_failed_switch(self):
         self.link.seen(True, "", time.monotonic())
@@ -1289,15 +1289,15 @@ class EngineCardTests(Clean):
         refuse(self.link)
         fail_attempt(self.link)
         self.ce.engine(self.card)
-        self.assertIn("ComfyUI is not running on Studio. Start it there, and OpenFill connects by itself.",
+        self.assertIn("ComfyUI is not running on Studio. Start it there, and Roodini connects by itself.",
                       self.texts())
 
 
 @unittest.skipIf(tk is None, "Tk not installed")
 class LayoutTests(unittest.TestCase):
     def test_wider_computer_bar_still_fits_at_1160_and_1920(self):
-        from openfill_photocraft import canvas_layout
-        from openfill_photocraft.canvas_bar import visible_sizes
+        from roodini_photocraft import canvas_layout
+        from roodini_photocraft.canvas_bar import visible_sizes
 
         pc = {"document": {"name": "Lake.pcraft"}, "selection": [0, 0, 10, 10]}
         for width, height in ((1160, 675), (1920, 1080)):
@@ -1309,8 +1309,8 @@ class LayoutTests(unittest.TestCase):
 
 class WordsTests(Clean):
     def test_status_tip_and_browser_state(self):
-        from openfill_photocraft.tips import CONTROLS
-        from openfill_photocraft.web import Api
+        from roodini_photocraft.tips import CONTROLS
+        from roodini_photocraft.web import Api
 
         self.assertEqual(CONTROLS["status"], "The computer that runs this tool: ready, connecting or not answering. "
                                              "Click it for the other computers.")

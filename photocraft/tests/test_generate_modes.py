@@ -8,16 +8,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from openfill_photocraft import generate
-from openfill_photocraft.engine_routes import RoutedSettings
-from openfill_photocraft.references import ReferenceImages
-from openfill_photocraft.web import Api
+from roodini_photocraft import generate
+from roodini_photocraft.engine_routes import RoutedSettings
+from roodini_photocraft.references import ReferenceImages
+from roodini_photocraft.web import Api
 from test_generate_service import BODY, service
 
-from openfill import png
-from openfill.backend import FLUX3_KLEIN_EDIT_TEMPLATE, QWEN21_EDIT_TEMPLATE
-from openfill.config import Settings, model_visible, supported_modes
-from openfill.remote_models import FLUX3_KLEIN_ID, QWEN21_FULL_ID
+from roodini import png
+from roodini.backend import FLUX3_KLEIN_EDIT_TEMPLATE, QWEN21_EDIT_TEMPLATE
+from roodini.config import Settings, model_visible, supported_modes
+from roodini.remote_models import FLUX3_KLEIN_ID, QWEN21_FULL_ID
 
 
 class VisibilityTests(unittest.TestCase):
@@ -125,7 +125,7 @@ class AttachmentTests(unittest.TestCase):
             SimpleNamespace(id=QWEN21_FULL_ID, template=QWEN21_EDIT_TEMPLATE),
         ]
         references = (b"ref",) * count
-        with patch("openfill_photocraft.cloud_jobs.generation") as cloud:
+        with patch("roodini_photocraft.cloud_jobs.generation") as cloud:
             self.svc._job("generate", dict(BODY, model=generate.AUTO, _reference_images=references))
             cloud.assert_not_called()
         return self.svc.app.text_to_image

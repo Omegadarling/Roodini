@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
-    from openfill_photocraft import control
-    from openfill_photocraft.layer_steps import LayerSteps
+    from roodini_photocraft import control
+    from roodini_photocraft.layer_steps import LayerSteps
 finally:
     del sys.path[:3]
 

@@ -11,14 +11,14 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import edit_check, edit_plan  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.service import JobState, Service  # noqa: E402
+from roodini_photocraft import edit_check, edit_plan  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.service import JobState, Service  # noqa: E402
 
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
 
 PROMPT = "Replace the box with a striped suitcase."
 MODELS = (TURBO_ID, QWEN21_LIGHTNING_ID)

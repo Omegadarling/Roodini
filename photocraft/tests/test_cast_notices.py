@@ -7,14 +7,14 @@ from pathlib import Path
 from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import cast  # noqa: E402
-from openfill_photocraft.service import CAST_MISSED, _missed  # noqa: E402
-from openfill_photocraft.wevisone import EngineBusy, EngineNotRunning  # noqa: E402
+from roodini_photocraft import cast  # noqa: E402
+from roodini_photocraft.service import CAST_MISSED, _missed  # noqa: E402
+from roodini_photocraft.wevisone import EngineBusy, EngineNotRunning  # noqa: E402
 
-from openfill.backend import BackendUnavailable  # noqa: E402
-from openfill.comfy_api import ComfyApiError, ComfyExecutionError  # noqa: E402
+from roodini.backend import BackendUnavailable  # noqa: E402
+from roodini.comfy_api import ComfyApiError, ComfyExecutionError  # noqa: E402
 
 # What ComfyClient raises when the engine's port refuses the connection (ComfyClient._request), on Windows and on Linux.
 WINDOWS_REFUSAL = ("POST /upload/image failed: <urlopen error [WinError 10061] No connection could be made because the "
@@ -72,7 +72,7 @@ class Fakes:
         from types import SimpleNamespace
         from unittest.mock import Mock
 
-        from openfill_photocraft.service import JobState, Service
+        from roodini_photocraft.service import JobState, Service
 
         svc = Service.__new__(Service)
         svc.state = JobState(state="running")
@@ -116,8 +116,8 @@ class RimStepTests(Fakes, unittest.TestCase):
     """Remove also takes the object's edge and contact shadow just outside the selection (``rim``)."""
 
     def test_the_edge_left_outside_the_selection_goes_too_and_the_artist_is_told(self):
-        from openfill_photocraft.bridge import PCImage
-        from openfill_photocraft.service import RIM_WORDS
+        from roodini_photocraft.bridge import PCImage
+        from roodini_photocraft.service import RIM_WORDS
 
         picture, chosen = self.plate()
         svc = self.service(picture, chosen)
@@ -130,7 +130,7 @@ class RimStepTests(Fakes, unittest.TestCase):
         self.assertEqual(svc.state.notices, [cast.notice(RIM_WORDS)])
 
     def test_unticked_nothing_beyond_the_selection_is_taken(self):
-        from openfill_photocraft.bridge import PCImage
+        from roodini_photocraft.bridge import PCImage
 
         picture, chosen = self.plate()
         svc = self.service(picture, chosen)
@@ -142,8 +142,8 @@ class RimStepTests(Fakes, unittest.TestCase):
     def test_a_failure_in_the_rim_step_never_fails_the_removal(self):
         from unittest.mock import patch
 
-        from openfill_photocraft import rim
-        from openfill_photocraft.bridge import PCImage
+        from roodini_photocraft import rim
+        from roodini_photocraft.bridge import PCImage
 
         picture, chosen = self.plate()
         svc = self.service(picture, chosen)
@@ -155,8 +155,8 @@ class RimStepTests(Fakes, unittest.TestCase):
     def test_a_skipped_shadow_look_up_is_still_told_and_the_rim_says_only_what_it_took(self):
         # The rim step still takes the shaded edge, but the object's shadow was never looked for: the artist hears both,
         # and nothing that reads as if the shadow had been handled.
-        from openfill_photocraft.bridge import PCImage
-        from openfill_photocraft.service import RIM_ONLY_WORDS, RIM_WORDS
+        from roodini_photocraft.bridge import PCImage
+        from roodini_photocraft.service import RIM_ONLY_WORDS, RIM_WORDS
 
         for problem, why in ((EngineNotRunning("No engine is running at http://127.0.0.1:8000."), "off"),
                              (EngineBusy("ComfyUI is not answering at http://127.0.0.1:8000."), "busy"),
@@ -174,8 +174,8 @@ class RimStepTests(Fakes, unittest.TestCase):
 
     def test_a_look_up_the_engine_answered_with_its_own_error_keeps_the_rims_words(self):
         # Not the artist's concern (no CAST_MISSED), so the rim's notice is as before.
-        from openfill_photocraft.bridge import PCImage
-        from openfill_photocraft.service import RIM_WORDS
+        from roodini_photocraft.bridge import PCImage
+        from roodini_photocraft.service import RIM_WORDS
 
         picture, chosen = self.plate()
         svc = self.service(picture, chosen, fail=ComfyApiError("POST /prompt -> HTTP 400: invalid prompt", 400))
@@ -191,7 +191,7 @@ class StartTests(Fakes, unittest.TestCase):
     def removal(self, how, select_app=None, installed=(), hidden=()):
         from types import SimpleNamespace
 
-        from openfill_photocraft.bridge import PCImage
+        from roodini_photocraft.bridge import PCImage
 
         picture, chosen = self.plate()
         svc = self.service(picture, chosen)
@@ -212,7 +212,7 @@ class StartTests(Fakes, unittest.TestCase):
         svc.app_for.assert_called_once_with("select")
 
     def test_local_needs_no_engine_so_the_look_up_starts_none(self):
-        from openfill_photocraft.removal_advice import TEXTURE_REMOVAL
+        from roodini_photocraft.removal_advice import TEXTURE_REMOVAL
 
         _svc, (_app, _seconds, options, _said) = self.removal(TEXTURE_REMOVAL)
         self.assertEqual(options, {})   # asked exactly as the courtesy always was
@@ -226,7 +226,7 @@ class StartTests(Fakes, unittest.TestCase):
         self.assertEqual(options, {})
 
     def test_automatic_lets_it_start_only_when_a_method_it_tries_runs_on_the_engine(self):
-        from openfill_photocraft.removal_plan import AUTO_REMOVAL, FAMILIES
+        from roodini_photocraft.removal_plan import AUTO_REMOVAL, FAMILIES
 
         rorem = FAMILIES["rorem"][0]
         _svc, (_app, _seconds, options, _said) = self.removal(AUTO_REMOVAL, installed=[rorem])

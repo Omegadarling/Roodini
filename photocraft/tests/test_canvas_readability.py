@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Exercise real, withdrawn Tk cards with the Canvas tests' in-memory editor."""
 
@@ -12,7 +12,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import canvas_recents, names, ui
+from roodini_photocraft import canvas_recents, names, ui
 
 
 class ReadabilityTests(unittest.TestCase):

@@ -10,9 +10,9 @@ from unittest.mock import patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import edit_plan as edit  # noqa: E402
+from roodini_photocraft import edit_plan as edit  # noqa: E402
 
 MODELS = {edit.TURBO_ID, edit.QWEN21_LIGHTNING_ID, edit.H3_IMAGE_ID}
 LOOK = ["Qwen", "FIBO Preserve", "FIBO Replace"]

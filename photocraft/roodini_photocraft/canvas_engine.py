@@ -1,0 +1,1365 @@
+# Roodini for PhotoCraft
+# SPDX-License-Identifier: Apache-2.0
+"""Movable computer, cloud, model inventory and reconnect cards."""
+
+from __future__ import annotations
+
+import threading
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog
+from types import SimpleNamespace
+
+from roodini.config import (
+    FIBO_CONTEXT_MODES,
+    FIBO_EDIT_MODES,
+    validate_generation_settings,
+)
+
+from . import canvas_cloud, canvas_start, engine_link, names, ui
+from . import canvas_widgets as cw
+from .canvas_model_list import ModelList, model_label
+from .canvas_pictures import Pictures
+from .engine_link import connecting
+from .engine_routes import MODES, mode_for
+from .modelinfo import download_card_line, model_detail
+from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
+from .scale import px
+from .tips import CONTROLS
+
+WARNING = "#ffbd86"
+# Settings > Generation (round 4 #30): which runs its settings reach, and the ones that reach none.
+GENERATION_SHARED = ("Only Edit with a model you pick uses these. Automatic, Generate, Expand and Remove use their own "
+                     "settings.")
+# Under the setup's own progress line (download, unpacking, packages): true for each of those steps (live, round 4:
+# "Downloading the AI engine…" stayed while it unpacked and installed).
+SETTING_UP = "Setting up the AI engine…"
+EVERY_TOOL = "Computer for every tool"  # the computer menu's and Computer card's heading while one computer runs all tools
+FEATHER_UNUSED = "The models on this computer do not use Auto-feather."
+FIBO_ONLY = "For FIBO models only:"
+CHECK_WAIT = 10.0  # a check waits this long for a canvas read to end before it says Roodini is busy
+GENERIC = "Could not connect. Check the computer and try again."
+BUSY_TEXT = "Roodini is busy with the picture. Try again in a moment. Still using {name}."
+# What the reconnect card says a stopped job left behind, by tool.
+JOB_LINES = {
+    "remove": "Remove stopped. Nothing was changed, and your selection is still there.",
+    "select": "Select stopped. Nothing was changed, and your selection is still there.",
+    "fill": "Edit stopped. Nothing was changed, and your prompt is still there.",
+    "expand": "Expand stopped. Nothing was changed, and your prompt is still there.",
+    "generate": "Generate stopped. Nothing was changed, and your prompt is still there.",
+}
+AUTOMATIC = "Let Automatic use paid services"
+FILTERS = {"All tools": None, "Generate": "txt2img", "Edit": "fill", "Remove": "remove", "Expand": "expand",
+           "Select": "select"}
+# Manage models in Select on a computer whose models Roodini does not manage (Select's rows are its own engine's).
+SELECT_ELSEWHERE = "Select runs on another computer. Add its model on that computer."
+# Manage models' Installed tab with nothing in it, for every tool or for the filter's.
+NONE_INSTALLED = "No models installed yet."
+NONE_FOR_TOOL = "No models for {tool} are installed yet."
+ROLES = {"openrouter": "Advise or render", "anthropic": "Advise"}
+# One name for each thing (round 4 #29): a computer, never an engine or a server; "the AI engine" is only the program
+# Roodini installs on this computer.
+ADD_COMPUTER = "Add a computer"
+SAVE_COMPUTER = "Save computer"
+SETUP_HERE = "Set up this computer"
+OWN_TITLE = "AI engine on this computer"
+STOP_ENGINE = "Stop the AI engine"
+YOUR_COMPUTERS = "Your computers only"
+
+
+def _hint(body, text, color=cw.DIM):
+    label = cw.label(body, text, small=True, color=color, side="top", anchor="w", fill="x")
+    label.configure(wraplength=px(352), justify="left", anchor="w")
+    return label
+
+
+def _body(card, title, page=""):
+    cw.header(card, title)
+    body = cw.frame(card.body, padx=13, pady=(9, 13))
+    # Give short messages and the tab strip consistent width without forcing height.
+    tk.Frame(body, width=px(360), height=1, bg=cw.BG).pack()
+    if page:
+        tabs = cw.frame(body, pady=(0, 8))
+        for key, name in (("engine", "Computer"), ("cloud", "Cloud services"), ("models", "Models")):
+            cw.button(tabs, name, lambda k=key: card.ws.panel(k), expand=True, fill="x",
+                      tone="active" if key == page else "flat", padx=1)
+    return body
+
+
+def _short_label(text, font, width):
+    """Keep distinguishing ports and suffixes visible on long server names."""
+    if font.measure(text) <= width:
+        return text
+    end = text[-7:]
+    return ui.ellipsize(text, font, width - font.measure(end)) + end
+
+
+def _pick(parent, label, choices, select, **pack):
+    def show():
+        menu = tk.Menu(button, tearoff=False, bg=cw.BG, fg=cw.TEXT, activebackground=cw.FACE,
+                       activeforeground=cw.MINT, font=button.cget("font"))
+        font = ui.fonts(button).body
+        for name, value in choices:
+            menu.add_command(label=_short_label(name, font, px(340)), command=lambda v=value: select(v))
+        cw.popup(button, menu)
+
+    button = cw.button(parent, label + "   ▾", show, enabled=bool(choices), **pack)
+    return button
+
+
+def computer_of(bar, mode=None):
+    """The computer of the current tool (or of ``mode``), as the bars tell it (engine_link.Computer)."""
+    tab = bar.tab.get()
+    current = mode_for(tab) if tab in ("generate", "select", "fill", "remove", "expand", "txt2img") else "edit"
+    mode = mode or current
+    model = bar._model()
+    cloud = canvas_cloud.provider_name(model) if mode != "select" and canvas_cloud.manual(model) else ""
+    facts = bar.refresher.get() if mode == current else None
+    return engine_link.tool_state(bar.service, mode, facts if isinstance(facts, dict) else None, cloud=cloud)
+
+
+def unavailable(bar, computer=None):
+    """Whether the current tool's computer does not answer, Select included, so the reconnect card applies. A cloud
+    model picked by hand needs no computer, and Roodini's own engine is set up under Computer settings instead."""
+    computer = computer or computer_of(bar)
+    return computer.remote and computer.state == engine_link.NOT_ANSWERING
+
+
+def _address(service, key):
+    """The ComfyUI address of a computer menu entry, for its mark, or ""."""
+    try:
+        if key == "shared":
+            settings = service.app.settings
+            url = settings.url if settings.remote_fibo is True else ""
+        else:
+            url = getattr(service.routes.sources.get(key), "url", None)
+            if url is None and isinstance(key, str) and key.startswith(("http://", "https://")):
+                url = key
+        return url if isinstance(url, str) else ""
+    except Exception:  # noqa: BLE001 - a mark is never worth a broken menu
+        return ""
+
+
+def _marked(service, font, name, key, width):
+    """A computer's name for a list, with what is known of it: "Studio · on", "Laptop · no answer"."""
+    mark = engine_link.mark(_address(service, key))
+    return _short_label(name, font, width - (font.measure(mark) if mark else 0)) + mark
+
+
+def _place(service, key):
+    """Where the computer of a menu entry is (names.PLACES): Roodini's own engine and Select's local engine are on
+    this computer; a saved computer is where its address is (an SSH connection reaches another computer)."""
+    from .engine_routes import HELPER
+
+    try:
+        settings = service.app.settings
+        if key == HELPER or (key in ("shared", "managed") and settings.remote_fibo is not True):
+            return names.THIS_COMPUTER
+        if key == "shared":
+            key = settings.fibo_source
+        source = service.routes.sources.get(key)
+        url = getattr(source, "url", None)
+        if url is None and isinstance(key, str) and key.startswith(("http://", "https://")):
+            url = key
+        return names.place_of(url, getattr(source, "ssh_alias", None))
+    except Exception:  # noqa: BLE001 - a place is never worth a broken menu
+        return names.NETWORK
+
+
+def _computers(service, data):
+    if "servers" in data:
+        return [(row["name"], row["id"]) for row in data["servers"]]
+    if service.app.settings.remote_fibo:
+        registered = service.routes.sources
+        return [(c["name"], c["id"]) for c in data["choices"] if c["id"] in registered]
+    return []
+
+
+def _routes(data, mode):
+    return [(c["name"], c["id"]) for c in data["choices"] if mode in c["modes"]]
+
+
+def _connect(card, status, *, source=None, retry=False):
+    """Run health checks off Tk. Checking never resubmits a pending operation."""
+    bar = card.bar
+    mode = mode_for(card.ws.mode)
+    already = connecting(bar.service)
+    if already:
+        status.configure(text=f"Already connecting to {already}…", fg=cw.DIM)
+        return
+    if bar.service.busy():
+        status.configure(text="Finish the current operation first.", fg=WARNING)
+        return
+    status.configure(text="Connecting…", fg=cw.DIM)
+
+    def finish(found):
+        if not status.winfo_exists():
+            return
+        if found.ok and retry:
+            card.close()
+            card.ws.notice(f"Connected to {names.inline(found.name)}.")
+        else:
+            # Roodini's own engine keeps telling its setup in its own words; a computer gets Roodini's sentence.
+            text = (f"Connected to {found.name}." if found.ok and found.remote
+                    else found.detail if found.answered and not found.remote and found.detail else found.text)
+            status.configure(text=ui.ellipsize(" ".join(text.split()), bar.fonts.small, px(880)),
+                             fg=cw.MINT if found.ok else WARNING)
+            if found.detail:
+                ui.tip(status, found.detail)  # the computer's own words, only on hover
+
+    _check_computer(bar, mode, source, finish)
+
+
+def _check_computer(bar, mode, source, finish):
+    """Run the same non-blocking check for the toolbar menu and the cards. ``finish`` gets what came of it: ``ok``,
+    the computer's ``name``, ``text`` to show (never a server's own error, which can hold private addresses),
+    ``detail`` (the check's own words, for a tooltip) and ``answered`` (the check ran: a switch happened)."""
+    from .service import Busy
+
+    service = bar.service
+    before = computer_of(bar, mode).name
+
+    def run():
+        ok, name, text, detail, answered, remote = False, before, GENERIC, "", False, False
+        try:
+            if source is not None:
+                result = service.select_source(source, wait=CHECK_WAIT)
+                ok, name, detail = bool(result["ok"]), str(result["name"]), str(result.get("detail") or "")
+                app = service.app
+            else:
+                check = service.check_backend(mode, wait=CHECK_WAIT)
+                ok, detail = bool(check.ok), str(getattr(check, "detail", "") or "")
+                app = service.app_for(mode)
+            answered = True
+            link = engine_link.for_app(app)
+            remote = link is not None
+            if link is not None:
+                name = name if source is not None else link.label  # a switch names the computer it switched to
+                state = link.state()
+                text = (engine_link.MODELS_UNREAD.format(name=name) if state == engine_link.READY
+                        else link.sentence(engine_link.NOT_ANSWERING))
+        except Busy:
+            text = BUSY_TEXT.format(name=before)
+        except RuntimeError as err:
+            text = str(err) if str(err).startswith("Wait for") else GENERIC  # the service's own guards, as they are
+        except Exception:  # noqa: BLE001 - do not surface server exceptions containing private URLs
+            text = GENERIC
+        bar.refresher.wake.set()
+        bar.call_soon(finish, SimpleNamespace(ok=ok, name=name, text=text, detail=detail, answered=answered,
+                                              remote=remote))
+
+    threading.Thread(target=run, name="Roodini connection check", daemon=True).start()
+
+
+def engine_menu(ws, menu, choose):
+    """Offer the active tool's computer, or the shared computer when routing is off."""
+    bar, mode = ws.bar, mode_for(ws.mode)
+    service = bar.service
+    data = service.routes.describe()
+    routed = data["enabled"]
+    # "Remove computer" read as an action and "Shared computer" as one shared with others (live, round 4).
+    scope = f"Computer for {mode.title()}" if routed else EVERY_TOOL
+    model = bar._model() if mode != "select" else None
+    cloud = f" · {canvas_cloud.provider_name(model)} stays selected" if canvas_cloud.manual(model) else ""
+    now = computer_of(bar, mode)
+    if unavailable(bar, now):
+        menu.add_command(label="Reconnect…", command=choose(lambda: ws.panel("reconnect")))
+    elif now.state == engine_link.NOT_INSTALLED:  # this computer has no engine yet: the way to one comes first
+        menu.add_command(label=canvas_start.MENU, command=choose(lambda: ws.panel("local_engine")))
+    elif now.state == engine_link.NO_MODELS:  # an engine without a model for the tool: Manage models
+        menu.add_command(label=canvas_start.GET_MODEL, command=choose(lambda: ws.panel("models")))
+    elif now.state == engine_link.NOT_RUNNING:  # stopped, and Roodini does not start it: its own settings
+        menu.add_command(label=canvas_start.ENGINE_SETTINGS, command=choose(lambda: ws.panel("local_engine")))
+    menu.add_command(label=scope + cloud, state="disabled")
+    if routed:
+        choices, current = _routes(data, mode), data["routes"][mode]
+    else:
+        choices = _computers(service, data)
+        current = data["sharedId"] if "sharedId" in data else service.app.settings.fibo_source
+
+    def check(source=None):
+        def finish(found):
+            # Keep server URLs and backend error details out of the floating notice.
+            if found.ok:
+                ws.notice(f"Connected to {names.inline(found.name)}.")
+            elif found.answered and source is not None:
+                ws.notice(f"Now set to {found.name}, but it is not answering.")
+            else:
+                ws.notice(found.text if found.remote or not found.answered
+                          else "Could not connect. Check Computer settings.")
+
+        _check_computer(bar, mode, source, finish)
+
+    def switch(key, name):
+        if key == current:
+            return
+        fresh = service.routes.describe()
+        if fresh["enabled"] != routed:
+            ws.notice("Computer assignments changed. Choose the computer again.")
+            return
+        if not routed:
+            check(key)
+            return
+        try:
+            service.configure_engines(True, {**fresh["routes"], mode: key})
+        except (RuntimeError, ValueError, OSError):
+            ws.notice("Could not save the computer assignment. Check Computer settings.")
+            return
+        bar.refresher.wake.set()
+        ws.notice(f"{scope} set to {name}.")
+
+    if choices:
+        menu.engine_choice = tk.StringVar(menu, current)
+        # Where each computer is (round 4 #29): this computer first, then the ones in your network, each with
+        # whether it is on.
+        placed = {}
+        for name, key in choices:
+            placed.setdefault(_place(service, key), []).append((name, key))
+        for place in names.PLACES:
+            if not placed.get(place):
+                continue
+            menu.add_command(label=place, state="disabled")
+            for name, key in placed[place]:
+                menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, px(340)), value=key,
+                                     variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
+    else:
+        menu.add_command(label=data["shared"], state="disabled")
+    if cloud:
+        menu.add_command(label=names.CLOUD, state="disabled")
+        menu.add_command(label=f"{canvas_cloud.provider_name(model)} · runs this tool", state="disabled")
+    menu.add_separator()
+    menu.add_command(label="Check connection", command=choose(check))
+    menu.add_command(label="Computer settings…", command=choose(lambda: ws.panel("engine")))
+
+
+def _assign(card, status, enabled, mode=None, choice=None):
+    service = card.bar.service
+    if choice == "other":
+        choice = simpledialog.askstring("Other computer", "ComfyUI address, without a user name or password",
+                                        parent=card.body.winfo_toplevel())
+        if not choice:
+            return False
+    routes = dict(service.routes.describe()["routes"])
+    if mode:
+        routes[mode] = choice
+    try:
+        service.configure_engines(enabled, routes)
+    except (RuntimeError, ValueError, OSError) as exc:
+        status.configure(text=str(exc), fg=WARNING)
+        return False
+    card.bar.refresher.wake.set()
+    status.configure(text="Computer assignments saved.", fg=cw.MINT)
+    return True
+
+
+def _return_invokes(button):
+    """Aqua's default button binding only guarantees Space. Handle Enter once."""
+    def activate(_event):
+        button.invoke()
+        return "break"
+
+    button.bind("<Return>", activate)
+    button.bind("<KP_Enter>", activate)
+
+
+def _focus_after_layout(target, panel):
+    """Ask for focus on an explicit transition, never on a periodic card refresh."""
+    previous = target.focus_get()
+    target.update_idletasks()
+    if not target.winfo_exists():
+        return
+    target.focus_set()
+
+    def settle():
+        if not target.winfo_exists() or not target.winfo_viewable() or str(target["state"]) == "disabled":
+            return
+        # On Aqua a redraw can put focus back on the card header. Respect a
+        # subsequent Tab into the other field or a change to another window.
+        current = target.focus_get()
+        top = target.winfo_toplevel()
+        if current is target:
+            return
+        if current is None or (current.winfo_toplevel() is top and (
+            current is previous or not str(current).startswith(str(panel) + ".")
+        )):
+            target.focus_set()
+
+    # Outlive controls that may be destroyed before the next geometry pass.
+    target._root().after_idle(settle)
+
+
+def _server_form(card, parent, done):
+    """Save an offline server without changing the current shared or per-tool destination."""
+    bar = card.bar
+    service = bar.service
+    form = cw.frame(parent)
+    cw.label(cw.frame(form, pady=(0, 7)), ADD_COMPUTER, bold=True)
+    _hint(form, "ComfyUI address")
+    address = tk.StringVar(form)
+    host = cw.entry(cw.frame(form, pady=4), address, expand=True, fill="x")
+    _hint(form, "Use a host and port like studio:8188 or an HTTP or HTTPS URL without credentials.")
+    _hint(cw.frame(form, pady=(12, 0)), "Name (optional)")
+    name = tk.StringVar(form)
+    label = cw.entry(cw.frame(form, pady=4), name, expand=True, fill="x")
+    status = _hint(form, "Save now, then choose the computer when you want to use it.")
+    saving = False
+
+    def cancel(_event=None):
+        if not saving:
+            form.destroy()
+            done("")
+        return "break"
+
+    def finish(row, message):
+        nonlocal saving
+        if not form.winfo_exists():
+            return
+        saving = False
+        if row:
+            form.destroy()
+            done(message)
+            return
+        for item in fields:
+            item.configure(state="normal")
+        status.configure(text=message, fg=WARNING)
+        _focus_after_layout(label if "name" in message.lower() else host, form)
+
+    def submit(_event=None):
+        nonlocal saving
+        if saving:
+            return "break"
+        server, title = address.get().strip(), name.get().strip()
+        if not server:
+            status.configure(text="Enter a ComfyUI address.", fg=WARNING)
+            _focus_after_layout(host, form)
+            return "break"
+        if service.busy():
+            status.configure(text="Wait for the current operation to finish, then save.", fg=WARNING)
+            return "break"
+        existing = set(service.routes.sources)
+        saving = True
+        for item in fields:
+            item.configure(state="disabled")
+        status.configure(text="Saving…", fg=cw.DIM)
+
+        def work():
+            row = None
+            try:
+                row = service.add_server(title, server)
+                prefix = "Already saved as" if row["id"] in existing else "Saved"
+                message = f"{prefix} {row['name']}. Choose it from a computer menu to use it."
+            except ValueError as exc:
+                # Parser errors can echo pasted input. Only show the safe name guidance.
+                message = (str(exc) if str(exc).startswith(("That name ", "Use a server name "))
+                           else "Check the host and port. Leave out credentials, queries and fragments.")
+            except RuntimeError:
+                message = "Roodini is busy. Wait a moment and save again."
+            except Exception:  # noqa: BLE001 - keep account details, paths and addresses out of the card
+                message = "Could not save the computer. Check that Roodini can write its settings."
+            bar.call_soon(finish, row, message)
+
+        threading.Thread(target=work, name="Roodini save server", daemon=True).start()
+        return "break"
+
+    actions = cw.frame(form, pady=(9, 0))
+    dismiss = cw.button(actions, "Cancel", cancel, tone="flat")
+    save = cw.button(actions, SAVE_COMPUTER, submit, tone="go", expand=True, fill="x")
+    fields = host, label, dismiss, save
+    for item in fields:
+        item.bind("<Escape>", cancel)
+    for item in (host, label):
+        item.bind("<Return>", submit)
+        item.bind("<KP_Enter>", submit)
+    _return_invokes(dismiss)
+    _return_invokes(save)
+    _focus_after_layout(host, form)
+    return cancel
+
+
+def engine(card):
+    body = _body(card, "Computer", "engine")
+    service = card.bar.service
+    selector = cw.frame(body)
+    area = cw.frame(selector)
+
+    cancel_form = pictures = None
+
+    def escape(event):
+        if cancel_form:
+            return cancel_form(event)
+        if pictures is not None and pictures.escape():  # in Delete them's question Esc means Keep them
+            return "break"
+        card.close()
+        return "break"
+
+    # Escape also works after focus moves to a tab or back to the window itself.
+    if getattr(card, "window", None) is not None:
+        card.window.bind("<Escape>", escape)
+
+    def add():
+        nonlocal cancel_form
+        if cancel_form:
+            return
+
+        def done(message):
+            nonlocal last, cancel_form
+            cancel_form = last = None
+            selector.pack(fill="x")
+            refresh()
+            if message:
+                status.configure(text=message, fg=cw.MINT)
+            _focus_after_layout(add_button, selector)
+
+        selector.pack_forget()
+        cancel_form = _server_form(card, body, done)
+
+    card.open_server_form = add
+    add_button = cw.button(cw.frame(selector, pady=(0, 6)), ADD_COMPUTER, add, expand=True, fill="x")
+    # While the tool's computer is not ready, the card starts by saying so (its cause, or that it connects).
+    now = computer_of(card.bar, mode_for(card.ws.mode))
+    waiting = now.remote and now.state != engine_link.READY
+    status = _hint(selector, now.sentence if waiting else "Changes to computer assignments save immediately.")
+    if waiting:
+        status.configure(fg=WARNING if now.state == engine_link.NOT_ANSWERING else cw.DIM)
+    actions = cw.frame(selector, pady=(9, 0))
+    cw.button(actions, "View logs", service.app.open_log_folder, tone="flat")
+    check = cw.button(actions, "Check", lambda: _connect(card, status), tone="go", side="right", fill="x", expand=True)
+    _return_invokes(add_button)
+    _return_invokes(check)
+    pictures = Pictures(card, selector)  # what Roodini keeps in ComfyUI's folders, and Delete them
+    last = None
+
+    def refresh():
+        nonlocal last
+        if not selector.winfo_manager():
+            return
+        data = service.routes.describe()
+        pictures.refresh(data)
+        target = mode_for(card.ws.mode).title() if data["enabled"] else ""
+        key = data, _managed(card), target
+        if last == key:
+            return
+        last = key
+        check.configure(text=f"Check {target}" if target else "Check")
+        for child in area.winfo_children():
+            child.destroy()
+        multi = tk.BooleanVar(area, value=data["enabled"])
+        def switch_mode():
+            if _assign(card, status, multi.get()):
+                refresh()
+            else:
+                multi.set(data["enabled"])
+
+        cw.check(cw.frame(area, pady=4), "Choose a computer for each tool", multi, switch_mode)
+        if data["enabled"]:
+            for mode in MODES:
+                row = cw.frame(area, pady=3)
+                cw.label(row, mode.title()).configure(width=10, anchor="w")
+                choices = _routes(data, mode)
+                label = next((n for n, key in choices if key == data["routes"][mode]), "Choose")
+                _pick(row, _short_label(label, card.bar.fonts.body, px(207)),
+                      [*choices, ("Other ComfyUI URL…", "other")],
+                      lambda k, m=mode: _assign(card, status, True, m, k) and refresh(), expand=True, fill="x")
+        else:
+            choices = _computers(service, data)
+            _hint(area, EVERY_TOOL)
+            if choices:
+                _pick(cw.frame(area, pady=5), _short_label(data["shared"], card.bar.fonts.body, px(280)), choices,
+                      lambda key: _connect(card, status, source=key), expand=True, fill="x")
+            else:
+                cw.label(cw.frame(area, pady=6), _short_label(data["shared"], card.bar.fonts.bold, px(320)), bold=True)
+        if _managed(card):
+            cw.button(cw.frame(area, pady=4), SETUP_HERE, lambda: card.ws.panel("local_engine"),
+                      fill="x", expand=True)
+        cw.line(area)
+
+    refresh()
+    return refresh
+
+
+def _managed(card):
+    service = card.bar.service
+    return not service.app.settings.remote_fibo and service.app_for(card.ws.mode) is service.app
+
+
+def generation(card):
+    """Edit a private draft. Closing the card leaves both the app and pending jobs alone."""
+    body = _body(card, "Generation settings")
+    bar = card.bar
+    service = bar.service
+    remote = service.app_for(card.ws.mode).settings.remote_fibo
+    settings = service.app.settings
+    fields = {}
+    original = {}
+    managed = ("steps", "cfg", "grow_percent", "feather_percent")
+    controls = [(key, label, kind) for key, label, kind in SETTINGS if key in managed]
+
+    def field(key, kind):
+        value = getattr(settings, key)
+        original[key] = value
+        fields[key] = kind(body, value)
+        return fields[key]
+
+    def toggle(key, label):
+        box = cw.check(cw.frame(body, pady=3), label, field(key, tk.BooleanVar))
+        ui.tip(box, CONTROLS["gen." + key])
+        return box
+
+    def slider(key, label, low, high):
+        row = cw.frame(body)
+        cw.label(row, label, color=cw.DIM)
+        control = tk.Scale(row, from_=low, to=high, resolution=1, orient="horizontal", variable=field(key, tk.DoubleVar),
+                           length=px(164), highlightthickness=0, bd=0, bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT,
+                           troughcolor=cw.FIELD)
+        control.pack(side="right", padx=px(4))
+        # A whole-percent scale can round an existing fractional value on creation.
+        # Treat that initial display as unchanged until the user actually edits it.
+        original[key] = fields[key].get()
+        ui.tip(control, CONTROLS["gen." + key])
+        return control
+
+    def picker(key, label, options):
+        row = cw.frame(body, pady=4)
+        cw.label(row, label)
+        selected = field(key, tk.StringVar)
+
+        def choose(value):
+            selected.set(value)
+            button.configure(text=options[value] + "   ▾")
+            refresh()
+
+        button = _pick(row, options[selected.get()], [(name, k) for k, name in options.items()], choose, side="right")
+        ui.tip(button, CONTROLS["gen." + key])
+
+    # Which jobs these settings reach, said once at the top (round 4 #30): on a shared computer only an Edit with a
+    # model picked by hand (Automatic, Expand, Remove and Generate run with their own, edit_plan.SETTINGS,
+    # outpaint.SETTINGS, removal_plan.SETTINGS, App.generative_fill's removal branch, App.text_to_image).
+    if remote:
+        _hint(body, GENERATION_SHARED)
+    if not remote:
+        for key, label, _ in controls:
+            row = cw.frame(body, pady=3)
+            cw.label(row, label)
+            entry = cw.number(row, field(key, tk.StringVar), side="right", width=9)
+            ui.tip(entry, CONTROLS["gen." + key])
+        cw.line(body)
+
+    feathering = toggle("auto_feather", "Auto-feather selection")
+    feather = slider("auto_feather_percent", "Feather area (%)", 0, 100)
+    if not remote:
+        # Auto-feather works only in the selection edits of shared computers' models
+        # (workflow.SELECTION_EDIT_TEMPLATES, App.generative_fill); Roodini installs none of them.
+        _hint(body, FEATHER_UNUSED)
+        cw.enable(feathering, False, FEATHER_UNUSED, getattr(card.ws, "notice", None))
+        cw.enable(feather, False, FEATHER_UNUSED, getattr(card.ws, "notice", None))
+    if remote:
+        cw.line(body)
+        _hint(body, FIBO_ONLY)
+        picker("fibo_edit_mode", "FIBO edit", FIBO_EDIT_MODES)
+        picker("fibo_context_mode", "Image context", FIBO_CONTEXT_MODES)
+        context = slider("fibo_context_percent", "Context margin (%)", 25, 200)
+        toggle("fibo_boundary_match", "Match boundary colors")
+        strength = slider("fibo_boundary_strength", "Match strength (%)", 0, 100)
+    cw.line(body)
+    status = _hint(body, "Changes apply to future jobs when saved.")
+
+    def refresh():
+        feather.configure(state="normal" if remote and fields["auto_feather"].get() else "disabled")
+        if remote:
+            context.configure(state="disabled" if fields["fibo_context_mode"].get() == "full" else "normal")
+            strength.configure(state="normal" if fields["fibo_boundary_match"].get() else "disabled")
+        for scale_bar in (feather, context, strength) if remote else (feather,):
+            # A switched-off slider's value is greyed too: bright, it reads as if it still counted.
+            scale_bar.configure(fg=cw.TEXT if str(scale_bar.cget("state")) == "normal" else cw.DISABLED)
+
+    def save():
+        if service.busy():
+            status.configure(text="Wait for the current job to finish.", fg=WARNING)
+            return
+        if remote != service.app_for(card.ws.mode).settings.remote_fibo:
+            status.configure(text="The computer changed. Reopen Generation settings.", fg=WARNING)
+            return
+        values = {k: v.get() for k, v in fields.items()}
+        if not remote:
+            for key, label, kind in controls:
+                try:
+                    values[key] = kind(values[key])
+                except ValueError:
+                    status.configure(text=f"Check the value for {label}.", fg=WARNING)
+                    return
+        try:
+            changes = validate_generation_settings({k: v for k, v in values.items() if v != original[k]})
+            if changes:
+                bar.api.post("/api/settings", changes)
+        except ValueError as exc:
+            status.configure(text=str(exc), fg=WARNING)
+            return
+        except (OSError, RuntimeError):
+            status.configure(text="Could not save generation settings.", fg=WARNING)
+            return
+        bar.settings_view.generation_submitted()
+        card.close()
+
+    actions = cw.frame(body, pady=(8, 0))
+    cw.button(actions, "Cancel", card.close, tone="flat")
+    cw.button(actions, "Save settings", save, tone="go", fill="x", expand=True)
+    refresh()
+    return refresh
+
+
+def local_engine(card):
+    """Setup for Roodini's managed ComfyUI only. Remote computers manage their own installation. Where Roodini
+    still lacks its engine or every model, it opens by itself once (canvas_start.offer) and leads: the engine first,
+    then one button for the models that suit this computer (canvas_start.block)."""
+    bar = card.bar
+    newcomer = bool(canvas_start.needs_setup(bar))
+    body = _body(card, canvas_start.TITLE if newcomer else OWN_TITLE)
+    service = bar.service
+    if not _managed(card):
+        _hint(body, "This tool runs on another computer. Set up its ComfyUI on that computer.")
+        return
+    app = service.app
+    settings = app.settings
+    folder = tk.StringVar(body, settings.comfy_dir or "")
+    autostart = tk.BooleanVar(body, settings.autostart)
+    idle = tk.StringVar(body, settings.idle_timeout_minutes)
+    extra = tk.StringVar(body, settings.extra_server_args or "")
+    start = canvas_start.block(card, body)  # the models to start with, once the engine is there
+    setup = cw.frame(body)  # no engine yet: what it is and how to get it, at the top
+
+    def browse():
+        chosen = filedialog.askdirectory(title="Choose your ComfyUI folder", mustexist=True,
+                                         parent=body.winfo_toplevel())
+        if chosen:
+            folder.set(chosen)
+        return bool(chosen)
+
+    def existing():
+        """I already have ComfyUI: its folder, used at once."""
+        if browse():
+            save()
+
+    cw.label(cw.frame(body), "ComfyUI folder")
+    row = cw.frame(body, pady=4)
+    cw.button(row, "Browse", browse, side="right")
+    cw.entry(row, folder, expand=True, fill="x")
+    cw.check(cw.frame(body, pady=4), "Start the AI engine with PhotoCraft", autostart)
+    row = cw.frame(body, pady=4)
+    cw.label(row, "Stop after idle (minutes, 0 keeps running)")
+    cw.number(row, idle, width=5, side="right")
+    cw.label(cw.frame(body, pady=(6, 0)), "Extra ComfyUI options")
+    cw.entry(cw.frame(body, pady=4), extra, fill="x", expand=True)
+    cw.line(body)
+    status = _hint(body, "These settings are for the AI engine on this computer.")
+    current = None
+
+    def ready():
+        progress = bar.refresher.get().get("setup") or {}
+        if progress and "error" not in progress:
+            status.configure(text="Wait for ComfyUI setup to finish.", fg=WARNING)
+            return False
+        if not _managed(card) or service.busy():
+            status.configure(text="Check the selected computer and wait for any running job.", fg=WARNING)
+            return False
+        return True
+
+    def install():
+        if ready():
+            def finish(ok):
+                if status.winfo_exists():
+                    status.configure(text=SETTING_UP if ok
+                                     else "Setup stopped. Check the logs and try again.", fg=cw.DIM if ok else WARNING)
+                    if not ok and download is not None and download.winfo_exists():
+                        download.configure(state="normal")
+
+            def work():
+                try:
+                    service.setup_comfy()
+                except Exception:  # noqa: BLE001 - do not echo server details
+                    bar.call_soon(finish, False)
+                else:
+                    bar.call_soon(finish, True)
+                bar.refresher.wake.set()
+
+            download.configure(state="disabled")
+            status.configure(text="Starting the AI engine download…", fg=cw.DIM)
+            threading.Thread(target=work, name="Roodini setup", daemon=True).start()
+
+    def refresh():
+        nonlocal current, download
+        start()
+        facts = bar.refresher.get()
+        pre, progress = facts.get("preflight") or {}, facts.get("setup") or {}
+        key = facts.get("comfy_ok"), pre, progress, settings.comfy_dir
+        if current == key:
+            return
+        if current and settings.comfy_dir != current[-1] and folder.get() == (current[-1] or ""):
+            folder.set(settings.comfy_dir or "")
+        current = key
+        for child in setup.winfo_children():
+            child.destroy()
+        if facts.get("comfy_ok") is not False:
+            if progress == {} and download is not None:
+                status.configure(text="The AI engine is ready.", fg=cw.MINT)
+                download = None
+            return
+        if progress and "error" not in progress:
+            _hint(setup, progress.get("text") or "Setting up the AI engine…")
+            return
+        cw.label(cw.frame(setup, pady=(0, 4)), canvas_start.HEADLINE, bold=True).configure(
+            wraplength=px(352), justify="left")
+        if progress.get("error"):
+            _hint(setup, "Setup stopped. Check the logs and try again.", WARNING)
+        if pre and not pre.get("blocked"):
+            _hint(setup, download_card_line(pre))
+            _hint(setup, canvas_start.THEN_MODELS)
+            size = pre.get("size") or ""
+            download = cw.button(cw.frame(setup, pady=(4, 0)), canvas_start.DOWNLOAD + (f" ({size})" if size else ""),
+                                 install, tone="go", fill="x", expand=True)
+            cw.button(cw.frame(setup, pady=(2, 4)), canvas_start.EXISTING, existing, tone="flat", side="right")
+        else:
+            _hint(setup, pre.get("text") or "Choose an existing installation or follow the setup guide.")
+            buttons = cw.frame(setup, pady=4)
+            cw.button(buttons, "How to install", bar._comfy_help, tone="flat")
+            cw.button(buttons, canvas_start.EXISTING, existing, tone="go", side="right", fill="x", expand=True)
+        cw.line(setup)
+
+    def save():
+        if not ready():
+            return
+        try:
+            minutes = int(idle.get())
+            if minutes < 0:
+                raise ValueError
+        except ValueError:
+            status.configure(text="Enter a whole number of minutes, zero or more.", fg=WARNING)
+            return
+        values = {"autostart": autostart.get(), "idle_timeout_minutes": minutes, "extra_server_args": extra.get()}
+        changes = {k: v for k, v in values.items() if v != getattr(settings, k)}
+        path = folder.get().strip()
+        try:
+            if path != (settings.comfy_dir or ""):
+                app.use_comfy_dir(path)
+                service.rescan_models()
+                service.warm_up()
+            if changes:
+                bar.api.post("/api/settings", changes)
+        except Exception:  # noqa: BLE001 - server errors can include options or credentials
+            status.configure(text="Could not save. Check the ComfyUI folder and options.", fg=WARNING)
+            return
+        bar.refresher.wake.set()
+        card.close()
+
+    def stop():
+        if ready():
+            try:
+                status.configure(text=app.stop_backend(), fg=cw.DIM)
+                service.engine = ""
+            except (OSError, RuntimeError):
+                status.configure(text="Could not stop the AI engine. Check the logs.", fg=WARNING)
+
+    actions = cw.frame(body, pady=(8, 0))
+    shown = None
+
+    def buttons():
+        """Stop the AI engine only once there is one; one bright button per state: the download without an engine,
+        Get both while the engine has no model (canvas_start.block), else Save (live, round 4: Stop showed with no
+        engine, and Save was as bright as Get both)."""
+        nonlocal shown
+        missing = bar.refresher.get().get("comfy_ok") is False
+        state = missing, canvas_start.needs_setup(bar) == canvas_start.MODELS
+        if state == shown:
+            return
+        shown = state
+        for child in actions.winfo_children():
+            child.destroy()
+        if not missing:
+            cw.button(actions, STOP_ENGINE, stop, tone="flat")
+        cw.button(actions, "Save settings", save, tone="" if any(state) else "go", fill="x", expand=True)
+
+    def update():
+        buttons()
+        refresh()
+
+    download = None
+    update()
+    return update
+
+
+def _job_line(service, tool):
+    """What the job that just ended left behind, when it stopped because of its computer or was stopped: "" otherwise,
+    and "" once JOB_LINE_S have passed (a card opened later is about the computer alone)."""
+    try:
+        st = service.state.snapshot()
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(st, dict) or not (st.get("engineLost") or st.get("state") == "cancelled"):
+        return ""
+    finished = st.get("finished")
+    if not isinstance(finished, (int, float)) or time.time() - finished > JOB_LINE_S:
+        return ""
+    return JOB_LINES.get(tool, "")
+
+
+JOB_LINE_S = 15.0
+
+
+def reconnect(card):
+    """A computer that does not answer: why, what a job left behind, and the ways on. Kept up to date while open:
+    it closes by itself once the computer answers (canvas_bar.Workspace._surfaces)."""
+    bar, ws = card.bar, card.ws
+    mode = mode_for(ws.mode)
+    service = bar.service
+    computer = computer_of(bar, mode)
+    card.computer_key = computer.key
+    body = _body(card, "Reconnect")
+    font = bar.fonts.bold
+    title = cw.label(cw.frame(body, pady=4), ui.ellipsize(computer.name, font, px(240)) + " is not answering",
+                     bold=True)
+    line = _job_line(service, ws.mode)
+    if line:
+        _hint(body, line)
+    cause = _hint(body, computer.sentence)
+    status = _hint(body, "")
+    data = service.routes.describe()
+    trying: dict = {}
+
+    def attempt(source=None):
+        """Try again, or another computer: one check at a time, never a job."""
+        already = connecting(service)
+        if already:
+            status.configure(text=f"Already connecting to {already}…", fg=cw.DIM)
+            return
+        if service.busy():
+            status.configure(text="Finish the current operation first.", fg=WARNING)
+            return
+        other = source is not None
+        trying.update(at=time.monotonic())
+
+        def finish(found):
+            trying.clear()
+            if not status.winfo_exists():
+                return
+            if found.ok:
+                card.close()
+                ws.notice(f"Connected to {found.name}.")
+                return
+            if found.answered:
+                text = f"{found.name} is not answering either." if other else f"{found.name} is still not answering."
+            else:
+                text = found.text
+            status.configure(text=ui.ellipsize(text, bar.fonts.small, px(352)), fg=WARNING)
+
+        _check_computer(bar, mode, source, finish)
+        refresh()
+
+    def switch(key):
+        if data["enabled"]:
+            if _assign(card, status, True, mode, key):
+                attempt()
+        else:
+            attempt(key)
+
+    computers = _routes(data, mode) if data["enabled"] else _computers(service, data)
+    if computers:
+        width = px(340)
+        marked = [(_marked(service, bar.fonts.body, name, key, width), key) for name, key in computers]
+        _pick(cw.frame(body, pady=(12, 0)), "Choose another computer", marked, switch, fill="x", expand=True)
+    previous = getattr(service, "previous_source", None)
+    if (not data["enabled"] and isinstance(previous, tuple) and len(previous) == 2
+            and previous[0] != getattr(service.app.settings, "fibo_source", None)):
+        cw.button(cw.frame(body, pady=(6, 0)), "Back to " + ui.ellipsize(str(previous[1]), bar.fonts.body, px(260)),
+                  lambda: attempt(previous[0]), fill="x", expand=True)
+    cw.button(cw.frame(body, pady=(6, 12)), "Computer settings", lambda: ws.panel("engine"),
+              fill="x", expand=True)
+    actions = cw.frame(body)
+    cw.button(actions, "View logs", service.app.open_log_folder, tone="flat")
+    cw.button(actions, "Try again", lambda: attempt(), side="right", tone="go", expand=True, fill="x")
+    shown = {}
+
+    def refresh():
+        now = computer_of(bar, mode)
+        if now.key != computer.key:
+            return  # another tool's computer: the Workspace drops this card
+        words = (ui.ellipsize(now.name, font, px(240)) + " is not answering", now.sentence)
+        if shown.get("words") != words:
+            shown["words"] = words
+            title.configure(text=words[0])
+            cause.configure(text=now.sentence)
+        if trying:
+            seconds = int(time.monotonic() - trying["at"])
+            name = connecting(service) or now.name
+            status.configure(text=f"Connecting to {name}… {seconds} s", fg=cw.DIM)
+
+    return refresh
+
+
+def cloud(card):
+    body = _body(card, "Cloud services", "cloud")
+    service = card.bar.service
+    try:
+        data = service.cloud_status()
+    except (AttributeError, RuntimeError, ValueError, OSError):
+        data = None
+    if not isinstance(data, dict):
+        _hint(body, "Cloud settings are unavailable in this build. Your existing computers are still available.")
+        cw.button(cw.frame(body, pady=(10, 0)), "Computer settings", lambda: card.ws.panel("engine"), tone="go")
+        return
+    enabled = tk.BooleanVar(body, data["enabled"])
+    uploads = tk.BooleanVar(body, data["allow_images"])
+    # Off until the artist ticks it, including in settings saved before it existed.
+    automatic = tk.BooleanVar(body, data.get("allow_automatic", False))
+    row = cw.frame(body, pady=3)
+    cw.check(row, "Use cloud services", enabled)
+    cw.label(row, "Charges may apply.", small=True, color=WARNING, side="right")
+    _hint(body, "Cloud models you add can send prompts to enabled providers.")
+    # The three consent switches share one group, so the card keeps its height.
+    switch = cw.check(cw.frame(body, pady=(0, 1)), AUTOMATIC, automatic)
+    ui.tip(switch, "Automatic may then choose a paid service for some runs. Cloud models you pick work either way.")
+    _hint(body, "When off, Automatic stays on your computers.")
+    cw.check(cw.frame(body, pady=(0, 1)), "Allow sending the image and mask", uploads)
+    _hint(body, "Providers may receive the entire visible image.")
+    section = cw.frame(body, pady=(9, 3))
+    cw.label(section, "PROVIDERS", small=True, color=cw.DIM)
+    count = sum(p["configured"] for p in data["providers"].values())
+    summary = f"{count} key{'s' if count != 1 else ''} configured" if count else "No keys configured"
+    cw.label(section, summary, small=True,
+             color=cw.DIM, side="right")
+    states = {}
+    pending = {}
+    card.cleanup = pending.clear
+
+    def key_prompt(provider, name, info, remove=False):
+        if remove:
+            if not messagebox.askyesno("Cloud services", f"Forget the saved {name} key when you save settings?",
+                                       parent=body.winfo_toplevel(), default="no"):
+                return
+            pending[provider] = {"clear": True}
+            info.configure(text="Forget on save")
+        else:
+            value = simpledialog.askstring("Cloud services", f"Enter the {name} key. Windows protects saved keys.",
+                                           parent=body.winfo_toplevel(), show="*")
+            if value and value.strip():
+                pending[provider] = {"key": value.strip()}
+                info.configure(text="Key pending")
+
+    def provider_row(provider, item):
+        cw.line(body)
+        row = cw.frame(body, pady=2)
+        states[provider] = tk.BooleanVar(row, item["enabled"])
+        name, source = item["name"], item["source"]
+        switch = cw.check(row, name, states[provider])
+        ui.tip(switch, item["env"])
+        info = cw.label(row, ROLES.get(provider, "Render"), color=cw.DIM, small=True)
+        if data["can_save"] and source != "environment":
+            if source == "saved":
+                cw.button(row, "Forget", lambda: key_prompt(provider, name, info, True), tone="flat", side="right")
+            cw.button(row, "Replace" if source == "saved" else "Add key",
+                      lambda: key_prompt(provider, name, info), side="right")
+        else:
+            info.configure(text="Environment key" if source == "environment" else item["env"])
+
+    for provider, item in data["providers"].items():
+        provider_row(provider, item)
+    cw.line(body)
+    status = _hint(body, "Settings and key changes apply when you save.")
+
+    def save():
+        changes = {}
+        for key, var in states.items():
+            change = dict(pending.get(key, {}))
+            if var.get() != data["providers"][key]["enabled"]:
+                change["enabled"] = var.get()
+            if change:
+                changes[key] = change
+        ticks = (("enabled", enabled.get()), ("allow_images", uploads.get()), ("allow_automatic", automatic.get()))
+        patch = {k: v for k, v in ticks if data.get(k, False) != v}
+        if changes:
+            patch["providers"] = changes
+        try:
+            if patch:
+                service.configure_cloud(patch)
+        except Exception:  # noqa: BLE001 - never include private key data or provider errors in the UI
+            status.configure(text="Could not save. Check the key and wait for active jobs to finish.", fg=WARNING)
+            return
+        pending.clear()
+        card.bar._fill_models()
+        card.close()
+        card.ws.notice("Cloud settings saved.")
+
+    def local_only():
+        enabled.set(False)
+        uploads.set(False)
+        automatic.set(False)
+        status.configure(text="Save to keep Automatic on your existing computers.")
+
+    footer = cw.frame(body, pady=(7, 0))
+    cw.button(footer, YOUR_COMPUTERS, local_only, tone="flat")
+    cw.button(footer, "Save settings", save, tone="go", icon="check", fill="x", expand=True, side="right")
+
+
+def _selects(row):
+    """A model the Select tool uses (catalog capability "select"): not runnable, as it never generates, but a model
+    of its own that Manage models offers, downloads and removes like the others."""
+    return "select" in (row.get("capabilities") or ())
+
+
+def _visible_rows(rows, installed, tool, query):
+    wanted = FILTERS[tool]
+    query = query.strip().casefold()
+    result = []
+    for row in rows:
+        if bool(row.get("installed")) != installed or not (installed or row.get("runnable") or _selects(row)):
+            continue
+        caps = row.get("capabilities") or ()
+        if wanted:
+            if tool != "Expand" and "supportedModes" in row:
+                if tool.lower() not in row["supportedModes"]:
+                    continue
+            elif wanted not in caps and not (wanted == "remove" and "fill" in caps):
+                continue
+        if query and query not in f"{row['name']} {row['id']}".casefold():
+            continue
+        result.append(row)
+    return sorted(result, key=lambda r: (not r.get("active"), r["name"].casefold()))
+
+
+def models(card):
+    body = _body(card, "Manage models")
+    body.pack_configure(fill="both", expand=True)
+    return canvas_cloud.manage(card, body, _local_models, _pick, _hint)
+
+
+def _local_models(card, body):
+    bar = card.bar
+    query = tk.StringVar(body)
+    installed, tool = True, "All tools"
+    scope_state = tk.StringVar(body, "none")
+    targets = {}
+    last = None
+
+    def change(view, filter_label):
+        nonlocal installed, tool
+        installed, tool = view, filter_label
+        for flag, tab in tabs.items():
+            tab.configure(bg=cw.ACTIVE if flag == installed else cw.BG, fg=cw.MINT if flag == installed else cw.DIM)
+        picker.configure(text=tool + "   ▾")
+        refresh()
+
+    def toggle_all():
+        nonlocal last
+        try:
+            bar.api.post("/api/models/visibility-all", {"perMode": scope_state.get() == "all", "models": targets})
+        except (OSError, ValueError, RuntimeError):
+            last = None
+            refresh()
+            status.configure(text="Could not save model visibility.", fg=WARNING)
+            return
+        bar.refresh_model_visibility()
+        refresh()
+
+    def toggle(row, update):
+        nonlocal last
+        try:
+            bar.api.post("/api/models/visibility", {"id": row["id"], **update})
+        except (OSError, ValueError, RuntimeError):
+            inventory.invalidate(row["id"])
+            last = None
+            refresh()
+            status.configure(text="Could not save the model preference.", fg=WARNING)
+            return
+        bar.refresh_model_visibility()
+        refresh()
+
+    def token():
+        if not _managed(card) or bar.service.busy():
+            status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
+            return
+        value = simpledialog.askstring("Hugging Face", "Enter a token for gated model downloads.",
+                                       parent=body.winfo_toplevel(), show="*")
+        if not value or not value.strip() or not _managed(card):
+            return
+        try:
+            bar.api.post("/api/models/token", {"token": value.strip()})
+        except Exception:  # noqa: BLE001 - never display credential or storage errors
+            status.configure(text="Could not save the Hugging Face key.", fg=WARNING)
+            return
+        status.configure(text="Hugging Face key saved.", fg=cw.MINT)
+        bar.refresher.wake.set()
+
+    def remove(row):
+        if not _managed(card) or bar.service.busy():
+            status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
+            return
+        if messagebox.askyesno("Uninstall model", f"Uninstall {row['name']}?\n\nOnly files unique to this model "
+                               "will be deleted. You can download it again later.", default="no",
+                               parent=body.winfo_toplevel()):
+            request(row["id"], "Uninstall")
+
+    def request(model_id, action):
+        service = bar.service
+        target = service.app_for(card.ws.mode)
+        if target is not service.app or target.settings.remote_fibo:
+            status.configure(text="Manage another computer's models on that computer.", fg=WARNING)
+            return
+
+        def work():
+            try:
+                if action == "Stop":
+                    service.stop_download(model_id)
+                elif action == "Install":
+                    target.queue_node_install(model_id)
+                elif action == "Uninstall":
+                    service.uninstall(model_id)
+                else:
+                    target.queue_download(model_id)
+            except Exception:  # noqa: BLE001 - present a brief local message on the UI thread
+                bar.call_soon(card.ws.notice, "Could not update the model. Check the model settings.")
+            bar.refresher.wake.set()
+
+        threading.Thread(target=work, name="Roodini model request", daemon=True).start()
+        status.configure(text="Request sent. Check model progress below.", fg=cw.MINT)
+
+    def controls(listing, row):
+        modes = row["visibleModes"]
+        supported = row.get("supportedModes", ())
+        scope = "Global" if modes is None else "Per mode"
+        line = cw.frame(listing)
+        if supported or modes is not None:
+            def change_scope(value):
+                if value != scope:
+                    toggle(row, visibility_scope(row, value))
+
+            picker = _pick(line, scope, [("Global", "Global"), ("Per mode", "Per mode")], change_scope)
+            picker.configure(padx=px(7), pady=px(3))
+            ui.tip(picker, CONTROLS["models.visible"])
+        if modes is None:
+            var = tk.BooleanVar(line, row["visible"])
+            box = cw.check(line, "Show in dropdown", var, lambda: toggle(row, {"visible": var.get()}))
+            ui.tip(box, CONTROLS["models.visible"])
+        else:
+            boxes = {mode: tk.BooleanVar(line, mode in modes) for mode in supported}
+
+            def changed():
+                toggle(row, {"modes": [mode for mode, var in boxes.items() if var.get()]})
+
+            for mode, var in boxes.items():
+                box = cw.check(line, mode.title(), var, changed, padx=1)
+                ui.tip(box, CONTROLS["models.visible"])
+
+    def model_row(listing, row):
+        line = cw.frame(listing, pady=3)
+        name = row["name"]
+        progress = row.get("statusText") or ""
+        detail = model_detail(row, row.get("neededBy", ""))
+        visible = row["visible"] if row["visibleModes"] is None else bool(row["visibleModes"])
+        action = ""
+        if progress.startswith(("Downloading", "Waiting")):
+            action, detail = "Stop", progress
+        elif progress.startswith(("Installing", "Working", "Removing")):
+            detail = progress
+        elif row.get("missing_nodes") and not row.get("missing_models"):
+            action = "Install"
+        elif not installed or row.get("missing_models"):
+            action = "Resume" if row.get("partial") else "Download"
+        removable = (_managed(card) and not row.get("remote") and installed
+                     and (row.get("runnable") or _selects(row))
+                     and not action and not progress.startswith(("Installing", "Working", "Removing")))
+        if removable:
+            button = cw.button(line, "", lambda: remove(row), icon="trash", tone="flat", side="right")
+            ui.tip(button, CONTROLS["models.uninstall"])
+        if action and not row.get("remote"):
+            cw.button(line, action, lambda: request(row["id"], action), side="right")
+        else:
+            button = cw.button(line, "ⓘ", lambda: messagebox.showinfo(
+                name, detail, parent=body.winfo_toplevel()), tone="flat", side="right")
+            ui.tip(button, name + "\n" + detail)
+        column = cw.frame(line, side="left", expand=True)
+        # A few plain words (round 4 #29); the full name with its codes is the tooltip and the ⓘ.
+        plain_name = names.model(name, row.get("id", ""), "", names.computers(bar))
+        title = model_label(column, plain_name, bar.fonts.bold, bold=True, color=cw.TEXT if visible else cw.DIM)
+        ui.tip(title, name + "\n" + detail)
+        model_label(column, detail, bar.fonts.small, small=True, color=cw.DIM)
+        if installed and row.get("runnable"):
+            controls(listing, row)
+        cw.line(listing)
+
+    def refresh():
+        nonlocal last, targets
+        if start is not None:
+            start()
+        facts = bar.refresher.get()
+        rows = facts.get("rows") or []
+        hidden = visibility_key(bar.service.app.settings)
+        key = rows, hidden, query.get(), installed, tool, facts.get("error"), _managed(card)
+        if last == key:
+            return
+        reset = last is None or last[2:5] != key[2:5]
+        last = key
+        # Apply the switch to the whole installed inventory before search and tool filters.
+        targets = {r["id"]: r["supportedModes"] for r in rows
+                   if installed and r.get("installed") and r.get("runnable") and r.get("supportedModes")
+                   and not r["id"].startswith("cloud:")}
+        custom = sum(model_id in bar.service.app.settings.model_modes for model_id in targets)
+        scope_state.set("none" if not custom else "all" if custom == len(targets) else "mixed")
+        if targets:
+            scope_button.pack(side="left", padx=px((0, 10)), before=status)
+            status.configure(wraplength=px(211))
+        else:
+            scope_button.pack_forget()
+            status.configure(wraplength=px(352))
+        matches = [visibility_row(bar.service.app.settings, row)
+                   for row in _visible_rows(rows, installed, tool, query.get())]
+        if _managed(card) and not installed:
+            token_row.pack(after=summary, fill="x")
+        else:
+            token_row.pack_forget()
+        inventory.populate(matches, model_row, reset=reset, scope=_managed(card))
+        hint = "Global applies to every supported tool." if installed else "Choose a model to download."
+        if targets:
+            hint = f"{custom} of {len(targets)} use Per mode."
+        if not matches:
+            hint = "No matching models." if query.get() else "No models available for this filter."
+            if installed and not query.get():
+                # The Installed tab says what is installed; "available" is the other tab's word (live, round 4).
+                some = bool(_visible_rows(rows, True, "All tools", ""))
+                hint = NONE_FOR_TOOL.format(tool=tool) if some and tool != "All tools" else NONE_INSTALLED
+            if not rows:
+                if card.ws.mode == "select":
+                    hint = "Looking for Select's model…" if _managed(card) else SELECT_ELSEWHERE
+                else:
+                    hint = "The computer is not available." if facts.get("error") else "No inventory for this tool."
+            elif not installed and tool == "All tools":
+                hint = "No additional models available on this computer."
+        status.configure(text=hint, fg=cw.DIM)
+
+    strip = cw.frame(body, pady=(0, 9))
+    tabs = {True: cw.button(strip, "Installed", lambda: change(True, tool), fill="x", expand=True),
+            False: cw.button(strip, "Available", lambda: change(False, tool), fill="x", expand=True)}
+    search = cw.frame(body, pady=(0, 8))
+    cw.label(search, "Find", color=cw.DIM)
+    cw.entry(search, query, placeholder="Model name", expand=True, fill="x")
+    picker = _pick(search, tool, [(k, k) for k in FILTERS], lambda key: change(installed, key), side="right")
+    summary = cw.frame(body)
+    scope_button = cw.check(summary, "Per mode for all", scope_state, toggle_all)
+    scope_button.configure(onvalue="all", offvalue="none", tristatevalue="mixed")
+    ui.tip(scope_button, "Apply to all installed models on this computer, including filtered results. "
+           "Turn off for Global. Turn on again to restore each model’s tools.")
+    status = _hint(summary, "")
+    token_row = cw.frame(body)
+    cw.button(token_row, "Hugging Face key…", token, tone="flat")
+    # While nothing is installed on Roodini's own engine: one or two models to start with, above the full list.
+    start = canvas_start.block(card, body) if _managed(card) else None
+    cw.line(body)
+    inventory = ModelList(card, body)
+    nav = cw.frame(body, pady=(8, 0))
+    cw.button(nav, "Refresh", bar.refresher.wake.set, tone="flat")
+    inventory.navigation(nav)
+    cw.button(nav, "Done", card.close, tone="go", icon="check", side="right", fill="x", expand=True)
+    if card.ws.mode == "select":
+        # Select's model: shown by itself, and where it can be got while none is installed.
+        have = any(r.get("installed") and _selects(r) for r in bar.refresher.get().get("rows") or [])
+        change(have, "Select")
+    else:
+        change(True, tool)
+    return refresh

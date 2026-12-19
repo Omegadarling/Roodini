@@ -1,20 +1,20 @@
-# OpenFill's Baby for PhotoCraft
+# Roodini for PhotoCraft
 
-OpenFill adds AI tools to the [PhotoCraft](https://github.com/storytold/photocraft) image editor: **Remove**, **Select**, **Edit**, **Expand** and **Generate**. They sit in one toolbar at the bottom of the picture. The AI runs on your own computer, or on another computer of yours in your network.
+Roodini, formerly OpenFill’s Baby, adds five tools to the [PhotoCraft](https://github.com/storytold/photocraft) image editor. **Remove**, **Select**, **Edit**, **Expand** and **Generate** share a toolbar at the bottom of the picture. Use ComfyUI on this computer or another computer on your network.
 
 This first page is for getting started. Everything technical is further down, under [Technical details](#technical-details).
 
 ## Before you start
 
-1. Install OpenFill: download the `openfill-photocraft-*.zip` from the [latest release](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest) and unzip it. On Windows, double-click **Install OpenFill for PhotoCraft.cmd**; on Linux or macOS, run `sh install.sh`. It needs PhotoCraft and Python 3.10 or newer with Pillow (ComfyUI's own Python will do; see [What you need](#what-you-need)). Then open **PhotoCraft with OpenFill** from the Start menu or the desktop (on Linux, PhotoCraft's own icon; on macOS, **PhotoCraft with OpenFill** in Applications).
-2. OpenFill needs an AI engine, ComfyUI. It is free and runs on this computer. If OpenFill has none yet, the **Set up OpenFill** card opens by itself: on Windows, click **Download the AI engine**, or **I already have ComfyUI**; on Linux and macOS, the card says how to install ComfyUI. Then the card suggests one or two models that suit your computer, and **Get both** downloads them. To use a computer in your network instead, open **Settings › Computer**.
-3. Open a picture in PhotoCraft. The OpenFill toolbar appears on it. The light on the right of the toolbar shows the computer that does the work: green when it is ready.
+1. Download the `roodini-photocraft-*.zip` package from [Releases](https://github.com/Omegadarling/Roodini/releases/latest) and unzip it. On Windows, double-click **Install Roodini for PhotoCraft.cmd**. On Linux or macOS, run `sh install.sh`. You need PhotoCraft and Python 3.10 or newer with Pillow. [ComfyUI’s Python works too](#what-you-need). Open **PhotoCraft with Roodini** from the Start menu or desktop on Windows, or from Applications on a Mac. On Linux, use PhotoCraft’s icon. Older releases use OpenFill in these names.
+2. Roodini uses ComfyUI to run the AI models. If you need an engine, the **Set up Roodini** card opens by itself. On Windows, choose **Download the AI engine** or **I already have ComfyUI**. On Linux and macOS, follow the installation instructions on the card. Choose the suggested models and click **Get both** if you want both. To use another computer on your network, open **Settings › Computer**.
+3. Open a picture in PhotoCraft. The Roodini toolbar appears on the picture. A green light on the right means the selected computer is ready.
 
 ## Your first removal
 
 1. Pick **Remove** in the toolbar.
 2. In PhotoCraft, draw a selection around the thing you want gone, a little larger than the thing itself. Or use **Select** (below) to select it for you.
-3. Click **Remove**. OpenFill paints in the background where the thing was.
+3. Click **Remove**. Roodini paints in the background where the thing was.
 4. Results appear on the picture and in a card with thumbnails. Click a thumbnail to see another result, then click **Keep**, or **Discard** to throw them all away.
 
 Leave **Include shadows and reflections** on, and the object's shadow goes with it.
@@ -35,7 +35,7 @@ Leave **Include shadows and reflections** on, and the object's shadow goes with 
 
 ## Select
 
-Pick **Select**, then click an object on the picture, drag a box around it, or type its name. OpenFill makes it a PhotoCraft selection, ready for Remove or Edit. **Include attached parts** also takes what the object holds or is attached to. Select needs its own model: on this computer, get it in **Manage models** (2.7 GB, or 4.6 GB for cards with 8 GB or more); the setup card offers it too. The AI engine OpenFill downloads (ComfyUI 0.45) can run it; an older ComfyUI cannot, and Select then says how to update it.
+Pick **Select**, then click an object on the picture, drag a box around it, or type its name. Roodini makes it a PhotoCraft selection, ready for Remove or Edit. **Include attached parts** also takes what the object holds or is attached to. Select needs its own model: on this computer, get it in **Manage models** (2.7 GB, or 4.6 GB for cards with 8 GB or more); the setup card offers it too. The AI engine Roodini downloads (ComfyUI 0.45) can run it; an older ComfyUI cannot, and Select then says how to update it.
 
 ## Where results go
 
@@ -51,7 +51,7 @@ The **Settings** button on the toolbar holds **Settings › Computer** (which co
 
 | Keys | What they do |
 | --- | --- |
-| **Ctrl+Alt+O** (Control+Option+O on a Mac) | Hide OpenFill or show it again |
+| **Ctrl+Alt+O** (Control+Option+O on a Mac) | Hide Roodini or show it again |
 | **Enter** / **Shift+Enter** | Run / start a new line in a prompt |
 | **Up**, **Down** in a prompt | Bring back earlier prompts |
 | **Esc** | Stop a running job, or close a card |
@@ -67,21 +67,21 @@ In **Automatic**, removal compares the surface inside and alongside the selectio
 
 In **Generate**, choose **New image** to set an aspect ratio and a target in megapixels. You can pick from 21 ratios, including 1:1, 3:2, 4:5, 16:9, 9:16 and 2.39:1. Enter a decimal such as 2.25. The preview shows the pixel dimensions and actual MP after fitting the chosen model. Generate on a layer still uses the canvas or selection.
 
-Canvas puts movable controls over PhotoCraft. Click **Joey** or the **OpenFill** name to hide them. Click the small Joey logo to restore them. The **×** on the computer toolbar also hides the controls. Your prompt and toolbar positions stay in place, and jobs keep running.
+Canvas puts movable controls over PhotoCraft. Click **Joey** or the **Roodini** name to hide them. Click the small Joey logo to restore them. The **×** on the computer toolbar also hides the controls. Your prompt and toolbar positions stay in place, and jobs keep running.
 
 Use the dropdown arrows to pick a model, computer, zoom action or Grow amount. Select an item to close the menu, or dismiss it with Escape or a click outside. Choosing a pixel amount sets the next **Grow** step. **Custom…** lets you type an exact amount. **Model details…**, **Manage models…** and **Computer settings…** open their full controls when you need them.
 
-Press **Ctrl+Alt+O** on Windows or Linux, or **Control+Option+O** on macOS. On Windows use the left Alt key. On Windows and macOS the shortcut also works from the PhotoCraft window launched by OpenFill. On Linux focus OpenFill first. The browser view remains available separately.
+Press **Ctrl+Alt+O** on Windows or Linux, or **Control+Option+O** on macOS. On Windows use the left Alt key. On Windows and macOS the shortcut also works from the PhotoCraft window launched by Roodini. On Linux focus Roodini first. The browser view remains available separately.
 
-Open **Settings → Generation** for generation options. Use **Settings → Computer** to choose an engine. **Set up this computer** appears there for OpenFill's own AI engine. If PhotoCraft is too small for Canvas, only Joey appears until the window is enlarged. Deliberately hidden controls stay hidden when you resize the editor.
+Open **Settings → Generation** for generation options. Use **Settings → Computer** to choose an engine. **Set up this computer** appears there for Roodini's own AI engine. If PhotoCraft is too small for Canvas, only Joey appears until the window is enlarged. Deliberately hidden controls stay hidden when you resize the editor.
 
 Generate pictures, and select, edit, and remove objects in [PhotoCraft](https://github.com/storytold/photocraft), using [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 
-**[Download the latest PhotoCraft installer](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest).** Choose the `openfill-photocraft-*.zip` asset and follow the instructions below for your platform.
+**[Download the latest PhotoCraft installer](https://github.com/Omegadarling/Roodini/releases/latest).** Choose the `roodini-photocraft-*.zip` asset and follow the instructions below for your platform.
 
-The standard tools share the engine from [upstream OpenFill](https://github.com/beckettharriman/openfill). This fork adds a Generate mode that makes a picture from a description, WeVisOne-VL object selection, reference-guided editing with MiniMax H3 Image, Qwen Image 2.1 and FIBO 2.0, prompt-free removal with automatic method choice, saved ComfyUI servers, and movable toolbars with variation review.
+Roodini builds on [upstream OpenFill](https://github.com/beckettharriman/openfill). This fork adds a Generate mode that makes a picture from a description, WeVisOne-VL object selection, reference-guided editing with MiniMax H3 Image, Qwen Image 2.1 and FIBO 2.0, prompt-free removal with automatic method choice, saved ComfyUI servers, and movable toolbars with variation review.
 
-[Archived browser screenshots and credits for 0.20.3](https://github.com/Omegadarling/OpenFill-s-Baby/blob/photocraft-v0.43.1/docs/screenshots/README.md#photocraft-0203)
+[Archived browser screenshots and credits for 0.20.3](https://github.com/Omegadarling/Roodini/blob/photocraft-v0.43.1/docs/screenshots/README.md#photocraft-0203)
 
 ## Choose a cloud model
 
@@ -92,16 +92,16 @@ In the desktop **Manage models** panel, drag either bottom corner to resize. Pul
 3. Use **Cloud services** on the desktop or **Cloud settings** in the browser. Enable cloud services and the provider, then set its API key. Edit, Remove and Expand also require permission to send the full image and mask.
 4. Pick the provider and model in the tool’s usual model menu. Use one variation, a random seed, default strength and no negative prompt or references. For Remove, include shadows in your selection. A request can incur a charge. A failed manual request stops without substituting a different model or retrying with another provider.
 
-The menu lists supported integrations. OpenRouter starts with a short offline list. Use **Refresh** to fetch its public image catalog without sending a key, prompt or picture. The other providers use lists bundled with OpenFill. Anthropic is available for text advice to Automatic. Select uses your existing engine.
+The menu lists supported integrations. OpenRouter starts with a short offline list. Use **Refresh** to fetch its public image catalog without sending a key, prompt or picture. The other providers use lists bundled with Roodini. Anthropic is available for text advice to Automatic. Select uses your existing engine.
 
-Saved additions control the manual menus. Automatic still uses its own routing rules and the providers enabled in Cloud services. Turning cloud services off preserves your list. OpenFill never selects a paid model as the default when there are no local choices.
+Saved additions control the manual menus. Automatic still uses its own routing rules and the providers enabled in Cloud services. Turning cloud services off preserves your list. Roodini never selects a paid model as the default when there are no local choices.
 
 ## Optional cloud services for Automatic
 
 Cloud services start **off**. The switch is independent of your shared ComfyUI server and Multi-engine settings.
 
 1. Open **Engine → Cloud services → Set up…** in the desktop panel or browser companion.
-2. Add a provider key and check the providers Automatic may use. On Windows, **Add key** saves a protected key for this user and OpenFill profile. **Forget** removes the saved copy. Alternatively, set an environment variable before launching OpenFill. Only environment variables are supported for keys outside Windows. A saved key takes priority.
+2. Add a provider key and check the providers Automatic may use. On Windows, **Add key** saves a protected key for this user and Roodini profile. **Forget** removes the saved copy. Alternatively, set an environment variable before launching Roodini. Only environment variables are supported for keys outside Windows. A saved key takes priority.
 3. Turn on **Cloud services**. Begin with **Generate → Automatic**, one variation and the default random seed. An enabled advisor or generator may receive your prompt. Generate does not upload your open picture, even when the result goes into a selection.
 4. For edits, large removals or extending an empty canvas, separately enable **Allow sending the image and mask**. The selected image provider may receive the full visible picture, including areas outside the selection. Use only artwork you can send to that provider. To outpaint, enlarge the canvas, select the empty edge and run Automatic Edit with “outpaint” or a description of the extension.
 
@@ -115,7 +115,7 @@ Cloud services start **off**. The switch is independent of your shared ComfyUI s
 
 An eligible job may make **one paid routing request and one paid image request**. Anthropic takes priority over OpenRouter for advice when both are checked. The text advisor sees route descriptions and up to 4,000 characters of the request. It can select only an available route. You can leave both advisors unchecked and use the built-in rules with the other image providers. Enabling a service does not guarantee it will be chosen.
 
-Select and manually chosen local models continue to use existing engines. Automatic also keeps reference edits, fixed seeds, multiple variations, negative prompts, custom strengths, small removals and recognized local color and sign-text work on those engines. If a cloud request fails in Automatic, OpenFill falls back to the existing Automatic path without trying another paid provider. Cancelling stops OpenFill from applying a pending image. A request already submitted may still incur a charge.
+Select and manually chosen local models continue to use existing engines. Automatic also keeps reference edits, fixed seeds, multiple variations, negative prompts, custom strengths, small removals and recognized local color and sign-text work on those engines. If a cloud request fails in Automatic, Roodini falls back to the existing Automatic path without trying another paid provider. Cancelling stops Roodini from applying a pending image. A request already submitted may still incur a charge.
 
 Cloud routing is experimental. The ranking rules are provisional until cloud results have been rated. Turning the master switch off restores the existing Automatic choices without deleting saved keys.
 
@@ -124,7 +124,7 @@ Cloud routing is experimental. The ranking rules are provisional until cloud res
 Choose **Generate** and describe your picture. On supported ComfyUI models, add and reorder reference images. Generate keeps its own reference list separate from Edit. Automatic takes the number of references into account when choosing a compatible model.
 
 - Choose **New image** to create a separate document, even if you have another picture open. Choose an aspect ratio and enter the target megapixels.
-- Choose **Layer** to place the picture on the current canvas. With a selection, OpenFill fits the picture to the selection and uses its soft edges as a layer mask.
+- Choose **Layer** to place the picture on the current canvas. With a selection, Roodini fits the picture to the selection and uses its soft edges as a layer mask.
 
 Request up to five variations. The first layer is visible when they arrive. In a new Generate document, click its **Recent** thumbnails to switch pictures. Shift-click to recall the prompt. If the document changes, the shortcuts return to prompt recall. You can also use PhotoCraft’s Layers panel.
 
@@ -136,15 +136,15 @@ A server's model draws at the size it was made for, in the layer's proportions: 
 
 ## Select an object
 
-Open **Filter → Plug-ins → OpenFill**, then choose **Select**. Click inside an object in the panel preview, or drag a tight box around a small or overlapping object. Release to select its outline. Escape cancels the drag. After refining the outline in PhotoCraft, choose **Show selection overlay** to see the current mask in blue on the thumbnail. You can also enter **the teaspoon beside the cup** and press **Select by description**. A description can narrow a click or a box to the part you want.
+Open **Filter → Plug-ins → Roodini**, then choose **Select**. Click inside an object in the panel preview, or drag a tight box around a small or overlapping object. Release to select its outline. Escape cancels the drag. After refining the outline in PhotoCraft, choose **Show selection overlay** to see the current mask in blue on the thumbnail. You can also enter **the teaspoon beside the cup** and press **Select by description**. A description can narrow a click or a box to the part you want.
 
 Use **Add** to include another object or **Subtract** to take one out. To expand the selection, move the **Grow selection** slider or type **1–500** in the pixel field beside **Grow**. Click **Grow** or press **Enter** in the field. Each press expands the outline by that many document pixels and gives you one Undo step. Both panels remember the last amount you applied, starting at 4 px. Grow also works with a PhotoCraft lasso or marquee, even without ComfyUI. Switch straight to **Edit** or **Remove** to use the selection.
 
 With **With its attached parts** ticked (it is by default), a selection also takes what is attached to the object or held by it: a bin's wheel, a skier's skis, an umbrella in a hand, a kite's string, a dog's leash. Untick it to pick one part on its own. Very fine lines the model cannot follow, such as the painted rigging of a small sailboat, can still be left out; add those by hand. A click that finds no object looks closer around the click and then asks the model what is there before it gives up, and a click a pixel off a thin object (a string, a pen, a cable) still picks it.
 
-The preview is read from PhotoCraft while you are at the OpenFill panel (the pointer over it, or typing in it) and after a click on **Show selection overlay**. While you work in PhotoCraft the last preview stays, and for a document not shown yet a line asks you to move the pointer to the panel. A layered document is read through a merged copy, which is in front in PhotoCraft for a moment and then closed; this is why deleting or moving layers with Select open no longer brings up PhotoCraft's "Saved ... with 1 warning" notices. On Linux in a Wayland session the pointer cannot be followed once it leaves the panel, so there the preview is read while the panel has the keyboard, and the line asks for a click in the panel instead.
+The preview is read from PhotoCraft while you are at the Roodini panel (the pointer over it, or typing in it) and after a click on **Show selection overlay**. While you work in PhotoCraft the last preview stays, and for a document not shown yet a line asks you to move the pointer to the panel. A layered document is read through a merged copy, which is in front in PhotoCraft for a moment and then closed; this is why deleting or moving layers with Select open no longer brings up PhotoCraft's "Saved ... with 1 warning" notices. On Linux in a Wayland session the pointer cannot be followed once it leaves the panel, so there the preview is read while the panel has the keyboard, and the line asks for a click in the panel instead.
 
-**AI setup:** use a ComfyUI build with the built-in [WeVisOne-VL Detect node](https://github.com/Comfy-Org/ComfyUI/pull/17632). Put one of the [Comfy-Org WeVisOne-VL encoders](https://huggingface.co/Comfy-Org/WeVisOne-VL/tree/135355350443103e34089dd39264fe0651691929/text_encoders) in that server's `models/text_encoders` folder. Use the ComfyUI conversion, which includes the mask decoder. The 4B BF16 file is 9.7 GB; 2B and INT8 files are also supported. OpenFill discovers the file by its loader name. These weights are optional and are not part of the OpenFill download.
+**AI setup:** use a ComfyUI build with the built-in [WeVisOne-VL Detect node](https://github.com/Comfy-Org/ComfyUI/pull/17632). Put one of the [Comfy-Org WeVisOne-VL encoders](https://huggingface.co/Comfy-Org/WeVisOne-VL/tree/135355350443103e34089dd39264fe0651691929/text_encoders) in that server's `models/text_encoders` folder. Use the ComfyUI conversion, which includes the mask decoder. The 4B BF16 file is 9.7 GB; 2B and INT8 files are also supported. Roodini discovers the file by its loader name. These weights are optional and are not part of the Roodini download.
 
 For clearly separated objects in a row or column, try “the second chair from the left”, “the first and third chairs from the right”, “the middle two chairs” or “all chairs except the leftmost one”. Select can reuse the matches as you refine the request. When it cannot tell the order, it sends the original description to the model. Check the selection overlay if objects overlap or one is missing.
 
@@ -167,7 +167,7 @@ An existing `selection-engine.json` adds **Local WeVisOne** to the Select picker
 ## Edit with an existing ComfyUI
 
 1. Start ComfyUI on the computer with the [compatible model files](#existing-server-models).
-2. Open **Engine** in PhotoCraft with OpenFill and select your server under **Shared engine**. If it is missing, use **Find servers** or **Add a computer**. Click **Check** in Edit.
+2. Open **Engine** in PhotoCraft with Roodini and select your server under **Shared engine**. If it is missing, use **Find servers** or **Add a computer**. Click **Check** in Edit.
 3. Select the area to edit and choose a model in **Edit**. Use **Select All** to edit the whole image. If a model is missing, check its files and nodes on that server and its visibility in **Manage Models**.
 
 ### Automatic Edit
@@ -192,7 +192,7 @@ An area counts as empty canvas by what its pixels show: one flat colour, or noth
 
 ### Remove an object
 
-1. Lasso the whole object and a narrow margin of background. Leave some unselected background for OpenFill to sample. With **With its shadow and reflection** ticked (it is by default), the object's own shadow and reflection are found and removed with it; otherwise include them in the selection.
+1. Lasso the whole object and a narrow margin of background. Leave some unselected background for Roodini to sample. With **With its shadow and reflection** ticked (it is by default), the object's own shadow and reflection are found and removed with it; otherwise include them in the selection.
 2. Open **Remove** and choose **Automatic** under **Kind of removal**. When the models are available, the usual two results for a selection under 1% of the picture come from RORem and LaMa. Without LaMa, Automatic can use two RORem variations. For larger selections the usual pair is FLUX 3 and RORem, with [Ideogram 4.6 Dev](#ideogram-46-dev) as a third when available. A broad subject can put Ideogram first. A thin object crossing a quiet background can put RORem first. The engine skips a repair that kept the grey guide and tries other methods if an object remains. If only some models are available, **Kind of removal** explains the choices. When none of the usual methods is available, Automatic can use H3 or choose a method based on the surrounding picture.
 
    For large objects on a graded backdrop, stripes or a repeating print, Automatic can show a Local preview early. It checks the proposed repair against the visible background and needs enough exposed pattern to confirm a repeat. The model alternatives still run. Leave **With its shadow and reflection** on to catch a dark contact shadow under the object. Turn it off if a neighbouring detail needs to stay outside the repair.
@@ -223,11 +223,11 @@ Automatic advice samples the rectangular extent of a lasso and the nearby backgr
 | `vae/diffusion_pytorch_model.safetensors` | `models/vae/RORem-sdxl-vae.safetensors` |
 | Standard [CLIP-L](https://huggingface.co/comfyanonymous/flux_text_encoders/blob/main/clip_l.safetensors) | `models/text_encoders/clip_l.safetensors` |
 
-Qwen removal uses the four-step Lightning model described above with the original image and a guide: a second copy with the selected place filled from its surroundings and outlined in red just outside the selection. The outline never reaches the result. With the object only tinted red in the guide, Qwen often left it in place. FIBO removal uses Dev with its original encoder and a locally repaired guide. If its reconstruction differs sharply from that guide, OpenFill returns the local repair and identifies the fallback in the job notice. **Manage Models** controls visibility. The managed engine retains its existing removal choices.
+Qwen removal uses the four-step Lightning model described above with the original image and a guide: a second copy with the selected place filled from its surroundings and outlined in red just outside the selection. The outline never reaches the result. With the object only tinted red in the guide, Qwen often left it in place. FIBO removal uses Dev with its original encoder and a locally repaired guide. If its reconstruction differs sharply from that guide, Roodini returns the local repair and identifies the fallback in the job notice. **Manage Models** controls visibility. The managed engine retains its existing removal choices.
 
 ### Connect to ComfyUI on your LAN
 
-For a server that already accepts LAN connections, enter its address in **Add a computer**. For a server bound to its own loopback interface, enter an existing SSH alias such as `ssh://studio:8188`. OpenFill opens the local forward when you connect. Each saved SSH server gets its own local port.
+For a server that already accepts LAN connections, enter its address in **Add a computer**. For a server bound to its own loopback interface, enter an existing SSH alias such as `ssh://studio:8188`. Roodini opens the local forward when you connect. Each saved SSH server gets its own local port.
 
 If you already maintain an SSH tunnel yourself, save its local HTTP address in **Add a computer**. The ComfyUI server you choose processes the image, mask, prompt and references for the job. [OpenSSH port forwarding](https://man.openbsd.org/ssh#L) · [ComfyUI server routes](https://docs.comfy.org/development/comfyui-server/comms_routes)
 
@@ -237,11 +237,11 @@ Edit discovers the supported MiniMax H3 Image, MOSS AnyPaint, FLUX 3 Image Klein
 
 ### MiniMax H3 Image
 
-On an existing ComfyUI server with the native `MiniMaxH3ImageConditioning` node, use `minimax_h3_image_pruned_int8_convrot.safetensors`, `minimax_h3_image_vae_fp16.safetensors`, and either `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` or `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`. INT8 is preferred when both encoders are visible; NVFP4 requires compatible hardware. The model appears in both Edit and Remove. It uses six steps, processes a crop near 4 megapixels, and protects the area outside the selection. For Remove, **Automatic** selects H3 when it is available and visible on the current engine. The **Method** field shows which model will run. OpenFill clears the selected object using nearby background, then H3 refines that area. Remove uses the selection’s feather and a small outward blend to match the surrounding surface. The completed job shows the model and server used. This discovery applies to existing servers; managed-engine installation does not install these files. [Model files](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)
+On an existing ComfyUI server with the native `MiniMaxH3ImageConditioning` node, use `minimax_h3_image_pruned_int8_convrot.safetensors`, `minimax_h3_image_vae_fp16.safetensors`, and either `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` or `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`. INT8 is preferred when both encoders are visible; NVFP4 requires compatible hardware. The model appears in both Edit and Remove. It uses six steps, processes a crop near 4 megapixels, and protects the area outside the selection. For Remove, **Automatic** selects H3 when it is available and visible on the current engine. The **Method** field shows which model will run. Roodini clears the selected object using nearby background, then H3 refines that area. Remove uses the selection’s feather and a small outward blend to match the surrounding surface. The completed job shows the model and server used. This discovery applies to existing servers; managed-engine installation does not install these files. [Model files](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)
 
 ### MOSS AnyPaint
 
-MOSS AnyPaint repaints the selection with MOSS-Image Base and the community AnyPaint adapter. Write a description of the finished picture, not an instruction: for example, “a green metal sign with a white arrow on a brick wall” rather than “make the sign green.” It uses eight Euler steps at CFG 1, samples a crop of about one megapixel, and protects the area outside the selection. It does not accept reference attachments. It is also a manual **Method** in Remove: OpenFill writes its own empty-background description, and the model never sees the removed object, so it cannot copy it back. On frozen test scenes it removed every object without inventing a new one, but LaMa and Qwen Lightning matched the clean backgrounds more closely, especially on fine gravel and grass. **Automatic** keeps choosing H3. Because it repaints the whole selection instead of adjusting what is there, select a little background around the object and keep **Auto-feather** small; a wide inward feather lets the original show through near the selection edge.
+MOSS AnyPaint repaints the selection with MOSS-Image Base and the community AnyPaint adapter. Write a description of the finished picture, not an instruction: for example, “a green metal sign with a white arrow on a brick wall” rather than “make the sign green.” It uses eight Euler steps at CFG 1, samples a crop of about one megapixel, and protects the area outside the selection. It does not accept reference attachments. It is also a manual **Method** in Remove: Roodini writes its own empty-background description, and the model never sees the removed object, so it cannot copy it back. On frozen test scenes it removed every object without inventing a new one, but LaMa and Qwen Lightning matched the clean backgrounds more closely, especially on fine gravel and grass. **Automatic** keeps choosing H3. Because it repaints the whole selection instead of adjusting what is there, select a little background around the object and keep **Auto-feather** small; a wide inward feather lets the original show through near the selection edge.
 
 Install the [moss-anypaint](https://github.com/alexw5702-afk/moss-anypaint) node pack (v0.2.0, MIT) on a ComfyUI build with native MOSS-Image support (v0.43.0 or later), then add these files. The AnyPaint adapter is an unofficial community release, not endorsed by the MOSS-Image authors.
 
@@ -284,7 +284,7 @@ FLUX 3 Image Klein edits the selection in 16 steps. The selection is greyed in t
 
 It is also a **Method** in Remove, where it is the best-rated method on selections covering 1% of the picture or more (3.9 stars on 46 pictures, against 3.2 for RORem). Removal keeps the original surroundings fixed while the model fills the selection, so the repair matches them. It takes about 35 s on a recent NVIDIA GPU, or about a minute on large selections. **Automatic** shows its repair first once a selection covers 1% of the picture, with RORem beside it.
 
-It needs a ComfyUI build with native FLUX 3 Klein support (the `ReferenceMultiLatent` node and the `flux3` text-encoder type) and an NVIDIA GPU that runs NVFP4 models. Accept the license on the [model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy), then put the three files in a `FLUX-3-Image-Klein` subfolder of each model folder. OpenFill only offers the model when all three are found at these paths.
+It needs a ComfyUI build with native FLUX 3 Klein support (the `ReferenceMultiLatent` node and the `flux3` text-encoder type) and an NVIDIA GPU that runs NVFP4 models. Accept the license on the [model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy), then put the three files in a `FLUX-3-Image-Klein` subfolder of each model folder. Roodini only offers the model when all three are found at these paths.
 
 | ComfyUI model path |
 | --- |
@@ -305,7 +305,7 @@ Qwen 2.1 uses `qwen3vl_8b_fp8_scaled.safetensors` in `models/text_encoders` and 
 
 The Qwen Image 2.1 release provides the full BF16 model and VAE. The encoder comes from the Comfy-Org Qwen3-VL release. ComfyUI needs the native `TextEncodeQwenImage21` and `QwenImage21Cache` nodes. [Model files](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) · [Encoder files](https://huggingface.co/Comfy-Org/Qwen3-VL) · [ComfyUI guide](https://docs.comfy.org/tutorials/image/qwen/qwen-image-2-1)
 
-For Lightning v2 RL, download the pinned full FP32 transformer and convert it with the optional conversion script from the source repository. Run the script with a Python environment that has NumPy, such as the ComfyUI virtual environment. [LightX2V model and license](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning-v2-RL/tree/682b2529ffb5ae9ba39ceb81a31ce99e602da2ee) · [Conversion script](https://github.com/Omegadarling/OpenFill-s-Baby/blob/main/tools/convert_qwen21_lightning.py)
+For Lightning v2 RL, download the pinned full FP32 transformer and convert it with the optional conversion script from the source repository. Run the script with a Python environment that has NumPy, such as the ComfyUI virtual environment. [LightX2V model and license](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning-v2-RL/tree/682b2529ffb5ae9ba39ceb81a31ce99e602da2ee) · [Conversion script](https://github.com/Omegadarling/Roodini/blob/main/tools/convert_qwen21_lightning.py)
 
 ```text
 python tools/convert_qwen21_lightning.py diffusion_pytorch_model.safetensors qwen_image_2.1_lightning_v2_rl_bf16.safetensors
@@ -321,13 +321,13 @@ In **Generation**, choose **Surrounding area** to give FIBO an adjustable crop a
 
 ### SDXL
 
-For SDXL out of the box, use the [managed engine](#managed-engine-models). Edit on an existing ComfyUI also supports verified full SDXL checkpoints with 4-channel base or 9-channel inpainting architectures. The public build’s registry starts empty. To add a checkpoint in a custom build, audit the SafeTensors header, verify the sampling workflow, and register the exact ComfyUI loader path and source ID. For the public loopback connection, including a LAN tunnel, the source ID is `local`. SDXL uses prompt and selection editing. Reference attachments are available with Qwen 2.1 and FIBO 2.0. [Registry](https://github.com/Omegadarling/OpenFill-s-Baby/blob/main/gimp-openfill/openfill/verified_sdxl.json) · [Registry format and validation](https://github.com/Omegadarling/OpenFill-s-Baby/blob/main/gimp-openfill/openfill/remote_sdxl.py)
+For SDXL out of the box, use the [managed engine](#managed-engine-models). Edit on an existing ComfyUI also supports verified full SDXL checkpoints with 4-channel base or 9-channel inpainting architectures. The public build’s registry starts empty. To add a checkpoint in a custom build, audit the SafeTensors header, verify the sampling workflow, and register the exact ComfyUI loader path and source ID. For the public loopback connection, including a LAN tunnel, the source ID is `local`. SDXL uses prompt and selection editing. Reference attachments are available with Qwen 2.1 and FIBO 2.0. In a Roodini source checkout, see `gimp-roodini/roodini/verified_sdxl.json` and `remote_sdxl.py` in the same folder.
 
 ### Reference images and panel layout
 
 **Generate with references.** Choose **Reference → + Add image** in Canvas, or open **Reference Images** in the browser panel. Attach PNG, JPEG or WebP files in prompt order. The first attachment is image 1. Qwen uses `<image1>`, FIBO uses `<image_1>` and MiniMax H3 uses `<Picture 1>`. With FLUX and Ideogram, describe the images in order. The open document still determines placement for a new layer. Its pixels are never attached automatically.
 
-OpenFill accepts up to 15 images with Qwen Image 2.1 or FIBO 2.0, five with MiniMax H3 Image, and four with FLUX 3 Klein or Ideogram 4.6 when the selected engine has the necessary nodes. The list is session-only and separate from Edit. Automatic checks that one visible model can take the full list. Attachments go to the selected ComfyUI server. Cloud providers are skipped for these requests.
+Roodini accepts up to 15 images with Qwen Image 2.1 or FIBO 2.0, five with MiniMax H3 Image, and four with FLUX 3 Klein or Ideogram 4.6 when the selected engine has the necessary nodes. The list is session-only and separate from Edit. Automatic checks that one visible model can take the full list. Attachments go to the selected ComfyUI server. Cloud providers are skipped for these requests.
 
 **Choose where a model appears.** In **Manage models**, leave a model on **Global** to show or hide it everywhere it works. Switch to **Per mode** and check only the tools that should offer it. For a Generate-only model, leave just **Generate** checked. Automatic follows these choices. Expand shares Edit visibility. Select uses its own engine and has no model picker. Switching back to Global shows the model if any mode was checked. Existing global choices are preserved until you change them.
 
@@ -341,69 +341,69 @@ Open **Settings → Generation** and click **Save settings** to change the defau
 
 **Auto-feather selection** in **Generation** softens the layer mask inward, so the transition blends into the original along the selection edge. Adjust **Auto-feather area (%)** to control the amount. Pixels outside the selection stay untouched.
 
-[Archived browser example of a Qwen Lightning edit](https://github.com/Omegadarling/OpenFill-s-Baby/blob/photocraft-v0.43.1/docs/screenshots/photocraft-edit-0.20.3.png) · [Demo inputs from LightX2V](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning-v2-RL#multi-reference-generation-1)
+[Archived browser example of a Qwen Lightning edit](https://github.com/Omegadarling/Roodini/blob/photocraft-v0.43.1/docs/screenshots/photocraft-edit-0.20.3.png) · [Demo inputs from LightX2V](https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning-v2-RL#multi-reference-generation-1)
 
 ## What you need
 
 - **PhotoCraft** from its [releases page](https://github.com/storytold/photocraft/releases). The upstream companion documented compatibility with PhotoCraft 0.12 to 0.16.
 - **Windows 10 or 11, Linux, or macOS on Apple Silicon.**
 - **A GPU supported by ComfyUI**. 8 GB is enough for many standard SDXL and FLUX workflows. LaMa (Remove) and SD 1.5 can use less. The Qwen 2.1 and FIBO weights have higher memory and disk requirements. [AMD graphics cards](https://github.com/beckettharriman/openfill/blob/main/docs/install.md#amd-graphics-cards)
-- **ComfyUI.** On Windows the OpenFill panel downloads it for you the first time (ComfyUI 0.45: a 1.9 GB download, about 4.9 GB unpacked; the version for AMD cards is 1.6 GB). If you use OpenFill for GIMP, the same ComfyUI is found by itself.
-- **Python 3.10 or newer with Pillow.** You can use ComfyUI's existing Python on Windows, macOS or Linux without installing another one. Tk is optional: with it, you get a separate OpenFill panel; without it, you get a tab in your default browser.
+- **ComfyUI.** On Windows the Roodini panel downloads it for you the first time (ComfyUI 0.45: a 1.9 GB download, about 4.9 GB unpacked; the version for AMD cards is 1.6 GB). If you use Roodini for GIMP, the same ComfyUI is found by itself.
+- **Python 3.10 or newer with Pillow.** You can use ComfyUI's existing Python on Windows, macOS or Linux without installing another one. Tk is optional: with it, you get a separate Roodini panel; without it, you get a tab in your default browser.
 - **Disk space** for the models. LaMa is about 0.2 GB. The largest checkpoints and their encoders can need tens of gigabytes.
 
 ## Install on Windows
 
 1. Install PhotoCraft (the `.msi`).
 2. If you already have ComfyUI, you can use its Python without installing another one; see [using ComfyUI's Python](#use-comfyuis-python). Otherwise, install Python from [python.org](https://www.python.org/downloads/windows/).
-3. Unzip the [fork installer](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest) and double-click **Install OpenFill for PhotoCraft.cmd**. It adds **PhotoCraft with OpenFill** to the Start menu and the desktop.
-4. Open **PhotoCraft with OpenFill**. The Canvas controls appear over PhotoCraft.
-5. For OpenFill's own AI engine, the **Set up OpenFill** card opens by itself the first time (later: **Settings → Computer → Set up this computer**).
-   - **AI engine not found**: press **Download the AI engine**. It downloads and unpacks in the background (a few minutes) into `%LOCALAPPDATA%\OpenFill\ComfyUI`. With an AMD card it gets ComfyUI's version for AMD cards. If you already have ComfyUI, press **I already have ComfyUI** (or **Browse**) and pick the folder that has `main.py` in it (or the portable folder).
+3. Unzip the [PhotoCraft installer](https://github.com/Omegadarling/Roodini/releases/latest) and double-click **Install Roodini for PhotoCraft.cmd**. It adds **PhotoCraft with Roodini** to the Start menu and the desktop.
+4. Open **PhotoCraft with Roodini**. The Canvas controls appear over PhotoCraft.
+5. For Roodini's own AI engine, the **Set up Roodini** card opens by itself the first time (later: **Settings → Computer → Set up this computer**).
+   - **AI engine not found**: press **Download the AI engine**. It downloads and unpacks in the background (a few minutes) into `%LOCALAPPDATA%\Roodini\ComfyUI`. With an AMD card it gets ComfyUI's version for AMD cards. If you already have ComfyUI, press **I already have ComfyUI** (or **Browse**) and pick the folder that has `main.py` in it (or the portable folder).
    - **No models installed**: open **Settings → Manage models**. LaMa (removing things, 0.2 GB) and DreamShaper 8 Inpainting (fill, expand and create, 2 GB) cover every tool.
 
-If the selected Python has no Tk, the OpenFill panel opens in a tab in your default browser. PhotoCraft stays in its own window. No browser is installed or chosen for you. See [using ComfyUI's Python](#use-comfyuis-python).
+If the selected Python has no Tk, the Roodini panel opens in a tab in your default browser. PhotoCraft stays in its own window. No browser is installed or chosen for you. See [using ComfyUI's Python](#use-comfyuis-python).
 
-To remove it, run `Install OpenFill for PhotoCraft.cmd --uninstall` from a command prompt in the unzipped folder. PhotoCraft stays installed, and your settings and models stay where they are.
+To remove it, run `Install Roodini for PhotoCraft.cmd --uninstall` from a command prompt in the unzipped folder. PhotoCraft stays installed, and your settings and models stay where they are.
 
 
 ## Use ComfyUI's Python
 
-You do not need a second Python installation. OpenFill can run in ComfyUI's Python environment on Windows, macOS and Linux. It needs Python 3.10 or newer and Pillow, which ComfyUI normally already has. Selecting this interpreter does not change ComfyUI's packages.
+You do not need a second Python installation. Roodini can run in ComfyUI's Python environment on Windows, macOS and Linux. It needs Python 3.10 or newer and Pillow, which ComfyUI normally already has. Selecting this interpreter does not change ComfyUI's packages.
 
-Open a terminal in the unzipped OpenFill folder. Set the path to the Python you already use for ComfyUI, then run the installer.
+Open a terminal in the unzipped Roodini folder. Set the path to the Python you already use for ComfyUI, then run the installer.
 
 Windows portable ComfyUI, in **Command Prompt**:
 
 ```bat
-set "OPENFILL_PYTHON=C:\ComfyUI_windows_portable\python_embeded\python.exe"
-"Install OpenFill for PhotoCraft.cmd"
+set "ROODINI_PYTHON=C:\ComfyUI_windows_portable\python_embeded\python.exe"
+"Install Roodini for PhotoCraft.cmd"
 ```
 
 macOS or Linux, for example:
 
 ```sh
-OPENFILL_PYTHON="$HOME/ComfyUI/.venv/bin/python" sh install.sh
+ROODINI_PYTHON="$HOME/ComfyUI/.venv/bin/python" sh install.sh
 ```
 
 Change the example path to match your installation. A virtual environment may be named `venv` instead of `.venv`; Windows virtual environments use `Scripts\python.exe`. Paths with spaces work. The launcher remembers the chosen Python. If you move or remove that environment, rerun the installer with its new path.
 
-With Tk available, OpenFill shows the movable Canvas controls. Without Tk, it opens the browser interface in a normal tab in your default browser on all three platforms. The page runs locally. Keep PhotoCraft open while using it. To try this without installing launchers on macOS or Linux, set the same variable and run `sh openfill-photocraft.sh`.
+With Tk available, Roodini shows the movable Canvas controls. Without Tk, it opens the browser interface in a normal tab in your default browser on all three platforms. The page runs locally. Keep PhotoCraft open while using it. To try this without installing launchers on macOS or Linux, set the same variable and run `sh roodini-photocraft.sh`.
 
 ### After updating PhotoCraft
 
-The launcher looks for PhotoCraft each time it starts, rather than storing a version number. An update in the usual installed location should be found automatically. OpenFill keeps its ComfyUI folder setting and models separate from the PhotoCraft installation. Explicit `--photocraft` or `PHOTOCRAFT_BIN` paths take priority. Portable copies, moved apps or old symlinks may still point to an older version, so keep one intended copy in the standard location or update that explicit path. A future PhotoCraft API change may still need an OpenFill update; automatic discovery is not a compatibility guarantee.
+The launcher looks for PhotoCraft each time it starts, rather than storing a version number. An update in the usual installed location should be found automatically. Roodini keeps its ComfyUI folder setting and models separate from the PhotoCraft installation. Explicit `--photocraft` or `PHOTOCRAFT_BIN` paths take priority. Portable copies, moved apps or old symlinks may still point to an older version, so keep one intended copy in the standard location or update that explicit path. A future PhotoCraft API change may still need a Roodini update.
 
 ## Install on Linux
 
-1. Unzip the [fork installer](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest) and run `sh install.sh` in the unzipped folder.
+1. Unzip the [PhotoCraft installer](https://github.com/Omegadarling/Roodini/releases/latest) and run `sh install.sh` in the unzipped folder.
    - No PhotoCraft yet? The installer offers to download it for you (the official Linux build, SHA-256 checked, no admin rights).
-2. Open PhotoCraft the usual way: from the app menu, or by opening an image in the file manager. OpenFill comes with it.
+2. Open PhotoCraft the usual way: from the app menu, or by opening an image in the file manager. Roodini comes with it.
 3. For the managed engine, choose your ComfyUI folder or follow ComfyUI's [manual install](https://github.com/comfyanonymous/ComfyUI#manual-install-windows-linux), then use **Open model manager** to install models. [AMD on Linux](https://github.com/beckettharriman/openfill/blob/main/docs/install.md#amd-on-linux)
 
-The installer gives PhotoCraft's menu entry to OpenFill (a copy in `~/.local/share/applications` that starts PhotoCraft through OpenFill). If you'd rather keep them apart, run `sh install.sh --separate-icon` and use "PhotoCraft with OpenFill" instead.
+The installer gives PhotoCraft's menu entry to Roodini (a copy in `~/.local/share/applications` that starts PhotoCraft through Roodini). If you'd rather keep them apart, run `sh install.sh --separate-icon` and use "PhotoCraft with Roodini" instead.
 
-To remove it: `openfill-photocraft-uninstall`. Your settings and models stay.
+To remove it: `roodini-photocraft-uninstall`. Your settings and models stay.
 
 ## Install on macOS
 
@@ -412,14 +412,14 @@ The upstream installer was tested with PhotoCraft 0.16.0 on an M3 MacBook Air. [
 1. Install PhotoCraft from its [macOS DMG](https://github.com/storytold/photocraft/releases) in `/Applications` or `~/Applications`.
 2. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/macos/), which includes Tk, then run `python3 -m pip install Pillow`. You can instead use your existing ComfyUI Python with Pillow; Tk is optional. See [using ComfyUI's Python](#use-comfyuis-python).
 3. Set up ComfyUI using the [Mac engine steps](https://github.com/beckettharriman/openfill/blob/main/docs/install.md#macos), or use your existing ComfyUI and models.
-4. Unzip the [fork installer](https://github.com/Omegadarling/OpenFill-s-Baby/releases/latest) and run `sh install.sh` from the unzipped folder.
-5. Open `~/Applications/PhotoCraft with OpenFill.app`. For the managed engine, use **Engine** to choose your ComfyUI folder and **Manage Models** to install models such as LaMa and DreamShaper 8.
+4. Unzip the [PhotoCraft installer](https://github.com/Omegadarling/Roodini/releases/latest) and run `sh install.sh` from the unzipped folder.
+5. Open `~/Applications/PhotoCraft with Roodini.app`. For the managed engine, use **Engine** to choose your ComfyUI folder and **Manage Models** to install models such as LaMa and DreamShaper 8.
 
-The panel floats independently; following PhotoCraft when it moves or minimizes is Windows-only. To remove OpenFill, open `~/Applications/Uninstall OpenFill for PhotoCraft.app`, or run `sh install.sh --uninstall`. PhotoCraft, settings and models stay.
+The panel floats independently; following PhotoCraft when it moves or minimizes is Windows-only. To remove Roodini, open `~/Applications/Uninstall Roodini for PhotoCraft.app`, or run `sh install.sh --uninstall`. PhotoCraft, settings and models stay.
 
 ## Using it
 
-Make a selection in OpenFill's Select mode or in PhotoCraft. In Edit, type the change you want and press Enter. You can also pick **Filter > Plug-ins > OpenFill** in PhotoCraft to bring the panel back.
+Make a selection in Roodini's Select mode or in PhotoCraft. In Edit, type the change you want and press Enter. You can also pick **Filter > Plug-ins > Roodini** in PhotoCraft to bring the panel back.
 
 | Mode | What it does |
 |---|---|
@@ -437,7 +437,7 @@ Every generated image result is a new layer with a mask (variations go into a gr
 
 The panel stays with PhotoCraft and hides when PhotoCraft is minimized. The arrow at its top right folds it into a small strip. Expand **Manage Models** to manage model files, **Engine** for ComfyUI settings, or **Generation** for generation settings.
 
-In managed mode, OpenFill starts ComfyUI in the background and stops it when PhotoCraft closes. In existing-server mode, you control the ComfyUI process.
+In managed mode, Roodini starts ComfyUI in the background and stops it when PhotoCraft closes. In existing-server mode, you control the ComfyUI process.
 
 ## Managed engine models
 
@@ -459,13 +459,13 @@ The managed engine also scans your own model files. Put compatible SD 1.5 inpain
 
 ## Good to know
 
-- **Use OpenFill's way to open PhotoCraft** ("PhotoCraft with OpenFill", or the menu entry the installer set up on Linux). A PhotoCraft opened another way has no control channel; OpenFill notices and asks you to close it and open it again.
+- **Use Roodini's way to open PhotoCraft** ("PhotoCraft with Roodini", or the menu entry the installer set up on Linux). A PhotoCraft opened another way has no control channel; Roodini notices and asks you to close it and open it again.
 - **Images opened while it runs** (double-click in the file manager) open as tabs in the same PhotoCraft, as long as they are in your home folder.
 - **8-bit round trip.** Pixels travel as 8-bit PNG files, because PhotoCraft's control channel doesn't offer direct pixel access yet ([storytold/photocraft#7779](https://github.com/storytold/photocraft/issues/7779)). On 16-bit documents the generated layer is 8-bit.
 - **FLUX on 8 GB is slow.** A FLUX.1 Fill fill took about 3 minutes on the RTX 4070 Laptop GPU, and the FLUX removal LoRA about 4. RealVisXL took 25 to 45 seconds, LaMa about 5.
-- **Linux on Wayland:** PhotoCraft answers OpenFill only while its window is drawing. If it's minimized or fully covered when a result is ready, the panel says so and OpenFill waits until you bring it back. On Windows a minimized PhotoCraft keeps working.
+- **Linux on Wayland:** PhotoCraft answers Roodini only while its window is drawing. If it's minimized or fully covered when a result is ready, the panel says so and Roodini waits until you bring it back. On Windows a minimized PhotoCraft keeps working.
 - **The Filter > Plug-ins entry** needs a pixel layer to be active (PhotoCraft greys out filters on groups and text). The panel works with any layer.
-- **Where things are kept** — the OpenFill profile is `%APPDATA%\OpenFill for PhotoCraft` on Windows, `~/.config/openfill-photocraft` on Linux (or under `$XDG_CONFIG_HOME`), and `~/Library/Application Support/OpenFill for PhotoCraft` on macOS. The settings file is `openfill/config.json` inside the profile. Models stay in the ComfyUI model folders.
+- **Where things are kept** — the Roodini profile is `%APPDATA%\Roodini for PhotoCraft` on Windows, `~/.config/roodini-photocraft` on Linux (or under `$XDG_CONFIG_HOME`), and `~/Library/Application Support/Roodini for PhotoCraft` on macOS. The settings file is `roodini/config.json` inside the profile. Models stay in the ComfyUI model folders.
 
 ## Known limits
 
@@ -479,15 +479,15 @@ Local texture synthesis and managed native LaMa work at the crop's own resolutio
 - **Variations** of a Remove with LaMa or MAT are all the same, so Remove makes one.
 - **Shadows and reflections** are found by the selection model and can be wrong: a metal rail under a glass table can be taken as an object's reflection, and a shadow that does not touch the object, or a reflection in a mirror beside it, is not found. FLUX 3 and RORem can paint a removed object's outline back on a plain backdrop; the patch without AI, shown third there, usually does not.
 - **Attached parts** can include a small patch of the object's own shadow, and very fine lines (painted rigging, power lines) are often left out.
-- **ComfyUI's picture loader** can run out of address space after a few hundred different pictures in one session (ComfyUI 0.46). OpenFill then clears the server's picture cache, keeping models loaded, and repeats the job once.
+- **ComfyUI's picture loader** can run out of address space after a few hundred different pictures in one session (ComfyUI 0.46). Roodini then clears the server's picture cache, keeping models loaded, and repeats the job once.
 
 ## How it works
 
-PhotoCraft has no plug-in system that can reach an AI backend yet, so OpenFill runs next to it:
+PhotoCraft has no plug-in system that can reach an AI backend yet, so Roodini runs next to it:
 
-- The launcher starts PhotoCraft with its **control channel** switched on (a local, password-protected connection for automation) and shows the OpenFill panel.
-- The Filter menu entry is a tiny WebAssembly filter that changes nothing. Picking it leaves a history step named after it; OpenFill sees it, removes it, and brings the panel up.
-- OpenFill reads the image and the selection through a merged duplicate (your document is not changed), runs ComfyUI, builds the result layers in a scratch document and copies them in with one command.
+- The launcher starts PhotoCraft with its **control channel** switched on (a local, password-protected connection for automation) and shows the Roodini panel.
+- The Filter menu entry is a tiny WebAssembly filter that changes nothing. Picking it leaves a history step named after it; Roodini sees it, removes it, and brings the panel up.
+- Roodini reads the image and the selection through a merged duplicate (your document is not changed), runs ComfyUI, builds the result layers in a scratch document and copies them in with one command.
 
 | Step | PhotoCraft commands |
 |---|---|
@@ -495,13 +495,13 @@ PhotoCraft has no plug-in system that can reach an AI backend yet, so OpenFill r
 | Build the result | `app.open` of a canvas-sized PNG per layer, `layer.copyToDocument`, `select.loadSelection`, `select.modify.expand` / `feather`, `layer.layerMask.revealSelection`, `layer.new.group` |
 | Put it in the document | one `layer.copyToDocument` |
 | Expand | `image.crop` past the canvas edges, then the steps made into one with `history.newSnapshot` and `history.selectSnapshot` |
-| Keep and Discard | `history.deleteState` (only while the history is as OpenFill left it) |
+| Keep and Discard | `history.deleteState` (only while the history is as Roodini left it) |
 | Menu entry | `plugin.install`, then `document.inspect` and `history.deleteState` |
 
 Tests: `python -m unittest photocraft/tests/test_companion.py` (no PhotoCraft needed). With PhotoCraft running: `photocraft/e2e/run_e2e.py` (the panel's API) and `photocraft/e2e/run_bar_e2e.py` (the panel and the Filter menu). `photocraft/e2e/smoke_install.py` installs, starts and uninstalls it against a real PhotoCraft (the Windows CI job runs it).
 
 ## Credits and license
 
-OpenFill for PhotoCraft is Apache-2.0 (see `LICENSE`). It runs on [ComfyUI](https://github.com/comfyanonymous/ComfyUI), [comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) by Acly (LaMa, MAT and the Fooocus inpaint patch) and [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) by city96 (the FLUX and Qwen GGUF files), which OpenFill adds to ComfyUI when a model needs them. The models belong to their authors under the licenses above. PhotoCraft is by its own authors; OpenFill is not affiliated with it.
+Roodini for PhotoCraft is Apache-2.0 (see `LICENSE`). It runs on [ComfyUI](https://github.com/comfyanonymous/ComfyUI), [comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) by Acly (LaMa, MAT and the Fooocus inpaint patch) and [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) by city96 (the FLUX and Qwen GGUF files), which Roodini adds to ComfyUI when a model needs them. The models belong to their authors under the licenses above. PhotoCraft is by its own authors; Roodini is not affiliated with it.
 
-The installer adds **Uninstall OpenFill for PhotoCraft** to the Windows Start menu, Linux app menu and macOS `~/Applications`. Open it and confirm; PhotoCraft, settings and models stay. The Mac installer and command-line uninstall passed on an M3; the confirmation dialog still needs a hands-on check.
+The installer adds **Uninstall Roodini for PhotoCraft** to the Windows Start menu, Linux app menu and macOS `~/Applications`. Open it and confirm; PhotoCraft, settings and models stay. The Mac installer and command-line uninstall passed on an M3; the confirmation dialog still needs a hands-on check.

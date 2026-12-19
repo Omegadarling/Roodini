@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Rename the plug-in to Roodini (2.0.0-beta.7), built on OpenFill: Filters > Roodini, the plug-in folder `gimp-roodini`, procedures `python-fu-roodini-*` and `Install Roodini.cmd`. The first start copies the settings folder `<GIMP profile>/openfill` (with the Hugging Face token) to `<GIMP profile>/roodini` and leaves the old one as it was. A ComfyUI that OpenFill downloaded keeps working where it is. Scripts can still call the `python-fu-openfill-*` ids while no OpenFill plug-in is installed beside Roodini. The installers move a verified OpenFill plug-in folder out of GIMP's plug-ins folder (to `<GIMP profile>/roodini-backups`) instead of deleting it, and write no default settings in front of OpenFill's.
+
 - Reduce ComfyUI discovery round trips by sharing loader reads during a scan and checking independent model families concurrently. Refresh model availability before a render.
 - Speed up alpha compositing on partially transparent inputs when Pillow is available. Keep the existing fallback for installations without Pillow.
 - Support reuse of identical encodings and uploads within a single PhotoCraft candidate set. See the [companion changelog](photocraft/CHANGELOG.md) for the Automatic changes.

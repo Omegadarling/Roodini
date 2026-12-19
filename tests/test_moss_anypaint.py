@@ -5,9 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from openfill import catalog, remote_models, workflow
-from openfill.app import App
-from openfill.backend import MOSS_ANYPAINT_TEMPLATE, InpaintRequest, ModelSpec, Sampling, edit_reference_options
+from roodini import catalog, remote_models, workflow
+from roodini.app import App
+from roodini.backend import MOSS_ANYPAINT_TEMPLATE, InpaintRequest, ModelSpec, Sampling, edit_reference_options
 
 NODES = remote_models.MOSS_ANYPAINT_NODES
 
@@ -109,7 +109,7 @@ class DiscoveryTests(unittest.TestCase):
         }
         with (
             patch.multiple(remote_models, **{name: Mock(return_value=value) for name, value in others.items()}),
-            patch("openfill.remote_sdxl.discover_sdxl", Mock(return_value=[])),
+            patch("roodini.remote_sdxl.discover_sdxl", Mock(return_value=[])),
         ):
             ids = [entry.id for entry in remote_models.discover(client(), "host")]
             # Appended after H3, so the default edit model of an existing profile is unchanged.
@@ -246,7 +246,7 @@ class GraphTests(unittest.TestCase):
             )
 
     def test_text_to_image_is_not_offered(self):
-        from openfill.backend import Txt2ImgRequest
+        from roodini.backend import Txt2ImgRequest
 
         with self.assertRaises(ValueError):
             workflow.build_txt2img(Txt2ImgRequest(512, 512, "x", "", self.spec), 1)

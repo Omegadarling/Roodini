@@ -13,16 +13,16 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from openfill_photocraft import edit_plan, tips  # noqa: E402
-from openfill_photocraft.bridge import PCImage, PCLayer  # noqa: E402
-from openfill_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
-from openfill_photocraft.service import JobState, Service, WebRunner, _joined  # noqa: E402
+from roodini_photocraft import edit_plan, tips  # noqa: E402
+from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
+from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.service import JobState, Service, WebRunner, _joined  # noqa: E402
 
-from openfill.app import NothingSelected  # noqa: E402
-from openfill.geometry import Rect  # noqa: E402
-from openfill.remote_models import DEV_ID, H3_IMAGE_ID, QWEN21_FULL_ID, QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
+from roodini.app import NothingSelected  # noqa: E402
+from roodini.geometry import Rect  # noqa: E402
+from roodini.remote_models import DEV_ID, H3_IMAGE_ID, QWEN21_FULL_ID, QWEN21_LIGHTNING_ID, TURBO_ID  # noqa: E402
 
 SIZE = (240, 200)
 EVERYTHING = frozenset({QWEN21_LIGHTNING_ID, QWEN21_FULL_ID, TURBO_ID, DEV_ID, H3_IMAGE_ID})
@@ -191,9 +191,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(tips.model_tip(AUTO_EDIT), tip)
 
     def test_the_browser_view_offers_it_when_the_engine_can_run_it(self):
-        from openfill_photocraft.web import Api
+        from roodini_photocraft.web import Api
 
-        page = (ROOT / "photocraft/openfill_photocraft/static/index.html").read_text(encoding="utf-8")
+        page = (ROOT / "photocraft/roodini_photocraft/static/index.html").read_text(encoding="utf-8")
         self.assertIn(f'const AUTO_EDIT = "{AUTO_EDIT}"', page)
         self.assertIn('opts.unshift(["Automatic",AUTO_EDIT])', page)
 
@@ -338,7 +338,7 @@ class AutomaticTests(unittest.TestCase):
     def test_a_random_seed_stays_random_for_the_second_fibo_replace(self):
         # The panel sends -1 for an empty Seed field (index.html seedOf; any negative is random). -1 + OTHER_SEED was the
         # fixed seed 7918: the same second FIBO Replace on every run. Each edit draws its own seed instead.
-        from openfill.geometry import seed_or_random
+        from roodini.geometry import seed_or_random
 
         for seed in (-1, -5):
             svc = service(self.profile, {QWEN21_LIGHTNING_ID: "red", TURBO_ID: "blue"})
@@ -398,7 +398,7 @@ class AutomaticTests(unittest.TestCase):
             image = PCImage(svc.bridge, "picture.png", 0)
             original = svc.bridge.chosen.copy()
             line = selection((64, 80, 180, 120))
-            with patch("openfill_photocraft.word_line.space_for_letters", return_value=line) as helper:
+            with patch("roodini_photocraft.word_line.space_for_letters", return_value=line) as helper:
                 svc._edit_auto(image, svc.app, "Change the word CAMP to PARK.", negative, None, 7, 1,
                                local_alternative=allowed)
             self.assertEqual(helper.called, fits)
@@ -411,7 +411,7 @@ class AutomaticTests(unittest.TestCase):
             svc = service(self.profile, {QWEN21_LIGHTNING_ID: "red", TURBO_ID: "blue"})
             image = PCImage(svc.bridge, "picture.png", 0)
             local = Mock(label="Local color")
-            with patch("openfill_photocraft.recolor.make_layer", return_value=local) as offer:
+            with patch("roodini_photocraft.recolor.make_layer", return_value=local) as offer:
                 layers = svc._edit_auto(image, svc.app, "Make the shirt green.", negative, None, 7, 1,
                                         local_alternative=allowed)
             self.assertEqual(offer.call_count, extra)
@@ -439,7 +439,7 @@ class AutomaticTests(unittest.TestCase):
                 return render(*args, **kw)
 
             svc.app.generative_fill = observe
-            with patch("openfill_photocraft.recolor.make_layer", return_value=local):
+            with patch("roodini_photocraft.recolor.make_layer", return_value=local):
                 layers = svc._edit_auto(image, svc.app, "Change the black bag to green.", "", strength, 7, count)
             self.assertEqual(len(snapshots), 3)
             self.assertEqual(snapshots[0] == (100, 80, 41, 41), early)
@@ -463,7 +463,7 @@ class AutomaticTests(unittest.TestCase):
         paint.paste((26, 86, 189), (0, 0, 20, 41))
         local = PCLayer(None, "Generative Fill", origin, paint.tobytes(), visible=False,
                         mask_kind="pixels", mask=bytes([255]) * (41 * 41), label="Local color")
-        with patch("openfill_photocraft.recolor.make_layer", return_value=local):
+        with patch("roodini_photocraft.recolor.make_layer", return_value=local):
             image, layers = self.run_auto(svc, "Change the red on the sneaker to blue and the yellow to green.")
         self.assertTrue(layers[0] is local)
         self.assertEqual([layer.visible for layer in layers], [True, False, False, False])
@@ -482,7 +482,7 @@ class AutomaticTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         svc.app.generative_fill = record
-        with patch("openfill_photocraft.local_text.make_layer", return_value=first):
+        with patch("roodini_photocraft.local_text.make_layer", return_value=first):
             image, layers = self.run_auto(svc, "Change the word WINTER to SPRING.")
         self.assertEqual(previews, [(1, (4, 4, 20, 10))] * 3)
         self.assertEqual(len(layers), 4)

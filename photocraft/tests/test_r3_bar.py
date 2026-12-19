@@ -1,4 +1,4 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
 """Round 3, bar: #22 "Sharp text" (one interface size for every measure, Settings > Interface size) and #20 "One bar
 that stays out of the way" (placed by PhotoCraft's canvas, out of the way of its dialogs and Tab, then one bar).
@@ -12,11 +12,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-openfill"), str(ROOT / "photocraft" / "tests")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_canvas_bar as canvas  # noqa: E402
 import test_r2_spot as spot_rig  # noqa: E402
-from openfill_photocraft import (  # noqa: E402
+from roodini_photocraft import (  # noqa: E402
     canvas_bar,
     canvas_layout,
     canvas_pick,
@@ -26,7 +26,7 @@ from openfill_photocraft import (  # noqa: E402
     scale,
     ui,
 )
-from openfill_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 
 event = canvas.event
 
@@ -165,7 +165,7 @@ class SharpText(Scaled):
             panel.assert_called_once_with("refine")
         # A menu opens under its button in screen pixels.
         mx, my, _mw, mh, *_ = next(hit for hit in bar.hits if hit[4] == "method")
-        with patch("openfill_photocraft.canvas_dropdown.show") as show:
+        with patch("roodini_photocraft.canvas_dropdown.show") as show:
             bar._down(event(scale.px(mx + 5), scale.px(my + 5)))
             bar._up(event(scale.px(mx + 5), scale.px(my + 5)))
         show.assert_called_once()
@@ -210,7 +210,7 @@ class InterfaceSizeSetting(Scaled):
         self.ws.panel("settings")
         button = self.ws.side.interface_size
         self.assertTrue(button.cget("text").startswith("Automatic"))
-        self.assertIn("next time OpenFill starts", ui.tip_of(button))
+        self.assertIn("next time Roodini starts", ui.tip_of(button))
         menu, labels = self.menu(button)
         self.assertEqual(labels, ["Automatic", "100%", "125%", "150%", "175%"])
         with patch.object(self.ws, "notice") as notice, patch.object(self.bar, "_save_prefs") as save:
@@ -231,7 +231,7 @@ class InterfaceSizeSetting(Scaled):
 
 class Coordinates(unittest.TestCase):
     """PhotoCraft's window points and Windows' pixels meet without a factor of their own: the screen's scale never
-    enters, so nothing lands 25% off once OpenFill sees real pixels."""
+    enters, so nothing lands 25% off once Roodini sees real pixels."""
 
     VIEW = {"canvas": [100, 50, 1436, 814], "window": [1536, 864], "zoom": 0.5, "center": [1000, 500], "ppp": 1.25,
             "holes": [[416, 766, 718.75, 802]]}
@@ -243,7 +243,7 @@ class Coordinates(unittest.TestCase):
         client = (0, 0, 1920, 1080)        # real pixels: 1536 x 864 points at 1.25
         self.assertEqual(canvas_pick.canvas_on_screen(self.VIEW, client), (125, 62, 1795, 1018))
         self.assertEqual(canvas_pick.holes(self.VIEW, client), [(520, 958, 898, 1002)])
-        scale.set_scale(1.5)               # OpenFill's own interface size has no part in it
+        scale.set_scale(1.5)               # Roodini's own interface size has no part in it
         self.assertEqual(canvas_pick.canvas_on_screen(self.VIEW, client), (125, 62, 1795, 1018))
         middle = canvas_pick.to_screen(self.VIEW, client, (2000, 1000), (0.5, 0.5))
         self.assertEqual(tuple(round(n) for n in middle), (960, 540))

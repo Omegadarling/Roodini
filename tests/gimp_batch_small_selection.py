@@ -6,13 +6,13 @@ image, select an ellipse, run Generative Fill with an EMPTY prompt (removal
 intent), export the full result and a crop around the selection.
 
 Environment:
-    OPENFILL_SS_IMAGE   image path (default tests/data/fabric-button.png)
-    OPENFILL_SS_SEL     "x,y,w,h" ellipse selection (default around the synthetic button)
-    OPENFILL_SS_MODELS  comma-separated catalog ids (default sd15-inpainting,juggernaut-xl-v9,mat-places512)
-    OPENFILL_SS_OUT     output folder
-    OPENFILL_SS_SCALE   optional: scale the image by this factor first (e.g. 0.2)
-    OPENFILL_SS_REMOVE  "1" to tick the Remove object option when the procedure has it
-    OPENFILL_SS_PROMPT  prompt (default empty)
+    ROODINI_SS_IMAGE   image path (default tests/data/fabric-button.png)
+    ROODINI_SS_SEL     "x,y,w,h" ellipse selection (default around the synthetic button)
+    ROODINI_SS_MODELS  comma-separated catalog ids (default sd15-inpainting,juggernaut-xl-v9,mat-places512)
+    ROODINI_SS_OUT     output folder
+    ROODINI_SS_SCALE   optional: scale the image by this factor first (e.g. 0.2)
+    ROODINI_SS_REMOVE  "1" to tick the Remove object option when the procedure has it
+    ROODINI_SS_PROMPT  prompt (default empty)
 """
 
 import json
@@ -26,15 +26,15 @@ import gi
 gi.require_version("Gimp", "3.0")
 from gi.repository import Gimp, Gio
 
-REPO = os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy")
-sys.path.insert(0, os.path.join(REPO, "gimp-openfill"))
+REPO = (os.environ.get("ROODINI_REPO") or os.environ.get("OPENFILL_REPO", r"C:\repos\gimp-stable-boy"))
+sys.path.insert(0, os.path.join(REPO, "gimp-roodini"))
 IMAGE = os.environ.get("OPENFILL_SS_IMAGE", os.path.join(REPO, "tests", "data", "fabric-button.png"))
-SEL = tuple(int(v) for v in os.environ.get("OPENFILL_SS_SEL", "584,514,52,52").split(","))
-MODELS = os.environ.get("OPENFILL_SS_MODELS", "sd15-inpainting,juggernaut-xl-v9,mat-places512").split(",")
+SEL = tuple(int(v) for v in (os.environ.get("ROODINI_SS_SEL") or os.environ.get("OPENFILL_SS_SEL", "584,514,52,52")).split(","))
+MODELS = (os.environ.get("ROODINI_SS_MODELS") or os.environ.get("OPENFILL_SS_MODELS", "sd15-inpainting,juggernaut-xl-v9,mat-places512")).split(",")
 OUT = os.environ.get("OPENFILL_SS_OUT", os.path.join(REPO, "docs", "evidence", "small-selection", "run"))
-SCALE = float(os.environ.get("OPENFILL_SS_SCALE", "0") or 0)
-REMOVE = os.environ.get("OPENFILL_SS_REMOVE", "0") == "1"
-PROMPT = os.environ.get("OPENFILL_SS_PROMPT", "")
+SCALE = float((os.environ.get("ROODINI_SS_SCALE") or os.environ.get("OPENFILL_SS_SCALE", "0")) or 0)
+REMOVE = (os.environ.get("ROODINI_SS_REMOVE") or os.environ.get("OPENFILL_SS_REMOVE", "0")) == "1"
+PROMPT = (os.environ.get("ROODINI_SS_PROMPT") or os.environ.get("OPENFILL_SS_PROMPT", ""))
 os.makedirs(OUT, exist_ok=True)
 report = {
     "started": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -87,9 +87,9 @@ def compare_with_raw_output(image, tag):
     import glob
     import shutil
 
-    dumps = sorted(glob.glob(os.path.join(Gimp.directory(), "openfill", "tmp", "debug-fill-*")))
+    dumps = sorted(glob.glob(os.path.join(Gimp.directory(), "roodini", "tmp", "debug-fill-*")))
     if not dumps:
-        return {"error": "no debug dump (set OPENFILL_DEBUG_DUMP=1 in the launcher environment)"}
+        return {"error": "no debug dump (set ROODINI_DEBUG_DUMP=1 in the launcher environment)"}
     dump = dumps[-1]
     dest = os.path.join(OUT, f"{tag}-dump")
     shutil.copytree(dump, dest, dirs_exist_ok=True)
@@ -134,7 +134,7 @@ def compare_with_raw_output(image, tag):
 
 def log_tail(n=4):
     try:
-        path = os.path.join(Gimp.directory(), "openfill", "openfill.log")
+        path = os.path.join(Gimp.directory(), "roodini", "roodini.log")
         with open(path, encoding="utf-8", errors="replace") as fh:
             lines = fh.read().splitlines()
         return [line[26:240] for line in lines[-n:]]
@@ -147,7 +147,7 @@ try:
     sel = SEL if not SCALE else tuple(int(v * SCALE) for v in SEL)
     crop_export(first, sel, os.path.join(OUT, "00-before-crop.png"))
     first.delete()
-    proc = Gimp.get_pdb().lookup_procedure("python-fu-openfill-generative-fill")
+    proc = Gimp.get_pdb().lookup_procedure("python-fu-roodini-generative-fill")
     has_remove = proc.find_argument("remove") is not None
     for model_id in MODELS:
         image = open_image()
@@ -192,7 +192,7 @@ except Exception as err:  # noqa: BLE001
 finally:
     with open(os.path.join(OUT, "report.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
-    if os.environ.get("OPENFILL_TEST_QUIT", "1") == "1":
+    if (os.environ.get("ROODINI_TEST_QUIT") or os.environ.get("OPENFILL_TEST_QUIT", "1")) == "1":
         q = Gimp.get_pdb().lookup_procedure("gimp-quit")
         cfg = q.create_config()
         cfg.set_property("force", True)

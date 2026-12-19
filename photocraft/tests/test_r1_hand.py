@@ -1,6 +1,6 @@
-# OpenFill for PhotoCraft
+# Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
-"""An unsteady hand: buttons never drag, swapped cards settle, Esc never hides OpenFill, right-click
+"""An unsteady hand: buttons never drag, swapped cards settle, Esc never hides Roodini, right-click
 opens a menu and quick Undo or Grow clicks wait their turn. Withdrawn windows, no editor, no network."""
 
 import queue
@@ -16,10 +16,10 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from openfill_photocraft import canvas_actions, canvas_bar, canvas_card
-from openfill_photocraft import canvas_widgets as cw
-from openfill_photocraft.canvas_strip import SETTLE, SLACK, near
-from openfill_photocraft.selection import STALE, key_for
+from roodini_photocraft import canvas_actions, canvas_bar, canvas_card
+from roodini_photocraft import canvas_widgets as cw
+from roodini_photocraft.canvas_strip import SETTLE, SLACK, near
+from roodini_photocraft.selection import STALE, key_for
 
 event = canvas.event
 
@@ -99,7 +99,7 @@ class ButtonsNeverDragTests(Fixture):
         self.assertNotIn("operations", self.ws.pins)
 
     def test_menu_opens_where_the_slipped_press_was(self):
-        from openfill_photocraft import canvas_dropdown
+        from roodini_photocraft import canvas_dropdown
 
         remove = self.ws.strips["remove"]
         # The repair-count link at the right of the second row (beside the selection's words since round 3).
@@ -454,7 +454,7 @@ class QuickCommandTests(Fixture):
         self.gates.setdefault(n, threading.Event()).set()
 
     def test_quick_undo_clicks_run_one_after_another(self):
-        # Undo is PhotoCraft's own now (round 3 #20); the queue still serves OpenFill's quick commands.
+        # Undo is PhotoCraft's own now (round 3 #20); the queue still serves Roodini's quick commands.
         ws, tools = self.ws, self.ws.strips["operations"]
         key = self.pc["documentKey"]
         for _ in range(3):
