@@ -24,13 +24,14 @@ def status():
         "can_save": True,
         "allow_images": False,
         "allow_automatic": False,
+        "storage": "Keys are kept in Roodini's key store, encrypted for your Windows account.",
+        "notice": "",
         "providers": {
             "fal": {
                 "name": "fal.ai",
-                "env": "FAL_KEY",
                 "configured": True,
                 "enabled": False,
-                "source": "saved",
+                "hint": "abcd",
             }
         },
     }
@@ -62,7 +63,8 @@ class CloudPanelTests(unittest.TestCase):
     def test_status_and_response_exclude_secrets(self):
         dirty = status()
         dirty["credential"] = "hidden"
-        dirty["providers"]["fal"].update(protected="hidden", key="hidden")
+        dirty["providers"]["fal"].update(protected="hidden", key="hidden", env="FAL_KEY", source="environment",
+                                         hint="whole-secret-value-abcd")  # never more than the last four
         self.service.configure_cloud.return_value = self.service.cloud_status.return_value = dirty
         update = {"providers": {"fal": {"key": "private-value"}}}
         for method in ("GET", "POST"):
@@ -83,12 +85,16 @@ class CloudPanelTests(unittest.TestCase):
         except ImportError:
             self.skipTest("Tk is unavailable")
         view = Mock()
-        enter = cloud_view.CloudView.enter
-        with patch.object(cloud_view.simpledialog, "askstring", side_effect=[None, "    ", "  example  "]) as prompt:
-            for _ in range(3):
-                enter(view, "fal", "fal.ai")
-            self.assertEqual(prompt.call_args.kwargs["show"], "*")
-            view.change.assert_called_once_with("fal", key="example")
+        field = Mock()
+        field.get.side_effect = ["", "    ", "  example  "]
+        for _ in range(3):
+            cloud_view.CloudView.save_key(view, "fal", field)
+        view.change.assert_called_once_with("fal", key="example")
+        self.assertEqual(field.set.call_args_list, [unittest.mock.call("")] * 3)  # emptied every time, first
+        self.assertEqual(cloud_view.key_words(status()["providers"]["fal"]), "Saved · ends abcd")
+        self.assertEqual(cloud_view.key_words({"configured": False}), "Not saved")
+        source = (web.STATIC.parent / "cloud_view.py").read_text("utf8")
+        self.assertIn('"API key", secret=True', source)
         with patch.object(cloud_view.messagebox, "askyesno", side_effect=[False, True]):
             cloud_view.CloudView.forget(view, "fal", "fal.ai")
             self.assertEqual(view.change.call_count, 1)
@@ -107,11 +113,11 @@ class CloudPanelTests(unittest.TestCase):
             self.skipTest("Node is unavailable")
         page = (web.STATIC / "index.html").read_text("utf8")
         script = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
-        part = script[script.index("function cloudKey(") : script.index("function openTab(")]
+        part = script[script.index("function cloudPanel(") : script.index("function openTab(")]
         test = r"""
 const assert = require("node:assert/strict");
 class Element {
- constructor(){this.children=[];this.hidden=true;this.value="";this.nextElementSibling={cloneNode:()=>({})}}
+ constructor(){this.children=[];this.hidden=true;this.value="";this.style={};this.nextElementSibling={cloneNode:()=>({})}}
  append(...children){this.children.push(...children)}
  replaceChildren(...children){this.children=children}
  setAttribute(name,value){this[name]=value}
@@ -158,17 +164,27 @@ const state=STATUS;
  assert.deepEqual(sent.pop(),{allow_automatic:true});
  assert.equal(automatic.checked,true);
  assert(!$("cloud-status").textContent.includes("Automatic stays"));
- row()[1].onclick();
- const dialog=document.body.children[0], input=dialog.children[0].children[0].children[0];
+ assert($("cloud-storage").textContent.startsWith(state.storage));
+ assert.equal($("cloud-notice").hidden,true);
+ function keys(){return $("cloud-list").children[0].children[1].children}
+ assert.equal($("cloud-list").children[0].children[2].textContent,"Saved · ends abcd");
+ const [input,save,forget]=keys();
  assert.equal(input.type,"password");assert.equal(input.autocomplete,"new-password");
+ assert.equal(save.textContent,"Save");assert.equal(forget.textContent,"Forget");assert.equal(forget.disabled,false);
  assert.equal(input.value,"");input.value="  example  ";
- dialog.children[0].children[1].children[1].onclick();
- assert.equal(input.value,"");assert(dialog.removed);
+ save.onclick();
+ assert.equal(input.value,"");  // emptied before the key is sent
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(sent.pop(),{providers:{fal:{key:"example"}}});
- row()[2].onclick();
+ keys()[2].onclick();
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(sent.pop(),{providers:{fal:{clear:true}}});
+ state.notice="Roodini saved your FAL_KEY in its own key store. You can remove the environment variable.";
+ state.providers.fal.configured=false;delete state.providers.fal.hint;
+ master.checked=true;await master.onchange();sent.pop();
+ assert.equal($("cloud-notice").hidden,false);assert.equal($("cloud-notice").textContent,state.notice);
+ assert.equal(keys()[2].disabled,true);
+ assert.equal($("cloud-list").children[0].children[2].textContent,"Not saved");
  master.checked=false;await master.onchange();
  assert.equal(master.checked,true);
  assert(!$("cloud-status").textContent.includes("bad-key-material"));

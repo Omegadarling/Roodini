@@ -28,7 +28,7 @@ def provider_state():
     return {
         "enabled": False, "allow_images": False, "can_save": True,
         "providers": {
-            name.lower(): {"name": name, "enabled": False, "source": "", "configured": False, "env": "MOCK_KEY"}
+            name.lower(): {"name": name, "enabled": False, "configured": False, "hint": ""}
             for name in ("Fal", "OpenRouter", "OpenAI", "Anthropic", "Magnific")
         },
     }
@@ -97,21 +97,50 @@ class EngineCardTests(unittest.TestCase):
             {"enabled": True, "providers": {"openai": {"enabled": True}}})
         self.card.close.assert_called_once()
 
-    def test_cloud_pending_key_not_disclosed_on_error(self):
+    def test_cloud_key_box_is_masked_saves_at_once_and_never_shows_the_key(self):
         self.service.configure_cloud.side_effect = RuntimeError("test-secret")
         ce.cloud(self.card)
-        with patch.object(ce.simpledialog, "askstring", return_value="test-secret") as dialog:
-            self.find("Add key").invoke()
-            self.assertEqual(dialog.call_args.kwargs["show"], "*")
-        self.service.configure_cloud.assert_not_called()
-        self.find("Save settings").invoke()
+        self.measure()
+        box = next(w for w in widgets(self.card.body) if isinstance(w, tk.Entry))
+        self.assertEqual(box.cget("show"), "\u2022")
+        forget = [w for w in widgets(self.card.body) if isinstance(w, tk.Button) and w.cget("text") == "Forget"]
+        self.assertEqual(len(forget), 5)
+        self.assertTrue(all(str(b.cget("state")) == "disabled" for b in forget))  # no key saved yet
+        box.insert(0, "  test-secret ")
+        saves = [w for w in widgets(self.card.body) if isinstance(w, tk.Button) and w.cget("text") == "Save"]
+        saves[0].invoke()
         self.service.configure_cloud.assert_called_once_with({"providers": {"fal": {"key": "test-secret"}}})
+        self.assertEqual(box.get(), "")  # emptied before anything else
         self.card.close.assert_not_called()
-        self.card.ws.notice.assert_not_called()
         for child in widgets(self.card.body):
             if isinstance(child, (tk.Button, tk.Label, tk.Checkbutton)):
                 self.assertNotIn("test-secret", child.cget("text"))
+        self.assertTrue(any(isinstance(c, tk.Label) and c.cget("text").startswith("Could not save the key")
+                            for c in widgets(self.card.body)))
+        # Saved: the box says so with the last four characters, and Forget is on.
+        self.service.configure_cloud.side_effect = None
+        self.service.configure_cloud.return_value = {
+            "providers": {"fal": {"name": "Fal", "configured": True, "hint": "WXYZ", "enabled": False}}}
+        box.insert(0, "another-test-key-WXYZ")
+        saves[0].invoke()
+        self.assertEqual(box.placeholder.cget("text"), "Saved · ends WXYZ")
+        self.assertEqual(str(forget[0].cget("state")), "normal")
+        with patch.object(ce.messagebox, "askyesno", return_value=True) as ask:
+            forget[0].invoke()
+            self.assertEqual(ask.call_args.kwargs["default"], "no")
+        self.service.configure_cloud.assert_called_with({"providers": {"fal": {"clear": True}}})
+        self.assertEqual(box.placeholder.cget("text"), "Paste key")
         self.card.cleanup()
+
+    def test_cloud_without_a_key_store_says_why(self):
+        self.service.cloud_status.return_value.update(can_save=False, storage="No secret store was found.",
+                                                      notice="Roodini saved your FAL_KEY in its own key store.")
+        ce.cloud(self.card)
+        texts = [w.cget("text") for w in widgets(self.card.body) if isinstance(w, tk.Label)]
+        self.assertIn("No secret store was found.", texts)
+        self.assertIn("Roodini saved your FAL_KEY in its own key store.", texts)
+        saves = [w for w in widgets(self.card.body) if isinstance(w, tk.Button) and w.cget("text") == "Save"]
+        self.assertTrue(all(str(b.cget("state")) == "disabled" for b in saves))
 
     def test_cloud_local_only(self):
         self.service.cloud_status.return_value.update(enabled=True, allow_images=True)

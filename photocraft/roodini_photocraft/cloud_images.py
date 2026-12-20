@@ -15,6 +15,8 @@ import re
 
 from PIL import Image, ImageOps
 
+from . import cloud_banana
+
 _FILL = ("edit", "remove", "outpaint")
 MODELS = {
     ("openai", "generate"): "GPT Image 2.5 Flare",
@@ -23,7 +25,14 @@ MODELS = {
     **{("fal", task): "FLUX.1 Fill Pro" for task in _FILL},
     ("magnific", "generate"): "Mystic Realism",
     ("magnific", "outpaint"): "FLUX Pro Expand",
+    ("runware", "generate"): "FLUX.1 Dev",
+    ("runware", "edit"): "FLUX.1 Fill Dev",
+    ("runware", "remove"): "FLUX Erase",
+    ("runware", "outpaint"): "FLUX.1 Fill Dev",
+    ("bananaapi", "generate"): cloud_banana.MODELS[cloud_banana.DEFAULT],
 }
+# The providers that may be sent the picture and selection. Banana API is never one: it takes words only.
+SENDS_PICTURES = ("openai", "fal", "magnific", "runware")
 # Only advertise models whose request schema matches an adapter below. In
 # particular, a fal endpoint must always be one of these fixed paths.
 _GEN = ("generate",)
@@ -59,6 +68,14 @@ MODEL_OPTIONS = {
         "mystic/flexible": ("Mystic Flexible", _GEN),
         "image-expand/flux-pro": ("FLUX Pro Expand", ("outpaint",)),
     },
+    # cloud_runware's GENERATE, FILL and ERASE. FLUX.3 Klein's size rules are taken to be FLUX.1's (unconfirmed).
+    "runware": {
+        "runware:101@1": ("FLUX.1 Dev", _GEN),
+        "bfl:flux@3-image-klein": ("FLUX.3 Klein", _GEN),
+        "runware:102@1": ("FLUX.1 Fill Dev", ("edit", "outpaint")),
+        "bfl:flux@erase": ("FLUX Erase", ("remove",)),
+    },
+    "bananaapi": {endpoint: (name, _GEN) for endpoint, name in cloud_banana.models().items()},
 }
 _MYSTIC = {
     1: "square_1_1",
@@ -237,6 +254,14 @@ def render(
         mask.info.clear()
         if mask.getbbox() is None:
             raise ValueError("The selection is empty.")
+    if provider == "bananaapi":
+        if image is not None or mask is not None:
+            raise ValueError("Banana API takes words only.")
+        return cloud_banana.generate(client, key, prompt, size, model)
+    if provider == "runware":
+        from . import cloud_runware
+
+        return cloud_runware.render(client, key, task, prompt, size, image, mask, model)
     if provider == "magnific":
         result = _magnific(client, key, prompt, size, image, mask, model)
         if image is None:

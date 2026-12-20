@@ -153,14 +153,57 @@ class InstallerWritesNoProfileTests(unittest.TestCase):
         self.assertFalse((src / "openfill-photocraft.sh").exists())
 
 
+RENAMED_IN = "0.49.0"   # the release that renamed OpenFill for PhotoCraft to Roodini for PhotoCraft
+
+
+def sections(text: str) -> list[tuple[str, list[str]]]:
+    """The changelog's versioned sections in order: (version, its points). A released version's "## [x.y.z] - date"
+    heading and its own "### x.y.z" section count once; a heading without a version neither starts nor ends one."""
+    found: list[tuple[str, list[str]]] = []
+    current = None
+    for line in text.splitlines():
+        name = versions._section(line)
+        if name is not None:
+            if not found or found[-1][0] != name:
+                found.append((name, []))
+            current = found[-1]
+        elif current is not None and line.startswith("- "):
+            current[1].append(line[2:])
+    return found
+
+
 class VersionTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (SRC / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.sections = sections(self.text)
+
     def test_the_version_and_the_first_changelog_section_agree(self):
-        self.assertEqual(__version__, "0.49.0")
-        text = (SRC / "CHANGELOG.md").read_text(encoding="utf-8")
-        first = next(line for line in text.splitlines() if line.startswith("### "))
-        self.assertEqual(first, "### 0.49.0")
+        # The current version is the first section's under [Unreleased], newest first, each with points.
+        first = next(line for line in self.text.splitlines() if line.startswith("### "))
+        self.assertEqual(first, f"### {__version__}")
+        self.assertLess(self.text.index("## [Unreleased]"), self.text.index(first))
+        names = [name for name, _ in self.sections]
+        self.assertEqual(names[0], __version__)
+        self.assertEqual(len(names), len(set(names)), names)
+        keys = [versions.version_key(name) for name in names]
+        self.assertEqual(keys, sorted(keys, reverse=True), names)
+        self.assertTrue(self.sections[0][1], "the current version's section has no points")
+        # Every version from the rename on is a plain release after every OpenFill for PhotoCraft version.
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+        self.assertGreaterEqual(versions.version_key(__version__), versions.version_key(RENAMED_IN))
         self.assertGreater(versions.version_key(__version__), versions.version_key("0.48.0"))
-        news = versions.news(text, __version__, seen="0.48.0")
+
+    def test_whats_new_after_an_update_shows_the_first_sections_points(self):
+        (_, points), (previous, _) = self.sections[0], self.sections[1]
+        news = versions.news(self.text, __version__, seen=previous)
+        self.assertEqual(news, [versions._short(point) for point in points[:versions.NEWS_LINES]])
+        # Nothing of an older section is shown once its version was seen.
+        older = {versions._short(point) for _, older_points in self.sections[1:] for point in older_points}
+        self.assertFalse(older & set(news), news)
+
+    def test_the_renames_section_still_says_roodini_first(self):
+        self.assertIn(RENAMED_IN, [name for name, _ in self.sections])
+        news = versions.news(self.text, RENAMED_IN, seen="0.48.0")
         self.assertTrue(news and "Roodini" in news[0], news)
 
     def test_the_gimp_core_has_its_own_next_version(self):

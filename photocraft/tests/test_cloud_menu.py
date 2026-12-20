@@ -91,11 +91,16 @@ class MenuTests(unittest.TestCase):
     def test_revoked_switch_or_key_prevents_reuse(self):
         self.enable()
         self.cloud.set_model(MODEL, ["generate"])
-        os.environ.pop("OPENAI_API_KEY")
+        # The key (saved from OPENAI_API_KEY by the first start's one-time import) is forgotten: the variable,
+        # still set, is never read again.
+        self.cloud.configure({"providers": {"openai": {"clear": True}}})
+        self.assertTrue(os.environ.get("OPENAI_API_KEY"))
         self.assertFalse(self.cloud.choices("generate"))
         with self.assertRaises(ValueError):
             self.cloud.manual(MODEL, "generate")
-        os.environ["OPENAI_API_KEY"] = KEY
+        self.assertFalse(cloud_settings.CloudSettings(self.root).choices("generate"))
+        self.cloud.configure({"providers": {"openai": {"key": KEY}}})
+        self.assertTrue(self.cloud.choices("generate"))
         self.cloud.configure({"providers": {"openai": {"enabled": False}}})
         self.assertFalse(self.cloud.choices("generate"))
         with self.assertRaises(ValueError):

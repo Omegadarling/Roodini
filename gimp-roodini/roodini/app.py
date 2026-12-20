@@ -22,7 +22,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import caption, comfy_setup, geometry, hardware, legacy, local_models, png, quality, ui_text, workflow
+from . import caption, comfy_setup, geometry, hardware, key_store, legacy, local_models, png, quality, ui_text, workflow
 from . import catalog as cat
 from .backend import (
     FLUX3_KLEIN_EDIT_TEMPLATE,
@@ -124,6 +124,9 @@ class App:
         self._source_lock = threading.RLock()
         self.job_options: dict[str, Any] = {}  # what the running job chose in place of saved settings (see choosing)
         self.paths = Paths.for_profile(self.io.profile_dir()).ensure()
+        # Before the settings load: a Hugging Face key an older version kept in config.json moves to the key store.
+        key_note = key_store.first_start(self.paths.base)
+        self.keys = key_store.shared(self.paths.base)
         self.settings = Settings.load(self.paths.config)
         if self.settings.remote_fibo:
             self.settings.autostart = False
@@ -132,6 +135,8 @@ class App:
         self.log = get_logger(self.paths.log, debug=self.settings.debug)
         if self.paths.migration:
             self.log.info("rename: %s", self.paths.migration)
+        if key_note:
+            self.log.info("%s", key_note)
         if self.settings.load_problem:
             self.log.warning("settings: %s", self.settings.load_problem)
             try:
@@ -527,7 +532,7 @@ class App:
                 else cat.install_status(e, self.models_root, self.custom_nodes_dir, self.catalog, server_files)
             )
             label = st.label
-            if label == "Available" and e.gated and not self.settings.hf_token:
+            if label == "Available" and e.gated and not self._has_hf_key():
                 label = "Needs token"
             rows.append(
                 {
@@ -593,9 +598,37 @@ class App:
         self.log.info("active model set to %s", model_id)
         return entry
 
+    def _keys(self) -> key_store.KeyStore:
+        keys = getattr(self, "keys", None)
+        if keys is None:
+            keys = self.keys = key_store.shared(self.paths.base)
+        return keys
+
+    def _has_hf_key(self) -> bool:
+        return self._keys().saved(key_store.HUGGING_FACE)
+
+    def hf_key_status(self) -> dict[str, Any]:
+        """What Settings may show about the Hugging Face key: saved or not, its last four characters at most, and
+        why it cannot be saved on this computer ("" when it can). Never the key."""
+        store = self._keys()
+        return dict(store.describe(key_store.HUGGING_FACE), can_save=store.can_save(), problem=store.problem())
+
     def save_token(self, token: str) -> None:
-        self.settings.hf_token = token.strip()
-        self._save_settings()
+        """Save the Hugging Face key in the key store (never in config.json)."""
+        token = token.strip() if isinstance(token, str) else ""
+        if not token:
+            raise BackendError("Paste your Hugging Face key first.")
+        try:
+            self._keys().save(key_store.HUGGING_FACE, token)
+        except key_store.KeyStoreError as err:
+            raise BackendError(str(err)) from None
+
+    def forget_token(self) -> None:
+        """Remove the Hugging Face key from the key store."""
+        try:
+            self._keys().forget(key_store.HUGGING_FACE)
+        except key_store.KeyStoreError as err:
+            raise BackendError(str(err)) from None
 
     def _save_settings(self) -> None:
         """Save, turning a refused or failed write into a message the user can act on."""
@@ -664,7 +697,7 @@ class App:
     def queue_download(self, model_id: str, include_dependencies: bool = True) -> list[str]:
         self._require_local_management()
         entry = cat.by_id(self.catalog, model_id)
-        if cat.gated_files_missing(entry, self.models_root) and not self.settings.hf_token:
+        if cat.gated_files_missing(entry, self.models_root) and not self._has_hf_key():
             pages = ", ".join(cat.login_pages(entry, self.models_root)) or entry.page
             raise ModelMissing(
                 f"'{model_display_name(entry.name)}' needs a free Hugging Face login: accept the license at {pages} "

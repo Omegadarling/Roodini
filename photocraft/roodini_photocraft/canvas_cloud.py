@@ -11,6 +11,7 @@ from . import canvas_widgets as cw
 from . import ui
 from .canvas_model_list import ModelList, model_label
 from .canvas_strip import PAID as PAID  # the colour of the line before a run that may be paid, also on the toolbars
+from .cloud_images import SENDS_PICTURES
 from .cloud_settings import PROVIDERS
 
 TOOLS = {"generate": "Generate", "edit": "Edit", "remove": "Remove", "outpaint": "Expand"}
@@ -110,7 +111,7 @@ def paid_line(bar, mode, pc, *, short=False, **facts):
             return ""
         # Advisers get the words only. A picture goes only to a provider that edits pictures.
         names, sure = _names(ids), False
-        picture = mode != "generate" and any(i in ("fal", "openai", "magnific") for i in ids)
+        picture = mode != "generate" and any(i in SENDS_PICTURES for i in ids)
     if short and picture:
         return ("Uses " if sure else "May use ") + names + " (paid) · sends the whole picture"
     verb = "uses" if sure else "may use"
@@ -223,6 +224,9 @@ def _prerequisites(data, provider):
         missing.append("add an API key")
     if missing:
         return "Cloud services · " + ", ".join(missing) + "."
+    rows = [row for row in data.get("models", ()) if row["provider"] == provider]
+    if item.get("sends") and not any(set(row["tasks"]) - {"generate"} for row in rows):
+        return "Generate only. " + item["sends"]  # Banana API: words only, whatever the picture switch says
     if not data["allow_images"]:
         return "Generate only. Allow image uploads in Cloud services for other tools."
     return "Choose which tools show each model. Changes save immediately."

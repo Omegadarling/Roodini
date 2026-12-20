@@ -84,6 +84,11 @@ def _options_path(service) -> Path | None:
         return None
 
 
+
+def _hint4(value: Any) -> str:
+    """At most the last four characters of a key, and only when the key is long enough to keep the rest unknown."""
+    return value[-4:] if isinstance(value, str) and len(value) >= 4 else ""
+
 class Api:
     def __init__(self, service: Service) -> None:
         self.service = service
@@ -303,6 +308,17 @@ class Api:
         """What Roodini keeps in ComfyUI's folders on this computer, as the Computer card shows it."""
         return self.service.old_pictures()
 
+    def token_status(self) -> dict[str, Any]:
+        """The Hugging Face key as the page may see it: saved or not, the last four characters at most."""
+        try:
+            info = self.service.app.hf_key_status()
+        except Exception:  # noqa: BLE001 - never echo a storage error
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
+        return {"ok": True, "saved": bool(info.get("saved")), "hint": _hint4(info.get("hint", "")),
+                "can_save": info.get("can_save", True) is not False, "problem": str(info.get("problem") or "")}
+
     def sources(self) -> dict[str, Any]:
         from roodini.sources import list_sources
 
@@ -325,14 +341,18 @@ class Api:
             else:
                 with self._preferences_lock:
                     status = self.service.configure_cloud(changes)
-            fields = ("name", "enabled", "configured", "source", "env")
+            # "hint" is at most the last four characters of a saved key (key_store.KeyStore.describe).
+            fields = ("name", "enabled", "configured", "hint", "sends")
             return {
                 "enabled": status["enabled"],
                 "allow_images": status["allow_images"],
                 "allow_automatic": bool(status.get("allow_automatic", False)),
                 "can_save": status["can_save"],
+                "storage": str(status.get("storage") or ""),
+                "notice": str(status.get("notice") or ""),
                 "providers": {
-                    provider: {k: entry[k] for k in fields} for provider, entry in status["providers"].items()
+                    provider: {k: _hint4(entry[k]) if k == "hint" else entry[k] for k in fields if k in entry}
+                    for provider, entry in status["providers"].items()
                 },
             }
         except Exception:  # noqa: BLE001 - do not echo a storage, validation or credential error to the page
@@ -519,8 +539,11 @@ class Api:
         if path == "/api/models/nodes":
             return {"task": app.queue_node_install(str(body["id"]))}
         if path == "/api/models/token":
-            app.save_token(str(body.get("token", "")))
-            return {"ok": True}
+            if body.get("forget") is True:
+                app.forget_token()
+            elif "token" in body:
+                app.save_token(str(body.get("token", "")))
+            return self.token_status()
         if path == "/api/settings":
             # Validate before changing settings so a rejected amount cannot
             # partially save the toggle or other form values.
@@ -642,6 +665,8 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     self._json(200, api.pictures())
                 elif path == "/api/cloud":
                     self._json(200, api.cloud())
+                elif path == "/api/models/token":
+                    self._json(200, api.token_status())
                 elif path == "/api/cloud/models":
                     self._json(200, api.cloud_models())
                 elif path == "/api/settings":

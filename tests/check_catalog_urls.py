@@ -1,22 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 """Network check (not a unit test): HEAD every URL in models/catalog.json.
 
-    HF_TOKEN=hf_xxx python tests/check_catalog_urls.py
+    python tests/check_catalog_urls.py [--keys-from <Roodini settings folder>]
 
-Gated Hugging Face files answer 401/403 without a token; that counts as
-"resolves" because the host exists and the gating is expected. The token is
-read from the HF_TOKEN environment variable (``--token`` still works but puts
-it in the process list) and is only sent to https Hugging Face hosts, never
-to GitHub or license pages and never on a redirect.
+Gated Hugging Face files answer 401/403 without a key; that counts as
+"resolves" because the host exists and the gating is expected. With
+--keys-from (the folder holding Roodini's config.json, for GIMP
+<GIMP profile>/roodini), the Hugging Face key saved there in Settings >
+Models is read from Roodini's key store (roodini.key_store). Keys are never
+taken from environment variables or the command line. The key is only sent
+to https Hugging Face hosts, never to GitHub or license pages and never on a
+redirect.
 """
 
-import os
 import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gimp-roodini"))
+from roodini import key_store  # noqa: E402
 from roodini.catalog import load_catalog  # noqa: E402
 from roodini.downloads import token_allowed  # noqa: E402
 
@@ -37,7 +40,10 @@ def head(url: str, token: str | None = None) -> tuple[int | None, str | None]:
 
 def main() -> None:
     """Check every page, license and file URL; exit 1 when any is broken."""
-    token = sys.argv[sys.argv.index("--token") + 1] if "--token" in sys.argv else os.environ.get("HF_TOKEN")
+    token = None
+    if "--keys-from" in sys.argv:
+        folder = sys.argv[sys.argv.index("--keys-from") + 1]
+        token = key_store.KeyStore(folder).get(key_store.HUGGING_FACE) or None
     entries = load_catalog(Path(__file__).resolve().parent.parent / "models" / "catalog.json")
     bad = 0
     for e in entries:

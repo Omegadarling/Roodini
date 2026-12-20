@@ -459,7 +459,8 @@ CONTROLS = {
     "models.uninstall": "Delete this model's files. Files other models use are kept.",
     "models.stop": "Stop this download. The part already downloaded is kept, so it can be resumed.",
     "models.token": "A free Hugging Face access token. FLUX needs it because its download requires accepting a license.",
-    "models.save_token": "Save the key on this computer. It is only sent to Hugging Face.",
+    "models.save_token": "Save the key in Roodini's key store, encrypted for you. It is only sent to Hugging Face.",
+    "models.forget_token": "Remove the Hugging Face key from Roodini's key store.",
     # engine
     "engine.multi": "Use a different ComfyUI engine for Generate, Select, Edit and Remove, for example a small card "
                     "for Select and a large one for Edit.",

@@ -118,7 +118,7 @@ def _ready(service, p, seed, variations, *, images):
         return None
     # Automatic's own switch covers the renderer and the text advisor: with it off nothing leaves this computer.
     revision, keys = config.snapshot(images, automatic=True)
-    if not keys or (images and not set(keys).intersection(("openai", "fal", "magnific"))):
+    if not keys or (images and not set(keys).intersection(cloud_images.SENDS_PICTURES)):
         return None
     return _Session(service, revision, keys)
 
@@ -160,12 +160,27 @@ def automatic_providers(keys, task, prompt, size=None, *, share=None, local=None
     return tuple(used)
 
 
+def cost_words(cost):
+    """What a finished request cost, as its provider said: " It cost $0.0042." or, with credits, " It cost $0.04
+    (8 credits)."; "" when the provider did not say."""
+    if not cost:
+        return ""
+    usd, credits = cost
+    money = "nothing" if usd == 0 else f"${usd:.4f}" if usd < 0.01 else f"${usd:.2f}"
+    if credits is None:
+        return f" It cost {money}."
+    count = f"{credits:g}"
+    return f" It cost {money} ({count} credit{'' if count == '1' else 's'})."
+
+
 class _Session:
     def __init__(self, service, revision, keys):
         self.service = service
         self.revision = revision
         self.keys = keys
         self.provider = ""
+        self.cost = None  # (US dollars, credits or None) of the accepted result, when its provider said
+        self.notes = []  # how the provider shaped the request, said before the closing words
 
     def check(self):
         if self.service.state.cancel_requested:
@@ -180,7 +195,13 @@ class _Session:
         with self.service.state.lock:
             self.service.state.model = label
             self.service.state.text = f"Choosing a method with {label}..." if advice else f"Rendering with {label}..."
-        return cloud_http.Client(provider, self.check, timeout=20 if advice else 180)
+        timeout = 20 if advice else cloud_http.TIMEOUTS.get(provider, 180)
+        return cloud_http.Client(provider, self.check, timeout=timeout)
+
+    def _kept(self, client):
+        """Keep what the client learned about the request it made: its cost and the notes about its shape."""
+        self.cost = getattr(client, "cost", None)
+        self.notes = list(getattr(client, "notes", ()) or ())
 
     def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True):
         """At most one advisor and one renderer. A failed paid call never triggers another paid route."""
@@ -217,6 +238,7 @@ class _Session:
                 words = outpaint.instruction(prompt) if task == "outpaint" else prompt
                 result = cloud_images.render(choice, self.keys[choice], task, words, size, image, mask, client)
                 model = cloud_images.MODELS[choice, task]
+            self._kept(client)
             self.check()
             if result.size != size or result.convert("RGBA").getchannel("A").getextrema()[1] == 0:
                 raise ValueError("Invalid cloud image.")
@@ -241,9 +263,11 @@ class _Session:
     def accept(self, name, model):
         self.check()
         self.service._check_document()
-        self._done(f"Automatic used {name} ({model}), a paid service.")
+        self._done(f"Automatic used {name} ({model}), a paid service.{cost_words(self.cost)}")
 
     def _done(self, text):
+        for note in self.notes:
+            self.service._notice(note)
         # The same words end the job, so Generate, which has no results card, can show them afterwards.
         self.service._notice(text)
         with self.service.state.lock:
@@ -268,8 +292,8 @@ class _ManualSession(_Session):
             raise ValueError("Check the selected cloud model, provider and key in Manage models.")
         if provider != "openrouter" and max(size) > 3 * min(size):
             raise ValueError("This cloud model supports aspect ratios up to 3:1.")
-        if provider == "magnific" and task == "outpaint" and not rectangular:
-            raise ValueError("Choose rectangular expansion margins for Magnific.")
+        if provider in ("magnific", "runware") and task == "outpaint" and not rectangular:
+            raise ValueError(f"Choose rectangular expansion margins for {PROVIDERS[provider][0]}.")
         name, model = PROVIDERS[provider][0], row["name"]
         svc._check_document()
         client = self._client(provider)
@@ -277,6 +301,7 @@ class _ManualSession(_Session):
         try:
             words = outpaint.instruction(prompt) if task == "outpaint" else prompt
             result = cloud_catalog.render(row, self.keys[provider], task, words, size, image, mask, client)
+            self._kept(client)
             if result.size != size or result.convert("RGBA").getchannel("A").getextrema()[1] == 0:
                 raise ValueError("Invalid cloud image.")
             result.info.clear()
@@ -300,7 +325,7 @@ class _ManualSession(_Session):
     def accept(self, name, model):
         self.check()
         self.service._check_document()
-        self._done(f"Used {name} ({model}), a paid service.")
+        self._done(f"Used {name} ({model}), a paid service.{cost_words(self.cost)}")
 
 
 def generation(svc, app, image, p, seed, variations):

@@ -15,7 +15,8 @@ Rows: name and status on one line; size, license and whether it fits this PC
 as small grey text below; the state button and a small menu at the right; thin
 separators, no hover highlight. A model that needs a Hugging Face login opens
 a step-by-step panel (open the model page, accept the license, create a read
-key, paste it) - the only place the key field appears.
+key, paste it) - the only place the key field appears. The key is saved in Roodini's key store
+(roodini.key_store), never in config.json; the field is masked and never shows a saved key.
 
 Pure GTK 3 (as shipped with GIMP). The panel polls the supervisor's task
 status file once per second through a GLib timeout and never blocks the UI.
@@ -229,12 +230,28 @@ class LoginPanel(Gtk.Box):
         self.token.set_visibility(False)
         self.token.set_placeholder_text("hf_...")
         self.token.set_hexpand(True)
+        self.token.set_tooltip_text(ui_text.HF_KEY_SAVE_TIP)
         self.token.connect("activate", lambda *_: panel.save_token())
         self.save = Gtk.Button(label="Save")
+        self.save.set_tooltip_text(ui_text.HF_KEY_SAVE_TIP)
         self.save.connect("clicked", lambda *_: panel.save_token())
         style(self.save, "primary")
+        self.forget = Gtk.Button(label="Forget")
+        self.forget.set_tooltip_text(ui_text.HF_KEY_FORGET_TIP)
+        self.forget.connect("clicked", lambda *_: panel.forget_token())
+        self.state = _grey(small=True)
+        self.state.set_line_wrap(True)
+        self.state.set_ellipsize(Pango.EllipsizeMode.NONE)
 
-    def show_for(self, row: dict, token: str, note: str = "") -> None:
+    def show_state(self, info: dict) -> None:
+        """Saved or not (the last four characters at most), or why no key can be saved here. Never the key."""
+        _set_markup(self.state, ui_text.hf_key_state(info))
+        can_save = info.get("can_save") is not False
+        self.token.set_sensitive(can_save)
+        self.save.set_sensitive(can_save)
+        self.forget.set_visible(bool(info.get("saved")))
+
+    def show_for(self, row: dict, info: dict, note: str = "") -> None:
         """Fill the steps for ``row`` (see ``catalog.gated_steps``)."""
         for child in self.grid.get_children():
             self.grid.remove(child)
@@ -258,16 +275,19 @@ class LoginPanel(Gtk.Box):
                 b.connect("clicked", lambda _b, u=url: _open(u))
                 self.grid.attach(b, 2, i, 1, 1)
         line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        for w in (self.token, self.save):
+        for w in (self.token, self.save, self.forget, self.state):
             parent = w.get_parent()
             if parent is not None:
                 parent.remove(w)
         line.pack_start(self.token, True, True, 0)
         line.pack_start(self.save, False, False, 0)
+        line.pack_start(self.forget, False, False, 0)
         self.grid.attach(line, 1, len(steps), 2, 1)
-        self.token.set_text(token)
+        self.grid.attach(self.state, 1, len(steps) + 1, 2, 1)
+        self.token.set_text("")  # never a saved key: the box only takes a new one
         self.show_all()
         self.note.set_visible(bool(note))
+        self.show_state(info)
 
 
 class ModelsPanel(Gtk.Box):
@@ -289,6 +309,7 @@ class ModelsPanel(Gtk.Box):
         self._shown_error = None
         self._selected: str | None = None
         self._login_for: str | None = None
+        self._key_seen: tuple[float, dict] | None = None  # (when, App.hf_key_status()): read at most every 5 s
         self._timer = 0
         self._alive = True
         self._hw: hardware.Hardware | None = None
@@ -429,8 +450,23 @@ class ModelsPanel(Gtk.Box):
     def _say(self, text: str) -> None:
         self.message.set_text(text)
 
+    def _key_info(self, fresh: bool = False) -> dict:
+        """The Hugging Face key's state from the key store (saved, hint, can_save, problem); never the key. The
+        rows ask every second, so a keyring that does not answer is asked at most every five seconds."""
+        now = time.monotonic()
+        if not fresh and self._key_seen is not None and now - self._key_seen[0] < 5:
+            return self._key_seen[1]
+        try:
+            info = self.app.hf_key_status()
+        except Exception as err:  # noqa: BLE001 - the key store must not stop the Models tab
+            self.app.log.warning("hugging face key state not read: %s", err)
+            info = None
+        info = info if isinstance(info, dict) else {"saved": False, "hint": ""}
+        self._key_seen = (now, info)
+        return info
+
     def _has_token(self) -> bool:
-        return bool((self.app.settings.hf_token or "").strip())
+        return bool(self._key_info().get("saved"))
 
     def _entries(self) -> list[cat.ModelEntry]:
         return cat.merge_entries(self.app.catalog, self._live)
@@ -666,7 +702,7 @@ class ModelsPanel(Gtk.Box):
         if row is None:
             return
         self._login_for = model_id
-        self.login.show_for(row, self.app.settings.hf_token or "", note)
+        self.login.show_for(row, self._key_info(fresh=True), note)
         self.login_revealer.set_reveal_child(True)
         self.login.token.grab_focus()
         self._say(f"{row['name']} needs a Hugging Face login first; follow the steps below.")
@@ -677,21 +713,45 @@ class ModelsPanel(Gtk.Box):
         self._login_for = None
 
     def save_token(self) -> None:
-        """Save the key typed into the login panel."""
+        """Save the key typed into the login panel in the key store (never in config.json)."""
         text = self.login.token.get_text().strip()
+        self.login.token.set_text("")
         try:
             self.app.save_token(text)
         except (BackendError, OSError) as err:
-            self._say(ui_text.save_failed(str(self.app.paths.config), str(err)))
+            self._say(str(err))  # a plain sentence from the key store; it never holds the key
+            self.login.show_state(self._key_info(fresh=True))
             return
+        self._key_info(fresh=True)
         row = self._row(self._login_for or "") or {}
-        if not text:
-            self._say("Key removed.")
-        elif row:
-            self._say(f"Key saved. Press Download on {row['name']} to start.")
+        if row:
+            self._say(f"Hugging Face key saved. Press Download on {row['name']} to start.")
         else:
-            self._say("Key saved.")
+            self._say("Hugging Face key saved.")
         self.hide_login()
+        self._refresh_rows(force=True)
+
+    def forget_token(self) -> None:
+        """Remove the Hugging Face key from the key store, after asking."""
+        dialog = Gtk.MessageDialog(
+            transient_for=self.get_toplevel(),
+            modal=True,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=ui_text.HF_KEY_FORGET_QUESTION,
+        )
+        dialog.format_secondary_text(ui_text.HF_KEY_FORGET_DETAIL)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            return
+        try:
+            self.app.forget_token()
+        except (BackendError, OSError) as err:
+            self._say(str(err))
+            return
+        self._say("Hugging Face key forgotten.")
+        self.login.show_state(self._key_info(fresh=True))
         self._refresh_rows(force=True)
 
     def _entry(self, model_id: str) -> cat.ModelEntry | None:

@@ -364,15 +364,44 @@ _CLOUD = (
     ("connection ended", "Could not reach {p}. Check the internet connection.", ()),
     ("timed out", "{p} gave no result in time.", ()),
 )
+# Runware names its errors (cloud_http.RUNWARE_CODES); these come before the HTTP statuses above.
+_CODES = (
+    ("(invalidapikey)", "{p} did not accept your key. Replace it in Cloud services.", ("cloud",)),
+    ("(insufficientcredits)", "Your {p} account needs credit.", ("cloud",)),
+    ("(rejectedcontent)", "{p} refused the words or the picture. Change the prompt or the selection and try again.",
+     ()),
+    ("(rejectedrequest)", "{p} refused this request. Change the prompt or the selection and try again.", ()),
+    ("(serviceoverloaded)", "{p} is too busy right now. Try again in a minute.", ()),
+    ("(inferenceratelimitexceeded)", "{p} is limiting how many pictures this account asks for. Wait a minute and "
+                                     "try again.", ()),
+    ("(failedgeneration)", "{p} could not make the picture this time. Try again; it does not charge for failed "
+                           "pictures.", ()),
+    ("(unavailableprovider)", "{p} could not make the picture this time. Try again; it does not charge for failed "
+                              "pictures.", ()),
+    ("(timedouttask)", "{p} could not make the picture this time. Try again; it does not charge for failed "
+                       "pictures.", ()),
+    ("as sensitive", "{p} refused the prompt as sensitive. Change the words and try again.", ()),
+)
+# Where one provider's status means something else than the general line says.
+_PROVIDER = {
+    "Runware": (("http 403", "{p} did not let this key make pictures. Make a key that may run image tasks and "
+                             "replace it in Cloud services.", ("cloud",)),),
+    "Banana API": (("http 400", "{p} could not take this request. Try other words or another size.", ()),),
+}
 NO_OTHER = "No other model was run."
 
 
 def cloud(provider: str, model: str, why: str = "") -> Said:
     """A hand-picked cloud model failed. ``why``: the CloudError text, or only the error's type name."""
-    low = why.lower()
-    found = next(((words, actions) for sign, words, actions in _CLOUD if sign in low), None)
+    low = why.lower().replace("returned code ", "returned http ")  # Banana API's code in a reply, as a status
+    rows = (*_PROVIDER.get(provider, ()), *_CODES, *_CLOUD)
+    found = next(((words, actions) for sign, words, actions in rows if sign in low), None)
     if found is not None:
         text, actions = found[0].format(p=provider), found[1]
+    elif why.startswith("Provider said: "):  # a short, plain message of the reply's own (cloud_banana.said)
+        message = why[len("Provider said: "):]
+        text = f'{provider} answered: "{message}"' + ("" if message.endswith((".", "!", "?")) else ".")
+        actions = ("cloud",)
     else:
         text, actions = f"{provider} could not return a usable picture with {model}.", ()
     return Said(f"{text} {NO_OTHER}", detail=" · ".join(part for part in (provider, model, why) if part),

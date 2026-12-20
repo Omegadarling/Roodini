@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Opt-in cloud switches for the native Engine panel. Only a modal key prompt handles secrets."""
+"""Opt-in cloud switches for the native Engine panel. A provider's key is typed into a masked box beside it and
+saved in Roodini's key store at once; the box is emptied before the key is sent on."""
 
 from __future__ import annotations
 
 import time
 import tkinter as tk
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox
 
 from . import ui
 
@@ -49,15 +50,21 @@ def _button(parent, label, command):
         button,
         {
             "Set up…": "Choose providers, manage keys and allow or block image uploads.",
-            "Forget": "Remove the key saved in this profile. An environment key may still be available.",
-            "Add key": "Save an API key protected by this Windows user account.",
-            "Replace": "Update the protected key saved in this profile.",
+            "Forget": "Remove this provider's key from Roodini's key store.",
+            "Save": "Save the key you typed in Roodini's key store. It replaces a saved one.",
         }[label],
     )
     button.configure(takefocus=True)
     button.bind("<Return>", lambda _event: command())
     button.bind("<space>", lambda _event: command())
     return button
+
+
+def key_words(entry):
+    """Saved or not, and the last four characters at most."""
+    if entry.get("configured"):
+        return f"Saved · ends {entry['hint']}" if entry.get("hint") else "Saved"
+    return "Not saved"
 
 
 def summary(data):
@@ -138,44 +145,46 @@ class CloudView(tk.Frame):
         self.allow_automatic.set(data.get("allow_automatic", False))
         for child in self.providers.winfo_children():
             child.destroy()
+        if data.get("notice"):  # the one-time import of the old variables, while it still matters
+            ui.small(self.providers, data["notice"], fg=ui.OK).pack(anchor="w", pady=(0, 4))
         for provider, entry in data["providers"].items():
             self.provider_row(provider, entry, data["can_save"])
-        storage = (
-            "Saved keys are protected by Windows. Changes save immediately."
-            if data["can_save"]
-            else "Set API keys using the environment variables above and restart Roodini."
-        )
-        self.storage.configure(text=storage + " Check each provider you want to use.")
+        storage = data.get("storage") or ""
+        if data["can_save"]:
+            storage += " Changes save immediately. Check each provider you want to use."
+        self.storage.configure(text=storage.strip())
 
     def provider_row(self, provider, entry, can_save):
-        name, source = entry["name"], entry["source"]
+        name = entry["name"]
         row = ui.frame(self.providers)
         row.pack(fill="x", pady=(4, 0))
         switch = _switch(row, name, lambda v: self.change(provider, enabled=v), width=145)
         switch.set(entry["enabled"])
         switch.pack(side="left")
-        if can_save and source != "environment":
-            if source == "saved":
-                _button(row, "Forget", lambda: self.forget(provider, name)).pack(side="right", padx=(6, 0))
-            action = "Replace" if source == "saved" else "Add key"
-            _button(row, action, lambda: self.enter(provider, name)).pack(side="right")
-        detail = {"environment": "Environment", "saved": "Saved key"}.get(source, "No key")
-        if source == "saved" and not entry["configured"]:
-            detail = "Key unavailable"
-        ui.small(self.providers, f"{detail}  ·  {entry['env']}").pack(anchor="w", padx=(26, 0))
+        ui.small(row, key_words(entry), wrap=150).pack(side="right")
+        if can_save:
+            keys = ui.frame(self.providers)
+            keys.pack(fill="x", pady=(2, 0), padx=(26, 0))
+            forget = _button(keys, "Forget", lambda: self.forget(provider, name))
+            save = _button(keys, "Save", lambda: self.save_key(provider, field))
+            field = ui.Field(keys, ui.CW - 26 - 12 - save.w - forget.w, "API key", secret=True,
+                             on_enter=lambda: self.save_key(provider, field))
+            field.pack(side="left")
+            save.pack(side="left", padx=(6, 0))
+            if entry["configured"]:
+                forget.pack(side="left", padx=(6, 0))
+        if entry.get("sends"):  # what this provider is sent, where it differs from the others
+            ui.small(self.providers, entry["sends"]).pack(anchor="w", padx=(26, 0))
 
     def change(self, provider, **changes):
         self.save({"providers": {provider: changes}})
 
-    def enter(self, provider, name):
-        value = simpledialog.askstring(
-            "Cloud services",
-            f"Enter the {name} API key. Windows protects saved keys.",
-            parent=self.winfo_toplevel(),
-            show="*",
-        )
-        if value and value.strip():
-            self.change(provider, key=value.strip())
+    def save_key(self, provider, field):
+        """Empty the masked box first, then save what it held (nothing when it held only spaces)."""
+        value = field.get().strip()
+        field.set("")
+        if value:
+            self.change(provider, key=value)
 
     def forget(self, provider, name):
         if messagebox.askyesno(

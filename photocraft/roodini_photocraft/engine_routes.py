@@ -119,6 +119,7 @@ class RoutedApp(App):
         self.log, self.plugin_dir, self.job_state = base.log, base.plugin_dir, base.job_state
         key = hashlib.sha256(source.url.encode()).hexdigest()[:20]
         self.paths = Paths(profile / "engine-cache" / key)
+        self.keys = getattr(base, "keys", None)  # the profile's one key store, not one per engine cache
         self.settings = RoutedSettings(base.settings, source, self.paths.config)
         self.source = source
         self.selection_helper = source.id == HELPER

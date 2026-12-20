@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.50.0
+
+- Two more cloud services in Settings > Cloud services: Runware and Banana API. Add a key to use them; both are paid services, and Roodini says what each run cost.
+- Runware makes new pictures, edits inside your selection, removes objects with FLUX Erase and expands the picture. It gets your picture and selection only when you allow sending them.
+- Banana API makes new pictures from your words with Nano Banana 3. It is used for Generate only and never gets your picture.
+- Each service's problems are said in their own words: a wrong key, no credit, a refused prompt or picture, or a busy service.
+
 ### 0.49.0
 
 - OpenFill's Baby (OpenFill for PhotoCraft) is now called Roodini for PhotoCraft, and your settings, cloud keys, saved computers, models, prompt history and ratings carry over. The first start copies them from the old folders and leaves those as they were, so 0.48.0 still finds them.

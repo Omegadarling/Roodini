@@ -440,6 +440,25 @@ def save_failed(path: str, detail: str) -> str:
     )
 
 
+# The Hugging Face key in the Models tab: kept in Roodini's key store (roodini.key_store), never in config.json.
+HF_KEY_SAVE_TIP = "Save the key in Roodini's key store, encrypted for you. It is only sent to Hugging Face."
+HF_KEY_FORGET_TIP = "Remove the Hugging Face key from Roodini's key store."
+HF_KEY_FORGET_QUESTION = "Forget the saved Hugging Face key?"
+HF_KEY_FORGET_DETAIL = "Gated models can't be downloaded until you save a key again."
+
+
+def hf_key_state(info: dict) -> str:
+    """The line under the Hugging Face key box: saved or not, the last four characters at most, or why no key can
+    be saved on this computer. ``info`` is App.hf_key_status(); the key itself is never in it."""
+    if not isinstance(info, dict):
+        return ""
+    if info.get("can_save") is False:
+        return str(info.get("problem") or "")
+    if info.get("saved"):
+        return f"Saved · ends {info['hint']}" if info.get("hint") else "Saved"
+    return "Not saved"
+
+
 def unexpected_error(type_name: str, detail: str) -> str:
     """Wording for an error that is not a backend error (a bug or a GIMP failure)."""
     return with_next_step(f"Something went wrong: {type_name}: {detail}")

@@ -79,8 +79,6 @@ textarea:focus,input:focus,.select select:focus{border-color:var(--accent)}
 .cloud-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .cloud-row .check{margin-right:auto}
 #cloud-list .small{margin-left:26px;overflow-wrap:anywhere}
-#cloud-key{width:min(360px,90vw);padding:16px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px}
-#cloud-key::backdrop{background:#0009}
 .btn.accent{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 .btn.flex{flex:1;min-width:0}
 .btn:disabled{background:transparent;color:var(--dim);cursor:default}
@@ -317,7 +315,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         <div class="list" id="installed"></div>
       </div>
       <div class="stack" style="gap:6px" id="avail-box"><div class="label">Available</div><div class="list" id="available"></div></div>
-      <div class="stack" style="gap:6px"><div class="label">Hugging Face key (for FLUX)</div><div style="display:flex;gap:8px"><input id="token" type="password" data-tip="models.token" placeholder="hf_..." aria-label="Hugging Face key"><button class="btn" id="save-token" data-tip="models.save_token">Save</button></div></div>
+      <div class="stack" style="gap:6px"><div class="label">Hugging Face key (for FLUX)</div><div style="display:flex;gap:8px"><input id="token" type="password" autocomplete="new-password" spellcheck="false" data-tip="models.token" placeholder="hf_..." aria-label="Hugging Face key"><button class="btn" id="save-token" data-tip="models.save_token">Save</button><button class="btn" id="forget-token" data-tip="models.forget_token" disabled>Forget</button></div><div class="small" id="token-state" role="status"></div></div>
       </div>
       <div style="height:4px"></div>
     </div>
@@ -342,6 +340,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         <div class="small">When off, Automatic stays on your computers. Cloud models you pick still work.</div>
         <label class="check"><input type="checkbox" id="cloud-images" disabled><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span>Allow sending the image and mask</span></label>
         <div class="small">For eligible edits, removals and outpainting, the provider may see the entire picture.</div>
+        <div class="small" id="cloud-notice" role="status" hidden></div>
         <div class="stack" id="cloud-list"></div>
         <div class="small" id="cloud-storage"></div>
       </div>
@@ -1675,7 +1674,11 @@ async function loadModels(){
   document.querySelectorAll("[data-get]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/download",{id:b.dataset.get})));
   document.querySelectorAll("[data-stop]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/stop",{id:b.dataset.stop})));
   document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>{const r=models.find(x=>x.id===b.dataset.remove);if(confirm(`Uninstall ${short(r.name)}? Its files (${r.size}) are deleted. Files other models use are kept.`))act(()=>post("/api/models/remove",{id:r.id}))})}
-$("save-token").onclick=async()=>{try{await post("/api/models/token",{token:$("token").value});$("token").value="";mnote("Hugging Face key saved.","ok")}catch(e){mnote(e.message,"bad")}};
+// The Hugging Face key: the page only ever learns "saved" or "not saved" and at most its last four characters.
+function tokenState(s){if(!s)return;$("token-state").textContent=s.can_save===false?s.problem:s.saved?(s.hint?"Saved · ends "+s.hint:"Saved"):"Not saved";$("forget-token").disabled=!s.saved;$("save-token").disabled=$("token").disabled=s.can_save===false}
+$("save-token").onclick=async()=>{const value=$("token").value;$("token").value="";try{tokenState(await post("/api/models/token",{token:value}));mnote("Hugging Face key saved.","ok")}catch(e){mnote(e.message,"bad")}};
+$("forget-token").onclick=async()=>{if(!confirm("Forget the saved Hugging Face key?"))return;try{tokenState(await post("/api/models/token",{forget:true}));mnote("Hugging Face key forgotten.","ok")}catch(e){mnote(e.message,"bad")}};
+get("/api/models/token").then(tokenState).catch(()=>{});
 
 function syncAutoFeather(){const amount=+$("s-auto_feather_percent").value;$("auto-feather-value").textContent=amount+"%";$("s-auto_feather_percent").disabled=!$("s-auto_feather").checked;$("auto-feather-help").textContent=`Soften edges over roughly the outer ${amount}% of the selected area. Larger selections get a wider feather. With a model picked by hand the selection does not grow. Automatic grows it first, so the soft edge lies outside the object.`}
 $("s-auto_feather").onchange=syncAutoFeather;$("s-auto_feather_percent").oninput=syncAutoFeather;
@@ -1770,7 +1773,7 @@ function cloudLibrary() {
       : !provider.enabled || !provider.configured ? "Enable this provider and add an API key to use its models."
       : !data.allow_images && all.some(m => m.tasks.some(t => t !== "generate"))
         ? "Sending images and masks is off. Only Generate is available."
-        : "Enabled. Choose which models to show in each mode.";
+        : "Enabled. Choose which models to show in each mode." + (provider.sends ? " " + provider.sends : "");
     $("library-access").textContent = pid === "anthropic" ? "Anthropic offers text advice to Automatic. It has no image models in Roodini." : message;
     refresh.hidden = !data.refreshable.includes(pid);
     search.hidden = !all.length;
@@ -1887,31 +1890,6 @@ function cloudLibrary() {
 }
 cloudLibrary();
 
-function cloudKey(name,apply){
-  const dialog=document.createElement("dialog"), box=document.createElement("div");
-  dialog.id="cloud-key";box.className="stack";
-  const label=document.createElement("label"), entry=document.createElement("input");
-  label.className="stack";label.textContent=name+" API key";
-  entry.type="password";entry.autocomplete="new-password";entry.spellcheck=false;
-  entry.setAttribute("autocapitalize","off");entry.setAttribute("autocorrect","off");
-  const buttons=document.createElement("div"),cancel=document.createElement("button"),save=document.createElement("button");
-  buttons.className="cloud-row";cancel.type=save.type="button";
-  cancel.className="btn";cancel.textContent="Cancel";save.className="btn accent";save.textContent="Save key";
-  function discard(){
-    entry.value="";window.removeEventListener("pagehide",discard);
-    if(dialog.open)dialog.close();
-    dialog.remove();
-  }
-  function submit(){
-    const value=entry.value.trim();discard();
-    if(value)apply(value);
-  }
-  entry.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();submit()}};
-  dialog.oncancel=discard;cancel.onclick=discard;save.onclick=submit;
-  window.addEventListener("pagehide",discard);
-  buttons.append(cancel,save);label.append(entry);box.append(label,buttons);
-  dialog.append(box);document.body.append(dialog);dialog.showModal();entry.focus();
-}
 function cloudPanel(){
   const master=$("cloud-enabled"),images=$("cloud-images"),automatic=$("cloud-automatic"),options=$("cloud-options");
   const status=$("cloud-status"),setup=$("cloud-setup"),list=$("cloud-list");
@@ -1927,8 +1905,8 @@ function cloudPanel(){
       count+" provider"+(count===1?"":"s")+" configured. Image uploads "+(data.allow_images?"allowed.":"off.")+
       (data.allow_automatic?"":" Automatic stays on your computers.");
     status.className="small";
-    $("cloud-storage").textContent=(data.can_save?"Saved keys are protected by Windows. Changes save immediately.":
-      "Set API keys using the environment variables above and restart Roodini.")+" Check each provider you want to use.";
+    $("cloud-storage").textContent=(data.storage||"")+(data.can_save?" Changes save immediately. Check each provider you want to use.":"");
+    $("cloud-notice").textContent=data.notice||"";$("cloud-notice").hidden=!data.notice;
     list.replaceChildren();
     for(const [id,p] of Object.entries(data.providers)){
       const row=document.createElement("div"), group=document.createElement("div"),label=document.createElement("label");
@@ -1938,18 +1916,26 @@ function cloudPanel(){
       check.onchange=()=>change({enabled:check.checked});
       label.append(check,master.nextElementSibling.cloneNode(true),p.name);
       row.append(label);
-      function action(title,fn){
+      // A masked box, Save and Forget. The box is emptied before the key is sent; the page never gets a key back.
+      const keys=document.createElement("div"),entry=document.createElement("input");
+      keys.className="cloud-row";entry.type="password";entry.autocomplete="new-password";entry.spellcheck=false;
+      entry.setAttribute("autocapitalize","off");entry.setAttribute("autocorrect","off");
+      entry.setAttribute("aria-label",p.name+" API key");entry.placeholder=p.configured?"Replace the saved key":"API key";
+      entry.style.flex="1";entry.disabled=!data.can_save;keys.append(entry);
+      function action(title,fn,off){
         const button=document.createElement("button");
-        button.type="button";button.className="btn";button.textContent=title;button.onclick=fn;
-        button.setAttribute("aria-label",title+" · "+p.name);row.append(button);
+        button.type="button";button.className="btn";button.textContent=title;button.onclick=fn;button.disabled=!!off;
+        button.setAttribute("aria-label",title+" · "+p.name);keys.append(button);
       }
-      if(data.can_save&&p.source!=="environment"){
-        action(p.source==="saved"?"Replace":"Add key",()=>cloudKey(p.name,key=>change({key})));
-        if(p.source==="saved")action("Forget",()=>{if(confirm("Forget the saved "+p.name+" API key?"))change({clear:true})});
-      }
+      const saveKey=()=>{const key=entry.value.trim();entry.value="";if(key)change({key})};
+      entry.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();saveKey()}};
+      action("Save",saveKey,!data.can_save);
+      action("Forget",()=>{if(confirm("Forget the saved "+p.name+" API key?"))change({clear:true})},!p.configured);
       detail.className="small";
-      detail.textContent=(p.source==="environment"?"Environment":p.source==="saved"?(p.configured?"Saved key":"Key unavailable"):"No key")+" · "+p.env;
-      group.append(row,detail);list.append(group);
+      detail.textContent=p.configured?(p.hint?"Saved · ends "+p.hint:"Saved"):"Not saved";
+      group.append(row,keys,detail);
+      if(p.sends){const sends=document.createElement("div");sends.className="small";sends.textContent=p.sends;group.append(sends)}
+      list.append(group);
     }
   }
   function unavailable(){

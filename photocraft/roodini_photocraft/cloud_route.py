@@ -18,7 +18,11 @@ _PROFILES = {
     "fal": "Prompt rendering and localized inpainting of objects or backgrounds",
     "magnific": "Realistic photographs and rectangular canvas expansion",
     "openrouter": "Illustration, composition and image generation from a description",
+    "runware": "FLUX generation, masked edits, object removal and rectangular canvas expansion",
+    "bananaapi": "Image generation from a description, including lettering; never sent a picture",
 }
+# Expansion margins these providers take are a rectangle around the kept picture.
+_RECTANGULAR = ("magnific", "runware")
 
 
 def eligible(p, seed, variations):
@@ -51,7 +55,7 @@ def options(keys, task, prompt, *, local=None, shape=(1024, 1024), rectangular=T
         model = cloud_images.MODELS.get((provider, task))
         if provider == "openrouter" and task == "generate":
             model = cloud_advice.IMAGE_MODEL
-        if model is None or (provider == "magnific" and not rectangular):
+        if model is None or (provider in _RECTANGULAR and task == "outpaint" and not rectangular):
             continue
         if max(shape) > 3 * min(shape) and provider != "openrouter":
             continue
@@ -59,24 +63,25 @@ def options(keys, task, prompt, *, local=None, shape=(1024, 1024), rectangular=T
     if task == "generate":
         if generate.lettering(prompt) or len(prompt.split()) >= 42:
             # Protect the existing specialist when the available alternatives are photo models only.
-            order = ("openai", "openrouter", LOCAL)
+            order = ("openai", "openrouter", "bananaapi", LOCAL)
         elif _PHOTO.search(prompt):
-            order = ("magnific", "fal", "openai", "openrouter")
+            order = ("magnific", "fal", "openai", "openrouter", "runware", "bananaapi")
         elif _ART.search(prompt):
-            order = ("openrouter", "openai", "fal", LOCAL)
+            order = ("openrouter", "openai", "fal", "bananaapi", "runware", LOCAL)
         else:
-            order = ("fal", "openai", "openrouter", "magnific")
+            order = ("fal", "openai", "openrouter", "magnific", "runware", "bananaapi")
         if local and len(local) >= 2:
             candidates.update(
                 local_scene="Local FLUX for scenes and short phrases",
                 local_type="Local plain Ideogram for lettering and layouts",
             )
     elif task == "outpaint":
-        order = ("magnific", "openai", "fal")
+        order = ("magnific", "openai", "fal", "runware")
     elif task == "remove":
-        order = ("fal", "openai")
+        order = ("fal", "openai", "runware")
     elif task == "edit":
         order = ("fal", "openai") if _REPLACE.search(prompt) and len(prompt.split()) < 20 else ("openai", "fal")
+        order += ("runware",)
     else:
         return {LOCAL: candidates[LOCAL]}, LOCAL
     return candidates, next((p for p in order if p in candidates), LOCAL)

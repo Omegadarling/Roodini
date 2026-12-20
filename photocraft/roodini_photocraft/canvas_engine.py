@@ -56,7 +56,7 @@ SELECT_ELSEWHERE = "Select runs on another computer. Add its model on that compu
 # Manage models' Installed tab with nothing in it, for every tool or for the filter's.
 NONE_INSTALLED = "No models installed yet."
 NONE_FOR_TOOL = "No models for {tool} are installed yet."
-ROLES = {"openrouter": "Advise or render", "anthropic": "Advise"}
+ROLES = {"openrouter": "Advise or render", "anthropic": "Advise", "bananaapi": "Render from words"}
 # One name for each thing (round 4 #29): a computer, never an engine or a server; "the AI engine" is only the program
 # Roodini installs on this computer.
 ADD_COMPUTER = "Add a computer"
@@ -1025,49 +1025,82 @@ def cloud(card):
     summary = f"{count} key{'s' if count != 1 else ''} configured" if count else "No keys configured"
     cw.label(section, summary, small=True,
              color=cw.DIM, side="right")
+    if data.get("notice"):  # the one-time import of the old variables, while it still matters
+        _hint(body, data["notice"], color=cw.MINT)
+    if not data.get("can_save", True):
+        _hint(body, data.get("storage") or "Keys cannot be saved on this computer.", color=WARNING)
     states = {}
-    pending = {}
-    card.cleanup = pending.clear
+    card.cleanup = lambda: None
+    status = None  # the footer line, made below the rows
 
-    def key_prompt(provider, name, info, remove=False):
-        if remove:
-            if not messagebox.askyesno("Cloud services", f"Forget the saved {name} key when you save settings?",
-                                       parent=body.winfo_toplevel(), default="no"):
-                return
-            pending[provider] = {"clear": True}
-            info.configure(text="Forget on save")
-        else:
-            value = simpledialog.askstring("Cloud services", f"Enter the {name} key. Windows protects saved keys.",
-                                           parent=body.winfo_toplevel(), show="*")
-            if value and value.strip():
-                pending[provider] = {"key": value.strip()}
-                info.configure(text="Key pending")
+    def say(text, color=cw.DIM):
+        if status is not None and status.winfo_exists():
+            status.configure(text=text, fg=color)
+
+    def save_key(provider, name, value, field, forget):
+        """Save at once, in the key store: the field is emptied before anything else happens."""
+        key = value.get().strip()
+        value.set("")
+        if not key:
+            say(f"Paste the {name} key first.", WARNING)
+            return
+        try:
+            fresh = service.configure_cloud({"providers": {provider: {"key": key}}})["providers"][provider]
+        except Exception:  # noqa: BLE001 - never include private key data or provider errors in the UI
+            say("Could not save the key. Check it and wait for active jobs to finish.", WARNING)
+            return
+        data["providers"][provider].update(configured=fresh.get("configured", True), hint=fresh.get("hint", ""))
+        _key_words(field, data["providers"][provider])
+        cw.enable(forget, True)
+        say(f"{name} key saved.")
+
+    def forget_key(provider, name, field, forget):
+        if not messagebox.askyesno("Cloud services", f"Forget the saved {name} key?",
+                                   parent=body.winfo_toplevel(), default="no"):
+            return
+        try:
+            service.configure_cloud({"providers": {provider: {"clear": True}}})
+        except Exception:  # noqa: BLE001
+            say("Could not forget the key. Wait for active jobs to finish.", WARNING)
+            return
+        data["providers"][provider].update(configured=False, hint="")
+        _key_words(field, data["providers"][provider])
+        cw.enable(forget, False, "No key saved")
+        say(f"{name} key forgotten.")
 
     def provider_row(provider, item):
         cw.line(body)
         row = cw.frame(body, pady=2)
         states[provider] = tk.BooleanVar(row, item["enabled"])
-        name, source = item["name"], item["source"]
+        name = item["name"]
         switch = cw.check(row, name, states[provider])
-        ui.tip(switch, item["env"])
-        info = cw.label(row, ROLES.get(provider, "Render"), color=cw.DIM, small=True)
-        if data["can_save"] and source != "environment":
-            if source == "saved":
-                cw.button(row, "Forget", lambda: key_prompt(provider, name, info, True), tone="flat", side="right")
-            cw.button(row, "Replace" if source == "saved" else "Add key",
-                      lambda: key_prompt(provider, name, info), side="right")
-        else:
-            info.configure(text="Environment key" if source == "environment" else item["env"])
+        ui.tip(switch, ROLES.get(provider, "Render"))
+        value = tk.StringVar(row, "")
+        # The lambdas run later, once field and forget exist.
+        forget = cw.button(row, "Forget", lambda: forget_key(provider, name, field, forget), tone="flat", side="right")
+        ui.tip(forget, f"Remove the {name} key from Roodini's key store.")
+        keep = cw.button(row, "Save", lambda: save_key(provider, name, value, field, forget), side="right")
+        ui.tip(keep, f"Save the {name} key in Roodini's key store.")
+        field = cw.entry(row, value, width=11, placeholder="Paste key", side="right", padx=(6, 4))
+        field.configure(show="\u2022")  # masked
+        field.bind("<Return>", lambda _e: save_key(provider, name, value, field, forget))
+        _key_words(field, item)
+        cw.enable(forget, bool(item["configured"]), "No key saved")
+        if not data.get("can_save", True):
+            field.configure(state="disabled")
+            cw.enable(keep, False, data.get("storage") or "Keys cannot be saved on this computer.")
+        if item.get("sends"):  # what this provider is sent, where it differs from the others
+            _hint(body, item["sends"])
 
     for provider, item in data["providers"].items():
         provider_row(provider, item)
     cw.line(body)
-    status = _hint(body, "Settings and key changes apply when you save.")
+    status = _hint(body, "Keys save at once. Other changes apply when you save.")
 
     def save():
         changes = {}
         for key, var in states.items():
-            change = dict(pending.get(key, {}))
+            change = {}
             if var.get() != data["providers"][key]["enabled"]:
                 change["enabled"] = var.get()
             if change:
@@ -1082,7 +1115,6 @@ def cloud(card):
         except Exception:  # noqa: BLE001 - never include private key data or provider errors in the UI
             status.configure(text="Could not save. Check the key and wait for active jobs to finish.", fg=WARNING)
             return
-        pending.clear()
         card.bar._fill_models()
         card.close()
         card.ws.notice("Cloud settings saved.")
@@ -1096,6 +1128,16 @@ def cloud(card):
     footer = cw.frame(body, pady=(7, 0))
     cw.button(footer, YOUR_COMPUTERS, local_only, tone="flat")
     cw.button(footer, "Save settings", save, tone="go", icon="check", fill="x", expand=True, side="right")
+
+
+def _key_words(field, item):
+    """The grey words in a provider's key box: whether a key is saved, and its last four characters at most."""
+    words = ("Saved · ends " + item["hint"]) if item.get("configured") and item.get("hint") else (
+        "Saved" if item.get("configured") else "Paste key")
+    hint = getattr(field, "placeholder", None)
+    if hint is not None:
+        hint.examples = (words,)
+        hint.configure(text=words)
 
 
 def _selects(row):
@@ -1171,20 +1213,54 @@ def _local_models(card, body):
         bar.refresh_model_visibility()
         refresh()
 
+    def token_state():
+        """Saved or not and the last four characters at most (App.hf_key_status); never the key."""
+        try:
+            info = bar.service.app.hf_key_status()
+        except Exception:  # noqa: BLE001 - an older core: say nothing about the key
+            info = None
+        return info if isinstance(info, dict) else {}
+
+    def show_token_state():
+        info = token_state()
+        _key_words(token_field, {"configured": info.get("saved", False), "hint": info.get("hint", "")})
+        cw.enable(token_forget, bool(info.get("saved")), "No key saved")
+        if info.get("can_save") is False:
+            token_field.configure(state="disabled")
+            cw.enable(token_save, False, info.get("problem") or "Keys cannot be saved on this computer.")
+
     def token():
+        value = token_value.get().strip()
+        token_value.set("")  # the box never keeps the key
         if not _managed(card) or bar.service.busy():
             status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
             return
-        value = simpledialog.askstring("Hugging Face", "Enter a token for gated model downloads.",
-                                       parent=body.winfo_toplevel(), show="*")
-        if not value or not value.strip() or not _managed(card):
+        if not value:
+            status.configure(text="Paste your Hugging Face key first.", fg=WARNING)
             return
         try:
-            bar.api.post("/api/models/token", {"token": value.strip()})
+            bar.api.post("/api/models/token", {"token": value})
         except Exception:  # noqa: BLE001 - never display credential or storage errors
             status.configure(text="Could not save the Hugging Face key.", fg=WARNING)
             return
         status.configure(text="Hugging Face key saved.", fg=cw.MINT)
+        show_token_state()
+        bar.refresher.wake.set()
+
+    def forget_token():
+        if not _managed(card) or bar.service.busy():
+            status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
+            return
+        if not messagebox.askyesno("Hugging Face", "Forget the saved Hugging Face key?",
+                                   parent=body.winfo_toplevel(), default="no"):
+            return
+        try:
+            bar.api.post("/api/models/token", {"forget": True})
+        except Exception:  # noqa: BLE001
+            status.configure(text="Could not forget the Hugging Face key.", fg=WARNING)
+            return
+        status.configure(text="Hugging Face key forgotten.", fg=cw.MINT)
+        show_token_state()
         bar.refresher.wake.set()
 
     def remove(row):
@@ -1346,8 +1422,18 @@ def _local_models(card, body):
     ui.tip(scope_button, "Apply to all installed models on this computer, including filtered results. "
            "Turn off for Global. Turn on again to restore each model’s tools.")
     status = _hint(summary, "")
-    token_row = cw.frame(body)
-    cw.button(token_row, "Hugging Face key…", token, tone="flat")
+    token_row = cw.frame(body, pady=(0, 6))
+    token_value = tk.StringVar(token_row, "")
+    cw.label(token_row, "Hugging Face key", small=True, color=cw.DIM)
+    token_forget = cw.button(token_row, "Forget", forget_token, tone="flat", side="right")
+    ui.tip(token_forget, "Remove the Hugging Face key from Roodini's key store.")
+    token_save = cw.button(token_row, "Save", token, side="right")
+    ui.tip(token_save, CONTROLS["models.save_token"])
+    token_field = cw.entry(token_row, token_value, width=12, placeholder="Paste key", side="right", padx=(6, 4))
+    token_field.configure(show="\u2022")  # masked
+    token_field.bind("<Return>", lambda _e: token())
+    ui.tip(token_field, CONTROLS["models.token"])
+    show_token_state()
     # While nothing is installed on Roodini's own engine: one or two models to start with, above the full list.
     start = canvas_start.block(card, body) if _managed(card) else None
     cw.line(body)

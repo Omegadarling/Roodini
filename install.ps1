@@ -27,8 +27,10 @@
 # -Uninstall    removes the plug-in folder or junction. The settings folder (<profile>\roodini,
 #               which holds config.json and the Hugging Face token) is kept unless -RemoveConfig;
 #               OpenFill's old folder (<profile>\openfill) and roodini-backups are never removed.
-# -Model        downloads a catalog model with curl and verifies its sha256. A gated model needs a
-#               Hugging Face token: set $env:HF_TOKEN (preferred) or pass -HfToken.
+# -Model        downloads a catalog model with curl and verifies its sha256. A gated model needs the
+#               Hugging Face key saved in Filters > Roodini > Generative Fill Settings > Models: it is
+#               read from Roodini's key store (<profile>\roodini\keys.json, encrypted for this Windows
+#               account). Keys are never taken from environment variables or the command line.
 
 [CmdletBinding()]
 param(
@@ -41,8 +43,7 @@ param(
     [switch]$RemoveConfig,
     [switch]$ListModels,
     [switch]$DetectComfy,
-    [string]$Model = "",
-    [string]$HfToken = ""
+    [string]$Model = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,15 +54,17 @@ $legacyNames = @("gimp-openfill")  # the plug-in folder before the rename
 $noFixedRoots = $env:ROODINI_NO_FIXED_ROOTS -or $env:OPENFILL_NO_FIXED_ROOTS  # test hook, new name first
 $catalogPath = Join-Path $repo "models\catalog.json"
 $setupPath = Join-Path $repo "models\comfy_setup.json"
+function Get-ProfileDirs {
+    # The profile this script would install into (-ProfileDir, $env:GIMP3_DIRECTORY), else every GIMP 3.x, newest first.
+    if ($ProfileDir) { return @($ProfileDir) }
+    if ($env:GIMP3_DIRECTORY) { return @($env:GIMP3_DIRECTORY) }
+    return @(Get-ChildItem -LiteralPath (Join-Path $env:APPDATA "GIMP") -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^3\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { $_.FullName })
+}
+
 function Get-ConfiguredComfy {
     # comfy_dir from the Roodini config (else OpenFill's) of the profile this script would install into, if any.
-    $dirs = @()
-    if ($ProfileDir) { $dirs += $ProfileDir } elseif ($env:GIMP3_DIRECTORY) { $dirs += $env:GIMP3_DIRECTORY }
-    else {
-        $dirs += @(Get-ChildItem -LiteralPath (Join-Path $env:APPDATA "GIMP") -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^3\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { $_.FullName })
-    }
-    foreach ($d in $dirs) {
+    foreach ($d in Get-ProfileDirs) {
         foreach ($folder in "roodini", "openfill") {
             $cfg = Read-JsonQuiet (Join-Path $d "$folder\config.json")
             if ($cfg -and $cfg.comfy_dir -and (Test-ComfyFolder $cfg.comfy_dir)) { return [string]$cfg.comfy_dir }
@@ -94,6 +97,30 @@ function Test-ComfyFolder([string]$Dir) {
 
 function Read-JsonQuiet([string]$Path) {
     try { return (Get-Content -Raw -Encoding UTF8 -LiteralPath $Path | ConvertFrom-Json) } catch { return $null }
+}
+
+function Get-SavedHfKey {
+    # The Hugging Face key saved in Settings > Models, from Roodini's key store (gimp-roodini/roodini/key_store.py):
+    # <profile>\roodini\keys.json holds DPAPI blobs for this Windows user, made with Roodini's entropy. "" when none
+    # is saved. The key is only ever handed to curl on stdin, never put on a command line or printed.
+    Add-Type -AssemblyName System.Security
+    $entropy = [byte[]]([Text.Encoding]::ASCII.GetBytes("Roodini key store v1 ") + [byte[]](0x9c, 0x1f, 0x52, 0x07))
+    foreach ($d in Get-ProfileDirs) {
+        $file = Read-JsonQuiet (Join-Path $d "roodini\keys.json")
+        $blob = if ($file -and $file.keys) { [string]$file.keys.huggingface } else { "" }
+        if (-not $blob) { continue }
+        try { $data = [Convert]::FromBase64String($blob) } catch { continue }
+        $raw = $null
+        try { $raw = [Security.Cryptography.ProtectedData]::Unprotect($data, $entropy, "CurrentUser") } catch {
+            # a blob saved without the entropy (copied in from 0.49/0.50)
+            try { $raw = [Security.Cryptography.ProtectedData]::Unprotect($data, $null, "CurrentUser") } catch { $raw = $null }
+        }
+        if (-not $raw) { continue }
+        $key = [Text.Encoding]::ASCII.GetString($raw)
+        [Array]::Clear($raw, 0, $raw.Length)
+        if ($key -cmatch '^[\x21-\x7e]{1,4096}$') { return $key }
+    }
+    return ""
 }
 
 function Find-Comfy {
@@ -264,7 +291,7 @@ if ($ListModels) {
 }
 
 if ($Model) {
-    if (-not $HfToken) { $HfToken = $env:HF_TOKEN }
+    $HfToken = ""
     $root = Get-ModelsRoot $ComfyDir
     $catalog = Get-Catalog
     $entry = $catalog | Where-Object { $_.id -eq $Model }
@@ -286,7 +313,8 @@ if ($Model) {
             if ($f.optional -and (Test-Path -LiteralPath $dest)) { continue }
             $useToken = $false
             if ($f.gated -or $m.gated) {
-                if (-not $HfToken) { Fail "$($f.dest) is gated. Accept the license at $($m.page) and set `$env:HF_TOKEN (huggingface.co/settings/tokens)." }
+                if (-not $HfToken) { $HfToken = Get-SavedHfKey }
+                if (-not $HfToken) { Fail "$($f.dest) is gated. Accept the license at $($m.page), then save your Hugging Face key in Filters > Roodini > Generative Fill Settings > Models (huggingface.co/settings/tokens) and run this again. Keys are not read from environment variables." }
                 $useToken = ([Uri]$f.url).Host -match '(^|\.)(huggingface\.co|hf\.co)$'
             }
             $part = "$dest.part"

@@ -298,8 +298,10 @@ class PlainInstallBesideOpenFill(Folders):
         with patch.object(install, "source_root", return_value=source), \
                 patch.object(install, "windows_home", return_value=home), \
                 patch.object(install, "windows_shortcuts", return_value={"shortcuts": [], "retired": []}), \
+                patch.object(install, "taken_shortcuts", return_value=[]), \
                 patch("roodini_photocraft.__main__.find_photocraft", return_value=["PhotoCraft"]), \
                 patch.object(sys, "path", sys.path.copy()), contextlib.redirect_stdout(io.StringIO()):
+            # The computer's own Start menu (it may hold a real Roodini's shortcuts) is not this test's business.
             self.assertEqual(install.install_windows(str(python)), 0)
         app = home / "app"
         self.assertTrue((app / "roodini_photocraft" / "__init__.py").is_file())

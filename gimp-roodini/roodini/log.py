@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -17,11 +18,31 @@ _SECRET_PATTERNS = (
     re.compile(r"\bhf_[A-Za-z0-9]{16,}\b"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"),
     re.compile(r"(?i)(\"?hf_token\"?\s*[:=]\s*\"?)[^\s\",}]+"),
+    # fal's "Authorization: Key ...", Anthropic's x-api-key, and api_key=... in a query or a form
+    re.compile(r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?key\s+)[A-Za-z0-9._~+/=:-]+"),
+    re.compile(r"(?i)(x-api-key[\"']?\s*[:=]\s*[\"']?)[A-Za-z0-9._~+/=:-]+"),
+    re.compile(r"(?i)(api[_-]?key[\"']?\s*[:=]\s*[\"']?)[A-Za-z0-9._~+/=:-]+"),
 )
+# Every key this process saved or read from the key store (roodini.key_store): an exact copy of one is redacted
+# wherever it appears, whatever it looks like.
+_KNOWN: set[str] = set()
+_KNOWN_LOCK = threading.Lock()
+
+
+def register_secret(value: str) -> None:
+    """Redact ``value`` from every later log line of this process (keys of 8 characters or more)."""
+    if isinstance(value, str) and len(value) >= 8:
+        with _KNOWN_LOCK:
+            _KNOWN.add(value)
 
 
 def redact(text: str) -> str:
-    """Replace anything that looks like an access token with ``[redacted]``."""
+    """Replace anything that looks like an access token, and every known key, with ``[redacted]``."""
+    with _KNOWN_LOCK:
+        known = sorted(_KNOWN, key=len, reverse=True)
+    for value in known:
+        if value in text:
+            text = text.replace(value, "[redacted]")
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(lambda m: (m.group(1) if m.groups() else "") + "[redacted]", text)
     return text

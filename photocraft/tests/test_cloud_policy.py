@@ -30,11 +30,13 @@ class ConsentTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
-        self.settings = cfg.CloudSettings(self.root)
+        # Keys come from the key store only. The old variables are set before the first start, so its one-time
+        # import saves them there (tests/test_keys_store.py covers the import itself).
         values = {env: f"dummy-{provider}" for provider, (_, env) in cfg.PROVIDERS.items()}
         context = patch.dict(os.environ, values)
         context.start()
         self.addCleanup(context.stop)
+        self.settings = cfg.CloudSettings(self.root)
 
     def test_two_permissions_and_individual_provider(self):
         self.assertFalse(self.settings.status()["enabled"])
@@ -79,18 +81,25 @@ class ConsentTests(unittest.TestCase):
         self.assertNotIn(secret, self.settings.path.read_text("utf8"))
         self.assertNotIn(secret, repr(status))
         self.assertTrue(status["can_save"])
-        self.assertEqual(status["providers"]["openai"]["source"], "saved")
+        self.assertTrue(status["providers"]["openai"]["configured"])
+        self.assertNotIn("source", status["providers"]["openai"])
+        self.assertNotIn("env", status["providers"]["openai"])
         config = cfg.CloudSettings(self.root)
         config.configure({"providers": {"openai": {"key": ""}}})
         self.assertEqual(config.snapshot()[1]["openai"], secret)
         config.configure({"providers": {"openai": {"clear": True}}})
         self.assertNotIn("protected", config.path.read_text("utf8"))
-        self.assertEqual(config.snapshot()[1]["openai"], "dummy-openai")
+        self.assertNotIn("openai", config.snapshot()[1])  # forgotten: the variable is not read again
 
+    @unittest.skipUnless(os.name == "nt", "per-user Windows key storage")
     def test_never_write_unprotected_key(self):
-        with patch.object(cfg, "_protect", side_effect=OSError), self.assertRaises(OSError):
+        failed = cfg.key_store.KeyStoreError("Windows could not open this protected key.")
+        with patch.object(cfg.key_store, "dpapi", side_effect=failed), self.assertRaises(cfg.key_store.KeyStoreError):
             self.settings.configure({"providers": {"fal": {"key": "test-secret"}}})
         self.assertFalse(self.settings.path.exists())
+        for path in self.root.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"test-secret", path.read_bytes())
 
 
 class TransportTests(unittest.TestCase):

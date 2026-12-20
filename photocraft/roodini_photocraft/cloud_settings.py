@@ -1,57 +1,63 @@
 # SPDX-License-Identifier: Apache-2.0
 """Per-profile consent. Credentials never go in status, logs, exports or the engine routing file.
 
+Keys live in Roodini's key store (roodini.key_store), entered in Settings only. ``PROVIDERS`` keeps each provider's
+old environment variable for the one-time import on the first start of this version; after that environment variables
+are ignored. Keys 0.49 and 0.50 saved in cloud-services.json (``protected``, DPAPI without Roodini's entropy) move to
+the key store on that first start too, and leave the file.
+
 Automatic has its own switch (``allow_automatic``), off unless the artist turns it on. It lives in a file of its own
-(``AUTOMATIC_FILE``), so cloud-services.json stays exactly as older versions read it: an older OpenFill started again
-neither turns cloud services off nor drops saved keys. Without that file Automatic stays on the artist's computers.
+(``AUTOMATIC_FILE``), so cloud-services.json stays as older versions read it: an older version started again does not
+turn cloud services off (it finds no saved keys, though: they are in the key store). Without that file Automatic stays
+on the artist's computers.
 Cloud models picked by hand do not depend on it."""
 
 from __future__ import annotations
 
 import base64
-import ctypes
 import json
-import os
 import threading
 from pathlib import Path
 
+from roodini import key_store, legacy
+
 from .engine_routes import write_json
 
+# id: (name, the environment variable 0.50 and earlier read; now only read once, by the first-start import)
 PROVIDERS = {
     "fal": ("fal.ai", "FAL_KEY"),
     "openrouter": ("OpenRouter", "OPENROUTER_API_KEY"),
     "openai": ("OpenAI", "OPENAI_API_KEY"),
     "anthropic": ("Anthropic", "ANTHROPIC_API_KEY"),
     "magnific": ("Magnific", "MAGNIFIC_API_KEY"),
+    "runware": ("Runware", "RUNWARE_API_KEY"),
+    "bananaapi": ("Banana API", "BANANAAPI_API_KEY"),
+}
+# What a provider is sent, where the Cloud services rows say it (Tk card, Engine panel and browser page).
+SENDS = {
+    "runware": "Sends your prompt, and the picture and selection when you allow sending them.",
+    "bananaapi": "Sends only your prompt; never your picture.",
 }
 _SWITCHES = ("enabled", "allow_images", "allow_automatic")
 AUTOMATIC_FILE = "cloud-automatic.json"
 
 
-class _Blob(ctypes.Structure):
-    _fields_ = [("size", ctypes.c_uint32), ("address", ctypes.c_void_p)]
+_valid = key_store.valid_key
 
 
-def _protect(data: bytes, *, decrypt=False) -> bytes:
-    """Use the signed-in Windows user's DPAPI key, without prompts or machine-wide access."""
-    if os.name != "nt":
-        raise ValueError("Use an environment variable for this key.")
-    source = ctypes.create_string_buffer(data)
-    raw = _Blob(len(data), ctypes.addressof(source))
-    result = _Blob()
-    library = ctypes.windll.crypt32
-    operation = library.CryptUnprotectData if decrypt else library.CryptProtectData
-    if not operation(ctypes.byref(raw), None, None, None, None, 1, ctypes.byref(result)):
-        raise ValueError("Could not access this Windows user's protected key.")
+def _legacy_key(row):
+    """The key 0.49 or 0.50 saved in cloud-services.json, or "" (none, or not readable by this Windows user)."""
     try:
-        return ctypes.string_at(result.address, result.size)
-    finally:
-        ctypes.memset(result.address, 0, result.size)
-        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.address))
-
-
-def _valid(key):
-    return isinstance(key, str) and 0 < len(key) <= 4096 and all(33 <= ord(c) <= 126 for c in key)
+        raw = base64.b64decode(row["protected"], validate=True)
+    except (ValueError, TypeError):
+        return ""
+    for entropy in (None, key_store.ENTROPY):
+        try:
+            key = key_store.dpapi(raw, decrypt=True, entropy=entropy).decode("ascii")
+        except (key_store.KeyStoreError, UnicodeDecodeError, OSError):
+            continue
+        return key if _valid(key) else ""
+    return ""
 
 
 def _check_fields(data, valid):
@@ -86,21 +92,19 @@ def _read_automatic(path):
     return isinstance(data, dict) and data.get("allow_automatic") is True
 
 
-def _key(provider, row):
-    if row.get("protected"):
-        try:
-            key = _protect(base64.b64decode(row["protected"], validate=True), decrypt=True).decode("ascii")
-        except (ValueError, OSError):
-            return "", "saved"
-        return (key if _valid(key) else ""), "saved"
-    value = os.environ.get(PROVIDERS[provider][1], "").strip()
-    return (value, "environment") if _valid(value) else ("", "")
+def _key(provider, row, store):
+    """The provider's key from the key store and where it came from ("saved", or "" for none). Never the
+    environment: that was read once, at the first start (``CloudSettings._first_start``)."""
+    key = store.get(provider)
+    return (key, "saved") if key else ("", "")
 
 
 class CloudSettings:
     def __init__(self, profile):
         self.path = Path(profile) / "cloud-services.json"
         self.automatic_path = self.path.with_name(AUTOMATIC_FILE)
+        # The one key store of this profile, in the core's folder: the Hugging Face key is there too.
+        self.store = key_store.shared(Path(profile) / legacy.CORE_DIRNAME)
         self.lock = threading.RLock()
         self._data = _read(self.path)
         self._data.pop("allow_automatic", None)  # only its own file counts
@@ -108,6 +112,36 @@ class CloudSettings:
             self._data["allow_automatic"] = True
         self.revision = 0
         self._menu = None
+        self._first_start()
+
+    def _first_start(self):
+        """Move keys 0.49 and 0.50 saved here into the key store (saved there with Roodini's entropy, read back, then
+        dropped from cloud-services.json; a key this Windows user cannot open stays as it is), then the one-time
+        import of the old environment variables. Neither raises: a failure leaves the old copy where it was."""
+        rows = self._data.get("providers", {})
+        moved = False
+        for provider, row in list(rows.items()):
+            if not row.get("protected"):
+                continue
+            key = _legacy_key(row)
+            if not key:
+                continue
+            try:
+                if self.store.get(provider) != key:
+                    self.store.save(provider, key)
+            except key_store.KeyStoreError:
+                continue
+            rows[provider] = {k: v for k, v in row.items() if k != "protected"}
+            moved = True
+        if moved:
+            try:
+                write_json(self.path, {k: v for k, v in self._data.items() if k != "allow_automatic"})
+            except OSError:
+                pass
+        try:
+            key_store.import_environment(self.store, {pid: env for pid, (_, env) in PROVIDERS.items()})
+        except (key_store.KeyStoreError, OSError):
+            pass
 
     def _inventory(self):
         if self._menu is None:
@@ -160,7 +194,7 @@ class CloudSettings:
                 provider = row["provider"]
                 if provider not in ready:
                     config = self._data.get("providers", {}).get(provider, {})
-                    ready[provider] = config.get("enabled") and bool(_key(provider, config)[0])
+                    ready[provider] = config.get("enabled") and bool(_key(provider, config, self.store)[0])
                 if ready[provider]:
                     label = f'{PROVIDERS[provider][0]} · {row["name"]} (cloud)'
                     choices.append((key, label))
@@ -176,24 +210,29 @@ class CloudSettings:
                 raise ValueError("Allow sending the image and mask in Cloud services for this operation.")
             provider = row["provider"]
             config = self._data.get("providers", {}).get(provider, {})
-            if not config.get("enabled") or not _key(provider, config)[0]:
+            if not config.get("enabled") or not _key(provider, config, self.store)[0]:
                 raise ValueError(f"Enable {PROVIDERS[provider][0]} and add a key in Cloud services.")
             return dict(row)
 
     def status(self):
         with self.lock:
             rows = {}
-            for provider, (name, env) in PROVIDERS.items():
+            for provider, (name, _env) in PROVIDERS.items():
                 row = self._data.get("providers", {}).get(provider, {})
-                key, source = _key(provider, row)
-                rows[provider] = dict(
-                    name=name, env=env, configured=bool(key), source=source, enabled=row.get("enabled", False)
-                )
+                key, _source = _key(provider, row, self.store)
+                # "hint": the last four characters at most, as key_store.KeyStore.describe gives them
+                rows[provider] = dict(name=name, configured=bool(key), hint=key[-4:] if len(key) >= 12 else "",
+                                      enabled=row.get("enabled", False))
+                if provider in SENDS:
+                    rows[provider]["sends"] = SENDS[provider]
+            problem = self.store.problem()
             return dict(
                 enabled=self._data.get("enabled", False),
                 allow_images=self._data.get("allow_images", False),
                 allow_automatic=self._data.get("allow_automatic", False),
-                can_save=os.name == "nt",
+                can_save=not problem,
+                storage=self.store.storage(),
+                notice=key_store.import_notice(self.store.folder, problem=problem),
                 providers=rows,
             )
 
@@ -205,6 +244,7 @@ class CloudSettings:
             data = {**self._data, **patch}
             automatic = bool(data.pop("allow_automatic", False))  # saved in its own file, below
             rows = dict(self._data.get("providers", {}))
+            keys, forget = {}, []
             for provider, change in changes.items():
                 _check_fields(change, {"enabled", "key", "clear"})
                 row = dict(rows.get(provider, {}))
@@ -217,10 +257,18 @@ class CloudSettings:
                 if key:
                     if change.get("clear") or not _valid(key):
                         raise ValueError("Enter a valid API key or forget the saved key.")
-                    row["protected"] = base64.b64encode(_protect(key.encode("ascii"))).decode("ascii")
+                    keys[provider] = key
+                    row.pop("protected", None)  # an old copy this Windows user could not open
                 elif change.get("clear"):
+                    forget.append(provider)
                     row.pop("protected", None)
                 rows[provider] = row
+            # Keys go to the key store first (each read back), never into cloud-services.json; a key the store
+            # refuses stops the change before the file is written.
+            for provider, key in keys.items():
+                self.store.save(provider, key)
+            for provider in forget:
+                self.store.forget(provider)
             data["providers"] = rows
             write_json(self.path, data)
             if automatic:
@@ -241,7 +289,7 @@ class CloudSettings:
             keys = {}
             for pid, row in self._data.get("providers", {}).items():
                 if row.get("enabled"):
-                    key, _ = _key(pid, row)
+                    key, _ = _key(pid, row, self.store)
                     if key:
                         keys[pid] = key
             return self.revision, keys

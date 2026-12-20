@@ -56,7 +56,7 @@ from typing import Any
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from roodini import catalog, comfy_setup, downloads, hardware, local_models  # noqa: E402
+from roodini import catalog, comfy_setup, downloads, hardware, key_store, local_models  # noqa: E402
 from roodini.config import LOG_FILENAME, Settings, comfy_layout  # noqa: E402
 from roodini.log import redact  # noqa: E402
 
@@ -504,7 +504,13 @@ class TaskWorker:
     # task types --------------------------------------------------------
 
     def _token(self) -> str:
-        return str(read_json(self.config_path).get("hf_token", "") or "")
+        """The Hugging Face key, read fresh from the key store (roodini.key_store): this process runs as the same user
+        as the companion that saved it. A key an older version left in config.json is moved into the store first."""
+        folder = self.config_path.parent
+        note = key_store.first_start(folder)
+        if note:
+            self.log.info(note)
+        return key_store.KeyStore(folder).get(key_store.HUGGING_FACE)
 
     # task validation ---------------------------------------------------
 

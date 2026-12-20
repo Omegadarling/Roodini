@@ -611,11 +611,16 @@ class ModelsView(tk.Frame):
         row = ui.frame(self.key_box)
         row.pack(fill="x", pady=(6, 0))
         save = ui.Button(row, "Save", self._save_token)
-        self.token = ui.Field(row, CW - 8 - save.w, "hf_...", secret=True, on_enter=self._save_token)
+        forget = ui.Button(row, "Forget", self._forget_token)
+        self.token = ui.Field(row, CW - 16 - save.w - forget.w, "hf_...", secret=True, on_enter=self._save_token)
         self.token.pack(side="left")
         save.pack(side="left", padx=(8, 0))
+        forget.pack(side="left", padx=(8, 0))
         ui.tip(self.token, CONTROLS["models.token"])
         ui.tip(save, CONTROLS["models.save_token"])
+        ui.tip(forget, CONTROLS["models.forget_token"])
+        self.token_state = ui.small(self.key_box, self._token_words())
+        self.token_state.pack(anchor="w", pady=(4, 0))
         self.key_box.pack(fill="x", pady=(12, 0))
         if bar.service.app.settings.remote_fibo:
             # Keep the empty frame packed: _build uses it as the list insertion
@@ -876,10 +881,39 @@ class ModelsView(tk.Frame):
         self.say("")
         self._run(self.bar.service.uninstall, row["id"])
 
+    def _token_words(self) -> str:
+        """Saved or not, the last four characters at most, or why no key can be saved here. Never the key."""
+        try:
+            info = self.bar.service.app.hf_key_status()
+        except Exception:  # noqa: BLE001 - an older core
+            return ""
+        if not isinstance(info, dict):
+            return ""
+        if info.get("can_save") is False:
+            return str(info.get("problem") or "")
+        if info.get("saved"):
+            return f"Saved · ends {info['hint']}" if info.get("hint") else "Saved"
+        return "Not saved"
+
+    def _show_token_state(self) -> None:
+        if self.token_state.winfo_exists():
+            self.token_state.configure(text=self._token_words())
+
     def _save_token(self) -> None:
         value = self.token.get().strip()
         self.token.set("")
-        self._run(self.bar.service.app.save_token, value, done="Hugging Face key saved.")
+        self._run(self._key_change, self.bar.service.app.save_token, value, done="Hugging Face key saved.")
+
+    def _forget_token(self) -> None:
+        if not ui.ask(self.bar.root, "Forget the saved Hugging Face key?\n\nGated models can't be downloaded "
+                      "until you save a key again.", "Forget"):
+            return
+        self._run(self._key_change, self.bar.service.app.forget_token, done="Hugging Face key forgotten.")
+
+    def _key_change(self, fn, *args) -> None:
+        """Run on _run's thread: change the key, then show the new state (an error leaves it as it was)."""
+        fn(*args)
+        self.bar.call_soon(self._show_token_state)
 
 
 class EngineView(tk.Frame):

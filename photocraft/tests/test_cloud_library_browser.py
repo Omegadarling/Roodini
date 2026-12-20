@@ -28,7 +28,7 @@ class CloudLibraryBrowserTests(unittest.TestCase):
             [
                 PRELUDE,
                 section("function fillSelect()", "function setupCard("),
-                section("function cloudLibrary()", "function cloudKey("),
+                section("function cloudLibrary()", "function cloudPanel("),  # 0.50: the key dialog became rows
                 section('$("model").onchange=', "function seedOf("),
                 section("async function start(kind,body)", '$("cancel").onclick='),
                 EXERCISE,

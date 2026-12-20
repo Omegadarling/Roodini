@@ -63,7 +63,7 @@ from gi.repository import Gimp, GimpUi, GLib, GObject  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from roodini import __version__, legacy, registration, ui_text  # noqa: E402
+from roodini import __version__, key_store, legacy, registration, ui_text  # noqa: E402
 from roodini.backend import BackendError, GenerationCancelled, describe_error  # noqa: E402
 from roodini.config import Paths, Settings  # noqa: E402
 
@@ -147,6 +147,22 @@ def _plugin_log() -> logging.Logger | None:
         return get_logger(paths.log, debug=Settings.load(paths.config).debug)
     except Exception:  # noqa: BLE001 - logging must never break a run
         return None
+
+
+def _settings_paths() -> Paths:
+    """The profile's core folder, before a settings load that may be saved again. A Hugging Face key an older version
+    kept in its config.json moves into the key store first (roodini.key_store), so no later save can write it back.
+    Registration (GIMP's start) only reads settings and never opens the key store."""
+    paths = Paths.for_profile(Gimp.directory()).ensure()
+    try:
+        note = key_store.first_start(paths.base)
+    except Exception:  # noqa: BLE001 - a run must not fail over the move; the next start tries again
+        note = ""
+    if note:
+        log = _plugin_log()
+        if log is not None:
+            log.info("%s", note)
+    return paths
 
 
 def _fail(procedure: Gimp.Procedure, error: BaseException, log: logging.Logger | None = None) -> Gimp.ValueArray:
@@ -326,7 +342,7 @@ def _generation_dialog(
     from roodini import dialogs
 
     GimpUi.init("gimp-roodini")
-    paths = Paths.for_profile(Gimp.directory()).ensure()
+    paths = _settings_paths()
     settings = Settings.load(paths.config)
     history = ui_text.parse_history(settings.prompt_history)
     values = {key: config.get_property(key) for key in KIND_ARGS[kind]}
@@ -952,7 +968,7 @@ def _settings_dialog(procedure: Gimp.Procedure, config: Gimp.ProcedureConfig) ->
 def run_settings(procedure: Gimp.Procedure, config: Gimp.ProcedureConfig, _data: object) -> Gimp.ValueArray:
     """Filters > Roodini > Generative Fill Settings: edit and save the profile's config.json."""
     run_mode = config.get_property("run-mode")
-    paths = Paths.for_profile(Gimp.directory()).ensure()
+    paths = _settings_paths()
     settings = Settings.load(paths.config)
     for key in SETTINGS_KEYS:  # dialog always starts from the saved file, not last-used values
         try:

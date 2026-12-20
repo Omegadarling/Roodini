@@ -146,7 +146,8 @@ class PlaceholderTests(Fixture):
         self.assertEqual(avoid.placeholder["text"], "Optional. For example: text, people")
         ws.panel("models")
         boxes = [e for e in self.widgets(ws.side.body, tk.Entry) if hasattr(e, "placeholder")]
-        self.assertEqual([e.placeholder["text"] for e in boxes], ["Model name"])
+        # The search box, and the masked Hugging Face key box (it says "Saved" once a key is in the key store).
+        self.assertEqual([e.placeholder["text"] for e in boxes], ["Model name", "Paste key"])
         self.service.start.assert_not_called()
 
     def test_empty_prompts_reach_the_job_and_history_empty(self):

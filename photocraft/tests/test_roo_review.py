@@ -384,8 +384,12 @@ class StartWithoutTheSettings(Folders):
         self.told.clear()
         self.assertEqual(companion.main(["--no-bar"]), 0)
         self.assertEqual(self.told, [])
+        # Copied byte for byte, then the Hugging Face key moved into the key store: only its value is blanked.
         self.assertEqual(Paths.for_profile(self.new).config.read_bytes(),
-                         (self.old / "openfill" / "config.json").read_bytes())
+                         (self.old / "openfill" / "config.json").read_bytes().replace(b"hf_REVIEWSENTINEL", b""))
+        from roodini import key_store
+
+        self.assertEqual(key_store.KeyStore(self.new / "roodini").get(key_store.HUGGING_FACE), "hf_REVIEWSENTINEL")
 
     def test_a_failed_merge_into_an_existing_profile_is_told_and_nothing_starts(self):
         self.new.mkdir()

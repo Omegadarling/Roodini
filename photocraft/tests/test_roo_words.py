@@ -138,8 +138,10 @@ class WordsTests(unittest.TestCase):
 
     def test_whats_new_says_the_new_name_first(self):
         text = (ROOT / "photocraft" / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertIn("## [Unreleased]\n\n### 0.49.0\n\n- OpenFill's Baby (OpenFill for PhotoCraft) is now called "
-                      "Roodini for PhotoCraft", text)
+        # The rename's own section starts with the new name, wherever later versions put it under [Unreleased].
+        self.assertIn("\n### 0.49.0\n\n- OpenFill's Baby (OpenFill for PhotoCraft) is now called Roodini for PhotoCraft",
+                      text)
+        self.assertLess(text.index("## [Unreleased]"), text.index("\n### 0.49.0\n"))
         news = versions.news(text, "0.49.0", seen="0.48.0")
         self.assertEqual(len(news), 3)
         self.assertTrue(news[0].startswith("OpenFill's Baby (OpenFill for PhotoCraft) is now called Roodini"))

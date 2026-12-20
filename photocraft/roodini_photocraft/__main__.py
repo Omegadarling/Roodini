@@ -383,10 +383,13 @@ def main(argv: list[str] | None = None) -> int:
 
 def core_settings(profile: Path) -> None:
     """The core's settings folder in ``profile`` (roodini/), copied from OpenFill's on the first start of this version
-    (roodini.legacy). Raises OSError when that copy failed, before anything could load or save settings."""
+    (roodini.legacy). Raises OSError when that copy failed, before anything could load or save settings. Then a
+    Hugging Face key an older version kept in config.json moves into the key store (roodini.key_store), before any
+    settings load."""
+    from roodini import key_store
     from roodini.config import Paths
 
-    Paths.for_profile(profile)
+    key_store.first_start(Paths.for_profile(profile).base)
 
 
 # Shown when the artist's settings could not be copied: Roodini then starts nothing, so it never runs with blank

@@ -22,14 +22,49 @@ HOSTS = {
     "anthropic": "api.anthropic.com",
     "openrouter": "openrouter.ai",
     "magnific": "api.magnific.com",
+    "runware": "api.runware.ai",
+    "bananaapi": "api.bananaapi.io",
 }
+# Where a provider's finished picture may be fetched from, without a key. Unconfirmed for Banana API: its docs name no
+# host for resultImageUrl, so only its own domain is allowed until a live run shows where results are kept.
+RESULT_HOSTS = {"bananaapi": ("bananaapi.io",)}
+# The longest one paid request, its polls and its download may take, in seconds. Banana API works in the background.
+TIMEOUTS = {"bananaapi": 300}
+# Runware's error codes that may appear in a CloudError's text: names, never a reply's own words.
+RUNWARE_CODES = frozenset((
+    "invalidApiKey", "insufficientCredits", "rejectedContent", "rejectedRequest", "serviceOverloaded",
+    "inferenceRateLimitExceeded", "failedGeneration", "unavailableProvider", "timedOutTask",
+))
 MAX_FILE = 32 * 1024 * 1024
 MAX_JSON = 48 * 1024 * 1024
 MAX_PIXELS = 32 * 1024 * 1024
 
 
 class CloudError(Exception):
-    """Messages contain no remote response, credentials or signed links."""
+    """Messages contain no remote response, credentials or signed links. ``code``: a provider's error name from an
+    allow-list (``RUNWARE_CODES``); ``retry_after``: the seconds it asked to wait, when it said."""
+
+    def __init__(self, message="", *, code="", retry_after=None):
+        super().__init__(message)
+        self.code = code
+        self.retry_after = retry_after
+
+
+def error_code(body):
+    """(code, retry_after) from a Runware-shaped error body, ``{"errors": [{"code", "retryAfter"}]}``. Only a code in
+    the allow-list is kept, so no other text of the reply can reach a message."""
+    try:
+        data = json.loads(body) if isinstance(body, (bytes, str)) else body
+        first = data["errors"][0]
+    except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+        return "", None
+    if not isinstance(first, dict):
+        return "", None
+    code = first.get("code") if first.get("code") in RUNWARE_CODES else ""
+    wait = first.get("retryAfter")
+    if type(wait) not in (int, float) or not 0 <= wait <= 3600:
+        wait = None
+    return code, wait
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -59,6 +94,10 @@ class Client:
         self.check = check
         self.deadline = time.monotonic() + timeout
         self.opener = urllib.request.build_opener(_NoRedirects())
+        # What the last request cost, in US dollars (and credits, for a provider that counts them), when the provider
+        # says; and plain sentences about how the request was shaped (a size rounded, a ratio chosen) for the notices.
+        self.cost = None
+        self.notes = []
 
     def _remaining(self):
         self.check()
@@ -127,8 +166,14 @@ class Client:
                         raise CloudError("Response exceeds the cloud size limit.")
                     output.extend(part)
         except urllib.error.HTTPError as exc:
-            exc.close()
-            raise CloudError(f"Provider returned HTTP {exc.code}.") from None
+            try:
+                code, wait = error_code(exc.read(65536))
+            except (OSError, ValueError, AttributeError):
+                code, wait = "", None
+            finally:
+                exc.close()
+            named = f" ({code})" if code else ""
+            raise CloudError(f"Provider returned HTTP {exc.code}{named}.", code=code, retry_after=wait) from None
         except (OSError, ValueError):
             raise CloudError("Cloud connection failed.") from None
 

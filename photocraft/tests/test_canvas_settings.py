@@ -173,16 +173,29 @@ class CanvasSettingsTests(unittest.TestCase):
         self.bar.api.post.assert_not_called()
         self.bar.settings_view.generation_submitted.assert_not_called()
 
-    def test_managed_key_dialog_masks_input_and_never_echoes_secrets(self):
+    def test_managed_key_box_masks_input_and_never_echoes_secrets(self):
+        self.service.app.hf_key_status.return_value = {"saved": False, "hint": "", "can_save": True, "problem": ""}
         ce.models(self.card)
         self.find("Available").invoke()
         self.bar.api.post.side_effect = RuntimeError("test-secret")
-        with patch.object(ce.simpledialog, "askstring", return_value="test-secret") as dialog:
-            self.find("Hugging Face key…").invoke()
-            self.assertEqual(dialog.call_args.kwargs["show"], "*")
+        box = next(e for e in self.all(tk.Entry) if e.cget("show"))
+        self.assertEqual(box.cget("show"), "\u2022")
+        box.insert(0, " test-secret ")
+        self.find("Save").invoke()
         self.bar.api.post.assert_called_once_with("/api/models/token", {"token": "test-secret"})
+        self.assertEqual(box.get(), "")
         for label in self.all(tk.Label):
             self.assertNotIn("test-secret", label.cget("text"))
+        self.assertEqual(str(self.find("Forget").cget("state")), "disabled")
+        # Saved: last four characters at most; Forget asks first, then forgets.
+        self.bar.api.post.side_effect = None
+        self.service.app.hf_key_status.return_value = {"saved": True, "hint": "WXYZ", "can_save": True, "problem": ""}
+        box.insert(0, "hf_test-only-WXYZ")
+        self.find("Save").invoke()
+        self.assertEqual(box.placeholder.cget("text"), "Saved · ends WXYZ")
+        with patch.object(ce.messagebox, "askyesno", return_value=True):
+            self.find("Forget").invoke()
+        self.bar.api.post.assert_called_with("/api/models/token", {"forget": True})
 
     def test_uninstall_requires_explicit_confirmation(self):
         self.facts["rows"] = [{"id": "example", "name": "Example", "runnable": True,
