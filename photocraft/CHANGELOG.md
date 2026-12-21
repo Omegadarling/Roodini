@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-12-21
+
+### 0.51.2
+
+- When a paid whole-picture edit by Automatic fails, Roodini says what the service answered. Before, it said Automatic would run on your computer, and then that no paid service changes the whole picture.
+
 ## [0.51.1] - 2026-12-21
 
 ### 0.51.1

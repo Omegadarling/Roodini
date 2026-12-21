@@ -216,6 +216,17 @@ def _advised(advisor, task, prompt, options):
                 and len(options) > 1)
 
 
+def _whole_failed(name, model, why, advising):
+    """What Automatic says when the one service it asked for a whole-picture edit failed: the advisor, before any
+    picture was sent, or the service that makes the edit, in the words a model picked by hand gets."""
+    from . import outcome
+
+    if not advising:
+        return outcome.cloud(name, model, why)
+    return outcome.Said(f"{name} could not choose a service for this edit, so no picture was sent. Check its key, or "
+                        "turn it off in Cloud services.", detail=f"{name} · {why}", actions=("cloud",))
+
+
 def cost_words(cost):
     """What a finished request cost, as its provider said: " It cost $0.0042." or, with credits, " It cost $0.04
     (8 credits)."; "" when the provider did not say."""
@@ -261,8 +272,10 @@ class _Session:
 
     def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True, references=()):
         """At most one advisor and one renderer. A failed paid call never triggers another paid route. Automatic
-        sends no reference pictures (``_ready``)."""
+        sends no reference pictures (``_ready``). A failure returns None, for the artist's own computers to take over;
+        a whole-picture edit ("instruct") has nothing there, so it ends with what went wrong."""
         svc = self.service
+        advising = False
         if references:
             return None
         options, choice = cloud_route.options(self.keys, task, prompt, local=local, shape=size, rectangular=rectangular)
@@ -275,12 +288,14 @@ class _Session:
             self.check()
             # Removal has no artist prompt. Do not send a generic description for a paid opinion.
             if _advised(advisor, task, prompt, options):
+                advising = True
                 choice = cloud_advice.advise(
                     advisor, self.keys[advisor], task, prompt, options, choice, self._client(advisor, advice=True)
                 )
                 self.check()
                 if choice not in options:
                     raise ValueError("Unavailable choice.")
+                advising = False
                 svc._notice(f"{PROVIDERS[advisor][0]} helped choose the method using text only.")
             if choice == cloud_route.LOCAL:
                 return None
@@ -310,6 +325,11 @@ class _Session:
                 raise GenerationCancelled("Cloud job cancelled.") from None
             svc._check_document()
             label = PROVIDERS[self.provider][0] if self.provider else "Cloud"
+            if task == "instruct":
+                self.check()  # changed cloud settings say so themselves
+                why = str(exc) if type(exc) is cloud_http.CloudError else type(exc).__name__
+                raise _whole_failed(label, "" if advising else cloud_images.MODELS.get((choice, task), ""), why,
+                                    advising) from None
             detail = f" {exc}" if type(exc) is cloud_http.CloudError else ""
             svc._notice(f"{label} unavailable.{detail} Automatic runs on your computer instead.")
             return None

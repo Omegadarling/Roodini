@@ -480,6 +480,45 @@ class WholePicture(_ServiceCase):
         self.svc._edit_auto.assert_not_called()
         self.svc.app.generative_fill.assert_not_called()
 
+    def fail_whole(self, error, *, advisor=None):
+        """A whole-picture Automatic edit whose renderer (or advisor) raises ``error``: the service's words."""
+        self.build(automatic=True)
+        patched = patch.object(cloud_jobs.cloud_advice, "advise", side_effect=advisor or (lambda *a: "openai"))
+        advise = patched.start()
+        self.addCleanup(patched.stop)
+        if advisor:
+            self.svc.configure_cloud({"providers": {"anthropic": {"enabled": True}}})
+        self.automatic.side_effect = error
+        self.svc._job("fill", {"model": AUTO_EDIT, "prompt": "Make it night", "wholePicture": True})
+        state = self.svc.state
+        self.assertEqual(state.state, "error")
+        said = " ".join([state.message, state.detail, *state.notices])
+        self.assertNotIn("on your computer", said)
+        self.assertNotIn("no paid service", said)
+        self.assertNotIn("secret-should-not-appear", said + str(self.svc.app.log.mock_calls))
+        self.svc._edit_auto.assert_not_called()
+        self.svc.app.generative_fill.assert_not_called()
+        return state, advise
+
+    def test_a_failed_whole_picture_edit_says_why_and_promises_no_local_run(self):
+        # 0.51.1 said "Automatic runs on your computer instead" and then that there was no paid service.
+        state, _advise = self.fail_whole(cloud_http.CloudError("Provider returned HTTP 402."))
+        self.assertEqual(state.message, "Your OpenAI account needs credit. No other model was run.")
+        self.assertEqual(state.actions, ["cloud"])
+        self.automatic.assert_called_once()
+
+    def test_a_failed_whole_picture_edit_never_shows_an_unexpected_error_text(self):
+        state, _advise = self.fail_whole(RuntimeError("secret-should-not-appear"))
+        self.assertIn("OpenAI could not return a usable picture", state.message)
+        self.automatic.assert_called_once()
+
+    def test_a_failed_advisor_ends_a_whole_picture_edit_before_any_picture_is_sent(self):
+        state, advise = self.fail_whole(None, advisor=RuntimeError("secret-should-not-appear"))
+        self.assertIn("Anthropic could not choose a service for this edit, so no picture was sent", state.message)
+        self.assertEqual(state.actions, ["cloud"])
+        advise.assert_called_once()
+        self.automatic.assert_not_called()
+
     def test_the_edit_card_sends_whole_picture_with_no_selection(self):
         self.build()
         self.svc.cloud.set_model(GPT, ["edit"])
