@@ -4,13 +4,15 @@ The short steps are in the [README](../README.md#install). This page has the res
 
 ## What you need
 
-- **A graphics card with 8 GB or more** for the SDXL and FLUX models: NVIDIA, or AMD Radeon RX 7000 or newer (see [AMD graphics cards](#amd-graphics-cards)). LaMa (Remove) and the SD 1.5 models run on less. Without a card ComfyUI can use, it runs on the processor, which takes minutes per fill.
-- **ComfyUI.** On Windows, Roodini downloads it for you the first time (about 2 GB, about 7 GB unpacked). On Linux and macOS you set it up once (steps below). If you already have ComfyUI, point Roodini at it.
-- **Disk space** for the models: from 0.2 GB (LaMa) to about 13 GB (FLUX.1 Fill Q6).
+- **Local models** run in ComfyUI. On Windows, Roodini can [download it for you](#what-download-comfyui-does-windows). On Linux and macOS, set it up once. If you already have ComfyUI, point Roodini at it.
+- **Graphics memory** depends on the model. Allow 8 GB or more for SDXL and FLUX. LaMa (Remove) and the SD 1.5 models run on less. Without a supported card, ComfyUI can use the processor, which takes minutes per fill. See [AMD graphics cards](#amd-graphics-cards) for Radeon setup.
+- **Disk space** for local models varies from about 0.2 GB for LaMa to 27 GB for the full FLUX.1 Fill model. Check the [model list](models.md#models-and-their-licenses) before downloading.
 - **For PhotoCraft:** The upstream companion supports PhotoCraft 0.12 to 0.16 on Windows 10/11, Linux, and Apple Silicon Macs. It needs Python 3.10 or newer with Pillow. You can use ComfyUI’s Python. Tk is optional, and the Windows installer adds Pillow if it is missing from the selected python.org installation. See [PhotoCraft on macOS](#photocraft-on-macos).
 - **For GIMP:** GIMP 3.2 or newer on Windows, Linux or macOS. Roodini uses GIMP's own Python and needs no extra packages.
 
-Use **Manage Models** in the PhotoCraft panel to get models and see what fits your graphics card. In GIMP, open `Filters > Roodini > Generative Fill...` and select the Models tab.
+Use **Manage models** in the PhotoCraft panel to get models and see what fits your graphics card. In GIMP, open **Filters > Roodini > Generative Fill Settings > Models**.
+
+For [cloud services in PhotoCraft](../photocraft/README.md#choose-a-cloud-model) or [models that require a Hugging Face login](models.md#models-that-need-a-hugging-face-login), save your key in Roodini's settings. On Linux, make sure `secret-tool` is installed and a keyring such as GNOME Keyring or KWallet is running.
 
 ## Roodini for PhotoCraft
 
@@ -170,7 +172,9 @@ A newer Desktop installation that has `main.py` and `.venv` together inside its 
 
 ## What Download ComfyUI does (Windows)
 
-It checks your graphics card, free disk space and port 8188 first, then fetches the official Windows portable build (about 2 GB, about 7 GB unpacked) into `%LOCALAPPDATA%\Roodini\ComfyUI`, checks it against a published SHA-256, unpacks it with Windows' own `tar.exe`, adds the inpaint nodes at a pinned commit and OpenCV, and remembers the folder. Git is not needed. Roodini for PhotoCraft and Roodini for GIMP use the same folder.
+Roodini checks your graphics card, free disk space and port 8188 first. It downloads the official Windows portable build into `%LOCALAPPDATA%\Roodini\ComfyUI`. The main [NVIDIA build](models.md#comfyui-backend) is about 2 GB to download and 4.7 GB unpacked. Allow room for both during setup.
+
+Roodini checks the archive against its published SHA-256, unpacks it with Windows' own `tar.exe`, adds the inpaint nodes and OpenCV, and remembers the folder. You do not need Git. Roodini for PhotoCraft and Roodini for GIMP use the same folder.
 
 With an AMD Radeon RX 7000 or newer it fetches ComfyUI's version for AMD cards instead, from the same release and checked the same way (see [AMD graphics cards](#amd-graphics-cards)). For an older Radeon it points to ComfyUI's AMD instructions, after which you choose "I already have ComfyUI". Without a card it can use, it says so and offers the download only as "very slow" (the processor does the work).
 
@@ -232,12 +236,16 @@ ROCm officially supports the RX 7700 and up and the RX 9000 series on Linux. The
 | `-DetectComfy` | | Lists the ComfyUI installs found on this PC. |
 | `-KeepOpenFill` | `--keep-openfill` | Leaves the old OpenFill plug-in installed alongside Roodini. |
 | `-Uninstall` | `--uninstall` | Removes the plug-in. Keeps your settings and never touches models. |
-| `-RemoveConfig` | `--remove-config` | With uninstall, also deletes the settings folder (it holds the Hugging Face token, if any). |
+| `-RemoveConfig` | `--remove-config` | With uninstall, also deletes the Roodini settings folder for this GIMP profile. |
 | `-ListModels`, `-Model <id>` | | Lists or downloads a model without opening GIMP, with resume and checksum. |
 
 The plug-in installs as `gimp-roodini/` and keeps settings in `<GIMP profile>/roodini/config.json`.
 
+For a gated download with `install.ps1 -Model <id>`, first [save your Hugging Face key in GIMP](models.md#models-that-need-a-hugging-face-login). Run the script under the same Windows account. It reads the key from Roodini's key store for that profile and ignores `HF_TOKEN`.
+
 ## Uninstall
+
+If you want to remove the [saved Hugging Face key](security.md#the-hugging-face-token), use **Forget** before uninstalling. On Windows, removing the GIMP settings folder also deletes that profile's encrypted key file. On macOS and Linux, removing the folder leaves the key in your system keyring.
 
 - **PhotoCraft on Windows:** run `Install Roodini for PhotoCraft.cmd --uninstall` from a command prompt in the unzipped folder.
 - **PhotoCraft on Linux:** `roodini-photocraft-uninstall`.
@@ -248,7 +256,7 @@ PhotoCraft and GIMP stay installed. Your models stay in your ComfyUI folder, and
 
 ## If something goes wrong
 
-Every error message ends with what to do next, and in GIMP the same advice shows in the progress window. For a bug report, turn on Verbose log in Settings, do it again, and attach the log file to an [issue](https://github.com/Omegadarling/Roodini/issues). Never attach `config.json`, it may hold your Hugging Face token.
+For a GIMP bug report, turn on **Verbose log** in Settings and repeat the steps that caused the problem. Check the relevant log lines for personal paths and prompts before including them in an [issue](https://github.com/Omegadarling/Roodini/issues). Keep keys, tokens, `config.json` and `keys.json` out of the report.
 
 - **PhotoCraft was opened another way:** open it with "PhotoCraft with Roodini" (or the menu entry the installer set up on Linux). A PhotoCraft opened another way has no control channel; Roodini notices and asks you to close it and open it again.
 - **Where things are kept:** `%APPDATA%\Roodini for PhotoCraft` on Windows and `~/.config/roodini-photocraft` on Linux for the PhotoCraft version, `<GIMP profile>/roodini` for the GIMP plug-in. See [Upgrading from OpenFill](#upgrading-from-openfill) for earlier GIMP settings.

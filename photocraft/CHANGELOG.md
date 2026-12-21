@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-21
+
+This release collects the following changes since 0.43.1.
+
 ### 0.51.0
 
 - The newest image models on Runware, Banana API, fal.ai, OpenRouter and Magnific, such as FLUX 3.1, FLUX 3 Klein, Nano Banana 3, GPT Image 2.6, Seedream 5.5 and Magnific One. Each is offered for the tools it can do: Generate, Edit, Remove and Expand.

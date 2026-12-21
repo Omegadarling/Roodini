@@ -1,5 +1,8 @@
 # Models and backend setup
 
+This guide covers local models in ComfyUI. For paid image services in
+PhotoCraft, see [Choose a cloud model](../photocraft/README.md#choose-a-cloud-model).
+
 ## Models and their licenses
 
 Roodini doesn't ship a model. These are the models in its verified list. Each
@@ -204,24 +207,32 @@ Hovering the grey line shows the numbers behind the verdict.
 
 ### Models that need a Hugging Face login
 
-Some files can only be downloaded after accepting a license on Hugging Face
-while logged in (the FLUX.1 [dev] files, and the FLUX VAE that every FLUX
-Fill entry uses). For those the Download button opens a panel with four
-steps:
+Some files, including the FLUX VAE, require you to accept a license on
+Hugging Face. Use a read token from the account that has access.
 
-1. Open the model page (button) and sign in to Hugging Face there; an
-   account is free. When the files come from several pages, each page gets
-   its own button.
-2. Read the license on that page and press the button to agree to it.
-3. Create an access key (button to the "new token" page, type Read) and
-   copy it.
-4. Paste it into the field in that panel and press Save.
+**In PhotoCraft**, choose **This computer** for the tool and wait for any
+running job to finish. Open **Settings > Manage models**. In **Hugging Face
+key**, paste the token and press **Save**. To remove it, press **Forget**.
+Manage another computer's downloads on that computer.
 
-The key field appears only in that panel. The key is stored in
-`config.json` in the GIMP profile and sent only to huggingface.co over
-https (see `docs/security.md`). If Hugging Face refuses the download
-anyway, the panel opens again and says why that usually happens (license
-not accepted yet, access still pending, key incomplete).
+**In GIMP**, open **Filters > Roodini > Generative Fill Settings > Models**
+and press **Download** beside the model. If you need a key, the login panel
+opens.
+
+1. Sign in to Hugging Face and open each model page linked in the panel.
+2. Read and accept the license on each page. Some models require approval.
+3. Create a [read token](https://huggingface.co/settings/tokens) in the same
+   account and copy it.
+4. Paste it into the masked field and press **Save**. Press **Download**
+   again to start the download.
+
+To replace or remove the key later, open **More actions > Hugging Face
+login...** beside a model that requires a login. Paste a new key and press
+**Save**, or press **Forget** and confirm. Roodini keeps the token in its
+[key store](security.md#the-hugging-face-token).
+
+If the panel opens again after a refused download, check that the account
+has access to every file and that you copied the full token.
 
 ### How downloads are verified
 

@@ -69,38 +69,52 @@ curl as separate arguments.
 
 ## The Hugging Face token
 
-- Stored in one place only: `config.json` in the plug-in's settings folder
-  (below). On Linux and macOS the file is written with mode 0600.
-- Never logged: `Settings` leaves the token out of its `repr()`, and both the
-  plug-in log and the supervisor log pass every message through a filter that
-  replaces anything that looks like a token (`hf_...`, `Bearer ...`,
-  `"hf_token": ...`) with `[redacted]`.
-- Never written anywhere else: the models cache, the task files, the status
-  file and the debug dumps do not contain it (unit test in
-  `tests/test_config.py`). The supervisor reads it from `config.json` only
-  when a gated file is downloaded.
-- Never put in a URL. It is sent only as an `Authorization: Bearer` header,
-  only over https, only to `huggingface.co` and `hf.co` hosts (and their
-  subdomains), and never forwarded on a redirect: Hugging Face redirects
-  downloads to pre-signed CDN URLs that need no token (unit tests in
-  `tests/test_downloads.py`).
-- `install.ps1 -Model` reads it from the `HF_TOKEN` environment variable and
-  hands the header to curl on standard input, so it does not show up in the
-  process list. `tests/check_catalog_urls.py` does the same.
+In GIMP, open **Filters > Roodini > Generative Fill Settings > Models**.
+Beside a [model that requires a login](models.md#models-that-need-a-hugging-face-login),
+choose **More actions > Hugging Face login...**. Paste a read token into
+the masked field and press **Save**. The panel shows at most the last four
+characters of a saved key.
 
-To remove the token, clear the field in the Models tab and save, or delete the
-`hf_token` value from `config.json`. Revoke it at
-https://huggingface.co/settings/tokens if you think it leaked.
+| System | Where Roodini keeps the key |
+| --- | --- |
+| Windows | `keys.json` in this profile's Roodini folder, encrypted with DPAPI for your Windows account |
+| macOS | Your login Keychain, under the service name `Roodini` |
+| Linux | Your system keyring, via Secret Service and `secret-tool` |
+
+On macOS and Linux, Roodini profiles using the same system keyring share
+the Hugging Face entry. If the key store is unavailable, Roodini explains
+why it cannot save the key. It has no plain-text fallback.
+
+**Upgrading.** On first use, Roodini looks for an older `hf_token` in its
+own `config.json`. It saves the token in the key store and reads it back
+before clearing that field. If the move fails, the token can remain in
+the file. The original OpenFill profile and any backups stay untouched.
+
+**Downloads.** The supervisor reads the key from the store when needed.
+The plug-in sends it in an `Authorization: Bearer` header only over HTTPS
+to `huggingface.co`, `hf.co` or their subdomains. It drops the header on
+redirects. The key stays out of task files and the model cache. Both the
+plug-in and supervisor redact tokens from their logs.
+
+**Command-line tools.** For gated files, `install.ps1 -Model` reads the
+saved key and passes the header to curl on standard input. For the
+[catalog check](../CONTRIBUTING.md#quick-checks-before-every-commit), use
+`--keys-from <settings folder>`. Neither tool reads `HF_TOKEN`.
+
+**Removing a key.** Press **Forget** in the login panel and confirm. This
+removes Roodini's saved entry. If the key was exposed,
+[revoke it on Hugging Face](https://huggingface.co/settings/tokens).
 
 ## What is stored where
 
-All plug-in state lives in `<GIMP profile>/roodini/` (for example
-`%APPDATA%\GIMP\3.2\roodini` on Windows, `~/.config/GIMP/3.2/roodini` on
-Linux):
+Roodini keeps the following files in `<GIMP profile>/roodini/`, for example
+`%APPDATA%\GIMP\3.2\roodini` on Windows or `~/.config/GIMP/3.2/roodini` on
+Linux.
 
 | File | Contents |
 | --- | --- |
-| `config.json` | settings, including the Hugging Face token |
+| `config.json` | Settings and prompt history. Older copies may contain a token. |
+| `keys.json` | Windows only. Encrypted keys for this profile. |
 | `roodini.log` (+ `.1`, `.2`) | plug-in and supervisor log, rotated at 2 MB; prompts and file paths appear here, tokens do not |
 | `comfyui.log` | ComfyUI's output |
 | `server-state.json` | supervisor and ComfyUI pids, URL, status |

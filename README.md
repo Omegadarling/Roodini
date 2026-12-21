@@ -8,7 +8,7 @@
 
 *Select, remove, edit, expand and generate images in PhotoCraft. Use generative fill, expansion and text to image in GIMP 3.*
 
-**[Releases and downloads](https://github.com/Omegadarling/Roodini/releases/latest)** · [PhotoCraft setup](photocraft/README.md) · [GIMP setup](docs/install.md#roodini-for-gimp-3)
+**[Releases and downloads](https://github.com/Omegadarling/Roodini/releases/latest)** · [PhotoCraft quick start](photocraft/README.md#before-you-start) · [Cloud setup](photocraft/README.md#choose-a-cloud-model) · [GIMP setup](docs/install.md#roodini-for-gimp-3)
 
 <table>
 <tr><th>Select</th><th>Remove</th></tr>
@@ -28,18 +28,18 @@
 ## What this fork adds
 
 - **Generate from a prompt or reference images.** Choose a new image or a layer in the open document. Set the aspect ratio and megapixels for a new image and preview the dimensions supported by the model. [Generate](photocraft/README.md#generate-a-picture).
-- **Select by click, box, or description.** WeVisOne-VL finds an object's outline. Replace, add to, or subtract from the selection, then refine it with PhotoCraft's own tools. **Show selection overlay** refreshes the mask in the preview. Drag the **Grow selection** slider or type an exact **1–500 px** amount; each Grow is one Undo step and works without ComfyUI. With **With its attached parts**, a selection also takes what the object holds or is attached to (a wheel, skis, a leash, a kite's string). [Selection setup](photocraft/README.md#select-an-object).
-- **Remove without a prompt.** Select the object and a small background margin; with **With its shadow and reflection**, Roodini finds the object's own shadow and reflection and removes them too. Under **Kind of removal → Automatic**, Roodini makes two results with the methods rated best for a selection of that size (RORem, FLUX 3 Image Klein, Qwen Lightning, LaMa), adds a patch without AI on plain surroundings, adds Ideogram 4.6 Dev's result from 1% of the picture where the server has that model, and runs with the settings those ratings were made with. Without those methods it prefers **MiniMax H3 Image**, or reads the surrounding colors, edges and texture and suggests an available method. Choose a scene or override **Method** yourself. **Patch without AI** works offline; compatible servers can also offer LaMa, RORem, Qwen Lightning and FIBO Dev. Choose **1–5 results** and compare them on the canvas. [Removal guide](photocraft/README.md#remove-an-object).
-- **Edit** with MiniMax H3 Image, MOSS AnyPaint, full Qwen Image 2.1 BF16, four-step Qwen Image 2.1 Lightning v2 RL, and compatible FIBO 2.0 Edit Turbo and Dev NVFP4 checkpoints on an existing ComfyUI server. MiniMax H3 Image and MOSS AnyPaint also appear as methods in **Remove** when their models are available. **Automatic** in Edit's Model menu makes two or three edits with the models that rated best together for that kind of edit, so you keep the better one without knowing which model suits it. [Automatic Edit](photocraft/README.md#automatic-edit).
-- **Multiple reference images** for MiniMax H3 Image (up to four attachments), Qwen 2.1 and FIBO 2.0 (up to 15). Add and reorder references, then use their labels in the prompt. Drag image files in from Explorer on Windows or drop them into the browser panel.
+- **[Select by click, box or description](photocraft/README.md#select-an-object).** WeVisOne-VL finds the outline. Turn on **Include attached parts** for a leash, a kite’s string or an object the subject holds. Refine the selection in PhotoCraft or use **Grow** to add 1–500 pixels at a time. Grow works without ComfyUI.
+- **[Remove without a prompt](photocraft/README.md#remove-an-object).** Select the object and a small margin. **Include shadows and reflections** can pick up details you missed. Use **Automatic** to compare repairs or choose a method yourself. Try **Patch without AI** for a plain studio backdrop, even offline.
+- **Edit a selection or the whole picture.** Select a coat and ask for a different fabric. To change the lighting across the scene, clear the selection and choose a [cloud model that can edit the whole picture](photocraft/README.md#edit-the-whole-picture). With ComfyUI, use **Select › All** for a full-canvas selection. [Automatic Edit](photocraft/README.md#automatic-edit) can compare local results from several models.
+- **Use [reference pictures](photocraft/README.md#reference-images-and-panel-layout) in Generate and Edit.** Choose a compatible model on ComfyUI or pick a cloud model by name. Roodini accepts up to 15 attachments, with lower limits for some models. An OpenAI edit can use 16 images in all, counting your picture. For a MiniMax H3 edit on ComfyUI, add up to four references.
 - **Softer removal edges.** Remove preserves a feathered selection and blends the repair into a small margin of background. H3 refines a background-filled guide to match the surrounding lighting; on a smooth surface it can continue a narrow seam when matching segments are visible on both sides.
-- **Outpaint a grown canvas.** Grow the canvas in PhotoCraft, select the new empty area and run Edit: the picture is carried on into it at its own resolution, as many results as you ask for. FIBO's results alternate between a wide and a close view of the picture.
+- **[Expand the picture](photocraft/README.md#outpaint-a-grown-canvas).** Use **Expand** to add space on any side. If you’ve already enlarged the canvas in PhotoCraft, select the empty border and run **Edit** to continue the scene into it.
 - **Automatic feathering** softens the mask inward so an edit blends into the original along the selection edge.
 - **FIBO 2.0 context controls** give the model either the full image or an adjustable crop around the selection. The selection still controls where the edit appears. Optional boundary color matching helps blend it into the original.
 - **Movable Canvas controls.** Drag the toolbars into place. Click Joey or press **Ctrl+Alt+O** (**Control+Option+O** on macOS) to hide or restore them. Choose which models to show globally or for each mode.
-- **Optional cloud services.** [Choose cloud models by provider](photocraft/README.md#choose-a-cloud-model) or [configure Automatic](photocraft/README.md#optional-cloud-services-for-automatic). Cloud routing starts off. Sending images and masks requires a separate opt-in.
-- **Compare more results.** Click **Generate** again in Image Edit or Fill on the same document to add to the results already shown. **Keep**, **Keep all**, and **Discard** sit below the thumbnails.
-- **Find and remember your engines.** **Find servers** discovers running ComfyUI servers; **Add a computer** saves an HTTP(S) address or trusted SSH alias. All modes share one engine by default. Enable **Multi-engine** to give Generate, Select, Edit and Remove their own servers. [Engine setup](photocraft/README.md#find-or-add-a-comfyui-server).
+- **Optional paid services.** Save provider keys in **Settings › Cloud services**. [Choose models](photocraft/README.md#choose-a-cloud-model) in **Settings › Manage models**. You decide separately whether to send pictures and whether [Automatic can use paid services](photocraft/README.md#optional-cloud-services-for-automatic). All three switches start off.
+- **Compare more results.** Click a thumbnail to preview it on the canvas. Where **+ More** is available, use it to add alternatives. Choose **Keep**, **Keep all** or **Discard**.
+- **[Use a computer on your network](photocraft/README.md#find-or-add-a-comfyui-server).** Save a ComfyUI address or trusted SSH alias under **Settings › Computer**. Share one computer across tools or choose a different one for each.
 
 ## Edit with references and choose where it runs
 
@@ -52,7 +52,7 @@
 <tr><td>The document is image 1; attachments follow in order. This example replays a saved Qwen Lightning edit using <a href="https://huggingface.co/lightx2v/Qwen-Image-2.1-Lightning-v2-RL#multi-reference-generation-1">LightX2V demo inputs</a>.</td><td>Example server names and assignments. Models and GPU work stay on the server selected for the tool.</td></tr>
 </table>
 
-Use the movable Canvas toolbars in PhotoCraft or open the browser view. Both provide Generate, Select, Edit, Remove, references, model visibility, engine routing and generation settings.
+The screenshots show the earlier browser view. For [cloud references](photocraft/README.md#reference-images-and-panel-layout) and [whole-picture instructions](photocraft/README.md#edit-the-whole-picture), use the movable Canvas controls in PhotoCraft.
 
 <details>
 <summary>Watch the reference-edit walkthrough</summary>
@@ -80,7 +80,9 @@ Edits and removal results go on new layers, with Keep, Discard and Undo availabl
 
 The managed engine runs ComfyUI locally for Fill, Remove, Expand, Create and Generate (with its SD 1.5 and SDXL models), and for **Select** with its WeVisOne-VL model from **Manage models** (the ComfyUI 0.45 it downloads has Select's node; an older ComfyUI says how to update it). The newer **Edit**, **Remove** and **Generate** models use a compatible ComfyUI server you run yourself, either on the PhotoCraft computer or another computer on your LAN. **Grow** and **Patch without AI** run inside PhotoCraft without a GPU model.
 
-Start ComfyUI on the server, then open **Engine → Find servers** in PhotoCraft. Choose a result, give it a name, and select it under **Shared engine**. Use **Add a computer** for a custom address or a trusted SSH alias such as `ssh://studio:8188`. Both panels remember your servers. Models for remote jobs stay on the selected server. [Find or add a ComfyUI server](photocraft/README.md#find-or-add-a-comfyui-server)
+For a server you already run, start ComfyUI and open **Settings › Computer** in PhotoCraft. Choose **Add a computer**, enter its address or a trusted SSH alias such as `ssh://studio:8188`, then click **Save computer** and select it. In the browser view, use **Engine → Find servers**. [Connect to ComfyUI](photocraft/README.md#find-or-add-a-comfyui-server)
+
+For a [paid cloud model](photocraft/README.md#cloud-providers-and-models), the provider runs the model. Generate from words alone sends the prompt. Sending reference pictures or working on an existing image requires your permission. A selection limits the area you change, but the provider can receive the full picture.
 
 ## Install
 
@@ -94,13 +96,13 @@ For GIMP 3, use the [GIMP installer or manual installation steps](docs/install.m
 
 ## Models
 
-Install models on the computer running ComfyUI. The two engine modes support different workflows.
+Install ComfyUI models on the computer running the engine. For cloud models such as FLUX 3.1, Nano Banana 3, GPT Image 2.6, Seedream 5.5 and Magnific One, see [cloud providers and models](photocraft/README.md#cloud-providers-and-models).
 
 | Engine | Models |
 | --- | --- |
 | **Existing ComfyUI** for Select | WeVisOne-VL with the ComfyUI mask decoder; discovers compatible 2B/4B BF16 and INT8 encoders. |
-| **Existing ComfyUI** for Edit | MiniMax H3 Image, Qwen Image 2.1 Full BF16 and four-step Lightning v2 RL, and FIBO 2.0 Edit Turbo and Dev Edit NVFP4. Existing-server SDXL editing requires a verified checkpoint entry; the public registry starts empty. |
-| **Existing ComfyUI** for Remove | MiniMax H3 Image, Big-LaMa through ComfyUI-RMBG, RORem, Qwen Image 2.1 Lightning and FIBO Dev, when the required weights and nodes are present. **Patch without AI** is also available without ComfyUI. |
+| **Existing ComfyUI** for Edit | MiniMax H3 Image, MOSS AnyPaint, FLUX 3 Image Klein, Qwen Image 2.1 Full BF16 and Lightning v2 RL, FIBO 2.0 Edit Turbo and Dev Edit NVFP4. SDXL needs a registered checkpoint. The public registry starts empty. |
+| **Existing ComfyUI** for Remove | MiniMax H3 Image, MOSS AnyPaint, FLUX 3 Image Klein, Ideogram 4.6 Dev, Big-LaMa through ComfyUI-RMBG, RORem, Qwen Image 2.1 Lightning and FIBO Dev with the required weights and nodes. **Patch without AI** works without ComfyUI. |
 | **Managed ComfyUI** for Fill, Remove, Expand, and Create | SDXL (including RealVisXL V5 and Juggernaut XL v9), SD 1.5 inpainting (including DreamShaper 8), FLUX.1 Fill, Qwen Image Edit 2511 GGUF, and removal models such as LaMa, MAT, and RORem. Available tools depend on the model. |
 | **Managed ComfyUI** for Select | WeVisOne-VL 2B from **Manage models**: INT8 (2.7 GB) for cards under 8 GB, BF16 (4.6 GB) from 8 GB. |
 

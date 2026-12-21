@@ -1,13 +1,13 @@
 # Roodini for PhotoCraft
 
-Roodini, formerly OpenFill’s Baby, adds five tools to the [PhotoCraft](https://github.com/storytold/photocraft) image editor. **Remove**, **Select**, **Edit**, **Expand** and **Generate** share a toolbar at the bottom of the picture. Use ComfyUI on this computer or another computer on your network.
+Roodini, formerly OpenFill’s Baby, adds five tools to the [PhotoCraft](https://github.com/storytold/photocraft) image editor. **Remove**, **Select**, **Edit**, **Expand** and **Generate** share a toolbar at the bottom of the picture. Run models on your computer, use a ComfyUI server on your network or choose an optional paid service.
 
-This first page is for getting started. Everything technical is further down, under [Technical details](#technical-details).
+[First removal](#your-first-removal) · [First edit](#your-first-edit) · [First picture](#your-first-picture) · [Cloud setup](#choose-a-cloud-model) · [Reference pictures](#reference-images-and-panel-layout) · [Shortcuts](#help-shortcuts-and-versions) · [Technical details](#technical-details)
 
 ## Before you start
 
-1. Download the `roodini-photocraft-*.zip` package from [Releases](https://github.com/Omegadarling/Roodini/releases/latest) and unzip it. On Windows, double-click **Install Roodini for PhotoCraft.cmd**. On Linux or macOS, run `sh install.sh`. You need PhotoCraft and Python 3.10 or newer with Pillow. [ComfyUI’s Python works too](#what-you-need). Open **PhotoCraft with Roodini** from the Start menu or desktop on Windows, or from Applications on a Mac. On Linux, use PhotoCraft’s icon. Older releases use OpenFill in these names.
-2. Roodini uses ComfyUI to run the AI models. If you need an engine, the **Set up Roodini** card opens by itself. On Windows, choose **Download the AI engine** or **I already have ComfyUI**. On Linux and macOS, follow the installation instructions on the card. Choose the suggested models and click **Get both** if you want both. To use another computer on your network, open **Settings › Computer**.
+1. Install [PhotoCraft and Python 3.10 or newer with Pillow](#what-you-need). Unzip `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarling/Roodini/releases/latest). On Windows, double-click **Install Roodini for PhotoCraft.cmd**. On Linux or macOS, run `sh install.sh`. Open **PhotoCraft with Roodini** from Start or Applications. On Linux, use PhotoCraft’s icon.
+2. If you need an engine, the **Set up Roodini** card opens by itself. On Windows, choose **Download the AI engine** or **I already have ComfyUI**. On Linux and macOS, follow the card’s instructions. Click **Get both** for the suggested models. For another computer, use **Settings › Computer**.
 3. Open a picture in PhotoCraft. The Roodini toolbar appears on the picture. A green light on the right means the selected computer is ready.
 
 ## Your first removal
@@ -17,37 +17,41 @@ This first page is for getting started. Everything technical is further down, un
 3. Click **Remove**. Roodini paints in the background where the thing was.
 4. Results appear on the picture and in a card with thumbnails. Click a thumbnail to see another result, then click **Keep**, or **Discard** to throw them all away.
 
-Leave **Include shadows and reflections** on, and the object's shadow goes with it.
+Leave **Include shadows and reflections** on to look for the object’s shadow. If a shadow doesn’t touch the object, select it yourself.
 
 ## Your first edit
 
-1. Select the area to change, or the whole picture with **Select › All** in PhotoCraft.
+1. For a local change, select just the area you want to change, such as a coat.
 2. Pick **Edit**, write what should change, for example *make the coat blue*, and press **Enter** (or click **Run edit**).
 3. Choose a result and click **Keep**, as for a removal.
 
-**Expand** works the same way: type how many pixels to add on each side, optionally what the new area should show, and click **Expand**.
+To change the whole scene, use **Select › All** with ComfyUI. With a [compatible cloud model](#edit-the-whole-picture), clear the selection and look for **Edit whole picture**. Try *turn this sunny afternoon into a moonlit night, keeping the camera angle and composition*.
+
+**Expand** adds space around the picture. Enter the pixels to add on each side, describe the new area if you like and click **Expand**.
 
 ## Your first picture
 
 1. Pick **Generate** and describe the picture, for example *a lighthouse at dusk*.
 2. Choose **New image** for a picture of its own, or **New layer** to add it to the picture that is open. Pick the shape and size if you like.
-3. Click **Generate**. With a selection, the new layer fills only the selection.
+3. Click **Generate**. If there’s a selection, the new layer fills it by default. In Canvas, click **Whole picture** beside **This fills only the selection** to use the full canvas instead.
 
 ## Select
 
-Pick **Select**, then click an object on the picture, drag a box around it, or type its name. Roodini makes it a PhotoCraft selection, ready for Remove or Edit. **Include attached parts** also takes what the object holds or is attached to. Select needs its own model: on this computer, get it in **Manage models** (2.7 GB, or 4.6 GB for cards with 8 GB or more); the setup card offers it too. The AI engine Roodini downloads (ComfyUI 0.45) can run it; an older ComfyUI cannot, and Select then says how to update it.
+Pick **Select**, then click an object, drag a box around it or type its name. **Include attached parts** picks up details like a kite’s string. The selection is ready for Remove or Edit. For AI selection, install [WeVisOne-VL](#select-an-object) from **Manage models**. You can also use PhotoCraft’s lasso.
 
 ## Where results go
 
-Results come in as new layers directly above the layer you work on, so text and logos above it stay on top. Nothing is changed for good until you click **Keep**. **Discard** is one step in PhotoCraft's History: **Ctrl+Z** brings the results back.
+Results appear above the current layer, keeping text and logos above it intact. Choose **Whole picture** in the *layer menu* to read all visible layers and place the result on top. The *Edit card* controls the area to change.
+
+Click a thumbnail to compare results. **Keep** accepts your choice. **Discard** removes the results in one History step.
 
 ## Settings
 
-The **Settings** button on the toolbar holds **Settings › Computer** (which computer does the work), **Settings › Cloud services** (paid services, off until you turn them on), **Manage models**, **Settings › Generation**, **Settings › Toolbar placement**, **Settings › Interface size** (larger or smaller toolbars and text) and **Settings › Help and shortcuts**.
+Open **Settings** on the toolbar. Choose **Settings › Computer** for ComfyUI or **Settings › Cloud services** for [provider keys and permissions](#choose-a-cloud-model). **Manage models** controls which models appear in each tool. **Settings › Generation** changes defaults. **Settings › Toolbar placement** moves the tools and **Settings › Interface size** changes their size.
 
 ## Help, shortcuts and versions
 
-**Settings › Help and shortcuts** lists what each tool does and the shortcuts, and shows the version. After an update, the first start shows three lines of what is new. The installer here keeps no earlier version, so **Go back to the previous version** stays greyed and says so; to go back, install the previous release again.
+**Settings › Help and shortcuts** shows the tools, shortcuts and version. After an update, Roodini shows what changed on the first start. The public installer keeps no earlier version, so **Go back to the previous version** stays greyed out. To go back, reinstall the earlier release.
 
 | Keys | What they do |
 | --- | --- |
@@ -55,7 +59,7 @@ The **Settings** button on the toolbar holds **Settings › Computer** (which co
 | **Enter** / **Shift+Enter** | Run / start a new line in a prompt |
 | **Up**, **Down** in a prompt | Bring back earlier prompts |
 | **Esc** | Stop a running job, or close a card |
-| **Ctrl+Z** in PhotoCraft | Bring back results you discarded |
+| **Ctrl+Z** in PhotoCraft (**Cmd+Z** on Mac) | Bring back results you discarded |
 
 Right-click a toolbar or card to reset its position. **Settings › Toolbar placement** docks the toolbar or switches to the compact one.
 
@@ -75,76 +79,101 @@ Press **Ctrl+Alt+O** on Windows or Linux, or **Control+Option+O** on macOS. On W
 
 Open **Settings → Generation** for generation options. Use **Settings → Computer** to choose an engine. **Set up this computer** appears there for Roodini's own AI engine. If PhotoCraft is too small for Canvas, only Joey appears until the window is enlarged. Deliberately hidden controls stay hidden when you resize the editor.
 
-Generate pictures, and select, edit, and remove objects in [PhotoCraft](https://github.com/storytold/photocraft), using [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
-
-**[Download the latest PhotoCraft installer](https://github.com/Omegadarling/Roodini/releases/latest).** Choose the `roodini-photocraft-*.zip` asset and follow the instructions below for your platform.
-
-Roodini builds on [upstream OpenFill](https://github.com/beckettharriman/openfill). This fork adds a Generate mode that makes a picture from a description, WeVisOne-VL object selection, reference-guided editing with MiniMax H3 Image, Qwen Image 2.1 and FIBO 2.0, prompt-free removal with automatic method choice, saved ComfyUI servers, and movable toolbars with variation review.
-
-[Archived browser screenshots and credits for 0.20.3](https://github.com/Omegadarling/Roodini/blob/photocraft-v0.43.1/docs/screenshots/README.md#photocraft-0203)
+Roodini builds on [upstream OpenFill](https://github.com/beckettharriman/openfill). See [installation and requirements](#what-you-need) or the [archived browser screenshots and credits for 0.20.3](https://github.com/Omegadarling/Roodini/blob/photocraft-v0.43.1/docs/screenshots/README.md#photocraft-0203).
 
 ## Choose a cloud model
 
-In the desktop **Manage models** panel, drag either bottom corner to resize. Pull the left corner toward the center if the panel is against the right edge of PhotoCraft. A taller window shows more models. A wider one adds columns when you release the corner. Scroll with the wheel, the scrollbar or the arrow buttons. The panel remembers its size when you save toolbar positions. **Restore default positions** also resets the panel size.
+Cloud services start **off**. To try one paid model while keeping Automatic on your own computers, follow these steps in the desktop Canvas toolbar.
 
-1. Open **Manage models** from the model menu. Choose a provider and browse its catalog. **No cloud models are added by default.** You can browse with cloud services off and without a key.
-2. Search by model name or ID. Choose **All tools** to add it everywhere it works, or filter by tool before pressing **Add**. Use **Added** to change individual tools later or **Remove** to take a model out of the menus.
-3. Use **Cloud services** on the desktop or **Cloud settings** in the browser. Enable cloud services and the provider, then set its API key. Edit, Remove and Expand also require permission to send the full image and mask.
-4. Pick the provider and model in the tool’s usual model menu. Use one variation, a random seed, default strength and no negative prompt or references. For Remove, include shadows in your selection. A request can incur a charge. A failed manual request stops without substituting a different model or retrying with another provider.
+1. Open **Settings › Cloud services**. Find your provider, paste its API key in the masked **Paste key** box and click **Save**. The box clears and shows **Saved**. **Forget** removes the saved key. Both actions take effect immediately.
+2. Check the provider and **Use cloud services**. Leave **Let Automatic use paid services** off to choose each paid run yourself.
+3. For a first test with words alone, leave **Allow sending the image and mask** off. Turn it on for Edit, Remove, Expand or any reference pictures, including in Generate. Click **Save settings** to apply the switches.
+4. Open **Generate**, pick a model marked **(cloud)** and describe the picture. If your provider is missing, [add a model](#cloud-providers-and-models) first. Read the paid service notice on the card before clicking **Generate**. A submitted request can incur a charge even if you cancel it.
 
-The menu lists supported integrations. OpenRouter starts with a short offline list. Use **Refresh** to fetch its public image catalog without sending a key, prompt or picture. The other providers use lists bundled with Roodini. Anthropic is available for text advice to Automatic. Select uses your existing engine.
+**What leaves your computer?** Generate sends your words and any references you attach. Placing the result on a layer or in a selection does not attach the open document. Edit, Remove and Expand can send the entire picture, including pixels outside the selection, and a mask where needed. Only use pictures you have permission to share with that service.
 
-Saved additions control the manual menus. Automatic still uses its own routing rules and the providers enabled in Cloud services. Turning cloud services off preserves your list. Roodini never selects a paid model as the default when there are no local choices.
+**Where keys live.** Roodini uses Windows DPAPI, macOS Keychain or Linux Secret Service. It checks the old environment variables once on first start and keeps any key you already saved. After import, use **Save** to replace a key. Later changes to those variables are ignored. On Linux, saving requires `secret-tool` and an unlocked keyring.
+
+In the browser view, open **Engine → Cloud services → Set up…**. Switches save as you change them. Use desktop Canvas for cloud reference pictures and whole-picture instruction edits.
+
+### Cloud providers and models
+
+Open **Settings › Manage models** and choose a **Provider**. **Added** shows the models set to appear in your menus. Most providers start with a short list of recommended models, sometimes including a cheaper, faster option. Updates preserve your choices, including models you removed.
+
+| Provider | Models you can choose in Roodini 0.51 | What Automatic can use |
+| --- | --- | --- |
+| Runware | FLUX 3.1 for Generate and both kinds of Edit, FLUX 3 Klein for Generate, FLUX Erase for Remove and FLUX Outpainting for Expand. Find Seedream 5.5 in the catalog. | Generate, selection and whole-picture edits, Remove and rectangular outpainting |
+| fal.ai | FLUX 3.1 and FLUX 3 Klein for Generate, Nano Banana 3 for Edit, FLUX Erase for Remove and FLUX 2 Pro Outpaint for Expand | Generate, selection and whole-picture edits, Remove and outpainting |
+| OpenAI | Use **Add** for GPT Image 2.6 Flare or Sunburst. Direct OpenAI models start off. | GPT Image 2.5 for Generate, selection and whole-picture edits, Remove and outpainting |
+| Magnific | Magnific One for Generate, Ideogram Edit for a selection or Remove, Nano Banana 2.1 for the whole picture and FLUX Pro Expand for the edges | Generate and rectangular outpainting |
+| Banana API | Nano Banana 3 for Generate from words alone. This provider receives no picture, mask or references. | Generate from words alone |
+| OpenRouter | Nano Banana 3 starts in Generate. New models in 0.51 start off. **Refresh** checks the public catalog without sending your key, prompt or picture. | Text advice and Generate |
+| Anthropic | No image models to add | Text advice only |
+
+In **Catalog**, search by name or ID. Choose **All tools** or filter by tool before clicking **Add**. Under **Added**, change individual tools or click **Remove**. These choices affect the menus only. They never enable a provider or tell Automatic which model to pick.
+
+You can browse without a key or a paid request. Drag either bottom corner of **Manage models** to see more rows or columns. **Not checked live yet** flags a feature that hasn’t been verified with a real request.
+
+### Edit the whole picture
+
+For a change across the scene, clear the selection in PhotoCraft. Choose **Edit** and a compatible cloud model such as **Runware · FLUX 3.1**. Check that the card says **Edit whole picture**, describe the change and click **Run edit**. The provider receives the picture and your instruction without a selection mask.
+
+- **Keep a selection for later.** If the model can do both kinds of edit, click **Whole picture** beside **This changes only the selection**. Click **Only the selection** to switch back.
+- **Protect the rest of the picture.** Check that the card says **Edit selection**. A model that only edits whole pictures can change the entire scene even when you have a selection. Switch models if necessary.
+- **Work on your computer.** Use **Select › All** in PhotoCraft and pick a ComfyUI model. This gives the model a selection covering the full canvas.
 
 ## Optional cloud services for Automatic
 
-Cloud services start **off**. The switch is independent of your shared ComfyUI server and Multi-engine settings.
+To let Automatic choose paid services, [set up a provider](#choose-a-cloud-model), check **Let Automatic use paid services** and click **Save settings**. Picture tasks still need **Allow sending the image and mask**. To turn off all three switches without losing keys or model choices, click **Your computers only**, then **Save settings**.
 
-1. Open **Engine → Cloud services → Set up…** in the desktop panel or browser companion.
-2. Add a provider key and check the providers Automatic may use. On Windows, **Add key** saves a protected key for this user and Roodini profile. **Forget** removes the saved copy. Alternatively, set an environment variable before launching Roodini. Only environment variables are supported for keys outside Windows. A saved key takes priority.
-3. Turn on **Cloud services**. Begin with **Generate → Automatic**, one variation and the default random seed. An enabled advisor or generator may receive your prompt. Generate does not upload your open picture, even when the result goes into a selection.
-4. For edits, large removals or extending an empty canvas, separately enable **Allow sending the image and mask**. The selected image provider may receive the full visible picture, including areas outside the selection. Use only artwork you can send to that provider. To outpaint, enlarge the canvas, select the empty edge and run Automatic Edit with “outpaint” or a description of the extension.
+An eligible run can make **one paid request for advice and one paid image request**. If enabled, Anthropic takes priority over OpenRouter for advice. The advisor can see the available choices and up to 4,000 characters of your request. It receives no pictures. Leave both advisors off to use Roodini’s built-in rules.
 
-| Provider | Environment variable | Role in Automatic |
-| --- | --- | --- |
-| [fal.ai](https://fal.ai/models/fal-ai/flux-pro/v1/fill/api) | `FAL_KEY` | Generation, masked replacement, removal and outpainting |
-| [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) | `OPENROUTER_API_KEY` | Text advice and image generation |
-| [OpenAI](https://developers.openai.com/api/docs/guides/image-generation) | `OPENAI_API_KEY` | Generation, detailed masked edits, removal and outpainting |
-| [Anthropic](https://platform.claude.com/docs/en/api/messages/create) | `ANTHROPIC_API_KEY` | Text advice for choosing among available methods |
-| [Magnific](https://docs.magnific.com/api-reference/image-expand/post-flux-pro) | `MAGNIFIC_API_KEY` | Realistic generation and rectangular canvas expansion |
+- **Generate, selection edits and removals.** Automatic can use an enabled service or your own computers. Multiple results, fixed seeds, negative prompts and custom strengths keep the job on your own computers when those settings apply. Small removals and recognized local color or lettering changes stay there too. If a paid request fails, Automatic can fall back to your engine. It never tries another paid provider for that run.
+- **Whole-picture instructions.** Automatic can use OpenAI, fal.ai or Runware. There is no local fallback for an instruction without a selection. If Automatic cannot make the edit, choose a compatible cloud model directly or make a selection.
+- **References.** Automatic never sends reference pictures to a paid provider. For [cloud references](#reference-images-and-panel-layout), pick a compatible model by name.
+- **Extra canvas.** To let Automatic extend an image, enlarge the canvas in PhotoCraft, select its empty edge and run **Edit** with a description of the extension. In **Expand**, choose a cloud model explicitly to use a paid service.
 
-An eligible job may make **one paid routing request and one paid image request**. Anthropic takes priority over OpenRouter for advice when both are checked. The text advisor sees route descriptions and up to 4,000 characters of the request. It can select only an available route. You can leave both advisors unchecked and use the built-in rules with the other image providers. Enabling a service does not guarantee it will be chosen.
+### If a cloud model is missing or a run stops
 
-Select and manually chosen local models continue to use existing engines. Automatic also keeps reference edits, fixed seeds, multiple variations, negative prompts, custom strengths, small removals and recognized local color and sign-text work on those engines. If a cloud request fails in Automatic, Roodini falls back to the existing Automatic path without trying another paid provider. Cancelling stops Roodini from applying a pending image. A request already submitted may still incur a charge.
-
-Cloud routing is experimental. The ranking rules are provisional until cloud results have been rated. Turning the master switch off restores the existing Automatic choices without deleting saved keys.
+| What you see | What to check |
+| --- | --- |
+| Only local models, or **Cloud model unavailable** | Check **Use cloud services**, the provider checkbox and its saved key. Click **Save settings**, then check **Added** for this tool. Roodini won’t pick a paid model just because no local model is available. |
+| Generate works but Edit is missing | Turn on image sending if you want to share your picture. Check that the model supports the kind of edit you want. Banana API only generates from text. |
+| **Automatic has no paid service that changes the whole picture** | Choose a compatible model directly. In 0.51, Automatic can show this message even with working keys when a text advisor and multiple eligible image providers are enabled. To use ComfyUI, make a selection first. |
+| **Reset Advanced settings** | Click the sliders button, then **Reset → Done**. Use one result, a random seed, default strength and no negative prompt. |
+| A cloud edit rejects the canvas | Check the full canvas, even for a small selection. Stay within 20 megapixels and 8,192 pixels per side. Individual models can have tighter limits. |
+| A paid run fails | A model you picked stops without switching providers. Read the provider message before submitting again. Check the key, credit balance and any prompt or image restrictions. If you still use 0.50, update to 0.51 for fixes to Banana API requests, Magnific downloads and Runware selection edits. |
 
 ## Generate a picture
 
-Choose **Generate** and describe your picture. On supported ComfyUI models, add and reorder reference images. Generate keeps its own reference list separate from Edit. Automatic takes the number of references into account when choosing a compatible model.
+Choose **Generate** and describe your picture. For [reference pictures](#reference-images-and-panel-layout), choose a compatible ComfyUI model or a named cloud model. Generate and Edit keep separate lists.
 
 - Choose **New image** to create a separate document, even if you have another picture open. Choose an aspect ratio and enter the target megapixels.
-- Choose **Layer** to place the picture on the current canvas. With a selection, Roodini fits the picture to the selection and uses its soft edges as a layer mask.
+- Choose **New layer** to place the picture on the current canvas. If you have a selection, Roodini uses its soft edges as a layer mask. Choose **Whole picture** beside **This fills only the selection** to fill the canvas instead.
 
-Request up to five variations. The first layer is visible when they arrive. In a new Generate document, click its **Recent** thumbnails to switch pictures. Shift-click to recall the prompt. If the document changes, the shortcuts return to prompt recall. You can also use PhotoCraft’s Layers panel.
+With ComfyUI, request up to five variations. A named cloud model returns one result. The first layer is visible when results arrive. In a new Generate document, click its **Recent** thumbnails to switch pictures. Shift-click to recall the prompt. If the document changes, the shortcuts return to prompt recall. You can also use PhotoCraft’s Layers panel.
 
-Generate lists the models that can start from a description. On an existing ComfyUI server these are FLUX 3 Image Klein, Qwen Image 2.1 (full and Lightning), MiniMax H3 Image, FIBO 2.0, [MOSS Image](#moss-image) and [Ideogram 4.6 Dev](#ideogram-46-dev), as far as the server has them, and any 4-channel [SDXL](#sdxl) checkpoint a custom build has registered (the public registry starts empty). On the managed engine they are the installed SD 1.5 and SDXL models that Create uses. Generate runs on the shared server, or with [Multi-engine](#use-a-different-engine-for-each-mode) on the server chosen for Generate, and starts on FLUX 3 Image Klein where the server has it. The panel remembers the model you pick, apart from Edit's; the browser view keeps it until the page is reloaded.
+Generate lists the models that can start from a description. On an existing ComfyUI server these are FLUX 3 Image Klein, Qwen Image 2.1 (full and Lightning), MiniMax H3 Image, FIBO 2.0, [MOSS Image](#moss-image) and [Ideogram 4.6 Dev](#ideogram-46-dev), as far as the server has them, and any 4-channel [SDXL](#sdxl) checkpoint a custom build has registered (the public registry starts empty). On the managed engine they are the installed SD 1.5 and SDXL models that Create uses. When using ComfyUI, Generate uses the [computer assigned to it](#use-a-different-engine-for-each-mode) and starts on FLUX 3 Image Klein if available. Canvas remembers your local model choice separately from Edit. The browser keeps the choice until you reload the page.
 
 A server's model draws at the size it was made for, in the layer's proportions: about 1 megapixel for FIBO, MOSS Image and a registered SDXL checkpoint, 1 to 1.8 for Qwen, 1 to 4 for FLUX 3 and Ideogram, and always about 4 for H3. A layer of such a size is drawn as it is; any other is fitted to the layer afterwards, so a very large canvas gets a softer picture.
 
-**Automatic** is an optional Generate choice on engines with plain Ideogram 4.6 Dev and another ordinary generator. Put each piece of required text in its own quotes. Automatic favours FLUX 3 Image Klein for general pictures, many short inscriptions and photos of several simply labelled objects. It favours Ideogram for longer copy, complex lettering, multiple lines and designed layouts. It chooses one visible model and leaves Magic Prompt off. Check the [Ideogram terms](#ideogram-46-dev) before using it. Pick a named model to guarantee a particular generator.
+With local models, **Automatic** is an optional Generate choice on engines with plain Ideogram 4.6 Dev and another ordinary generator. Put each piece of required text in its own quotes. Automatic favours FLUX 3 Image Klein for general pictures, many short inscriptions and photos of several simply labelled objects. It favours Ideogram for longer copy, complex lettering, multiple lines and designed layouts. It chooses one visible model and leaves Magic Prompt off. Check the [Ideogram terms](#ideogram-46-dev) before using it. If you enable [paid services for Automatic](#optional-cloud-services-for-automatic), it can also choose a cloud provider. Pick a named model for a specific generator.
 
 ## Select an object
 
-Open **Filter → Plug-ins → Roodini**, then choose **Select**. Click inside an object in the panel preview, or drag a tight box around a small or overlapping object. Release to select its outline. Escape cancels the drag. After refining the outline in PhotoCraft, choose **Show selection overlay** to see the current mask in blue on the thumbnail. You can also enter **the teaspoon beside the cup** and press **Select by description**. A description can narrow a click or a box to the part you want.
+In Canvas, choose **Select** and click the object on the picture. For small or overlapping objects, drag a tight box around the one you want. Press **Esc** to cancel the drag. You can also enter a description such as *the teaspoon beside the cup*. To bring the panel back, choose **Filter → Plug-ins → Roodini**.
+
+In the browser view, click or draw a box on the preview. **Select by description** can narrow a click or box to a particular part. After refining the selection in PhotoCraft, use **Show selection overlay** to refresh the blue mask.
 
 Use **Add** to include another object or **Subtract** to take one out. To expand the selection, move the **Grow selection** slider or type **1–500** in the pixel field beside **Grow**. Click **Grow** or press **Enter** in the field. Each press expands the outline by that many document pixels and gives you one Undo step. Both panels remember the last amount you applied, starting at 4 px. Grow also works with a PhotoCraft lasso or marquee, even without ComfyUI. Switch straight to **Edit** or **Remove** to use the selection.
 
-With **With its attached parts** ticked (it is by default), a selection also takes what is attached to the object or held by it: a bin's wheel, a skier's skis, an umbrella in a hand, a kite's string, a dog's leash. Untick it to pick one part on its own. Very fine lines the model cannot follow, such as the painted rigging of a small sailboat, can still be left out; add those by hand. A click that finds no object looks closer around the click and then asks the model what is there before it gives up, and a click a pixel off a thin object (a string, a pen, a cable) still picks it.
+Leave **Include attached parts** on in Canvas (**With its attached parts** in the browser) to include a bin’s wheel, skis, an umbrella, a kite’s string or a leash. Turn it off to pick just one part. Inspect fine lines such as rigging and add any missing pieces by hand.
 
 The preview is read from PhotoCraft while you are at the Roodini panel (the pointer over it, or typing in it) and after a click on **Show selection overlay**. While you work in PhotoCraft the last preview stays, and for a document not shown yet a line asks you to move the pointer to the panel. A layered document is read through a merged copy, which is in front in PhotoCraft for a moment and then closed; this is why deleting or moving layers with Select open no longer brings up PhotoCraft's "Saved ... with 1 warning" notices. On Linux in a Wayland session the pointer cannot be followed once it leaves the panel, so there the preview is read while the panel has the keyboard, and the line asks for a click in the panel instead.
 
-**AI setup:** use a ComfyUI build with the built-in [WeVisOne-VL Detect node](https://github.com/Comfy-Org/ComfyUI/pull/17632). Put one of the [Comfy-Org WeVisOne-VL encoders](https://huggingface.co/Comfy-Org/WeVisOne-VL/tree/135355350443103e34089dd39264fe0651691929/text_encoders) in that server's `models/text_encoders` folder. Use the ComfyUI conversion, which includes the mask decoder. The 4B BF16 file is 9.7 GB; 2B and INT8 files are also supported. Roodini discovers the file by its loader name. These weights are optional and are not part of the Roodini download.
+**Local AI selection.** In **Settings › Manage models**, install WeVisOne-VL on **This computer**. The 2B INT8 download is about 2.7 GB. For cards with at least 8 GB of graphics memory, the 2B BF16 download is about 4.6 GB. Roodini’s ComfyUI 0.45 includes the required node.
+
+**Existing server.** Use a ComfyUI build with the [WeVisOne-VL Detect node](https://github.com/Comfy-Org/ComfyUI/pull/17632). Put a [Comfy-Org WeVisOne-VL encoder](https://huggingface.co/Comfy-Org/WeVisOne-VL/tree/135355350443103e34089dd39264fe0651691929/text_encoders) in the server’s `models/text_encoders` folder. Use the ComfyUI conversion with the mask decoder. The 4B BF16 file is 9.7 GB. Roodini also discovers 2B and INT8 files by their loader names.
 
 For clearly separated objects in a row or column, try “the second chair from the left”, “the first and third chairs from the right”, “the middle two chairs” or “all chairs except the leftmost one”. Select can reuse the matches as you refine the request. When it cannot tell the order, it sends the original description to the model. Check the selection overlay if objects overlap or one is missing.
 
@@ -152,13 +181,15 @@ A short description of a garment on its own, a specified group like “the two l
 
 ## Find or add a ComfyUI server
 
-Open **Engine → Find servers** to check this computer and the nearby IPv4 LAN for running ComfyUI servers on ports 8188 and 8000. The finder also checks each saved address on its configured port. Choose **Add** beside a result, give it a name, and click **Save server**. Choose it from **Shared engine**, or use **Multi-engine** to assign it to one mode. The native and browser panels share the saved list.
+**In Canvas**, open **Settings › Computer → Add a computer**. Enter a name and address, click **Save computer**, then select it under **Computer for every tool**. Click **Check** to confirm that it answers.
+
+**In the browser**, open **Engine → Find servers**. Roodini checks this computer and the nearby IPv4 network on ports 8188 and 8000, plus saved addresses on their configured ports. Choose **Add** beside a result, name it and click **Save server**. Choose it under **Shared engine**. Both views share the saved list.
 
 **Add a computer** also accepts a hostname and port, a full HTTP(S) address, or an existing SSH alias such as `ssh://studio:8188`. For SSH, use an alias that already connects with your key and whose host key you trust. The port in the address is the ComfyUI port on that computer. An offline server can be saved and checked when it comes online. On a managed installation, choosing **Managed ComfyUI** returns to the previous local setup.
 
 ## Use a different engine for each mode
 
-By default every mode shares the configured engine. Open **Engine**, check **Multi-engine**, and choose a ComfyUI server for each of **Generate**, **Select**, **Edit** and **Remove**. Generate lists the models of the server chosen for it. Assignments saved before Generate had its own picker keep it on Edit's server until you change it; Create, in Edit, follows Edit. Choose **Other ComfyUI URL…** to enter another server address or a local forwarded port. Two modes can share a server. Assignments save immediately and are remembered when you turn Multi-engine back on. **Check** tests the engine for the current mode.
+By default the tools share one computer. In **Settings › Computer**, turn on **Choose a computer for each tool**. In the browser, use **Engine → Multi-engine**. Pick a server for **Generate**, **Select**, **Edit** and **Remove**. Two tools can share a server. **Other ComfyUI URL…** accepts another address or a local forwarded port. Assignments save immediately and return when you turn this option back on. **Check** tests the computer for the current tool.
 
 Start the selected ComfyUI servers and install each model on the server assigned to its mode. After the first use, switching tabs leaves the servers running so ComfyUI can reuse loaded models as its GPU memory permits. Separate GPUs give each mode its own memory. Grow and Local removal run inside PhotoCraft.
 
@@ -167,12 +198,12 @@ An existing `selection-engine.json` adds **Local WeVisOne** to the Select picker
 ## Edit with an existing ComfyUI
 
 1. Start ComfyUI on the computer with the [compatible model files](#existing-server-models).
-2. Open **Engine** in PhotoCraft with Roodini and select your server under **Shared engine**. If it is missing, use **Find servers** or **Add a computer**. Click **Check** in Edit.
-3. Select the area to edit and choose a model in **Edit**. Use **Select All** to edit the whole image. If a model is missing, check its files and nodes on that server and its visibility in **Manage Models**.
+2. Open **Settings › Computer** in Canvas and [select your server](#find-or-add-a-comfyui-server). In the browser, use **Engine → Shared engine**. Click **Check** in Edit.
+3. Select the area to change and choose a ComfyUI model in **Edit**. Use **Select › All** for a selection covering the full canvas. If a model is missing, check its files and nodes on that server and its visibility in **Manage models**. For an instruction with no selection, see [Edit the whole picture](#edit-the-whole-picture).
 
 ### Automatic Edit
 
-**Automatic** in Edit's Model menu picks complementary methods and labels each result. For an appearance change it usually starts with Qwen. For a new or replacement object it usually starts with FIBO Turbo. Whole-picture edits use Qwen and H3. When FIBO is available you can compare Preserve and Replace, or two replacement seeds for a new object in a box. Automatic appears when at least two of the three model families are available. You can always select a model yourself.
+On ComfyUI, **Automatic** in Edit’s Model menu picks complementary methods and labels each result. For an appearance change it usually starts with Qwen. For a new or replacement object it usually starts with FIBO Turbo. For a selection covering the full canvas, it uses Qwen and H3. When FIBO is available you can compare Preserve and Replace, or two replacement seeds for a new object in a box. Automatic appears when at least two of the three model families are available. You can always select a model yourself.
 
 For an object swap with the default settings, a preview may appear before the other options finish. Automatic can put Qwen first for a large subject, a weak replacement, a repair that spills beyond your selection or one with excessive detail. You can still compare all the results.
 
@@ -192,7 +223,7 @@ An area counts as empty canvas by what its pixels show: one flat colour, or noth
 
 ### Remove an object
 
-1. Lasso the whole object and a narrow margin of background. Leave some unselected background for Roodini to sample. With **With its shadow and reflection** ticked (it is by default), the object's own shadow and reflection are found and removed with it; otherwise include them in the selection.
+1. Lasso the whole object and a narrow margin of background. Leave some unselected background for Roodini to sample. For a named cloud model, include the shadows and reflections you want removed in the selection. For local removal, leave **Include shadows and reflections** on to have Roodini look for them.
 2. Open **Remove** and choose **Automatic** under **Kind of removal**. When the models are available, the usual two results for a selection under 1% of the picture come from RORem and LaMa. Without LaMa, Automatic can use two RORem variations. For larger selections the usual pair is FLUX 3 and RORem, with [Ideogram 4.6 Dev](#ideogram-46-dev) as a third when available. A broad subject can put Ideogram first. A thin object crossing a quiet background can put RORem first. The engine skips a repair that kept the grey guide and tries other methods if an object remains. If only some models are available, **Kind of removal** explains the choices. When none of the usual methods is available, Automatic can use H3 or choose a method based on the surrounding picture.
 
    For large objects on a graded backdrop, stripes or a repeating print, Automatic can show a Local preview early. It checks the proposed repair against the visible background and needs enough exposed pattern to confirm a repeat. The model alternatives still run. Leave **With its shadow and reflection** on to catch a dark contact shadow under the object. Turn it off if a neighbouring detail needs to stay outside the repair.
@@ -325,17 +356,37 @@ For SDXL out of the box, use the [managed engine](#managed-engine-models). Edit 
 
 ### Reference images and panel layout
 
-**Generate with references.** Choose **Reference → + Add image** in Canvas, or open **Reference Images** in the browser panel. Attach PNG, JPEG or WebP files in prompt order. The first attachment is image 1. Qwen uses `<image1>`, FIBO uses `<image_1>` and MiniMax H3 uses `<Picture 1>`. With FLUX and Ideogram, describe the images in order. The open document still determines placement for a new layer. Its pixels are never attached automatically.
+**Add references in Canvas.** In Generate or Edit, pick a compatible model. Click **Reference → + Add image** and choose still PNG, JPEG or WebP files (up to 16 MB and 40 megapixels each). Use the arrows to put them in prompt order, **×** to remove one or **Clear list** to start again. Click **Done**. Each tool keeps its own list for the current session.
 
-Roodini accepts up to 15 images with Qwen Image 2.1 or FIBO 2.0, five with MiniMax H3 Image, and four with FLUX 3 Klein or Ideogram 4.6 when the selected engine has the necessary nodes. The list is session-only and separate from Edit. Automatic checks that one visible model can take the full list. Attachments go to the selected ComfyUI server. Cloud providers are skipped for these requests.
+**Try a reference edit.** Select a chair in PhotoCraft and attach a photo of patterned fabric. Ask to *reupholster the chair in the fabric from the reference, keeping the chair’s shape and the light on its folds*. Check the selection and model before running.
 
-**Choose where a model appears.** In **Manage models**, leave a model on **Global** to show or hide it everywhere it works. Switch to **Per mode** and check only the tools that should offer it. For a Generate-only model, leave just **Generate** checked. Automatic follows these choices. Expand shares Edit visibility. Select uses its own engine and has no model picker. Switching back to Global shows the model if any mode was checked. Existing global choices are preserved until you change them.
+**For cloud models**, [allow image sending](#choose-a-cloud-model) and pick the model by name. The table shows how many reference pictures you can attach per task. Roodini accepts up to 15 attachments per list. An OpenAI edit counts the canvas as one of 16 input pictures.
+
+| Example model in Roodini 0.51 | Generate | Edit a selection | Edit the whole picture without a selection |
+| --- | --- | --- | --- |
+| Runware · FLUX 3.1 | 10 | 8 | 9 |
+| Runware · Nano Banana 3 | 14 | 13 | 13 |
+| OpenAI · GPT Image 2.6 | 15 | 15 | 15 |
+| Banana API · Nano Banana 3 | Words only | Unavailable | Unavailable |
+
+If you exceed the model’s limit, Roodini tells you how many references it takes and stops before sending them. Remove extras or change models. If Edit offers **Run without references**, click **Choose a model that can** to keep using them. Pressing **Enter** never silently drops them.
+
+**Automatic** never uploads attachments to a cloud service. In Generate, it looks for a visible ComfyUI model that can take the whole list. In Edit, pick a model yourself to use the attachments.
+
+**With ComfyUI**, references go to the server you selected. In the browser, open **Reference Images** to choose or drop files. Use the labels shown beside the images in your prompt.
+
+| ComfyUI model | Generate, first attachment | Edit, first attachment after the open picture |
+| --- | --- | --- |
+| Qwen Image 2.1 | `<image1>` (up to 15) | `<image2>` (up to 15) |
+| FIBO 2.0 | `<image_1>` (up to 15) | `<image_2>` (up to 15) |
+| MiniMax H3 Image | `<Picture 1>` (up to five) | `<Picture 2>` (up to four) |
+| FLUX 3 Klein or Ideogram 4.6 with the required nodes | Describe up to four pictures in order | No attachments |
+
+**Choose where a model appears.** For ComfyUI in **Manage models**, leave a model on **Global** to show or hide it everywhere it works. Switch to **Per mode** and check only the tools that should offer it. For a Generate-only model, leave just **Generate** checked. Automatic follows these choices. Expand shares Edit visibility. Select uses its own engine and has no model picker. Switching back to Global shows the model if any mode was checked. Existing global choices are preserved until you change them.
 
 **Change all installed models at once.** Open **Manage models → ComfyUI → Installed** and click **Per mode for all**. This includes models hidden by search or tool filters on the selected engine. A mixed state switches all eligible models to Per mode. Existing tool choices stay in place, hidden models start unchecked and visible models start with their supported tools checked. Switch off for Global, then on to restore the saved tool choices. Changing a model individually takes precedence over that saved choice. Cloud models keep their separate controls.
 
-For **Edit**, choose a reference-capable model and use **Reference Images** to attach up to 15 PNG, JPEG, or WebP files (four for MiniMax H3 Image). Drop files onto the reference drop area in the Windows panel or browser view, or click **Add reference images** to choose them. The target document is image 1. In a Qwen prompt, use `<image2>`, `<image3>`, and so on for the attachments. FIBO uses `<image_2>`, `<image_3>`, and so on. MiniMax H3 Image uses `<Picture 1>` for the target and `<Picture 2>`, `<Picture 3>`, and so on for attachments. The reference list shows the current labels and supports reordering and removal. Attachments are kept for the current companion session.
-
-Open **Settings → Manage models** to control global and per-mode model visibility. Drag the Canvas toolbars to move them or choose **Settings → Toolbar placement** to reset them.
+Drag the Canvas toolbars to move them or choose **Settings → Toolbar placement** to reset them.
 
 Open **Settings → Generation** and click **Save settings** to change the defaults for future jobs.
 
@@ -347,10 +398,10 @@ Open **Settings → Generation** and click **Save settings** to change the defau
 
 - **PhotoCraft** from its [releases page](https://github.com/storytold/photocraft/releases). The upstream companion documented compatibility with PhotoCraft 0.12 to 0.16.
 - **Windows 10 or 11, Linux, or macOS on Apple Silicon.**
-- **A GPU supported by ComfyUI**. 8 GB is enough for many standard SDXL and FLUX workflows. LaMa (Remove) and SD 1.5 can use less. The Qwen 2.1 and FIBO weights have higher memory and disk requirements. [AMD graphics cards](https://github.com/beckettharriman/openfill/blob/main/docs/install.md#amd-graphics-cards)
-- **ComfyUI.** On Windows the Roodini panel downloads it for you the first time (ComfyUI 0.45: a 1.9 GB download, about 4.9 GB unpacked; the version for AMD cards is 1.6 GB). If you use Roodini for GIMP, the same ComfyUI is found by itself.
+- **A compatible GPU for local models.** 8 GB is enough for many standard SDXL and FLUX workflows. LaMa (Remove) and SD 1.5 can use less. The Qwen 2.1 and FIBO weights have higher memory and disk requirements. [AMD graphics cards](https://github.com/beckettharriman/openfill/blob/main/docs/install.md#amd-graphics-cards)
+- **ComfyUI for local AI tools.** On Windows, Roodini can download ComfyUI 0.45. The main NVIDIA package is about 2 GB to download and 4.7 GB unpacked. The AMD download is about 1.7 GB. If you use Roodini for GIMP, it can find the same ComfyUI folder.
 - **Python 3.10 or newer with Pillow.** You can use ComfyUI's existing Python on Windows, macOS or Linux without installing another one. Tk is optional: with it, you get a separate Roodini panel; without it, you get a tab in your default browser.
-- **Disk space** for the models. LaMa is about 0.2 GB. The largest checkpoints and their encoders can need tens of gigabytes.
+- **Disk space for local models.** LaMa is about 0.2 GB. Large checkpoints and encoders can take tens of gigabytes. [Cloud models](#choose-a-cloud-model) run at the provider and require no model download.
 
 ## Install on Windows
 
@@ -365,7 +416,6 @@ Open **Settings → Generation** and click **Save settings** to change the defau
 If the selected Python has no Tk, the Roodini panel opens in a tab in your default browser. PhotoCraft stays in its own window. No browser is installed or chosen for you. See [using ComfyUI's Python](#use-comfyuis-python).
 
 To remove it, run `Install Roodini for PhotoCraft.cmd --uninstall` from a command prompt in the unzipped folder. PhotoCraft stays installed, and your settings and models stay where they are.
-
 
 ## Use ComfyUI's Python
 
@@ -419,27 +469,29 @@ The panel floats independently; following PhotoCraft when it moves or minimizes 
 
 ## Using it
 
-Make a selection in Roodini's Select mode or in PhotoCraft. In Edit, type the change you want and press Enter. You can also pick **Filter > Plug-ins > Roodini** in PhotoCraft to bring the panel back.
+Choose a tool on the Canvas toolbar. To bring the panel back, use **Filter > Plug-ins > Roodini** in PhotoCraft or press **Ctrl+Alt+O** (**Control+Option+O** on Mac).
 
 | Mode | What it does |
 |---|---|
-| Generate | Makes a picture from your description and optional reference images, as a new layer in the open image (the whole canvas, or the selection with the selection as its mask) or as a new image when none is open. |
+| Generate | Make a new document or layer from words and optional [reference pictures](#reference-images-and-panel-layout). Use ComfyUI or a named cloud model that accepts them. |
 | Select | Click or describe an object, add or subtract matches, or grow the current selection. |
-| Edit | Edits the selected region on an existing ComfyUI. Attach references with Qwen 2.1 or FIBO 2.0, or use a verified SDXL checkpoint for a prompt-based selection edit. |
+| Edit | Change a selection with ComfyUI or a cloud model. To [edit the whole picture by instruction](#edit-the-whole-picture), clear the selection and choose a compatible cloud model in Canvas. |
 | Edit → Fill | Fills the selection from your prompt, or from the surroundings with no prompt. Up to 5 variations. |
-| Remove | Fills an object's selection from nearby texture or reconstructs the background with FIBO on an existing server. Managed mode also offers LaMa and its other installed removers. |
-| Edit → Expand | Grows the canvas: drag the frame's edges, or pick a ratio (Original adds 25 % on each side; 1:1, 5:4, 4:3, 3:2 and 16:9, landscape or portrait). It paints the new edges. |
+| Remove | Rebuild the background behind a selected object. Try Automatic, a local patch, a ComfyUI model or a cloud removal method. |
+| Expand | Add space on any side and paint the new edges. Choose a local model or a cloud model that supports expansion. In the browser, use **Edit → Expand**. |
 | Edit → Create | Text to Image as a new image (square, landscape or portrait), or as a layer in the open image. With a selection, the layer fills the selection. |
 
-While it works you see a live preview. Click the result thumbnails to compare the edits in PhotoCraft. In Edit, click **Generate** again on the same document to add to the pending choices. The earlier choices stay visible while the new batch runs. Use **Keep**, **Keep all**, or **Discard** directly below the thumbnails to resolve the set.
+Click result thumbnails to compare them in PhotoCraft. When available, **+ More** adds alternatives to the current set. Use **Keep**, **Keep all** or **Discard** to finish.
 
 Every generated image result is a new layer with a mask (variations go into a group), and it is **one step** in PhotoCraft's history: one Undo takes a fill or a whole expand back. Keep leaves it one step, and Discard takes it back completely. Your selection stays as it was, and the clipboard is never touched.
 
-The panel stays with PhotoCraft and hides when PhotoCraft is minimized. The arrow at its top right folds it into a small strip. Expand **Manage Models** to manage model files, **Engine** for ComfyUI settings, or **Generation** for generation settings.
+In Canvas, use **Settings › Manage models** for model files and visibility, **Settings › Computer** for ComfyUI and **Settings › Generation** for defaults. Use **Settings › Cloud services** for provider keys and permissions.
 
 In managed mode, Roodini starts ComfyUI in the background and stops it when PhotoCraft closes. In existing-server mode, you control the ComfyUI process.
 
 ## Managed engine models
+
+**Downloading a model that requires a Hugging Face login?** Accept its license on Hugging Face and create a read token with the same account. Choose **This computer**, open **Settings › Manage models** and paste it into **Hugging Face key**. Click **Save**, then retry the download. Use **Forget** to remove the saved key. This key is for downloads. Paid image services have [separate provider keys](#choose-a-cloud-model).
 
 The model manager shows what fits your graphics card. Each model has its own license; the model manager links to it. On an AMD card it marks the GGUF models (FLUX.1 Fill GGUF, Qwen Image Edit), which have been reported to give only noise on some Radeon cards.
 
@@ -472,7 +524,7 @@ The managed engine also scans your own model files. Put compatible SD 1.5 inpain
 Local texture synthesis and managed native LaMa work at the crop's own resolution. Existing-server Big-LaMa uses the crop at up to 1536 pixels on its longest side. Smooth-background completion estimates lighting at a smaller working size and restores it to the crop dimensions. FIBO Dev reconstructs at about one megapixel, so large repairs can look softer than their surroundings.
 
 - **Fill** with SD 1.5 or SDXL works at no less than 60 % (SD 1.5) or 75 % (SDXL) of full resolution, in overlapping windows when the selection is large. With **FLUX** or Qwen there are no windows yet: a large selection is drawn at about 1024 px on its long side and scaled up, so a 2000 px selection comes back at about half resolution.
-- **Expand** draws the new area in one pass at about 1024 px with every model and scales it up: on a 3000 px canvas the new edges are drawn at about a third of full resolution and look soft. Expand in rounds on big images.
+- **Managed Expand** draws the new area at about 1024 px and scales it up. On a 3000 px canvas the new edges can look soft. Expand in stages on large images.
 - **Create** makes images of up to 1024 px on the long side with SDXL (768 px with SD 1.5), in the shape you pick. As a layer in a larger selection it is scaled up to fit.
 - **Generate** draws at the model's own size and fits the picture to the layer, so a layer much larger than the model's size looks soft; on the managed engine it draws at Create's sizes. With a server's model, a canvas or selection narrower than 1:4 or wider than 4:1 is drawn at 4:1 and stretched. Variations have no picker: they all go in as layers. The job stops if the document changes while it runs.
 - **Select's preview** is not read while you work in PhotoCraft, so it can be out of date until the pointer is back over the panel. With two open documents of the same size that also look the same at every checked point (two nearly empty canvases, two versions of one picture), the preview cannot tell which one PhotoCraft copied.
@@ -487,7 +539,7 @@ PhotoCraft has no plug-in system that can reach an AI backend yet, so Roodini ru
 
 - The launcher starts PhotoCraft with its **control channel** switched on (a local, password-protected connection for automation) and shows the Roodini panel.
 - The Filter menu entry is a tiny WebAssembly filter that changes nothing. Picking it leaves a history step named after it; Roodini sees it, removes it, and brings the panel up.
-- Roodini reads the image and the selection through a merged duplicate (your document is not changed), runs ComfyUI, builds the result layers in a scratch document and copies them in with one command.
+- For an edit, Roodini reads the picture and selection through a merged duplicate. It runs the chosen method, builds the result layers in a scratch document and copies them back in one command.
 
 | Step | PhotoCraft commands |
 |---|---|
@@ -498,7 +550,7 @@ PhotoCraft has no plug-in system that can reach an AI backend yet, so Roodini ru
 | Keep and Discard | `history.deleteState` (only while the history is as Roodini left it) |
 | Menu entry | `plugin.install`, then `document.inspect` and `history.deleteState` |
 
-Tests: `python -m unittest photocraft/tests/test_companion.py` (no PhotoCraft needed). With PhotoCraft running: `photocraft/e2e/run_e2e.py` (the panel's API) and `photocraft/e2e/run_bar_e2e.py` (the panel and the Filter menu). `photocraft/e2e/smoke_install.py` installs, starts and uninstalls it against a real PhotoCraft (the Windows CI job runs it).
+Run `python -m unittest photocraft/tests/test_companion.py` locally without PhotoCraft. With PhotoCraft running, `photocraft/e2e/run_e2e.py` exercises the panel API and `photocraft/e2e/run_bar_e2e.py` exercises the panel and Filter menu. Use a test installation for `photocraft/e2e/smoke_install.py`, which installs, starts and uninstalls the companion.
 
 ## Credits and license
 

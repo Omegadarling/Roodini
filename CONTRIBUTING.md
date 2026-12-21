@@ -27,13 +27,23 @@ uv tool run ruff@0.14.0 format path/to/file.py
 ```
 
 Format only the files you touch, so unrelated changes do not end up in your
-diff. CI (`.github/workflows/ci.yml`) runs the same three commands on Python
-3.10 and 3.12, and pull requests must keep them green.
+diff. Run the checks locally before submitting a change. Pull requests do
+not start the workflow in `.github/workflows/ci.yml`.
 
-`tests/check_catalog_urls.py` is a network check, not a unit test: it sends a
-HEAD request to every page, license and file URL in `models/catalog.json`.
-Run it after editing the catalog (set `HF_TOKEN` in the environment to check
-gated files).
+After editing `models/catalog.json`, run `python tests/check_catalog_urls.py`.
+This network check sends a HEAD request to each page, license and file URL.
+For gated files, it accepts a 401 or 403 response as evidence the URL resolves.
+
+To include your [saved Hugging Face key](docs/models.md#models-that-need-a-hugging-face-login),
+pass the Roodini settings **folder** containing `config.json`. For GIMP,
+replace `<GIMP profile>` with your profile path.
+
+```sh
+python tests/check_catalog_urls.py --keys-from "<GIMP profile>/roodini"
+```
+
+The script reads the key from the key store. It ignores `HF_TOKEN`. Keep
+the token itself off the command line.
 
 ## Testing against a real GIMP
 
@@ -58,8 +68,7 @@ the folder named by the `GIMP3_DIRECTORY` environment variable as its profile:
 ```powershell
 $env:GIMP3_DIRECTORY = "C:\scratch\gimp-profile-test"
 powershell -ExecutionPolicy Bypass -File install.ps1 -Link      # junction into the test profile
-# copy your roodini\config.json into C:\scratch\gimp-profile-test\roodini\ if you need
-# your ComfyUI folder and model choice (never commit it: it may hold your token)
+# Choose your ComfyUI folder and model in the test profile's settings.
 & "C:\Users\<you>\AppData\Local\Programs\GIMP 3\bin\gimp-3.2.exe" --new-instance
 ```
 
@@ -120,8 +129,8 @@ folder may also hold a run-wide spec (`matrix-spec.json`) and a
 `quality-ledger.md` with one visual score row per case. Keep large originals
 out of the repository and the new evidence of one run small (a few tens of
 MB at most).
-Never put a token, a full `config.json` or personal paths you do not want
-published into evidence files.
+Keep API keys, tokens, `keys.json`, `config.json` and personal paths out of
+evidence files.
 
 ## Coding rules
 

@@ -40,6 +40,7 @@ gimp-roodini/roodini/
   __init__.py        version string
   app.py             orchestration of fill, expand, text to image and removal
   config.py          Settings dataclass, JSON load/save under Gimp.directory()/roodini
+  key_store.py       platform key storage and migration of older Hugging Face tokens
   log.py             file logger (one log per GIMP profile), token redaction
   png.py             pure-Python PNG encoder (RGB/RGBA/Gray 8-bit) and IHDR reader
   geometry.py        pure: Rect, context-region growth, working-size snapping,
@@ -314,11 +315,15 @@ ComfyUI picks `NORMAL_VRAM` on this GPU and offloads automatically; no
 
 ### Settings
 
-Stored as JSON at `<GIMP profile>/roodini/config.json` (`config.Settings`)
-and edited through `Filters > Roodini > Generative Fill Settings...`. An unreadable
-file is moved aside as `config.json.corrupt-<time>` and defaults are used; on
-POSIX the file is written owner-only because it can hold the Hugging Face
-token. Every key:
+Edit `config.Settings` through **Filters > Roodini > Generative Fill Settings**.
+Roodini saves these settings in `<GIMP profile>/roodini/config.json` with
+owner-only permissions on POSIX. If the file is unreadable, Roodini moves it
+to `config.json.corrupt-<time>` and uses the defaults.
+
+The Models tab and the download supervisor use the
+[key store](security.md#the-hugging-face-token) for the Hugging Face token.
+On startup, `key_store.first_start` migrates a legacy token before the
+plug-in loads its settings.
 
 | Key | Default | Dialog label (section) | Notes |
 |---|---|---|---|
@@ -327,7 +332,7 @@ token. Every key:
 | `idle_timeout_minutes` | 20 | Idle timeout (minutes) (General) | 0 keeps the server until GIMP exits |
 | `progress_window` | true | Show the floating progress window (General) | |
 | `active_model` | `sd15-inpainting` | Set active (Models) | catalog id used when a dialog says "active" |
-| `hf_token` | empty | token field (Models) | only for gated files; never logged |
+| `hf_token` | empty | — | Legacy field. Roodini clears it after saving and verifying the token in the key store. |
 | `steps` / `cfg` | 25 / 7.0 | Steps, Prompt strictness (CFG) (Advanced generation) | |
 | `sampler` / `scheduler` | `dpmpp_2m` / `karras` | Sampler, Scheduler (Advanced generation) | |
 | `grow_percent` / `grow` | 15 % / 48 px | Repaint margin, limit (Advanced generation) | mask dilation as a percentage of the selection's larger side, capped |
