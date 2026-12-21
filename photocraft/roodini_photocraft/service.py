@@ -887,6 +887,12 @@ class Service:
         params["_reference_images"] = self._references_for(kind).snapshot() if use_references else ()
         if kind == generate.KIND and use_references and not params["_reference_images"]:
             raise ValueError("The Generate references changed. Add a reference or refresh the list.")
+        from . import cloud_jobs
+
+        if manual:
+            cloud_jobs.check_references(self, kind, params)  # a cloud model takes them only up to its limit
+        else:
+            cloud_jobs.check_whole(self, kind, params, manual=False)  # Edit's whole picture: Automatic's cloud only
         local_removal = removing and params.get("removal") == TEXTURE_REMOVAL
         if not manual and not local_removal and not (kind == "select" and params.get("action") == "grow"):
             # A computer that has just failed to answer gets no job: say why at once instead of waiting on it.

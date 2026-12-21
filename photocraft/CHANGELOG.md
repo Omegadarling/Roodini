@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.51.0
+
+- The newest image models on Runware, Banana API, fal.ai, OpenRouter and Magnific, such as FLUX 3.1, FLUX 3 Klein, Nano Banana 3, GPT Image 2.6, Seedream 5.5 and Magnific One. Each is offered for the tools it can do: Generate, Edit, Remove and Expand.
+- Each service has a short list of its best models switched on in the menus: the best one and, where it costs much less, a fast one. The others are in Settings > Cloud services, in the service's list of models, switched off until you turn them on. Models you chose or took out before stay as you left them.
+- Cloud models can use reference pictures in Generate and Edit, up to the number each model takes. They are sent only when you allow sending the image and mask.
+- Edit with nothing selected changes the whole picture by your instruction with a cloud model that can, and Automatic sends such edits only to those models.
+- Banana API works now. In 0.50.0 every request failed, because its front end refused Roodini's connection and the finished picture came from a host Roodini did not allow.
+- Runware edits draw properly inside the selection: they now redraw it fully instead of leaving the old picture showing through.
+- Magnific's finished pictures are fetched again: Magnific now keeps them at a new address, which Roodini did not allow, so a run could end with no picture.
+
 ### 0.50.0
 
 - Two more cloud services in Settings > Cloud services: Runware and Banana API. Add a key to use them; both are paid services, and Roodini says what each run cost.

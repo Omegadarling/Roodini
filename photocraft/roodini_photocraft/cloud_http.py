@@ -25,16 +25,20 @@ HOSTS = {
     "runware": "api.runware.ai",
     "bananaapi": "api.bananaapi.io",
 }
-# Where a provider's finished picture may be fetched from, without a key. Unconfirmed for Banana API: its docs name no
-# host for resultImageUrl, so only its own domain is allowed until a live run shows where results are kept.
-RESULT_HOSTS = {"bananaapi": ("bananaapi.io",)}
+# Where a provider's finished picture may be fetched from, without a key. Banana API's resultImageUrl is on
+# tempfile.aiquickdraw.com (live check, 2026-12-20); its own domain stays allowed in case it moves results there.
+RESULT_HOSTS = {"bananaapi": ("tempfile.aiquickdraw.com", "bananaapi.io")}
 # The longest one paid request, its polls and its download may take, in seconds. Banana API works in the background.
-TIMEOUTS = {"bananaapi": 300}
+# Runware, Magnific and fal draw their newest models (GPT Image 2.6, Nano Banana 3, Magnific One at 2K) for longer.
+TIMEOUTS = {"bananaapi": 300, "runware": 300, "magnific": 300, "fal": 300}
 # Runware's error codes that may appear in a CloudError's text: names, never a reply's own words.
 RUNWARE_CODES = frozenset((
     "invalidApiKey", "insufficientCredits", "rejectedContent", "rejectedRequest", "serviceOverloaded",
     "inferenceRateLimitExceeded", "failedGeneration", "unavailableProvider", "timedOutTask",
 ))
+# Every request names the app. Banana API's front end (Cloudflare) refuses Python's own name with HTTP 403 and
+# "error code: 1010" before the API sees the request, whatever the key (live check, 2026-12-20).
+USER_AGENT = "Roodini"
 MAX_FILE = 32 * 1024 * 1024
 MAX_JSON = 48 * 1024 * 1024
 MAX_PIXELS = 32 * 1024 * 1024
@@ -122,7 +126,7 @@ class Client:
         cap = MAX_JSON if downloads is None else MAX_FILE
         if body is not None and len(body) > MAX_JSON:
             raise CloudError("Input exceeds the cloud size limit.")
-        request = urllib.request.Request(url, data=body, headers=headers or {})
+        request = urllib.request.Request(url, data=body, headers={**(headers or {}), "User-Agent": USER_AGENT})
         # A socket can block until the provider finishes rendering. Release the editor on
         # Cancel, without starting another request or handing a late response to a later job.
         timeout = self._remaining()
@@ -198,7 +202,8 @@ class Client:
 
         for name, text in fields.items():
             field(name, str(text).encode("utf-8"))
-        for name, (filename, blob, mime) in files.items():
+        # A dict of parts, or a list of (name, part) pairs where one name repeats (OpenAI's image[] for each picture).
+        for name, (filename, blob, mime) in files.items() if isinstance(files, dict) else files:
             if not re.fullmatch(r"[-a-zA-Z0-9_.]+", filename) or mime not in ("image/png", "image/jpeg", "image/webp"):
                 raise ValueError("Invalid file argument.")
             field(name, blob, f'; filename="{filename}"\r\nContent-Type: {mime}')

@@ -37,6 +37,7 @@ from roodini_photocraft import (  # noqa: E402
     generate,
     outcome,
 )
+from roodini_photocraft import cloud_models as cm  # noqa: E402
 from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
 from roodini_photocraft.cloud_menu import CloudMenu  # noqa: E402
 from roodini_photocraft.cloud_settings import PROVIDERS, SENDS, CloudSettings  # noqa: E402
@@ -47,13 +48,13 @@ from roodini.geometry import Rect  # noqa: E402
 
 KEY = "bn-unit-only-0123456789"
 BASE = "https://api.bananaapi.io/api/v1/nanobanana/"
-RESULT = "https://file.bananaapi.io/results/abc.png"
+RESULT = "https://tempfile.aiquickdraw.com/a5ed1d84/848ddb83ee767d54afb0d6a25afa4ec4.png"  # where live results were
 TASK = "task_7f3a"
 
 
-def png(color="#4182c8", size=(1376, 768)):
+def png(color="#4182c8", size=(1376, 768), kind="PNG"):
     out = io.BytesIO()
-    Image.new("RGB", size, color).save(out, "PNG")
+    Image.new("RGB", size, color).save(out, kind)
     return out.getvalue()
 
 
@@ -136,7 +137,9 @@ class Requests(Base):
         for read in reads:
             self.assertEqual((read.method, read.url, read.body), ("GET", BASE + "record-info?taskId=" + TASK, None))
             self.assertEqual(read.headers["Authorization"], "Bearer " + KEY)
-        self.assertEqual((download.method, download.url, download.headers), ("GET", RESULT, {}))  # never the key
+        # Never the key: only the app's name, which Banana API's front end needs (live check, 2026-12-20).
+        self.assertEqual((download.method, download.url, download.headers), ("GET", RESULT, {"User-agent": "Roodini"}))
+        self.assertEqual({c.headers["User-agent"] for c in self.wire.calls}, {"Roodini"})
         self.assertEqual(result.size, (1600, 900))
         self.assertAlmostEqual(client.cost[0], 0.04)
         self.assertEqual(client.cost[1], 8)
@@ -151,8 +154,9 @@ class Requests(Base):
                             ((800, 1000), "4:5"), ((768, 1365), "9:16"), ((1200, 800), "3:2"), ((900, 1200), "3:4"),
                             ((1000, 1500), "2:3"), ((1250, 1000), "5:4"), ((3000, 1000), "21:9")):
             self.assertEqual(cloud_banana.ratio(size), ratio, size)
-        self.assertEqual([cloud_banana.resolution(s) for s in ((1024, 1024), (1633, 918), (2048, 2048), (4096, 2304))],
-                         ["1K", "1K", "2K", "4K"])
+        sizes = ((1024, 1024), (1633, 918), (1250, 1250), (2100, 900), (1700, 1700), (2048, 2048), (4096, 2304),
+                 (8000, 8000))
+        self.assertEqual([cloud_banana.resolution(s) for s in sizes], ["1K", "1K", "1K", "2K", "2K", "2K", "2K", "2K"])
 
     def test_polls_slow_down_and_never_hammer(self):
         waits = []
@@ -203,12 +207,24 @@ class Requests(Base):
             self.render()
         self.assertEqual(len(self.wire.calls), 1)
 
-    def test_unconfirmed_models_stay_off(self):
-        self.assertEqual(set(cloud_images.MODEL_OPTIONS["bananaapi"]), {"generate-3"})
-        self.assertFalse(cloud_banana.OFFER_UNCONFIRMED)
-        with self.assertRaises(ValueError):
-            self.render(model="generate-pro")
-        self.assertEqual(self.wire.calls, [])
+    def test_the_other_models_take_the_same_body(self):
+        # Live check 2026-12-20: generate-2-1, generate-2 and generate-pro each took Nano Banana 3's body.
+        self.assertEqual(set(cloud_images.MODEL_OPTIONS["bananaapi"]),
+                         {"generate-3", "generate-2-1", "generate-2", "generate-pro", "generate-2-lite"})
+        self.assertEqual(cloud_images.MODELS[("bananaapi", "generate")], "Nano Banana 3")  # Automatic's choice
+        for endpoint in ("generate-2-1", "generate-2", "generate-pro"):
+            self.wire.calls.clear()
+            self.server.reads = 0
+            self.render(size=(1024, 1024), model=endpoint)
+            submit = self.wire.calls[0]
+            self.assertEqual(submit.url, BASE + endpoint)
+            self.assertEqual(submit.body, {"prompt": "a poster that says OPEN", "resolution": "1K",
+                                           "aspectRatio": "1:1", "outputFormat": "png"})
+        with patch.object(cloud_banana, "OFFER_UNCONFIRMED", False):
+            self.wire.calls.clear()
+            with self.assertRaises(ValueError):
+                cloud_banana.generate(self.client(), KEY, "words", (1024, 1024), "generate-pro")
+            self.assertEqual(self.wire.calls, [])
 
 
 class Errors(Base):
@@ -239,6 +255,20 @@ class Errors(Base):
         self.assertEqual(self.failed(submit={"code": 401, "msg": "Unauthorized"}, status=401),
                          "Banana API did not accept your key. Replace it in Cloud services. No other model was run.")
 
+    def test_its_front_end_refusing_the_connection_is_not_blamed_on_the_key(self):
+        # Reply shape from the live check of 2026-12-20 (call 9): HTTP 403, a text body.
+        self.server.submit = (403, b"error code: 1010")
+        with self.assertRaises(cloud_http.CloudError) as caught:
+            self.render()
+        line = outcome.cloud("Banana API", "Nano Banana 3", str(caught.exception)).args[0]
+        self.assertEqual(line, "Banana API refused the connection before it read your key. This can happen through "
+                               "a VPN or on some networks: turn the VPN off or try another network. No other model "
+                               "was run.")
+        self.assertNotIn("1010", line)
+        self.assertEqual(len(self.wire.calls), 1)  # a failed paid call is never repeated
+        # Other providers keep the general line.
+        self.assertIn("The key may not have access", outcome.cloud("fal.ai", "FLUX", str(caught.exception)).args[0])
+
     def test_an_undocumented_message_is_shown_plainly(self):
         line = self.failed(submit={"code": 402, "msg": "Insufficient credits, please top up"})
         self.assertEqual(line, 'Banana API answered: "Insufficient credits, please top up". No other model was run.')
@@ -265,6 +295,62 @@ class Errors(Base):
                          "Could not reach Banana API. Check the internet connection. No other model was run.")
 
 
+class Recorded(Base):
+    """Replies as Banana API sent them in the live check of 2026-12-20 (prompts shortened, nothing else changed)."""
+
+    TASK_ID = "927350f4e475e2589cd53d0a91f1afb0"
+    PARAMS = '{"aspectRatio":"16:9","outputFormat":"png","prompt":"a lighthouse","resolution":"1K"}'
+
+    def record(self, flag, response=None, complete=None):
+        return {"taskId": self.TASK_ID, "paramJson": self.PARAMS, "completeTime": complete, "response": response,
+                "successFlag": flag, "errorCode": None, "errorMessage": None, "operationType": "nano-banana-3_1k",
+                "createTime": "2026-12-21 05:51:01", "creditsConsumed": 4.0}
+
+    def test_a_whole_run_as_it_came(self):
+        done = {"originImageUrl": None, "resultImageUrl": RESULT, "resultImageUrls": [RESULT]}
+        reads = iter([self.record(0)] * 3 + [self.record(1, done, "2026-12-21 05:51:17")])
+
+        def answer(method, url, body):
+            if method == "POST":
+                return 200, {"code": 200, "msg": "success", "data": {"taskId": self.TASK_ID}}
+            if url.startswith(BASE + "record-info?"):
+                return 200, {"code": 200, "msg": "success", "data": next(reads)}
+            return 200, png(size=(1344, 756))
+
+        self.wire.answer = answer
+        result, client = self.render(size=(1344, 756))
+        self.assertEqual(result.size, (1344, 756))
+        self.assertEqual(client.cost, (0.02, 4.0))
+        self.assertEqual(cloud_jobs.cost_words(client.cost), " It cost $0.02 (4 credits).")
+        self.assertEqual(len(self.wire.calls), 6)  # submit, four reads, the download
+
+    def test_a_wrong_key_is_code_401_in_an_http_200_reply(self):
+        reply = {"code": 401, "msg": "Unauthorized \u2013 Authentication failed. Please check that your Authorization "
+                                     "and Content-Type headers are correctly set."}
+        self.assertEqual(Errors.failed(self, submit=reply), "Banana API did not accept your key. Replace it in Cloud "
+                                                             "services. No other model was run.")
+
+    def test_an_unknown_task_is_code_422_at_record_info(self):
+        self.wire.answer = lambda m, u, b: (
+            (200, {"code": 200, "msg": "success", "data": {"taskId": TASK}}) if m == "POST"
+            else (200, {"code": 422, "msg": "The record does not exist", "data": None}))
+        with self.assertRaises(cloud_http.CloudError) as caught:
+            self.render()
+        self.assertEqual(outcome.cloud("Banana API", "Nano Banana 3", str(caught.exception)).args[0],
+                         'Banana API answered: "The record does not exist". No other model was run.')
+
+    def test_a_result_elsewhere_than_the_live_host_is_refused(self):
+        self.assertIn("tempfile.aiquickdraw.com", cloud_http.RESULT_HOSTS["bananaapi"])
+        for link in ("https://aiquickdraw.com/x.png", "https://tempfile.aiquickdraw.com.evil.example/x.png"):
+            with self.subTest(link=link):
+                self.wire.calls.clear()
+                self.server.reads = 0
+                self.server.record = dict(self.server.record, response={"resultImageUrl": link})
+                with self.assertRaises(cloud_http.CloudError):
+                    self.render()
+                self.assertFalse(any(c.url == link for c in self.wire.calls))
+
+
 class NeverAPicture(unittest.TestCase):
     """Banana API takes input pictures only as public links, so it is never offered a picture task."""
 
@@ -278,7 +364,9 @@ class NeverAPicture(unittest.TestCase):
         self.assertEqual(cloud_route.options({"bananaapi"}, "generate", "a poster")[1], "bananaapi")
         self.assertNotIn("bananaapi", cloud_images.SENDS_PICTURES)
         rows = [r for r in cloud_catalog.builtin() if r["provider"] == "bananaapi"]
-        self.assertEqual([(r["id"], r["tasks"]) for r in rows], [("cloud:bananaapi:generate-3", ["generate"])])
+        self.assertEqual([(r["id"], r["tasks"]) for r in rows],
+                         [(f"cloud:bananaapi:{e}", ["generate"]) for e in cloud_banana.models()])
+        self.assertEqual(rows[0]["id"], "cloud:bananaapi:generate-3")
         self.assertEqual(SENDS["bananaapi"], "Sends only your prompt; never your picture.")
         self.assertEqual(PROVIDERS["bananaapi"], ("Banana API", "BANANAAPI_API_KEY"))
 
@@ -380,6 +468,9 @@ class Job(unittest.TestCase):
                              "providers": {"bananaapi": {"enabled": True}}})
         svc.state = JobState(state="running")
         svc.layers = []
+        # Nano Banana 3 is in the best-of list, so a Generate with references gets as far as the snapshot of the
+        # artist's references before the model's limit (none) refuses it.
+        svc.generate_references = Mock(snapshot=Mock(return_value=(Image.new("RGB", (32, 32), "#123456"),)))
         svc.app = self.app = Mock()
         self.app.paths.temp = profile
         self.app.settings = SimpleNamespace(remote_fibo=True, hidden_models=[], fibo_source="studio")
@@ -454,10 +545,154 @@ class Job(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.svc.start("fill", {"model": "cloud:bananaapi:generate-3", "prompt": "a lamp", "variations": 1,
                                     "seed": -1})
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "reference"):
             self.svc.start(generate.KIND, {"model": "cloud:bananaapi:generate-3", "prompt": "a lamp",
                                            "variations": 1, "seed": -1, "useReferences": True})
         self.assertEqual(self.wire.calls, [])
+
+
+LITE = "generate-2-lite"
+ALL = ("generate-3", "generate-2-1", "generate-2-lite", "generate-pro", "generate-2")
+
+
+class Lite(Base):
+    """Nano Banana 2 Lite, from its docs page (read 2026-12-20, docs.bananaapi.io/nanobanana-api/generate-image-2-lite):
+    the schema has prompt, imageUrls, aspectRatio and callBackUrl only, and "Outputs one 1K JPEG image per task". Its
+    submit reply is the same {code, message, data: {taskId}} as Nano Banana 3's; record-info is the shared one."""
+
+    def setUp(self):
+        super().setUp()
+        # Reply shape from the docs page above (submit) and the live record-info of generate-3 (2026-12-20); the
+        # picture is a JPEG, as the page says.
+        self.server.submit = (200, {"code": 200, "message": "success", "data": {"taskId": TASK}, "extra": 1})
+        self.server.record = {"successFlag": 1, "creditsConsumed": 4.0, "operationType": "nano-banana-2-lite",
+                              "response": {"resultImageUrl": RESULT, "resultImageUrls": [RESULT]}}
+        self.server.picture = png(size=(1024, 1024), kind="JPEG")
+
+    def test_only_the_words_and_the_shape_are_sent(self):
+        result, client = self.render(size=(1024, 1024), model=LITE)
+        submit, *reads, download = self.wire.calls
+        self.assertEqual((submit.method, submit.url), ("POST", BASE + LITE))
+        self.assertEqual(submit.headers["Authorization"], "Bearer " + KEY)
+        self.assertEqual(submit.body, {"prompt": "a poster that says OPEN", "aspectRatio": "1:1"})
+        self.assertEqual(len(reads), 3)
+        self.assertEqual((download.url, download.headers), (RESULT, {"User-agent": "Roodini"}))
+        self.assertEqual((result.size, result.mode), ((1024, 1024), "RGBA"))  # the JPEG, decoded
+        self.assertEqual(client.cost, (0.02, 4.0))
+        self.assertEqual(client.notes, [])
+
+    def test_a_large_canvas_gets_the_one_k_picture_enlarged_and_said(self):
+        self.server.picture = png(size=(1568, 672), kind="JPEG")
+        result, client = self.render(size=(2100, 900), model=LITE)
+        self.assertEqual(self.wire.calls[0].body, {"prompt": "a poster that says OPEN", "aspectRatio": "21:9"})
+        self.assertEqual(result.size, (2100, 900))
+        self.assertEqual(client.notes, ["Nano Banana 2 Lite draws about one megapixel only; Roodini enlarged the "
+                                        "result to 2100 × 900."])  # 2100 × 900 is 21:9 exactly: no shape note
+        self.assertEqual(cm.find("cloud:bananaapi:" + LITE).size.tier((2100, 900)), "1K")
+        self.assertEqual(cm.find("cloud:bananaapi:generate-3").size.tier((2100, 900)), "2K")
+
+    def test_the_body_of_every_model(self):
+        for endpoint in ALL:
+            with self.subTest(endpoint=endpoint):
+                body = cloud_banana.body(endpoint, "words", (1920, 1080))
+                if endpoint == LITE:
+                    self.assertEqual(body, {"prompt": "words", "aspectRatio": "16:9"})
+                else:
+                    self.assertEqual(body, {"prompt": "words", "resolution": "2K", "aspectRatio": "16:9",
+                                            "outputFormat": "png"})
+                self.assertNotIn("callBackUrl", body)
+                self.assertNotIn("imageUrls", body)
+
+    def test_it_fails_as_the_others_do(self):
+        self.server.record = {"successFlag": 3, "errorCode": 422, "errorMessage": "flagged as sensitive"}
+        with self.assertRaises(cloud_http.CloudError) as caught:
+            self.render(model=LITE)
+        self.assertEqual(outcome.cloud("Banana API", "Nano Banana 2 Lite", str(caught.exception)).args[0],
+                         "Banana API refused the prompt as sensitive. Change the words and try again. "
+                         "No other model was run.")
+        self.server.submit = (200, {"code": 401, "msg": "Unauthorized"})
+        with self.assertRaises(cloud_http.CloudError) as caught:
+            self.render(model=LITE)
+        self.assertEqual(outcome.cloud("Banana API", "Nano Banana 2 Lite", str(caught.exception)).args[0],
+                         "Banana API did not accept your key. Replace it in Cloud services. No other model was run.")
+
+    def test_hidden_with_the_switch_off_and_nothing_sent(self):
+        with patch.object(cloud_banana, "OFFER_UNCONFIRMED", False):
+            self.assertEqual(list(cloud_banana.models()), ["generate-3"])
+            self.assertIsNone(cm.find("cloud:bananaapi:" + LITE))
+            with self.assertRaises(ValueError):
+                cloud_banana.generate(self.client(), KEY, "words", (1024, 1024), LITE)
+        self.assertEqual(self.wire.calls, [])
+
+    def test_never_a_reference_or_a_picture(self):
+        model = cm.find("cloud:bananaapi:" + LITE)
+        client = Mock()
+        reference = Image.new("RGB", (64, 64), "#123456")
+        with self.assertRaises(ValueError):
+            cm.render(model, KEY, "generate", "x", (64, 64), None, None, client, references=(reference,))
+        for task in ("edit", "instruct", "remove", "outpaint"):
+            with self.subTest(task=task), self.assertRaises(ValueError):
+                cm.render(model, KEY, task, "x", (64, 64), Image.new("RGBA", (64, 64)), Image.new("L", (64, 64), 255),
+                          client)
+        self.assertEqual(client.mock_calls, [])
+
+
+class Catalog(unittest.TestCase):
+    """Every Banana API model as the catalog describes it: Generate only, no references, the best-of list."""
+
+    def rows(self):
+        return [m for m in cm.builtin() if m.provider == "bananaapi"]
+
+    def test_the_models_in_menu_order(self):
+        models = self.rows()
+        self.assertEqual([m.model for m in models], list(ALL))
+        self.assertEqual([m.name for m in models], ["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite",
+                                                     "Nano Banana Pro", "Nano Banana 2"])
+        for m in models:
+            with self.subTest(model=m.model):
+                self.assertEqual(m.tasks, ("generate",))
+                self.assertEqual((dict(m.references), m.max_references("generate")), ({}, 0))
+                self.assertFalse(m.sends_pictures)
+                self.assertEqual(m.mask, "white")
+                self.assertEqual((m.seed, m.negative, m.count), (False, False, False))
+                self.assertEqual(m.size.ratios, cloud_banana.RATIOS)
+                self.assertTrue(m.price.startswith("$"), m.price)
+        self.assertEqual([name for name, _ in models[2].size.tiers], ["1K"])
+        self.assertEqual([name for name, _ in models[0].size.tiers], ["1K", "2K"])
+        self.assertEqual(cm.automatic("bananaapi", "generate").model, "generate-3")  # Automatic unchanged
+
+    def test_only_nano_banana_3_is_in_the_best_of_list(self):
+        self.assertEqual({m.model: m.default_on for m in self.rows()},
+                         {"generate-3": ("generate",), "generate-2-1": (), "generate-2-lite": (), "generate-pro": (),
+                          "generate-2": ()})
+        with tempfile.TemporaryDirectory() as folder:
+            rows = {r["id"]: r for r in CloudMenu(folder).status()}
+            self.assertEqual(rows["cloud:bananaapi:generate-3"]["modes"], ["generate"])
+            for endpoint in ALL[1:]:
+                self.assertEqual(rows["cloud:bananaapi:" + endpoint]["modes"], [], endpoint)
+                self.assertTrue(rows["cloud:bananaapi:" + endpoint]["available"], endpoint)
+            with patch.dict(os.environ, {"BANANAAPI_API_KEY": KEY}):
+                settings = CloudSettings(folder)
+                settings.configure({"enabled": True, "providers": {"bananaapi": {"enabled": True}}})
+                self.assertEqual([c[0] for c in settings.choices("generate")], ["cloud:bananaapi:generate-3"])
+                settings.set_model("cloud:bananaapi:" + LITE, ["generate"])  # the artist adds Lite
+                self.assertEqual(sorted(c[0] for c in settings.choices("generate")),
+                                 ["cloud:bananaapi:generate-2-lite", "cloud:bananaapi:generate-3"])
+
+    def test_what_was_not_checked_live_is_said(self):
+        notes = {m.model: m.unconfirmed for m in self.rows()}
+        self.assertEqual(notes["generate-3"], "")
+        for endpoint in ("generate-2-1", "generate-2", "generate-pro"):
+            self.assertIn("1K at 1:1", notes[endpoint])
+        self.assertIn("Not called live yet", notes[LITE])
+
+    def test_rows_round_trip(self):
+        for row in cloud_catalog.builtin():
+            if row["provider"] == "bananaapi":
+                with self.subTest(id=row["id"]):
+                    self.assertEqual(cloud_catalog.validate(row), row)
+                    self.assertEqual(cloud_catalog.validate(dict(row, references={"generate": 4}, tasks=["edit"])),
+                                     row)
 
 
 if __name__ == "__main__":

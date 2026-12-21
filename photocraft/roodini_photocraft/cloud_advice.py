@@ -125,8 +125,14 @@ def generate(
     resolution="1K",
     output_format=None,
     supports_n=True,
+    references=(),
+    extra=None,
 ) -> Image.Image:
-    """Request one inline image at the nearest supported aspect ratio. The caller fits the final canvas."""
+    """Request one inline image at the nearest supported aspect ratio. The caller fits the final canvas.
+
+    ``references``: data URIs sent as ``input_references`` in this order (for an edit, the picture edited first).
+    ``extra``: fixed fields of the caller's own (``quality``, ``provider.options``), never a reply's. When the reply
+    says what it cost (``usage.cost``, US dollars), ``client.cost`` is set."""
     _check_key(key)
     width, height = size
     if not prompt.strip() or width <= 0 or height <= 0:
@@ -145,12 +151,22 @@ def generate(
         body["output_format"] = output_format
     if supports_n:
         body["n"] = 1
+    if references:
+        body["input_references"] = [{"type": "image_url", "image_url": {"url": url}} for url in references]
+    for name, value in (extra or {}).items():
+        if name in body:
+            raise ValueError("Invalid image request.")
+        body[name] = value
     response = client.json(
         _OPENROUTER + "/images",
         headers={"Authorization": "Bearer " + key},
         data=body,
     )
     if isinstance(response, dict) and not response.get("error"):
+        usage = response.get("usage")
+        cost = usage.get("cost") if isinstance(usage, dict) else None
+        if type(cost) in (int, float) and math.isfinite(cost) and 0 <= cost <= 100:
+            client.cost = (float(cost), None)
         images = response.get("data")
         if isinstance(images, list) and len(images) == 1 and isinstance(images[0], dict):
             raw = images[0].get("b64_json")

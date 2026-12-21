@@ -18,7 +18,7 @@ _PROFILES = {
     "fal": "Prompt rendering and localized inpainting of objects or backgrounds",
     "magnific": "Realistic photographs and rectangular canvas expansion",
     "openrouter": "Illustration, composition and image generation from a description",
-    "runware": "FLUX generation, masked edits, object removal and rectangular canvas expansion",
+    "runware": "FLUX generation, masked and whole-picture edits, object removal and rectangular canvas expansion",
     "bananaapi": "Image generation from a description, including lettering; never sent a picture",
 }
 # Expansion margins these providers take are a rectangle around the kept picture.
@@ -49,8 +49,19 @@ def local_models(shown):
     return models
 
 
+# Whole-picture instruction edits ("instruct"): the providers Automatic may send one to, best first. Nothing on the
+# artist's computers makes them, so there is no local choice among the candidates.
+INSTRUCT = ("openai", "fal", "runware")
+
+
+def least(task):
+    """How many candidates ``options`` must offer before Automatic asks anyone: a paid one beside the local choice,
+    or for a whole-picture edit, which has no local choice, one."""
+    return 1 if task == "instruct" else 2
+
+
 def options(keys, task, prompt, *, local=None, shape=(1024, 1024), rectangular=True):
-    candidates = {LOCAL: "Roodini's existing Automatic choice, no paid image call"}
+    candidates = {} if task == "instruct" else {LOCAL: "Roodini's existing Automatic choice, no paid image call"}
     for provider in keys:
         model = cloud_images.MODELS.get((provider, task))
         if provider == "openrouter" and task == "generate":
@@ -82,6 +93,9 @@ def options(keys, task, prompt, *, local=None, shape=(1024, 1024), rectangular=T
     elif task == "edit":
         order = ("fal", "openai") if _REPLACE.search(prompt) and len(prompt.split()) < 20 else ("openai", "fal")
         order += ("runware",)
+    elif task == "instruct":
+        order = INSTRUCT + tuple(sorted(set(candidates) - set(INSTRUCT)))
+        return candidates, next((p for p in order if p in candidates), LOCAL)
     else:
         return {LOCAL: candidates[LOCAL]}, LOCAL
     return candidates, next((p for p in order if p in candidates), LOCAL)

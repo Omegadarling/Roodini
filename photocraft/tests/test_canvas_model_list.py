@@ -12,7 +12,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from roodini_photocraft import canvas_widgets, cloud_catalog, cloud_settings
+from roodini_photocraft import canvas_widgets, cloud_catalog, cloud_models, cloud_settings
 
 
 class ModelListTests(unittest.TestCase):
@@ -124,7 +124,11 @@ class ModelListTests(unittest.TestCase):
         self.assertIs(listing.cells[0], cells[0])
         self.assertIsNot(listing.cells[index], cells[index])
         self.assertIn(index, self.visible(listing))
-        self.assertEqual(next(m["id"] for m in self.cloud.model_status()["models"] if m["added"]), rows[index]["id"])
+        # The artist's one added model, beside the other providers' best-of models (the refreshed OpenRouter list
+        # replaced OpenRouter's own).
+        added = {m["id"]: m["modes"] for m in self.cloud.model_status()["models"] if m["added"]}
+        best = {m.id: list(m.default_on) for m in cloud_models.builtin() if m.default_on and m.provider != "openrouter"}
+        self.assertEqual(added, {**best, rows[index]["id"]: ["generate"]})
         field.insert(0, "Image 37")
         self.resize(500, 600)
         self.assertEqual(field.get(), "Image 37")

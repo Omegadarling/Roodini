@@ -136,7 +136,8 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(self.client.image(prefix + b64).size, (24, 24))
         self.client.opener.open.return_value = io.BytesIO(out.getvalue())
         self.client.image("https://a.fal.media/test.png", hosts=("fal.media",))
-        self.assertEqual(self.client.opener.open.call_args.args[0].headers, {})
+        # A clean GET: no key or other header, only the app's name (cloud_http.USER_AGENT).
+        self.assertEqual(self.client.opener.open.call_args.args[0].headers, {"User-agent": "Roodini"})
         with self.assertRaises(cloud_http.CloudError):
             self.client.image("https://notfal.media/test.png", hosts=("fal.media",))
 

@@ -13,7 +13,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from roodini_photocraft import canvas_bar, canvas_cloud, canvas_widgets, cloud_catalog, cloud_settings
+from roodini_photocraft import canvas_bar, canvas_cloud, canvas_widgets, cloud_catalog, cloud_models, cloud_settings
 
 MODEL = "cloud:openai:gpt-image-2.5-flare"
 
@@ -81,7 +81,10 @@ class CloudModelTests(unittest.TestCase):
         self.assertEqual(row["modes"], ["generate", "remove", "outpaint"])
         self.find("Remove").invoke()
         self.find("Added (0)")
-        self.assertFalse(any(r["added"] for r in self.cloud.model_status()["models"]))
+        # Only the best-of models of every provider are left, in their best-of tools; OpenAI has none.
+        shown = {r["id"]: r["modes"] for r in self.cloud.model_status()["models"] if r["added"]}
+        self.assertEqual(shown, {m.id: list(m.default_on) for m in cloud_models.builtin() if m.default_on})
+        self.assertFalse(any(r.startswith("cloud:openai:") for r in shown))
         self.find("Cloud services").invoke()
         self.assertEqual(self.ws.side_key, "cloud")
         self.service.configure_cloud.assert_not_called()
@@ -238,7 +241,7 @@ class CloudModelTests(unittest.TestCase):
             self.assertEqual((seed.get(), avoid.get()), ("123", "fog"))
             guidance = next(w.master for w in self.widgets(tk.Label) if "Cloud models need" in w["text"])
             self.assertEqual(bool(guidance.winfo_manager()), model_id == MODEL)
-            self.assertEqual(bool(refs.winfo_manager()), model_id == "test")
+            self.assertTrue(refs.winfo_manager())  # GPT Image takes reference pictures (0.51), as the local model
 
     def test_cloud_guidance_and_reset_for_incompatible_local_controls(self):
         self.enable()
@@ -252,17 +255,73 @@ class CloudModelTests(unittest.TestCase):
         self.find("Done").invoke()
         self.ws.sync()
         self.assertEqual(str(self.find("Generate", main=True)["state"]), "normal")
-        self.assertEqual(str(self.find("Reference", main=True)["state"]), "disabled")
+        self.assertEqual(str(self.find("Reference", main=True)["state"]), "normal")  # GPT Image takes references
         self.service.start.assert_not_called()
 
-    def test_cloud_edit_blocks_attached_references_without_clearing_them(self):
+    def test_cloud_edit_sends_references_its_model_takes(self):
         self.enable()
         file = self.profile / "sample.png"
         Image.new("RGB", (12, 12), "red").save(file)
         self.service.references.add_files([file])
         self.ws.navigate("fill")
         self.select()
-        self.assertTrue(self.bar.go.disabled)
+        self.assertFalse(self.bar.go.disabled)
+        self.assertEqual(self.bar._reference_options({})[0], 15)  # GPT Image: 15 beside the picture
+        self.ws.drafts["fill"].set("green foliage")
         self.ws.submit()
-        self.service.start.assert_not_called()
+        params = self.service.start.call_args.args[1]
+        self.assertEqual((params["model"], params["useReferences"]), (MODEL, True))
         self.assertEqual(len(self.service.references.rows()), 1)
+
+    def test_cloud_edit_without_references_is_offered_run_without_them(self):
+        # A cloud model that takes none is treated as a local one: Run says it goes without them, Enter refuses.
+        self.enable()
+        file = self.profile / "sample.png"
+        Image.new("RGB", (12, 12), "red").save(file)
+        self.service.references.add_files([file])
+        facts = {"tasks": ["generate", "edit", "remove", "outpaint"], "name": "GPT Image", "provider": "openai",
+                 "references": {}, "takes_references": False}
+        with patch.object(self.cloud, "describe", return_value=facts):
+            self.ws.navigate("fill")
+            self.select()
+            self.assertFalse(self.bar.go.disabled)
+            self.ws.drafts["fill"].set("green foliage")
+            self.ws.submit()
+            self.service.start.assert_not_called()
+            self.find("Run without references", main=True)
+            self.ws.submit(skip_references=True)
+        params = self.service.start.call_args.args[1]
+        self.assertEqual(params["model"], MODEL)
+        self.assertNotIn("useReferences", params)
+        self.assertEqual(len(self.service.references.rows()), 1)
+
+    def labels(self):
+        return [w.cget("text") for w in self.widgets(tk.Label, main=True)]
+
+    def test_edit_whole_picture_with_a_model_that_makes_one(self):
+        # GPT Image changes a whole picture by an instruction (0.51): Edit offers it beside the selection.
+        self.enable()
+        self.ws.navigate("fill")
+        self.select()
+        self.assertIn("This changes only the selection", self.labels())
+        self.find("Whole picture", main=True).invoke()
+        self.ws.sync()
+        self.assertIn("This changes the whole picture", self.labels())
+        self.assertIn("Edit whole picture", self.labels())
+        self.ws.drafts["fill"].set("Make it night")
+        self.ws.submit()
+        self.assertIs(self.service.start.call_args.args[1]["wholePicture"], True)
+        self.find("Only the selection", main=True).invoke()
+        self.ws.sync()
+        self.service.start.reset_mock()
+        self.ws.submit()
+        self.assertNotIn("wholePicture", self.service.start.call_args.args[1])
+        # No selection: the whole picture, said in the title, and Run is on.
+        self.fixture.pc["selection"] = None
+        self.ws.sync()
+        self.assertIn("Edit whole picture", self.labels())
+        self.assertEqual(str(self.find("Run edit", main=True)["state"]), "normal")
+        self.service.start.reset_mock()
+        self.ws.submit()
+        params = self.service.start.call_args.args[1]
+        self.assertEqual((params["model"], params["wholePicture"]), (MODEL, True))

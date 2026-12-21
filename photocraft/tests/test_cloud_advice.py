@@ -184,3 +184,23 @@ class AdviceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 advice.generate(self.key, prompt, size, self.client)
         self.client.json.assert_not_called()
+
+    def test_image_request_with_references_options_and_cost(self):
+        # Reply shape from OpenRouter's image generation docs, 2026-12-20: usage.cost in US dollars; "created" ignored.
+        self.client.json.return_value = {"created": 1, "data": [{"b64_json": "YQ=="}], "usage": {"cost": 0.009}}
+        self.client.cost = None
+        urls = ["data:image/png;base64,QQ==", "data:image/png;base64,Qg=="]
+        advice.generate(self.key, "x", (512, 512), self.client, references=urls, extra={"quality": "high"})
+        data = self.client.json.call_args.kwargs["data"]
+        self.assertEqual(data["input_references"], [{"type": "image_url", "image_url": {"url": u}} for u in urls])
+        self.assertEqual(data["quality"], "high")
+        self.assertEqual(self.client.cost, (0.009, None))
+        for bad in ({"model": "other"}, {"prompt": "y"}):
+            with self.assertRaises(ValueError):
+                advice.generate(self.key, "x", (512, 512), self.client, extra=bad)
+        self.assertEqual(self.client.json.call_count, 1)
+        for cost in (-1, float("nan"), "0.1", True, 1e6):
+            self.client.cost = None
+            self.client.json.return_value = {"data": [{"b64_json": "YQ=="}], "usage": {"cost": cost}}
+            advice.generate(self.key, "x", (512, 512), self.client)
+            self.assertIsNone(self.client.cost)

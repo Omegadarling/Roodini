@@ -111,14 +111,24 @@ def submit(ws, margins=None, *, skip_references=False):
         if not request.new_image and whole_picture(ws, pc):
             params["wholePicture"] = True  # the layer fills the canvas, unmasked, whatever is selected (round 3 #26)
     elif mode == "fill":
-        if not pc.get("selection"):
+        from . import canvas_cloud
+
+        # No selection, or Whole picture chosen, with a model that changes the whole picture by an instruction: the
+        # picture and the words go, no selection (cloud_jobs.fill).
+        whole = canvas_cloud.whole_edit(bar, pc, prompt=prompt)
+        if canvas_cloud.wants_whole(bar, pc) and pc.get("selection") and not whole:
+            ws.notice(canvas_cloud.SELECTION_ONLY)
+            return
+        if not pc.get("selection") and not whole:
             ws.notice("Make a selection or Select All to edit the whole image.")
             return
+        if whole:
+            params["wholePicture"] = True
         # + More continues past the existing edit layers. Keep the original seed
         # in Advanced for a fresh run, and leave random seeds to the engine.
         if service.layers and params["seed"] >= 0:
             params["seed"] = (params["seed"] + len(service.layers)) % (1 << 32)
-        if manual or bar._reference_options(facts)[0]:
+        if bar._reference_options(facts)[0]:
             if service.reference_rows():
                 params["useReferences"] = True
         elif service.reference_rows():

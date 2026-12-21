@@ -6,59 +6,37 @@ from __future__ import annotations
 
 import re
 
-from PIL import Image, ImageOps
-
-from . import cloud_advice, cloud_http, cloud_images
+from . import cloud_http, cloud_images
+from . import cloud_models as cm
+from . import cloud_openrouter as router
 
 _ROUTER_URL = "https://openrouter.ai/api/v1/images/models"
 _ROUTER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}(?::free)?")
 _RATIO = re.compile(r"[1-9]\d?(?:\.\d{1,3})?:[1-9]\d?(?:\.\d{1,3})?", re.ASCII)
 _FORMATS = ("png", "jpeg", "webp")
 _RESOLUTIONS = ("1K", "768", "512", "1.5K", "2K")
-# These models all accept text-only prompts and the same 1K aspect ratios.
-_ROUTER_STARTERS = {
-    "google/gemini-nano-banana-3": "Nano Banana 3",
-    "google/gemini-nano-banana-2.1": "Nano Banana 2.1",
-    cloud_advice.IMAGE_MODEL: "Nano Banana 2 (Gemini 3.1 Flash Image)",
-    "google/gemini-3.1-flash-lite-image": "Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image)",
-}
+_ROUTER_STARTERS = router.STARTERS
 _INVALID = "Unsupported cloud model or capabilities."
 
 
-def _fixed(provider, model):
-    if provider == "openrouter":
-        name = _ROUTER_STARTERS[model]
-        return {
-            "id": "cloud:openrouter:" + model,
-            "provider": provider,
-            "name": name,
-            "tasks": ["generate"],
-            "ratios": list(cloud_advice.IMAGE_RATIOS),
-            "resolution": "1K",
-            "supports_n": True,
-        }
-    name, tasks = cloud_images.MODEL_OPTIONS[provider][model]
-    return {"id": f"cloud:{provider}:{model}", "provider": provider, "name": name, "tasks": list(tasks)}
-
-
 def builtin():
-    """Offline choices, independent of which models the user adds to their menus."""
-    catalogs = {**cloud_images.MODEL_OPTIONS, "openrouter": _ROUTER_STARTERS}
-    return [_fixed(provider, model) for provider, models in catalogs.items() for model in models]
+    """Offline choices, independent of which models the user adds to their menus: every model's catalog row."""
+    return [model.row() for model in cm.builtin()]
 
 
-def validate(row):
-    """Rebuild a JSON-safe choice. Never replay arbitrary catalog metadata as request options."""
+def describe(row):
+    """The model description for a catalog row. Never replay arbitrary catalog metadata as request options: a built-in
+    model is looked up by its id alone, and a model from OpenRouter's public list is rebuilt from the few fields its
+    Images endpoint takes, each checked."""
     if not isinstance(row, dict) or not isinstance(row.get("id"), str):
         raise ValueError(_INVALID)  # noqa: TRY004 - malformed rows are invalid catalog data
     parts = row["id"].split(":", 2)
     if len(parts) != 3 or parts[0] != "cloud" or row.get("provider") != parts[1]:
         raise ValueError(_INVALID)
     _, provider, model = parts
-    if model in cloud_images.MODEL_OPTIONS.get(provider, {}) or (
-        provider == "openrouter" and model in _ROUTER_STARTERS
-    ):
-        return _fixed(provider, model)
+    known = cm.find(row["id"])
+    if known is not None:
+        return known
 
     # Only OpenRouter's dedicated Images endpoint accepts dynamically discovered IDs.
     # IDs are JSON values, never interpolated into URLs or HTTP headers.
@@ -87,16 +65,12 @@ def validate(row):
         or not name.strip()
     ):
         name = model
-    return {
-        "id": row["id"],
-        "provider": provider,
-        "name": name.strip(),
-        "tasks": ["generate"],
-        "ratios": list(dict.fromkeys(ratios)),
-        "resolution": resolution,
-        "output_format": output,
-        "supports_n": supports_n,
-    }
+    return router.discovered(model, name.strip(), list(dict.fromkeys(ratios)), resolution, output, supports_n)
+
+
+def validate(row):
+    """Rebuild a JSON-safe choice (see ``describe``)."""
+    return describe(row).row()
 
 
 def _enum(params, key):
@@ -187,25 +161,6 @@ def discover(provider):
     return sorted(rows.values(), key=lambda row: (row["name"].casefold(), row["id"]))
 
 
-def render(row, key, task, prompt, size, image, mask, client):
+def render(row, key, task, prompt, size, image, mask, client, *, references=()):
     """Send only the requested model. The caller handles consent and final compositing."""
-    choice = validate(row)
-    if task not in choice["tasks"]:
-        raise ValueError("This model does not support the requested operation.")
-    model = choice["id"].split(":", 2)[2]
-    if choice["provider"] == "openrouter":
-        if image is not None or mask is not None:
-            raise ValueError("Text generation accepts a prompt only.")
-        result = cloud_advice.generate(
-            key,
-            prompt,
-            size,
-            client,
-            model=model,
-            ratios=choice["ratios"],
-            resolution=choice["resolution"],
-            output_format=choice.get("output_format"),
-            supports_n=choice["supports_n"],
-        )
-        return ImageOps.fit(result, size, Image.Resampling.LANCZOS)
-    return cloud_images.render(choice["provider"], key, task, prompt, size, image, mask, client, model=model)
+    return cm.render(describe(row), key, task, prompt, size, image, mask, client, references=references)

@@ -1,0 +1,2883 @@
+{
+ "automatic bananaapi generate": {
+  "calls": [
+   {
+    "body": {
+     "aspectRatio": "16:9",
+     "outputFormat": "png",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/generate-3"
+   },
+   {
+    "kind": "pause",
+    "seconds": 4
+   },
+   {
+    "body": null,
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/record-info?taskId=task-1"
+   },
+   {
+    "hosts": [
+     "tempfile.aiquickdraw.com",
+     "bananaapi.io"
+    ],
+    "kind": "image",
+    "value": "https://tempfile.aiquickdraw.com/r.png"
+   }
+  ],
+  "cost": [
+   0.02,
+   4
+  ],
+  "notes": [
+   "Banana API draws set shapes, so it drew 16:9; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic fal edit": {
+  "calls": [
+   {
+    "body": {
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1/fill"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic fal generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2-pro"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic fal outpaint": {
+  "calls": [
+   {
+    "body": {
+     "image_url": "sha:05be2375fac0d0483b80",
+     "mask_url": "sha:36025bcc9f09e01565cd",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1/fill"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic fal remove": {
+  "calls": [
+   {
+    "body": {
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1/fill"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic magnific generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "realism",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic magnific outpaint": {
+  "calls": [
+   {
+    "body": {
+     "bottom": 0,
+     "image": "sha:4738e00a97ae28d1d73e",
+     "left": 0,
+     "prompt": "A quiet harbour at dawn",
+     "right": 192,
+     "top": 0
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/image-expand/flux-pro"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic openai edit": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic openai generate": {
+  "calls": [
+   {
+    "body": {
+     "model": "gpt-image-2.5-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.openai.com/v1/images/generations"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic openai outpaint": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:8d7b257de1eda1d66cf8"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:50aff295b3fdd67d0065"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic openai remove": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic runware edit": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "inputs": {
+       "maskImage": "sha:479c1d046d6839b28d05",
+       "seedImage": "sha:eaab6ff2655aef0d2cb3"
+      },
+      "model": "runware:102@1",
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "strength": 1.0,
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware works in steps of 64 pixels, so it worked at 1472 \u00d7 704; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic runware generate": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "model": "runware:101@1",
+      "numberResults": 1,
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware works in steps of 64 pixels, so it drew 1472 \u00d7 704; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic runware outpaint": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "inputs": {
+       "seedImage": "sha:6849267867e3187750ef"
+      },
+      "model": "runware:102@1",
+      "outpaint": {
+       "bottom": 0,
+       "left": 0,
+       "right": 384,
+       "top": 0
+      },
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "strength": 0.9,
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware expands in steps of 64 pixels, so it drew 1472 \u00d7 704; Roodini cropped the result back to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "automatic runware remove": {
+  "calls": [
+   {
+    "body": [
+     {
+      "includeCost": true,
+      "inputs": {
+       "image": "sha:668230a9f59f81fb112f",
+       "mask": "sha:61659fd896c3ef1b5122"
+      },
+      "model": "bfl:flux@erase",
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "settings": {
+       "dilatePixels": 10
+      },
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001"
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:bananaapi:generate-2 generate": {
+  "calls": [
+   {
+    "body": {
+     "aspectRatio": "16:9",
+     "outputFormat": "png",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/generate-2"
+   },
+   {
+    "kind": "pause",
+    "seconds": 4
+   },
+   {
+    "body": null,
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/record-info?taskId=task-1"
+   },
+   {
+    "hosts": [
+     "tempfile.aiquickdraw.com",
+     "bananaapi.io"
+    ],
+    "kind": "image",
+    "value": "https://tempfile.aiquickdraw.com/r.png"
+   }
+  ],
+  "cost": [
+   0.02,
+   4
+  ],
+  "notes": [
+   "Banana API draws set shapes, so it drew 16:9; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:bananaapi:generate-2-1 generate": {
+  "calls": [
+   {
+    "body": {
+     "aspectRatio": "16:9",
+     "outputFormat": "png",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/generate-2-1"
+   },
+   {
+    "kind": "pause",
+    "seconds": 4
+   },
+   {
+    "body": null,
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/record-info?taskId=task-1"
+   },
+   {
+    "hosts": [
+     "tempfile.aiquickdraw.com",
+     "bananaapi.io"
+    ],
+    "kind": "image",
+    "value": "https://tempfile.aiquickdraw.com/r.png"
+   }
+  ],
+  "cost": [
+   0.02,
+   4
+  ],
+  "notes": [
+   "Banana API draws set shapes, so it drew 16:9; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:bananaapi:generate-3 generate": {
+  "calls": [
+   {
+    "body": {
+     "aspectRatio": "16:9",
+     "outputFormat": "png",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/generate-3"
+   },
+   {
+    "kind": "pause",
+    "seconds": 4
+   },
+   {
+    "body": null,
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/record-info?taskId=task-1"
+   },
+   {
+    "hosts": [
+     "tempfile.aiquickdraw.com",
+     "bananaapi.io"
+    ],
+    "kind": "image",
+    "value": "https://tempfile.aiquickdraw.com/r.png"
+   }
+  ],
+  "cost": [
+   0.02,
+   4
+  ],
+  "notes": [
+   "Banana API draws set shapes, so it drew 16:9; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:bananaapi:generate-pro generate": {
+  "calls": [
+   {
+    "body": {
+     "aspectRatio": "16:9",
+     "outputFormat": "png",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/generate-pro"
+   },
+   {
+    "kind": "pause",
+    "seconds": 4
+   },
+   {
+    "body": null,
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.bananaapi.io/api/v1/nanobanana/record-info?taskId=task-1"
+   },
+   {
+    "hosts": [
+     "tempfile.aiquickdraw.com",
+     "bananaapi.io"
+    ],
+    "kind": "image",
+    "value": "https://tempfile.aiquickdraw.com/r.png"
+   }
+  ],
+  "cost": [
+   0.02,
+   4
+  ],
+  "notes": [
+   "Banana API draws set shapes, so it drew 16:9; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-2 generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-2-flex generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2-flex"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-2-max generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2-max"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-2-pro generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2-pro"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-2/klein/4b generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2/klein/4b"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-2/klein/9b generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-2/klein/9b"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-lora/inpainting edit": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-lora/inpainting"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-lora/inpainting outpaint": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "image_url": "sha:05be2375fac0d0483b80",
+     "mask_url": "sha:36025bcc9f09e01565cd",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-lora/inpainting"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-lora/inpainting remove": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-lora/inpainting"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-pro/v1.1 generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1.1"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-pro/v1/fill edit": {
+  "calls": [
+   {
+    "body": {
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1/fill"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-pro/v1/fill outpaint": {
+  "calls": [
+   {
+    "body": {
+     "image_url": "sha:05be2375fac0d0483b80",
+     "mask_url": "sha:36025bcc9f09e01565cd",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1/fill"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux-pro/v1/fill remove": {
+  "calls": [
+   {
+    "body": {
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux-pro/v1/fill"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux/dev generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux/dev"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/flux/schnell generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/flux/schnell"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/qwen-image generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/qwen-image"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/qwen-image-2512 generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/qwen-image-2512"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/qwen-image-edit/inpaint edit": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/qwen-image-edit/inpaint"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/qwen-image-edit/inpaint outpaint": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "image_url": "sha:05be2375fac0d0483b80",
+     "mask_url": "sha:36025bcc9f09e01565cd",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/qwen-image-edit/inpaint"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/qwen-image-edit/inpaint remove": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "image_url": "sha:668230a9f59f81fb112f",
+     "mask_url": "sha:61659fd896c3ef1b5122",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/qwen-image-edit/inpaint"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/z-image/base generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/z-image/base"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:fal:fal-ai/z-image/turbo generate": {
+  "calls": [
+   {
+    "body": {
+     "image_size": {
+      "height": 720,
+      "width": 1456
+     },
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "sync_mode": true
+    },
+    "headers": {
+     "Authorization": "Key offline-wire-key",
+     "X-Fal-Store-IO": "0"
+    },
+    "kind": "json",
+    "url": "https://fal.run/fal-ai/z-image/turbo"
+   },
+   {
+    "hosts": [
+     "fal.media"
+    ],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:image-expand/flux-pro outpaint": {
+  "calls": [
+   {
+    "body": {
+     "bottom": 0,
+     "image": "sha:4738e00a97ae28d1d73e",
+     "left": 0,
+     "prompt": "A quiet harbour at dawn",
+     "right": 192,
+     "top": 0
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/image-expand/flux-pro"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:mystic/editorial_portraits generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "editorial_portraits",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:mystic/flexible generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "flexible",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:mystic/fluid generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "fluid",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:mystic/realism generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "realism",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:mystic/super_real generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "super_real",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:magnific:mystic/zen generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "horizontal_2_1",
+     "model": "zen",
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1k"
+    },
+    "headers": {
+     "x-magnific-api-key": "offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.magnific.com/v1/ai/mystic"
+   },
+   {
+    "hosts": [
+     "cdn-magnific.freepik.com",
+     "ai-statics.freepik.com",
+     "ai-statics.magnific.com"
+    ],
+    "kind": "image",
+    "value": "https://ai-statics.magnific.com/result.png"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2 edit": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2 generate": {
+  "calls": [
+   {
+    "body": {
+     "model": "gpt-image-2",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.openai.com/v1/images/generations"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2 outpaint": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:8d7b257de1eda1d66cf8"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:50aff295b3fdd67d0065"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2 remove": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-flare edit": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-flare generate": {
+  "calls": [
+   {
+    "body": {
+     "model": "gpt-image-2.5-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.openai.com/v1/images/generations"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-flare outpaint": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:8d7b257de1eda1d66cf8"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:50aff295b3fdd67d0065"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-flare remove": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-sunburst edit": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-sunburst generate": {
+  "calls": [
+   {
+    "body": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.openai.com/v1/images/generations"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-sunburst outpaint": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:8d7b257de1eda1d66cf8"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:50aff295b3fdd67d0065"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.5-sunburst remove": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.5-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-flare edit": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.6-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-flare generate": {
+  "calls": [
+   {
+    "body": {
+     "model": "gpt-image-2.6-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.openai.com/v1/images/generations"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-flare outpaint": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.6-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:8d7b257de1eda1d66cf8"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:50aff295b3fdd67d0065"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-flare remove": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.6-flare",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-sunburst edit": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.6-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-sunburst generate": {
+  "calls": [
+   {
+    "body": {
+     "model": "gpt-image-2.6-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.openai.com/v1/images/generations"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-sunburst outpaint": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.6-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:8d7b257de1eda1d66cf8"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:50aff295b3fdd67d0065"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openai:gpt-image-2.6-sunburst remove": {
+  "calls": [
+   {
+    "fields": {
+     "model": "gpt-image-2.6-sunburst",
+     "output_format": "png",
+     "prompt": "A quiet harbour at dawn",
+     "quality": "medium",
+     "size": "1456x720"
+    },
+    "files": [
+     [
+      "image[]",
+      "canvas.png",
+      "image/png",
+      "sha:4c796b68a41d40fb4777"
+     ],
+     [
+      "mask",
+      "mask.png",
+      "image/png",
+      "sha:67153f41c49839fd24fa"
+     ]
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "multipart",
+    "url": "https://api.openai.com/v1/images/edits"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openrouter:google/gemini-3.1-flash-image generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "16:9",
+     "model": "google/gemini-3.1-flash-image",
+     "n": 1,
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K",
+     "response_format": "b64_json"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://openrouter.ai/api/v1/images"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openrouter:google/gemini-3.1-flash-lite-image generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "16:9",
+     "model": "google/gemini-3.1-flash-lite-image",
+     "n": 1,
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K",
+     "response_format": "b64_json"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://openrouter.ai/api/v1/images"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openrouter:google/gemini-nano-banana-2.1 generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "16:9",
+     "model": "google/gemini-nano-banana-2.1",
+     "n": 1,
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K",
+     "response_format": "b64_json"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://openrouter.ai/api/v1/images"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:openrouter:google/gemini-nano-banana-3 generate": {
+  "calls": [
+   {
+    "body": {
+     "aspect_ratio": "16:9",
+     "model": "google/gemini-nano-banana-3",
+     "n": 1,
+     "prompt": "A quiet harbour at dawn",
+     "resolution": "1K",
+     "response_format": "b64_json"
+    },
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://openrouter.ai/api/v1/images"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": null,
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:runware:bfl:flux@3-image-klein generate": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "model": "bfl:flux@3-image-klein",
+      "numberResults": 1,
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware works in steps of 64 pixels, so it drew 1472 \u00d7 704; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:runware:bfl:flux@erase remove": {
+  "calls": [
+   {
+    "body": [
+     {
+      "includeCost": true,
+      "inputs": {
+       "image": "sha:668230a9f59f81fb112f",
+       "mask": "sha:61659fd896c3ef1b5122"
+      },
+      "model": "bfl:flux@erase",
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "settings": {
+       "dilatePixels": 10
+      },
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001"
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:runware:runware:101@1 generate": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "model": "runware:101@1",
+      "numberResults": 1,
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware works in steps of 64 pixels, so it drew 1472 \u00d7 704; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:runware:runware:102@1 edit": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "inputs": {
+       "maskImage": "sha:479c1d046d6839b28d05",
+       "seedImage": "sha:eaab6ff2655aef0d2cb3"
+      },
+      "model": "runware:102@1",
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "strength": 1.0,
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware works in steps of 64 pixels, so it worked at 1472 \u00d7 704; Roodini fitted the result to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ },
+ "cloud:runware:runware:102@1 outpaint": {
+  "calls": [
+   {
+    "body": [
+     {
+      "height": 704,
+      "includeCost": true,
+      "inputs": {
+       "seedImage": "sha:6849267867e3187750ef"
+      },
+      "model": "runware:102@1",
+      "outpaint": {
+       "bottom": 0,
+       "left": 0,
+       "right": 384,
+       "top": 0
+      },
+      "outputFormat": "PNG",
+      "outputType": "base64Data",
+      "positivePrompt": "A quiet harbour at dawn",
+      "strength": 0.9,
+      "taskType": "imageInference",
+      "taskUUID": "00000000-0000-0000-0000-000000000001",
+      "width": 1472
+     }
+    ],
+    "headers": {
+     "Authorization": "Bearer offline-wire-key"
+    },
+    "kind": "json",
+    "url": "https://api.runware.ai/v1"
+   },
+   {
+    "hosts": [],
+    "kind": "image",
+    "value": "inline"
+   }
+  ],
+  "cost": [
+   0.004,
+   null
+  ],
+  "notes": [
+   "Runware expands in steps of 64 pixels, so it drew 1472 \u00d7 704; Roodini cropped the result back to 832 \u00d7 416."
+  ],
+  "result": [
+   832,
+   416
+  ]
+ }
+}

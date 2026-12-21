@@ -26,6 +26,11 @@ _REMOVE = (
     "Remove the selected object completely. Continue the surrounding background, structure, light and "
     "texture naturally. Do not replace it with another object. Preserve everything outside the mask."
 )
+# Edit with no selection, or with Whole picture chosen, where Automatic has no paid service that changes a whole
+# picture: nothing on the artist's computers makes one.
+NO_WHOLE = ("Automatic has no paid service that changes the whole picture. Make a selection, or choose a cloud model "
+            "that changes the whole picture.")
+REFERENCES_CHANGED = "The references changed. Add a reference or refresh the list."
 
 
 def _shape_ok(size):
@@ -53,8 +58,7 @@ def manual_id(params):
 def _manual_controls(params):
     if type(params.get("variations", 1)) is not int or params.get("variations", 1) != 1:
         raise ValueError("Choose one result for a cloud model you picked.")
-    if params.get("useReferences") or params.get("_reference_images"):
-        raise ValueError("Remove the reference images or choose a model that supports them.")
+    # Reference pictures go only to a model that takes that many (check_references, and again before sending).
     if params.get("generation_settings"):
         raise ValueError("Local generation settings cannot be applied to cloud models.")
     if params.get("seed", -1) != -1 or str(params.get("negative", "")).strip() or params.get("strength") not in (None, 1.0):
@@ -78,15 +82,19 @@ def prepare_manual(svc, kind, params):
         params["prompt"] = params.get("prompt", "").strip() or "outpaint"
         kind = "fill"
     request = get_request(params)
+    whole = check_whole(svc, kind, params, manual=True)
     if params.get("remove"):
         params["removal"] = model
         task = "remove"
     elif kind == generate.KIND:
         task = "generate"
+    elif request and request.margins:
+        task = "outpaint"
     else:
-        task = "outpaint" if request and request.margins else "edit"
+        task = "instruct" if whole else "edit"
     if task != "remove" and not params.get("prompt", "").strip():
         raise ValueError("Describe the picture or change you want.")
+    pictures = task != "generate" or params.get("useReferences") is True
     # Edit may actually be outpainting an empty border. Recheck the exact task after reading the selection.
     if task == "edit":
         try:
@@ -94,9 +102,48 @@ def prepare_manual(svc, kind, params):
         except ValueError:
             svc.cloud.manual(model, "outpaint")
     else:
-        svc.cloud.manual(model, task)
+        svc.cloud.manual(model, task, pictures=pictures)
     params["model"] = model
+    params["_cloud_task"] = task
     return kind
+
+
+def check_whole(svc, kind, params, *, manual):
+    """Whether this Edit changes the whole picture by an instruction (``wholePicture``, sent for Edit with no
+    selection or with Whole picture chosen), refusing it where nothing can: a removal, an Expand, a local model, or
+    Automatic's + More (which stays on the artist's computers)."""
+    from .canvas_work import get_request
+    from .edit_plan import AUTO_EDIT
+
+    whole = params.get("wholePicture", False)
+    if type(whole) is not bool:
+        raise ValueError("Whole picture must be on or off.")
+    if not whole or kind == generate.KIND:
+        return False
+    request = get_request(params)
+    if kind != "fill" or params.get("remove") or (request and request.margins):
+        raise ValueError("Only Edit changes the whole picture by an instruction.")
+    if not manual and (params.get("model") != AUTO_EDIT or getattr(svc, "layers", None)):
+        raise ValueError("Make a selection to edit with this model.")
+    return True
+
+
+def check_references(svc, kind, params):
+    """After the service froze the reference pictures: a cloud model is sent them only when it takes that many for
+    its task, and only with the switch that allows sending pictures (CloudSettings.manual). Over its limit the run
+    is refused with the limit said; the Edit card offers Run without references, as for a local model."""
+    from . import cloud_models
+
+    references = params.get("_reference_images") or ()
+    if params.get("useReferences") and not references:
+        raise ValueError(REFERENCES_CHANGED)
+    if not references:
+        return
+    task = params.get("_cloud_task", "")
+    row = svc.cloud.manual(manual_id(params), task, pictures=True)
+    limit = (row.get("references") or {}).get(task, 0)
+    if len(references) > limit:
+        raise ValueError(cloud_models.references_words(limit))
 
 
 def _ready(service, p, seed, variations, *, images):
@@ -115,7 +162,7 @@ def _ready(service, p, seed, variations, *, images):
             raise ValueError("Enable the cloud provider and add its key.")
         return _ManualSession(service, revision, keys, model)
     if config is None or not cloud_route.eligible(p, seed, variations):
-        return None
+        return None  # Automatic sends no reference pictures: it stays on the artist's computers with them
     # Automatic's own switch covers the renderer and the text advisor: with it off nothing leaves this computer.
     revision, keys = config.snapshot(images, automatic=True)
     if not keys or (images and not set(keys).intersection(cloud_images.SENDS_PICTURES)):
@@ -143,6 +190,8 @@ def automatic_providers(keys, task, prompt, size=None, *, share=None, local=None
             tasks.append("edit")
         if edge:
             tasks.append("outpaint")
+    elif task == "instruct" and prompt:
+        tasks = ["instruct"]
     advisor = next((name for name in cloud_advice.ADVISORS if name in keys), None)
     used = []
     for job in tasks:
@@ -151,13 +200,20 @@ def automatic_providers(keys, task, prompt, size=None, *, share=None, local=None
         for rectangular in (True, False) if job == "outpaint" else (True,):
             options, choice = cloud_route.options(keys, job, prompt, local=nearby, shape=size or (1024, 1024),
                                                   rectangular=rectangular)
-            if len(options) < 2:
+            if len(options) < cloud_route.least(job):
                 continue  # _Session.attempt asks no one
-            asked = advisor and job != "remove" and (job != "outpaint" or outpaint.described(prompt))
+            asked = _advised(advisor, job, prompt, options)
             for name in [advisor, *options] if asked else [choice]:
                 if name in PROVIDERS and name not in used:
                     used.append(name)
     return tuple(used)
+
+
+def _advised(advisor, task, prompt, options):
+    """Whether Automatic asks its text advisor: never for a removal, which has no words of the artist's, nor for an
+    Expand with no description, nor where there is only one candidate."""
+    return bool(advisor and task != "remove" and (task != "outpaint" or outpaint.described(prompt))
+                and len(options) > 1)
 
 
 def cost_words(cost):
@@ -203,11 +259,14 @@ class _Session:
         self.cost = getattr(client, "cost", None)
         self.notes = list(getattr(client, "notes", ()) or ())
 
-    def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True):
-        """At most one advisor and one renderer. A failed paid call never triggers another paid route."""
+    def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True, references=()):
+        """At most one advisor and one renderer. A failed paid call never triggers another paid route. Automatic
+        sends no reference pictures (``_ready``)."""
         svc = self.service
+        if references:
+            return None
         options, choice = cloud_route.options(self.keys, task, prompt, local=local, shape=size, rectangular=rectangular)
-        if len(options) < 2:
+        if len(options) < cloud_route.least(task):
             return None
         advisor = next((name for name in cloud_advice.ADVISORS if name in self.keys), None)
         svc._check_document()
@@ -215,7 +274,7 @@ class _Session:
         try:
             self.check()
             # Removal has no artist prompt. Do not send a generic description for a paid opinion.
-            if advisor and task != "remove" and (task != "outpaint" or outpaint.described(prompt)):
+            if _advised(advisor, task, prompt, options):
                 choice = cloud_advice.advise(
                     advisor, self.keys[advisor], task, prompt, options, choice, self._client(advisor, advice=True)
                 )
@@ -281,15 +340,19 @@ class _ManualSession(_Session):
         super().__init__(service, revision, keys)
         self.model = model
 
-    def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True):
-        from . import cloud_catalog
+    def attempt(self, task, prompt, size, *, local=None, image=None, mask=None, rectangular=True, references=()):
+        from . import cloud_catalog, cloud_models
 
         svc = self.service
         self.check()
-        row = svc.cloud.manual(self.model, task)
+        references = tuple(references or ())
+        row = svc.cloud.manual(self.model, task, pictures=task != "generate" or bool(references))
         provider = row["provider"]
         if row["id"] != self.model or task not in row["tasks"] or provider not in self.keys:
             raise ValueError("Check the selected cloud model, provider and key in Manage models.")
+        limit = (row.get("references") or {}).get(task, 0)
+        if len(references) > limit:
+            raise ValueError(cloud_models.references_words(limit))
         if provider != "openrouter" and max(size) > 3 * min(size):
             raise ValueError("This cloud model supports aspect ratios up to 3:1.")
         if provider in ("magnific", "runware") and task == "outpaint" and not rectangular:
@@ -300,7 +363,8 @@ class _ManualSession(_Session):
         why = ""
         try:
             words = outpaint.instruction(prompt) if task == "outpaint" else prompt
-            result = cloud_catalog.render(row, self.keys[provider], task, words, size, image, mask, client)
+            extra = {"references": references} if references else {}
+            result = cloud_catalog.render(row, self.keys[provider], task, words, size, image, mask, client, **extra)
             self._kept(client)
             if result.size != size or result.convert("RGBA").getchannel("A").getextrema()[1] == 0:
                 raise ValueError("Invalid cloud image.")
@@ -329,8 +393,10 @@ class _ManualSession(_Session):
 
 
 def generation(svc, app, image, p, seed, variations):
-    """Return (completed, local model). A text-only request never exports visible document pixels."""
-    session = _ready(svc, p, seed, variations, images=False)
+    """Return (completed, local model). A text-only request never exports visible document pixels; reference
+    pictures go only to a model picked by hand, with the switch that allows sending pictures."""
+    references = tuple(p.get("_reference_images") or ())
+    session = _ready(svc, p, seed, variations, images=bool(references))
     if session is None:
         return False, generate.AUTO
     bridge = svc.bridge
@@ -364,7 +430,8 @@ def generation(svc, app, image, p, seed, variations):
             local = cloud_route.local_models(shown)
         except Exception:  # noqa: BLE001 - inventory may be temporarily unavailable
             local = {}
-    decision = session.attempt("generate", str(p["prompt"]), size, local=local)
+    decision = session.attempt("generate", str(p["prompt"]), size, local=local,
+                               **({"references": references} if references else {}))
     if decision is None or isinstance(decision, str):
         return False, decision or generate.AUTO
     result, name, model = decision
@@ -414,12 +481,20 @@ def _bad_expansion(result, source, found):
 
 
 def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
-    """Preserve the exact edit or widened removal mask. Only Automatic permits local fallback."""
+    """Preserve the exact edit or widened removal mask. Only Automatic permits local fallback. A whole-picture edit
+    (``wholePicture``) sends the picture and the words, no selection, and its result covers the whole picture; with
+    Automatic it goes only to a provider that makes one, and there is no local fallback (``NO_WHOLE``)."""
+    whole = p.get("wholePicture") is True and not removing and frame is None
+    references = tuple(p.get("_reference_images") or ()) if not removing else ()
     session = _ready(svc, p, seed, variations, images=True)
     if session is None:
+        if whole:
+            raise RuntimeError(NO_WHOLE)
         return None
     manual = isinstance(session, _ManualSession)
     source, mask = frame if frame is not None else svc.bridge._snapshot(image)
+    if whole and source is not None:
+        mask = Image.new("L", source.size, 255)  # the result covers the whole picture, as the layer's mask says
     if mask is None or not mask.getbbox() or not _shape_ok(source.size) or mask.size != source.size:
         if manual:
             raise ValueError("Check the selection and canvas size. Cloud jobs support up to 20 MP and 8192 pixels per side.")
@@ -427,10 +502,10 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
     area = sum(level * n for level, n in enumerate(mask.histogram())) / (255 * source.width * source.height)
     prompt = _REMOVE if removing else str(p.get("prompt", "")).strip()
     if not prompt:
-        if manual:
+        if manual or whole:
             raise ValueError("Describe what you want to change.")
         return None
-    found = None if removing else outpaint.find(source, mask)
+    found = None if removing or whole else outpaint.find(source, mask)
     if frame is not None and not found:
         raise ValueError("Could not locate the empty margins. Try extending a larger area.")
     rectangular = False
@@ -438,6 +513,8 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
         if not manual and not _REMOVAL[0] <= area < _REMOVAL[1]:
             return None
         task = "remove"
+    elif whole:
+        task = "instruct"
     elif found:
         if found.spare or not found.bands:
             if manual:
@@ -457,14 +534,22 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
             return None
         task = "edit"
     app._check_image(image)
-    choice = session.attempt(task, prompt, source.size, image=source, mask=mask, rectangular=rectangular)
+    extra = {"references": references} if references and task in ("edit", "instruct") else {}
+    if references and not extra and manual:
+        raise ValueError("This model takes no reference pictures for this operation. Remove them or change models.")
+    choice = session.attempt(task, prompt, source.size, image=source, mask=None if whole else mask,
+                             rectangular=rectangular, **extra)
     if choice is None:
+        if whole:
+            raise RuntimeError(NO_WHOLE)
         return None
     result, name, model = choice
     left, top, right, bottom = box = mask.getbbox()
     pixels = result.crop(box).convert("RGBA")
     change = ImageChops.difference(pixels.convert("RGB"), source.crop(box).convert("RGB")).convert("L")
     if not ImageChops.multiply(change, mask.crop(box)).getbbox() or (found and _bad_expansion(result, source, found)):
+        if whole:
+            raise RuntimeError(f"{name} returned the picture unchanged. No other model was run.")
         if manual:
             raise RuntimeError(f"{name} left the selected area unfilled. No other model was run.")
         svc._notice("The cloud result left the selection unfilled. Automatic runs on your computer instead.")
@@ -473,7 +558,7 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
     label = f"{name} · {model} · paid" if manual else f"Made by {name} · paid"
     layer = PCLayer(
         None,
-        f"{task.capitalize()} ({name})",
+        f"{'Edit' if task == 'instruct' else task.capitalize()} ({name})",
         Rect(left, top, right - left, bottom - top),
         pixels.tobytes(),
         mask_kind="pixels",

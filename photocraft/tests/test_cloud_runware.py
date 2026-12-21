@@ -35,11 +35,13 @@ from roodini_photocraft import (  # noqa: E402
     cloud_http,
     cloud_images,
     cloud_jobs,
+    cloud_menu,
     cloud_route,
     cloud_runware,
     generate,
     outcome,
 )
+from roodini_photocraft import cloud_models as cm  # noqa: E402
 from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
 from roodini_photocraft.cloud_settings import PROVIDERS, SENDS, CloudSettings  # noqa: E402
 from roodini_photocraft.service import AUTO_EDIT, AUTO_REMOVAL, JobState, Service  # noqa: E402
@@ -174,7 +176,8 @@ class RequestBodies(Base):
         task = self.task()
         self.assertEqual(set(task), {"taskType", "taskUUID", "model", "positivePrompt", "width", "height", "strength",
                                      "inputs", "includeCost", "outputType", "outputFormat"})
-        self.assertEqual((task["model"], task["strength"], task["outputType"]), ("runware:102@1", 0.8, "base64Data"))
+        # 1.0, not the docs' 0.8: at 0.8 the live check drew only a faint ghost of what was asked inside the mask.
+        self.assertEqual((task["model"], task["strength"], task["outputType"]), ("runware:102@1", 1.0, "base64Data"))
         self.assertEqual((task["width"] % 64, task["height"] % 64), (0, 0))
         self.assertEqual(set(task["inputs"]), {"seedImage", "maskImage"})
         seed, mask = decoded(task["inputs"]["seedImage"]), decoded(task["inputs"]["maskImage"])
@@ -353,6 +356,140 @@ class Polling(Base):
         self.assertEqual(sum(c.body[0]["taskType"] == "imageInference" for c in self.wire.calls), 1)
 
 
+class Recorded(Base):
+    """Replies as Runware sent them in the live check of 2026-12-20 (pictures replaced, nothing else changed)."""
+
+    def test_a_finished_task_has_no_status_field(self):
+        def answer(method, url, body):
+            task = body[0]
+            return 200, {"data": [{"taskType": "imageInference", "imageUUID": "acc15a23-351b-4b68-b561-f3266aeca5f3",
+                                   "taskUUID": task["taskUUID"], "cost": 0.00377, "seed": 731401474,
+                                   "imageBase64Data": b64("green", (task["width"], task["height"]))}]}
+
+        self.answer = answer
+        result, client = self.render("generate", size=(1024, 768))
+        self.assertEqual(result.size, (1024, 768))
+        self.assertEqual(client.cost, (0.00377, None))
+        self.assertEqual(cloud_jobs.cost_words(client.cost), " It cost $0.0038.")
+        self.assertEqual(len(self.wire.calls), 1)
+
+    def test_get_response_answers_processing_in_its_own_name(self):
+        # Asked about a task, getResponse answered with its own taskType while the picture was not there for it.
+        replies = []
+
+        def answer(method, url, body):
+            task = body[0]
+            if task["taskType"] == "imageInference":
+                replies.append(task["taskUUID"])
+                return 200, {"data": [{"taskType": "imageInference", "taskUUID": task["taskUUID"],
+                                       "status": "processing"}]}
+            if len(self.wire.calls) < 3:
+                return 200, {"data": [{"taskUUID": replies[0], "taskType": "getResponse", "status": "processing"}]}
+            return 200, {"data": [{"taskType": "imageInference", "taskUUID": replies[0], "status": "success",
+                                   "imageBase64Data": b64("green", (1152, 896)), "cost": 0.0045}]}
+
+        self.answer = answer
+        result, client = self.render("generate", size=(1024, 768))
+        self.assertEqual([c.body[0]["taskType"] for c in self.wire.calls],
+                         ["imageInference", "getResponse", "getResponse"])
+        self.assertEqual(client.cost, (0.0045, None))
+        self.assertEqual(result.size, (1024, 768))
+
+    def test_a_wrong_key(self):
+        error = {"code": "invalidApiKey", "message": "Invalid API key. Get one at https://my.runware.ai/signup",
+                 "parameter": "apiKey", "type": "string", "taskType": "authentication",
+                 "connectionDetails": "(rest call)", "taskUUID": "N/A"}
+        self.answer = lambda m, u, body: (401, {"errors": [error]})
+        with self.assertRaises(cloud_http.CloudError) as caught:
+            self.render("generate", size=(512, 512))
+        self.assertEqual(str(caught.exception), "Provider returned HTTP 401 (invalidApiKey).")
+        self.assertEqual(outcome.cloud("Runware", "FLUX.1 Dev", str(caught.exception)).args[0],
+                         "Runware did not accept your key. Replace it in Cloud services. No other model was run.")
+
+    def test_remove_comes_back_at_the_size_it_was_sent(self):
+        # FLUX Erase answered a 1184 x 880 picture (Roodini's working size for 1024 x 768) at 1184 x 880.
+        result, _client = self.render("remove", size=(1024, 768))
+        self.assertEqual(decoded(self.task()["inputs"]["image"]).size, (1184, 880))
+        self.assertEqual(result.size, (1024, 768))
+
+    def test_every_request_names_the_app(self):
+        self.render("generate", size=(512, 512))
+        self.assertEqual(self.wire.calls[0].headers["User-agent"], cloud_http.USER_AGENT)
+        self.assertEqual(cloud_http.USER_AGENT, "Roodini")
+
+
+class Recorded051(Base):
+    """Replies as Runware sent them in the 0.51 live checks of 2026-12-20 (calls 1 to 5): each
+    finished at once, with no status field and no getResponse; pictures replaced by plain ones of the same size,
+    nothing else changed but one unknown field added. Each request is the one the live check sent."""
+
+    def reply(self, task, size, cost, seed=None):
+        item = {"taskType": "imageInference", "imageUUID": "5c8d207e-cacc-4439-8d8d-9fd24d8cb822",
+                "taskUUID": task["taskUUID"], "cost": cost, "imageBase64Data": b64("green", size), "unknown": 1}
+        if seed is not None:
+            item["seed"] = seed
+        return {"data": [item]}
+
+    def live(self, model, task, size, picture=None, mask=None, refs=(), reply_size=None, cost=0.0, seed=None,
+             prompt="a red hot-air balloon"):
+        self.answer = lambda m, u, body: (200, self.reply(body[0], reply_size, cost, seed))
+        client = self.client()
+        result = cm.render(cm.find("cloud:runware:" + model), KEY, task, prompt, size, picture, mask, client,
+                           references=refs)
+        self.assertEqual(len(self.wire.calls), 1)
+        self.assertEqual(result.size, size)
+        self.assertEqual(client.cost, (cost, None))
+        return self.task(), client
+
+    def test_flux_31_edit_with_a_reference(self):
+        # FLUX 3.1 painted only where the mask was white (mean change 32 inside, 0.05 outside) and drew the
+        # reference's balloon; it answered at the width and height sent with the mask, with no seed field.
+        image, mask = self.picture((1024, 768))
+        sent, client = self.live("bfl:flux@3.1-image", "edit", (1024, 768), image, mask,
+                                 [Image.new("RGB", (512, 512), "red")], (1184, 880), 0.0225)
+        self.assertEqual((sent["width"], sent["height"]), (1184, 880))
+        canvas, ref = (decoded(u) for u in sent["inputs"]["referenceImages"])
+        self.assertEqual((canvas.size, ref.size), ((1184, 880), (512, 512)))
+        self.assertEqual(decoded(sent["inputs"]["maskImage"]).size, (1184, 880))
+        self.assertEqual(client.notes, [])
+
+    def test_flux_2_klein_9b_generate_with_two_references(self):
+        sent, _client = self.live("runware:400@2", "generate", (1024, 768), refs=[
+            Image.new("RGB", (512, 512), "red"), Image.new("RGB", (512, 512), "blue")], reply_size=(1184, 880),
+            cost=0.00273, seed=896314356)
+        self.assertEqual((sent["width"], sent["height"]), (1184, 880))
+        self.assertEqual(len(sent["inputs"]["referenceImages"]), 2)
+
+    def test_flux_3_klein_whole_picture_edit_with_a_reference(self):
+        image, _mask = self.picture((1024, 768))
+        sent, client = self.live("bfl:flux@3-image-klein", "instruct", (1024, 768), image,
+                                 refs=[Image.new("RGB", (512, 512), "yellow")], reply_size=(1152, 896), cost=0.0024,
+                                 seed=1415177606, prompt="Make it night")
+        self.assertEqual((sent["width"], sent["height"]), (1152, 896))
+        self.assertEqual([decoded(u).size for u in sent["inputs"]["referenceImages"]], [(1152, 896), (512, 512)])
+        self.assertEqual(len(client.notes), 1)  # steps of 64: 1152 x 896 fitted back to 1024 x 768
+
+    def test_object_eraser_answers_at_the_size_it_was_sent(self):
+        image, mask = self.picture((1024, 768))
+        sent, _client = self.live("runware:300@1", "remove", (1024, 768), image, mask, reply_size=(1184, 880),
+                                  cost=0.0045, seed=662454226, prompt="")
+        self.assertEqual(decoded(sent["inputs"]["image"]).size, (1184, 880))
+        self.assertNotIn("width", sent)
+
+    def test_flux_outpainting_answers_the_picture_plus_its_margins(self):
+        # 770 x 660 sent with margins 40 / 100 / 0 / 130: a 1000 x 700 result, the picture in place (mean change
+        # 0.01 in the kept area), for $0.10.
+        size, kept = (1000, 700), (130, 40, 900, 700)
+        picture = Image.new("RGBA", size, (0, 0, 0, 0))
+        picture.paste((30, 90, 200, 255), kept)
+        mask = Image.new("L", size, 255)
+        mask.paste(0, kept)
+        sent, _client = self.live("bfl:flux@outpainting", "outpaint", size, picture, mask, reply_size=(1000, 700),
+                                  cost=0.1, seed=1307801311, prompt="")
+        self.assertEqual(decoded(sent["inputs"]["image"]).size, (770, 660))
+        self.assertEqual(sent["outpaint"], {"top": 40, "right": 100, "bottom": 0, "left": 130})
+
+
 class Errors(Base):
     CASES = (
         (401, "invalidApiKey", "Runware did not accept your key. Replace it in Cloud services."),
@@ -446,34 +583,459 @@ class Errors(Base):
                          ("invalidApiKey", None))
 
 
+# Every Runware model as the test expects it, written from Runware's model schemas (2026-12-20):
+# (model, request shape, tasks, references per task, the size it draws a 1000 x 750 canvas at). Shapes: "classic"
+# seedImage + maskImage in steps of 64; "refs" referenceImages (the picture first) + maskImage; "refs-seed" the
+# picture as seedImage; "refs-input" no size sent; "fill" / "expand" / "margins" / "seed" / "image" / "erase" as
+# cloud_runware._Spec says.
+G, E, I, R, O = "generate", "edit", "instruct", "remove", "outpaint"  # noqa: E741
+TABLE = (
+    ("bfl:flux@3.1-image", "refs", (G, E, I), {G: 10, E: 8, I: 9}, (1184, 880)),
+    ("bfl:flux@3-image-klein", "refs", (G, I), {G: 4, I: 3}, (1152, 896)),
+    ("runware:102@1", "classic", (E, O), {}, (1152, 896)),
+    ("bfl:flux@erase", "erase", (R,), {}, (1184, 880)),
+    ("runware:300@1", "erase", (R,), {}, (1184, 880)),
+    ("bfl:flux@outpainting", "margins", (O,), {}, None),
+    ("runware:101@1", "classic", (G,), {}, (1152, 896)),
+    ("bfl:1@2", "fill", (E,), {}, (1184, 880)),
+    ("bfl:1@3", "expand", (O,), {}, None),
+    ("bfl:3@1", "refs", (G, I), {G: 2, I: 1}, (1184, 880)),
+    ("bfl:5@1", "refs", (G, I), {G: 9, I: 8}, (1184, 880)),
+    ("bfl:6@1", "refs", (G, I), {G: 10, I: 9}, (1184, 880)),
+    ("runware:400@1", "refs", (G, I), {G: 4, I: 3}, (1184, 880)),
+    ("runware:400@2", "refs", (G, I), {G: 4, I: 3}, (1184, 880)),
+    ("google:gemini-nano-banana@3", "refs", (G, E, I), {G: 14, E: 13, I: 13}, (1184, 880)),
+    ("openai:gpt-image@2.6-sunburst", "refs", (G, E, I), {G: 16, E: 15, I: 15}, (1184, 880)),
+    ("alibaba:qwen-image@3.0-pro", "refs", (G, I), {G: 3, I: 2}, (1184, 880)),
+    ("alibaba:qwen-image@2.1-pro", "refs", (G, I), {G: 10, I: 9}, (1184, 880)),
+    ("alibaba:qwen-image@2512", "classic", (G, E, O), {}, (1152, 896)),
+    ("alibaba:qwen-image-edit@2511", "refs", (I,), {I: 2}, (1184, 880)),
+    ("alibaba:wan@2.7-image-pro", "refs", (G, I), {G: 9, I: 8}, (1184, 880)),
+    ("runware:z-image@0", "classic", (G, E, O), {}, (1152, 896)),
+    ("bytedance:seedream@5.5", "refs", (G, I), {G: 10, I: 9}, (1184, 880)),
+    ("bria:20@1", "refs", (G,), {}, (1152, 864)),
+    ("bria:21@1", "image", (E, I), {}, (1152, 864)),
+    ("bria:21@2", "margins", (O,), {}, None),
+    ("boogu:image@0.1-edit", "refs-input", (I,), {}, (1184, 880)),
+    ("ideogram:4.6@0", "refs", (G, I), {G: 5, I: 4}, (1184, 896)),
+    ("ideogram:4.6@precise-edit", "seed", (E, I), {E: 3, I: 4}, (1184, 880)),
+    ("ideogram:object-remover@0", "erase", (R,), {}, (1184, 880)),
+    ("runware:kandinsky-5.0-image-lite@1", "refs", (G, I), {G: 1}, (1152, 896)),
+    ("klingai:kling-image@4.0", "refs", (G, I), {G: 10, I: 9}, (2336, 1760)),
+    ("klingai:kling-image@o3", "refs", (G, I), {G: 10, I: 9}, (1168, 880)),
+    ("krea:krea@3", "refs", (G, I), {G: 8, I: 7}, (1184, 880)),
+    ("luma:uni@1", "refs-seed", (G, I), {G: 9, I: 9}, (2464, 1696)),
+    ("meta:muse@image-2", "refs", (G, I), {G: 10, I: 9}, (1184, 880)),
+    ("minimax:h3@image", "refs", (G, I), {G: 16, I: 15}, (1184, 880)),
+    ("prunaai:p-image@2", "refs", (G, E, I), {G: 10, E: 9, I: 9}, (1184, 896)),
+    ("recraft:v4.1@0", "refs", (G,), {}, (1152, 896)),
+    ("sourceful:riverflow-2.5@pro", "refs", (G, I), {G: 10, I: 9}, (1152, 864)),
+    ("runway:4@1", "refs", (G,), {G: 3}, (960, 720)),
+    ("xai:grok-imagine@image-2.0", "refs", (G, I), {G: 5, I: 4}, (1152, 864)),
+    ("vidu:q1@image", "refs", (G,), {G: 7}, (1440, 1440)),
+    ("runware:97@1", "refs", (G,), {}, (1184, 880)),
+    ("baidu:ernie-image@0", "refs", (G,), {}, (1184, 880)),
+    ("runware:5@1", "classic", (G, E, O), {}, (1152, 896)),
+    ("civitai:101055@128078", "classic", (G, E, O), {}, (1152, 896)),
+    ("rundiffusion:200@100", "classic", (G, E, O), {}, (1152, 896)),
+)
+# Fixed fields a model's task carries (Runware's schema).
+EXTRA = {"bfl:flux@erase": {"settings": {"dilatePixels": 10}},
+         "bria:21@2": {"providerSettings": {"bria": {"edit": "expand"}}}}
+# Nano Banana 3 edits inside a mask only at its listed sizes.
+MASK_WORK = {("google:gemini-nano-banana@3", E): (1152, 864)}
+COMMON = {"taskType", "taskUUID", "model", "includeCost", "outputType", "outputFormat"}
+COLORS = ("#ff0000", "#00ff00", "#0000ff", "#ffff00", "#ff00ff", "#00ffff", "#800000", "#008000", "#000080",
+          "#808000", "#800080", "#008080", "#c0c0c0", "#404040", "#ff8000", "#0080ff")
+CANVAS = (1000, 750)
+
+
+def expected(shape, task, refs):
+    """(task fields, input fields) a model's request carries, beside COMMON and its EXTRA."""
+    sized = {"width", "height"}
+    if shape == "classic":
+        return {G: ({"positivePrompt", "numberResults"} | sized, set()),
+                E: ({"positivePrompt", "strength", "inputs"} | sized, {"seedImage", "maskImage"}),
+                O: ({"positivePrompt", "strength", "outpaint", "inputs"} | sized, {"seedImage"})}[task]
+    if shape.startswith("refs"):
+        if shape == "refs-input":
+            sized = set()
+        if task == G:
+            return ({"positivePrompt"} | sized | ({"inputs"} if refs else set()),
+                    {"referenceImages"} if refs else set())
+        if task == E:
+            return ({"positivePrompt", "inputs"} | sized, {"referenceImages", "maskImage"})
+        if shape == "refs-seed":
+            return ({"positivePrompt", "inputs"} | sized, {"seedImage"} | ({"referenceImages"} if refs else set()))
+        return ({"positivePrompt", "inputs"} | sized, {"referenceImages"})
+    if shape == "fill":
+        return {"positivePrompt", "inputs"}, {"seedImage", "maskImage"}
+    if shape == "expand":
+        return {"positivePrompt", "inputs", "outpaint"}, {"seedImage"}
+    if shape == "margins":
+        return {"inputs", "outpaint"}, {"image"}
+    if shape == "seed":
+        return ({"positivePrompt", "inputs"},
+                {"seedImage"} | ({"maskImage"} if task == E else set()) | ({"referenceImages"} if refs else set()))
+    if shape == "image":
+        return {"positivePrompt", "inputs"} | sized, {"image"} | ({"mask"} if task == E else set())
+    return {"inputs"}, {"image", "mask"}
+
+
+def drawn(body, color="#4182c8"):
+    """Runware's reply to one imageInference task, drawn at the size asked for, or at the picture's size (plus its
+    margins for an Expand) for a model that takes no size. Reply shape from the live check of 2026-12-20
+    (no status field, cost, seed, imageBase64Data), which Runware's docs give for every
+    imageInference task."""
+    task = body[0]
+    inputs = task.get("inputs", {})
+    if "width" in task:
+        size = task["width"], task["height"]
+    else:
+        first = inputs.get("seedImage") or inputs.get("image") or inputs["referenceImages"][0]
+        size = decoded(first).size
+        pad = task.get("outpaint")
+        if pad:
+            size = size[0] + pad["left"] + pad["right"], size[1] + pad["top"] + pad["bottom"]
+    return {"data": [{"taskType": "imageInference", "imageUUID": "acc15a23-351b-4b68-b561-f3266aeca5f3",
+                      "taskUUID": task["taskUUID"], "cost": 0.0042, "seed": 7, "imageBase64Data": b64(color, size)}]}
+
+
+def colour(uri):
+    return "#{:02x}{:02x}{:02x}".format(*decoded(uri).convert("RGB").getpixel((0, 0)))
+
+
+class Models(Base):
+    """Each model of 0.51 on each of its tasks, through the real client: the exact fields, the picture first and the
+    references after it in order, the mask's colour, the size asked for and the result at the canvas's size."""
+
+    def setUp(self):
+        super().setUp()
+        self.answer = lambda method, url, body: (200, drawn(body))
+
+    def send(self, model, task, *, size=CANVAS, refs=0, ref_size=(300, 200), prompt="a glass bowl"):
+        if task == O:
+            picture = Image.new("RGBA", size, (255, 255, 255, 255))
+            kept = (130, 40, size[0] - 100, size[1])
+            picture.paste((30, 90, 200, 255), kept)
+            mask = Image.new("L", size, 255)
+            mask.paste(0, kept)
+        elif task == G:
+            picture = mask = None
+        else:
+            picture, mask = self.picture(size)
+            if task == I:
+                mask = None
+        references = [Image.new("RGB", ref_size, c) for c in COLORS[:refs]]
+        client = self.client()
+        found = cm.find("cloud:runware:" + model)
+        result = cm.render(found, KEY, task, prompt, size, picture, mask, client, references=references)
+        return result, client, self.task(len(self.wire.calls) - 1)
+
+    def test_every_model_and_task(self):
+        for model, shape, tasks, refs, work in TABLE:
+            for task in tasks:
+                with self.subTest(model=model, task=task):
+                    self.wire.calls.clear()
+                    n = refs.get(task, 0)
+                    result, client, sent = self.send(model, task, refs=n)
+                    self.assertEqual(len(self.wire.calls), 1)
+                    self.assertEqual(sent["model"], model)
+                    self.assertEqual((sent["outputType"], sent["outputFormat"], sent["includeCost"]),
+                                     ("base64Data", "PNG", True))
+                    fields, inputs = expected(shape, task, n)
+                    extra = EXTRA.get(model, {})
+                    self.assertEqual(set(sent), COMMON | fields | set(extra))
+                    for name, value in extra.items():
+                        self.assertEqual(sent[name], value)
+                    self.assertEqual(set(sent.get("inputs", {})), inputs)
+                    if "positivePrompt" in fields:
+                        self.assertEqual(sent["positivePrompt"], "a glass bowl")
+                    drawn_at = MASK_WORK.get((model, task), work)
+                    if "width" in sent and task != O:
+                        self.assertEqual((sent["width"], sent["height"]), drawn_at)
+                    self.pictures(sent, shape, task, n, drawn_at)
+                    self.assertEqual(result.size, CANVAS)
+                    self.assertEqual(client.cost, (0.0042, None))
+
+    def pictures(self, sent, shape, task, n, work):
+        inputs = sent.get("inputs", {})
+        given = inputs.get("referenceImages", [])
+        if task in (E, I) and shape.startswith("refs") and shape != "refs-seed":
+            picture, given = given[0], given[1:]
+        else:
+            picture = inputs.get("seedImage") or inputs.get("image")
+        # The references in the artist's order, after the picture.
+        self.assertEqual([colour(uri) for uri in given], list(COLORS[:n]))
+        if task in (E, I, R) and work is not None:
+            self.assertEqual(decoded(picture).size, work)
+            self.assertEqual(decoded(picture).mode, "RGB")
+        mask = inputs.get("maskImage") or inputs.get("mask")
+        if task in (E, R):
+            mask = decoded(mask)
+            self.assertEqual(mask.size, decoded(picture).size)
+            w, h = mask.size
+            # White is what the model changes, black what it keeps.
+            self.assertEqual(mask.convert("L").getpixel((w // 2, h // 2)), 255)
+            self.assertEqual(mask.convert("L").getpixel((3, 3)), 0)
+        else:
+            self.assertIsNone(mask)
+
+    def test_generate_without_references_sends_none(self):
+        for model in ("bfl:flux@3.1-image", "google:gemini-nano-banana@3", "recraft:v4.1@0", "runware:97@1"):
+            with self.subTest(model=model):
+                self.wire.calls.clear()
+                _result, _client, sent = self.send(model, G)
+                self.assertNotIn("inputs", sent)
+                self.assertNotIn(b"data:image", self.wire.calls[0].raw)
+        # FLUX 3 Klein's Generate with no references is 0.50's request, unchanged.
+        _result, _client, sent = self.send("bfl:flux@3-image-klein", G)
+        self.assertEqual(sent["numberResults"], 1)
+        self.assertNotIn("inputs", sent)
+
+    def test_flux_31_edit_exactly(self):
+        result, client, sent = self.send("bfl:flux@3.1-image", E, refs=2)
+        sent.pop("taskUUID")
+        inputs = sent.pop("inputs")
+        self.assertEqual(sent, {"taskType": "imageInference", "model": "bfl:flux@3.1-image",
+                                "positivePrompt": "a glass bowl", "width": 1184, "height": 880,
+                                "includeCost": True, "outputType": "base64Data", "outputFormat": "PNG"})
+        picture, red, green = inputs["referenceImages"]
+        self.assertEqual(decoded(picture).getpixel((5, 5))[:3], (0xb4, 0xb4, 0x9c))  # the canvas, flattened
+        self.assertEqual((colour(red), colour(green)), ("#ff0000", "#00ff00"))
+        self.assertEqual(decoded(inputs["maskImage"]).mode, "L")
+        # 1184 x 880 is the canvas's shape within 1 %: the result is fitted back with no note.
+        self.assertEqual(result.size, CANVAS)
+        self.assertEqual(client.notes, [])
+
+    def test_nano_banana_3_masks_at_a_listed_size_in_red(self):
+        result, _, sent = self.send("google:gemini-nano-banana@3", E, refs=1)
+        self.assertEqual((sent["width"], sent["height"]), (1152, 864))
+        mask = decoded(sent["inputs"]["maskImage"])
+        self.assertEqual(mask.mode, "RGB")  # Nano Banana 3 reads the red channel
+        self.assertEqual(mask.getpixel((576, 432)), (255, 255, 255))
+        self.assertEqual(mask.getpixel((3, 3)), (0, 0, 0))
+        self.assertEqual(decoded(sent["inputs"]["referenceImages"][0]).size, (1152, 864))
+        self.assertEqual(result.size, CANVAS)
+        # Its Generate and instruction edits take sizes of their own, 512 to 2048.
+        self.wire.calls.clear()
+        _result, _client, sent = self.send("google:gemini-nano-banana@3", I, size=(1920, 1080))
+        self.assertEqual((sent["width"], sent["height"]), (1680, 944))
+
+    def test_set_sizes_are_cropped_for_generate_and_stretched_back_for_edits(self):
+        result, client, sent = self.send("luma:uni@1", G)
+        self.assertEqual((sent["width"], sent["height"]), (2464, 1696))
+        self.assertEqual(result.size, CANVAS)
+        self.assertEqual(client.notes, ["This model draws set sizes only, so it drew 2464 × 1696; Roodini cropped the "
+                                        "result to fill 1000 × 750."])
+        self.wire.calls.clear()
+        result, client, sent = self.send("luma:uni@1", I, refs=1)
+        self.assertEqual(decoded(sent["inputs"]["seedImage"]).size, (2464, 1696))
+        self.assertEqual([colour(u) for u in sent["inputs"]["referenceImages"]], ["#ff0000"])
+        self.assertEqual(result.size, CANVAS)
+        self.assertEqual(client.notes, ["This model draws set sizes only, so it drew 2464 × 1696; Roodini fitted the "
+                                        "result to 1000 × 750."])
+
+    def test_sizes_keep_each_models_rules(self):
+        rules = {"bfl:flux@3.1-image": (16, 192, 4096), "bfl:5@1": (16, 256, 2048), "runware:400@1": (16, 512, 2048),
+                 "openai:gpt-image@2.6-sunburst": (16, 256, 3840), "alibaba:wan@2.7-image-pro": (16, 768, 4096),
+                 "ideogram:4.6@0": (32, 256, 4096), "prunaai:p-image@2": (32, 256, 3584),
+                 "bytedance:seedream@5.5": (16, 256, 4096), "minimax:h3@image": (16, 480, 4096)}
+        areas = {"openai:gpt-image@2.6-sunburst": (655_360, 8_294_400), "bytedance:seedream@5.5": (921_600, 8_294_400),
+                 "minimax:h3@image": (655_360, 20_000_000), "prunaai:p-image@2": (0, 4_403_200)}
+        for model, (multiple, low, high) in rules.items():
+            for size in ((1024, 1024), (1920, 1080), (300, 900), (4000, 3000), (640, 480), (1500, 520)):
+                with self.subTest(model=model, size=size):
+                    self.wire.calls.clear()
+                    result, _client, sent = self.send(model, G, size=size)
+                    w, h = sent["width"], sent["height"]
+                    self.assertEqual((w % multiple, h % multiple), (0, 0))
+                    self.assertTrue(low <= min(w, h) and max(w, h) <= high)
+                    fewest, most = areas.get(model, (0, math.inf))
+                    self.assertTrue(fewest <= w * h <= most)
+                    self.assertLess(abs(math.log(w * size[1] / (h * size[0]))), 0.06)
+                    self.assertEqual(result.size, size)
+
+    def test_references_are_scaled_to_each_models_limits(self):
+        _r, _c, sent = self.send("alibaba:qwen-image@3.0-pro", G, refs=1)  # at least 384 a side
+        self.assertEqual(decoded(sent["inputs"]["referenceImages"][0]).size, (576, 384))
+        self.wire.calls.clear()
+        _r, _c, sent = self.send("bfl:5@1", G, refs=1)  # at least 256
+        self.assertEqual(decoded(sent["inputs"]["referenceImages"][0]).size, (384, 256))
+        self.wire.calls.clear()
+        _r, _c, sent = self.send("bfl:5@1", G, refs=1, ref_size=(4000, 3000))  # at most about 2 MP
+        self.assertEqual(decoded(sent["inputs"]["referenceImages"][0]).size, (1672, 1254))
+
+    def test_flux_outpainting_sends_margins_of_any_size_and_no_words(self):
+        size, kept = (1000, 700), (130, 40, 900, 700)
+
+        def draw(method, url, body):
+            task = body[0]
+            seed = decoded(task["inputs"]["image"])
+            pad = task["outpaint"]
+            out = Image.new("RGB", (seed.width + pad["left"] + pad["right"], seed.height + pad["top"] + pad["bottom"]),
+                            (220, 40, 40))
+            out.paste(seed, (pad["left"], pad["top"]))
+            data = io.BytesIO()
+            out.save(data, "PNG")
+            return 200, {"data": [{"taskUUID": task["taskUUID"], "cost": 0.07,
+                                   "imageBase64Data": base64.b64encode(data.getvalue()).decode()}]}
+
+        self.answer = draw
+        result, client, sent = self.send("bfl:flux@outpainting", O, size=size)
+        sent.pop("taskUUID")
+        image = decoded(sent.pop("inputs").pop("image"))
+        self.assertEqual(sent, {"taskType": "imageInference", "model": "bfl:flux@outpainting",
+                                "outpaint": {"top": 40, "right": 100, "bottom": 0, "left": 130},
+                                "includeCost": True, "outputType": "base64Data", "outputFormat": "PNG"})
+        self.assertEqual(image.size, (kept[2] - kept[0], kept[3] - kept[1]))
+        rgb = result.convert("RGB")
+        self.assertEqual(result.size, size)
+        for x, inside in ((kept[0] - 6, False), (kept[0] + 6, True), (kept[2] - 6, True), (kept[2] + 6, False)):
+            self.assertEqual(rgb.getpixel((x, 400))[2] > 150, inside, x)
+        self.assertEqual(client.cost, (0.07, None))
+        # A large canvas is drawn at about 1.5 MP at most.
+        seed, pad, total, box = cloud_runware.margins_plan((4000, 3000), (1000, 500, 3000, 2500))
+        self.assertLessEqual(total[0] * total[1], 1.01 * cloud_runware.MARGIN_PIXELS)
+        self.assertEqual(total, (seed[0] + pad["left"] + pad["right"], seed[1] + pad["top"] + pad["bottom"]))
+        self.assertTrue(abs(box[0]) < 1 and abs(box[2] - total[0]) < 1)
+
+    def test_flux_1_expand_pro_steps_of_64_and_no_size(self):
+        _result, client, sent = self.send("bfl:1@3", O, size=(1000, 700))
+        self.assertNotIn("width", sent)
+        pad = sent["outpaint"]
+        self.assertTrue(all(v % 64 == 0 for v in pad.values()))
+        seed = decoded(sent["inputs"]["seedImage"])
+        self.assertEqual((seed.width % 64, seed.height % 64), (0, 0))
+        self.assertIn("cropped the result back to 1000 × 700", client.notes[0])
+
+    def test_bria_expand_and_classic_expand(self):
+        _result, _client, sent = self.send("bria:21@2", O, size=(1000, 700))
+        self.assertEqual(sent["providerSettings"], {"bria": {"edit": "expand"}})
+        self.assertEqual(sent["outpaint"], {"top": 40, "right": 100, "bottom": 0, "left": 130})
+        self.wire.calls.clear()
+        _result, _client, sent = self.send("alibaba:qwen-image@2512", O, size=(1000, 700))
+        self.assertTrue(all(v % 64 == 0 for v in sent["outpaint"].values()))
+        self.assertGreaterEqual(min(sent["width"], sent["height"]), 256)
+        self.assertEqual(sent["strength"], 0.9)
+
+    def test_classic_edits_take_strength_one(self):
+        for model in ("alibaba:qwen-image@2512", "runware:z-image@0", "runware:5@1", "civitai:101055@128078",
+                      "rundiffusion:200@100"):
+            with self.subTest(model=model):
+                self.wire.calls.clear()
+                _result, _client, sent = self.send(model, E)
+                self.assertEqual(sent["strength"], 1.0)
+
+    def test_refused_before_anything_is_sent(self):
+        cases = (
+            ("vidu:q1@image", G, {}, "This model makes pictures from reference pictures only"),
+            ("klingai:kling-image@4.0", G, {"refs": 1, "ref_size": (900, 300)}, "at most 2.5 to 1"),
+            ("bfl:3@1", I, {"size": (1600, 400)}, "This model draws set shapes only"),
+            ("openai:gpt-image@2.6-sunburst", G, {"size": (1600, 400)}, "too elongated for this model"),
+            ("bfl:3@1", G, {"refs": 3}, "This model takes 2 references"),
+            ("runware:kandinsky-5.0-image-lite@1", I, {"refs": 1}, "takes no reference pictures"),
+        )
+        for model, task, options, words in cases:
+            with self.subTest(model=model, words=words):
+                self.wire.calls.clear()
+                with self.assertRaises(ValueError) as caught:
+                    self.send(model, task, **options)
+                self.assertIn(words, str(caught.exception))
+                self.assertEqual(self.wire.calls, [])
+
+    def test_errors_and_polling_are_the_same_for_every_model(self):
+        self.answer = lambda m, u, body: (400, {"errors": [{"code": "rejectedContent", "message": "x " + KEY}]})
+        with self.assertRaises(cloud_http.CloudError) as caught:
+            self.send("google:gemini-nano-banana@3", I)
+        said = outcome.cloud("Runware", "Nano Banana 3", str(caught.exception))
+        self.assertEqual(said.args[0], "Runware refused the words or the picture. Change the prompt or the selection "
+                                       "and try again. No other model was run.")
+        self.assertNotIn(KEY, said.detail)
+        self.wire.calls.clear()
+        first = []
+
+        def slow(method, url, body):
+            task = body[0]
+            if task["taskType"] == "imageInference":
+                first.append(task)
+                return 200, {"data": [{"taskType": "imageInference", "taskUUID": task["taskUUID"],
+                                       "status": "processing"}]}
+            self.assertEqual(task, {"taskType": "getResponse", "taskUUID": first[0]["taskUUID"]})
+            return 200, drawn(first)
+
+        self.answer = slow
+        result, client, _sent = self.send("openai:gpt-image@2.6-sunburst", E)
+        self.assertEqual([c.body[0]["taskType"] for c in self.wire.calls], ["imageInference", "getResponse"])
+        self.assertEqual(result.size, CANVAS)
+        self.assertEqual(client.cost, (0.0042, None))
+
+    def test_automatic_whole_picture_edit_uses_flux_31(self):
+        picture = Image.new("RGBA", CANVAS, "#b4b49c")
+        result = cloud_images.render("runware", KEY, I, "Make it night", CANVAS, picture, None, self.client())
+        sent = self.task()
+        self.assertEqual(sent["model"], "bfl:flux@3.1-image")
+        self.assertEqual(len(sent["inputs"]["referenceImages"]), 1)  # Automatic never sends references
+        self.assertEqual(result.size, CANVAS)
+
+
+class BestOf(unittest.TestCase):
+    """The menus' best-of list for Runware: at most two models a tool, the newest best and a much cheaper one."""
+
+    def test_default_on(self):
+        on = {tool: sorted(m.model for m in cloud_runware.catalog() if tool in m.default_on) for tool in cm.TOOLS}
+        self.assertEqual(on, {"generate": sorted(["bfl:flux@3.1-image", "bfl:flux@3-image-klein"]),
+                              "edit": sorted(["bfl:flux@3.1-image", "runware:102@1"]),
+                              "remove": sorted(["bfl:flux@erase", "runware:300@1"]),
+                              "outpaint": sorted(["bfl:flux@outpainting", "runware:102@1"])})
+
+    def test_the_menus_show_them_until_the_artist_chooses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = {row["id"]: row for row in cloud_menu.CloudMenu(Path(folder)).status()}
+        self.assertEqual(rows["cloud:runware:bfl:flux@3.1-image"]["modes"], ["generate", "edit"])
+        self.assertEqual(rows["cloud:runware:bfl:flux@erase"]["modes"], ["remove"])
+        self.assertEqual(rows["cloud:runware:runware:102@1"]["modes"], ["edit", "outpaint"])
+        self.assertEqual(rows["cloud:runware:openai:gpt-image@2.6-sunburst"]["modes"], [])
+        self.assertTrue(rows["cloud:runware:openai:gpt-image@2.6-sunburst"]["available"])
+
+
 class Catalog(unittest.TestCase):
     def test_rows_and_tasks(self):
         rows = {r["id"]: r for r in cloud_catalog.builtin() if r["provider"] == "runware"}
-        self.assertEqual({k: v["tasks"] for k, v in rows.items()}, {
-            "cloud:runware:runware:101@1": ["generate"],
-            "cloud:runware:bfl:flux@3-image-klein": ["generate"],
-            "cloud:runware:runware:102@1": ["edit", "outpaint"],
-            "cloud:runware:bfl:flux@erase": ["remove"],
-        })
+        self.assertEqual({k: v["tasks"] for k, v in rows.items()},
+                         {"cloud:runware:" + model: list(tasks) for model, _shape, tasks, _refs, _work in TABLE})
+        self.assertEqual({k: v["references"] for k, v in rows.items()},
+                         {"cloud:runware:" + model: refs for model, _shape, _tasks, refs, _work in TABLE})
         for row in rows.values():
             self.assertEqual(cloud_catalog.validate(row), row)
+            self.assertEqual(row["mask"], "white")  # every Runware model paints where its mask is white
+            self.assertTrue(row["price"], row["id"])
         self.assertEqual((cloud_runware.GENERATE, cloud_runware.FILL, cloud_runware.ERASE),
                          ("runware:101@1", "runware:102@1", "bfl:flux@erase"))
         self.assertEqual(PROVIDERS["runware"], ("Runware", "RUNWARE_API_KEY"))
         self.assertIn("runware", cloud_images.SENDS_PICTURES)
-        self.assertEqual(SENDS["runware"], "Sends your prompt, and the picture and selection when you allow sending "
-                                           "them.")
+        self.assertEqual(SENDS["runware"], "Sends your prompt, and the picture, selection and reference pictures when "
+                                           "you allow sending them.")
         self.assertEqual(cloud_http.HOSTS["runware"], "api.runware.ai")
+        self.assertEqual(cloud_http.TIMEOUTS["runware"], 300)  # the newest models draw for longer
+        # Only the requests checked live carry no "unconfirmed" note (2026-12-20).
+        sure = {m.model for m in cloud_runware.catalog() if not m.unconfirmed}
+        self.assertEqual(sure, {"runware:101@1", "runware:102@1", "bfl:flux@erase", "bfl:flux@3.1-image",
+                                "bfl:flux@3-image-klein", "runware:300@1", "bfl:flux@outpainting"})
 
     def test_routing_offers_runware_where_its_models_fit(self):
-        for task in ("generate", "edit", "remove", "outpaint"):
+        for task in ("generate", "edit", "remove", "outpaint", "instruct"):
             pool, chosen = cloud_route.options({"runware"}, task, "Replace the bench with a lamp")
             self.assertEqual(chosen, "runware", task)
             self.assertIn("runware", pool)
         # Behind the providers Automatic already used, so their choices stay as they were.
         self.assertEqual(cloud_route.options({"fal", "runware"}, "remove", "")[1], "fal")
         self.assertEqual(cloud_route.options({"magnific", "runware"}, "outpaint", "")[1], "magnific")
+        self.assertEqual(cloud_route.options({"openai", "runware"}, "instruct", "Make it night")[1], "openai")
         self.assertEqual(cloud_route.options({"runware"}, "edit", "a", shape=(100, 500))[1], "local")
+        # A whole-picture edit by Automatic goes to FLUX 3.1 Image; nothing runs on the computer instead.
+        self.assertEqual(cloud_images.MODELS["runware", "instruct"], "FLUX 3.1 · best quality")
+        self.assertEqual(cloud_route.options({"runware"}, "instruct", "x", shape=(100, 500))[1], "local")
 
 
 class Logged(logging.Handler):

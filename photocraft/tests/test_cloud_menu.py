@@ -17,8 +17,10 @@ try:
     from roodini_photocraft import (
         cloud_catalog,
         cloud_menu,
+        cloud_models,
         cloud_settings,
         generate_size,
+        names,
         web,
     )
 finally:
@@ -35,6 +37,18 @@ REMOTE = {
     "resolution": None,
 }
 KEY = "offline-placeholder"
+
+
+def best_of(models):
+    """{id: tools} a profile shows before the artist chooses: every listed built-in model's best-of (default_on)
+    tools, from every provider. Worked out from the descriptions, not from the menu under test."""
+    listed = {m["id"] for m in models}
+    return {m.id: list(m.default_on) for m in cloud_models.builtin() if m.default_on and m.id in listed}
+
+
+def shown(models):
+    """{id: tools} of every model some menu shows now."""
+    return {m["id"]: m["modes"] for m in models if m["added"]}
 
 
 class MenuTests(unittest.TestCase):
@@ -63,7 +77,11 @@ class MenuTests(unittest.TestCase):
         with patch.object(cloud_catalog, "discover", side_effect=AssertionError):
             info = self.cloud.model_status()
             self.assertTrue(info["models"])
-            self.assertFalse(any(m["added"] for m in info["models"]))
+            # A new profile shows exactly the best-of models of every provider, in their best-of tools.
+            best = best_of(info["models"])
+            self.assertTrue(best)
+            self.assertNotIn(MODEL, best)
+            self.assertEqual(shown(info["models"]), best)
             self.cloud.set_model(MODEL, ["generate", "remove"])
         self.assertFalse(self.cloud.path.exists())
         self.assertEqual(self.cloud.choices("generate"), [])
@@ -78,11 +96,13 @@ class MenuTests(unittest.TestCase):
         self.cloud.configure({"allow_images": True})
         reopened = cloud_settings.CloudSettings(self.root)
         self.assertEqual(reopened.manual(MODEL, "remove")["id"], MODEL)
-        self.assertFalse(reopened.choices("edit"))
+        self.assertEqual(shown(reopened.model_status()["models"]), {**best, MODEL: ["generate", "remove"]})
+        self.assertFalse(reopened.choices("edit"))  # only OpenAI is on: no other provider's best-of model shows
         with self.assertRaises(ValueError):
             reopened.manual(MODEL, "edit")
         before = reopened.snapshot(images=True)[1]
         reopened.set_model(MODEL, [])
+        self.assertEqual(shown(cloud_settings.CloudSettings(self.root).model_status()["models"]), best)
         self.assertFalse(cloud_settings.CloudSettings(self.root).choices("generate"))
         self.assertEqual(before, reopened.snapshot(images=True)[1])
         for f in self.root.glob("*.json"):
@@ -116,7 +136,9 @@ class MenuTests(unittest.TestCase):
         ):
             (self.root / "cloud-models.json").write_text(raw, encoding="utf-8")
             reopened = cloud_settings.CloudSettings(self.root)
-            self.assertFalse(any(m["added"] for m in reopened.model_status()["models"]))
+            models = reopened.model_status()["models"]  # a damaged file adds nothing: the best-of list only
+            self.assertEqual(shown(models), best_of(models))
+            self.assertNotIn("fake", shown(models))
             self.assertTrue(reopened.snapshot()[1])
 
     def test_offline_starters_cannot_restore_a_delisted_model(self):
@@ -156,7 +178,8 @@ class MenuTests(unittest.TestCase):
         self.assertNotIn(KEY, (self.root / "cloud-models.json").read_text("utf-8"))
         self.cloud.set_model(REMOTE["id"], ["generate"])
         self.cloud = cloud_settings.CloudSettings(self.root)
-        self.assertTrue(any(m["added"] for m in self.cloud.model_status()["models"]))
+        models = self.cloud.model_status()["models"]
+        self.assertEqual(shown(models), {**best_of(models), REMOTE["id"]: ["generate"]})
         before = self.cloud.model_status()
         with (
             patch.object(cloud_catalog, "discover", side_effect=OSError(KEY)),
@@ -177,7 +200,9 @@ class MenuTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cloud.set_model(REMOTE["id"], ["generate"])
         self.cloud.set_model(REMOTE["id"], [])
-        self.assertFalse(any(m["added"] for m in self.cloud.model_status()["models"]))
+        models = self.cloud.model_status()["models"]  # the refreshed list replaced OpenRouter's built-in best-of rows
+        self.assertFalse(any(m["provider"] == "openrouter" and m["added"] for m in models))
+        self.assertEqual(shown(models), best_of(models))
 
     def test_failed_write_or_forged_choice_does_not_change_state(self):
         before = self.cloud.model_status()
@@ -228,8 +253,8 @@ class MenuTests(unittest.TestCase):
         self.service.busy.return_value = False
         code, response = self.request("POST", body)
         self.assertEqual(code, 200)
-        chosen = [m for m in json.loads(response)["models"] if m["added"]]
-        self.assertEqual([m["id"] for m in chosen], [MODEL])
+        models = json.loads(response)["models"]
+        self.assertEqual(shown(models), {**best_of(models), MODEL: ["generate"]})
         self.assertFalse(self.cloud.path.exists())
 
     def test_cloud_size_preview_works_without_a_local_model(self):
@@ -242,5 +267,58 @@ class MenuTests(unittest.TestCase):
             self.assertLessEqual(plan["width"], 3 * plan["height"])
         with self.assertRaises(ValueError):
             generate_size.resolve(None, MODEL, "1:4", 1)
-        with self.assertRaises(ValueError):
-            generate_size.resolve(None, MODEL, "1:1", 1, references=1)
+        # References: only a cloud model that takes that many (GPT Image takes 16 for Generate, FLUX.2 Pro on fal none).
+        self.assertEqual(generate_size.resolve(None, MODEL, "1:1", 1, references=1)["model"], "Cloud canvas")
+        for model, count in (("cloud:fal:fal-ai/flux-2-pro", 1), (MODEL, 17), (REMOTE["id"], 1)):
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                generate_size.resolve(None, model, "1:1", 1, references=count)
+
+
+class BestOfCatalog(unittest.TestCase):
+    """The real catalog of every provider together: a short best-of list, names that never repeat in a list, and an
+    artist's choice that no best-of model overrides."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_each_provider_offers_at_most_two_models_per_tool(self):
+        models = cloud_models.builtin()
+        for provider in cloud_models.PROVIDERS:
+            for tool in cloud_models.TOOLS:
+                with self.subTest(provider=provider, tool=tool):
+                    on = [m.name for m in models if m.provider == provider and tool in m.default_on]
+                    self.assertLessEqual(len(on), 2, on)
+        self.assertTrue(all(any(tool in m.default_on for m in models) for tool in cloud_models.TOOLS))
+
+    def test_a_list_never_shows_the_same_words_twice(self):
+        # Every model switched on, as an artist who turns on every provider and model would see the lists.
+        models = cloud_models.builtin()
+        for tool in cloud_models.TOOLS:
+            with self.subTest(tool=tool):
+                labels = {f"{cloud_settings.PROVIDERS[m.provider][0]} · {m.name} (cloud)": m.id
+                          for m in models if tool in m.tools()}
+                self.assertEqual(len(labels), len([m for m in models if tool in m.tools()]))
+                shown_words = list(names.menu(labels, tool).values())
+                self.assertEqual(len(set(shown_words)), len(shown_words))
+                # Within one provider, no two models share their plain words either.
+                for provider in cloud_models.PROVIDERS:
+                    plain = [names.plain(m.name) for m in models if m.provider == provider and tool in m.tools()]
+                    self.assertEqual(len(set(plain)), len(plain), (provider, plain))
+        # The same model reads the same on every provider that offers it.
+        for name in ("FLUX 3.1 · best quality", "FLUX 3 Klein · fast and cheap", "Nano Banana 3"):
+            self.assertGreaterEqual(len({m.provider for m in models if m.name == name}), 3, name)
+
+    def test_the_artists_choice_beats_the_best_of_list(self):
+        menu = cloud_menu.CloudMenu(self.root)
+        best = best_of(menu.status())
+        self.assertEqual(shown(menu.status()), best)
+        first, second = sorted(best)[:2]
+        menu.set_model(first, [])  # taken out of every menu
+        menu.set_model(second, [cloud_models.find(second).tools()[0]])
+        again = cloud_menu.CloudMenu(self.root)
+        expected = {**{k: v for k, v in best.items() if k != first}, second: [cloud_models.find(second).tools()[0]]}
+        self.assertEqual(shown(again.status()), expected)
+        saved = json.loads((self.root / "cloud-models.json").read_text("utf-8"))
+        self.assertEqual((saved["off"], list(saved["added"])), ([first], [second]))

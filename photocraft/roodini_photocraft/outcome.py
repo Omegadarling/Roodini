@@ -386,7 +386,11 @@ _CODES = (
 _PROVIDER = {
     "Runware": (("http 403", "{p} did not let this key make pictures. Make a key that may run image tasks and "
                              "replace it in Cloud services.", ("cloud",)),),
-    "Banana API": (("http 400", "{p} could not take this request. Try other words or another size.", ()),),
+    # Banana API's front end (Cloudflare) answers 403 before the key is read, e.g. through a VPN or from some
+    # networks (live check 2026-12-20); a key it does not accept comes back as 401.
+    "Banana API": (("http 400", "{p} could not take this request. Try other words or another size.", ()),
+                   ("http 403", "{p} refused the connection before it read your key. This can happen through a VPN "
+                                "or on some networks: turn the VPN off or try another network.", ())),
 }
 NO_OTHER = "No other model was run."
 

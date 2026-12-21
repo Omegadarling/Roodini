@@ -34,6 +34,12 @@ WHOLE_PICTURE = "Whole picture"
 ONLY_SELECTION = "Only the selection"
 WHOLE_TIP = "Make the new layer the size of the whole picture. The selection stays as it is."
 ONLY_TIP = "Make the new layer fill only the selection, masked by it."
+# Edit with a model that can change the whole picture by an instruction (0.51): the same choice, in Edit's words.
+EDITS_SELECTION = "This changes only the selection"
+EDITS_WHOLE = "This changes the whole picture"
+EDIT_WHOLE_TIP = "Send the whole picture and your words, with no selection. The result covers the whole picture."
+EDIT_ONLY_TIP = "Change only the selection, as a mask."
+EDIT_WHOLE_TITLE = "Edit whole picture"
 # Settings > Interface size (round 3 #22): the factor every size follows (scale.px), used from the next start.
 INTERFACE_TITLE = "Interface size"
 INTERFACE_TIP = ("The size of Roodini's toolbars, cards and text. Automatic follows your screen's scale. A new size "
@@ -315,21 +321,21 @@ def prompt(card):
     said = canvas_say.Line(pad, ws, local={"again": lambda: ws.submit(),
                                            "model": lambda: canvas_dropdown.show(ws, model)},
                            pack={"fill": "x", "pady": (0, 6), "after": head})
-    fills = None
-    if generate:
-        # With a selection, a new layer fills only the selection: said large, with "Whole picture" beside it.
-        fills = cw.frame(pad, pady=(0, 6))
-        fills_text = tk.Label(fills, text="", fg=cw.TEXT, bg=fills["bg"], font=_large(fills), anchor="w", bd=0,
-                              padx=0, pady=0)
-        fills_text.pack(side="left", padx=px(3))
+    # With a selection, a new layer fills only the selection: said large, with "Whole picture" beside it. Edit shows
+    # the same choice for a model that can change the whole picture by an instruction.
+    fills = cw.frame(pad, pady=(0, 6))
+    fills_text = tk.Label(fills, text="", fg=cw.TEXT, bg=fills["bg"], font=_large(fills), anchor="w", bd=0,
+                          padx=0, pady=0)
+    fills_text.pack(side="left", padx=px(3))
+    chosen = "whole_for" if generate else "edit_whole_for"
 
-        def toggle():
-            key = selection_id(bar.watcher.snapshot())
-            ws.whole_for = None if key is None or getattr(ws, "whole_for", None) == key else key
-            ws.sync()
+    def toggle():
+        key = selection_id(bar.watcher.snapshot())
+        setattr(ws, chosen, None if key is None or getattr(ws, chosen, None) == key else key)
+        ws.sync()
 
-        fills_button = cw.button(fills, WHOLE_PICTURE, toggle, side="right")
-        fills.pack_forget()
+    fills_button = cw.button(fills, WHOLE_PICTURE, toggle, side="right")
+    fills.pack_forget()
     # Leave room for the field border, card padding and workspace margins at 800 px.
     field = prompt_field(cw.frame(pad), ws, ws.mode, width=38 if compact else 80)
     cw.prompt_tip(field, "Describe a new image" if generate else "Describe the change you want in the selection")
@@ -470,12 +476,34 @@ def prompt(card):
                 crop_row.pack(fill="x", pady=px((3, 0)), after=sizing)
             elif not note and crop_row.winfo_manager():
                 crop_row.pack_forget()
+        whole = False  # Edit changes the whole picture by an instruction (canvas_cloud.whole_edit)
+        if not generate:
+            whole = canvas_cloud.whole_edit(bar, pc, prompt=var.get())
+            asked = canvas_cloud.wants_whole(bar, pc)
+            # The choice, where the model can edit a selection and the whole picture (or Whole picture was chosen for
+            # a model that cannot: Only the selection takes it back).
+            choice = bool(doc and pc.get("selection") and canvas_cloud.edits_selection(bar)
+                          and (asked or canvas_cloud.can_instruct(bar, pc, prompt=var.get())))
+            _text(title, EDIT_WHOLE_TITLE if whole else "Edit selection")
+            if choice:
+                _text(fills_text, EDITS_WHOLE if asked else EDITS_SELECTION)
+                _text(fills_button, ONLY_SELECTION if asked else WHOLE_PICTURE)
+                ui.tip(fills_button, EDIT_ONLY_TIP if asked else EDIT_WHOLE_TIP)
+                if not fills.winfo_manager():
+                    fills.pack(fill="x", pady=px((0, 6)), after=head)
+            elif fills.winfo_manager():
+                fills.pack_forget()
         images = len(bar.references.current_rows())
         limit, _ = bar._reference_options(bar.refresher.get())
         _text(refs, f"Reference · {images}" if images else "Reference")
-        if not generate and not pc.get("selection"):
+        cloud = canvas_cloud.manual(bar._model())
+        if not generate and not pc.get("selection") and not whole:
             issue = ("Select an area in PhotoCraft first. Select All edits the whole image." if doc
                      else NO_PICTURE)
+        elif not generate and canvas_cloud.wants_whole(bar, pc) and not whole:
+            issue = canvas_cloud.SELECTION_ONLY
+        elif cloud and images and not limit and canvas_cloud.reference_limit(bar, consent=False):
+            issue = canvas_cloud.REFERENCES_OFF
         elif images and not limit:
             if generate:
                 issue = "Choose a model that takes references or clear the list to generate."
@@ -487,10 +515,10 @@ def prompt(card):
             issue = f"This model takes {limit} {noun}. Remove extras or change models."
         elif bar.references.adding:
             issue = "Loading reference images…"
-        cloud = canvas_cloud.manual(bar._model())
-        cw.enable(refs, not (cloud and not images), "This cloud model cannot use reference images.", ws.notice)
-        if cloud and images:
-            issue = "Clear references or switch models. Manual cloud requests cannot use references."
+        cw.enable(refs, not (cloud and not images and not limit), "This cloud model cannot use reference images.",
+                  ws.notice)
+        if issue and cloud:
+            pass  # the selection or references line above says what to do first
         elif cloud and canvas_cloud.pending_settings(ws):
             issue = "Reset Advanced settings to use this cloud model."
         elif bar.model_choice.get() == canvas_cloud.UNAVAILABLE:
@@ -512,13 +540,14 @@ def prompt(card):
         chosen = scope(pc, ws.mode, shown=on_layer and not more)
         blocked = chosen.blocked if on_layer and not more else ""  # said in the row's own line
         off = bool(((generate or cloud) and issue) or bar.go.disabled or busy or (
-            not generate and not pc.get("selection")) or blocked)
+            not generate and not pc.get("selection") and not whole) or blocked
+            or issue == canvas_cloud.SELECTION_ONLY)
         # Before a run that may cost money: who, and whether the picture is sent. Never asks the network. Whenever
         # Run is on, also beside an issue that does not stop the run, and first. References an Edit's model cannot use
         # have a line of their own, under Run.
         paid = "" if off else canvas_cloud.paid_line(bar, ws.mode, pc, prompt=var.get(), size=size,
                                                       values=canvas_reach.sent(bar, ws.mode, ws.settings[ws.mode]),
-                                                      references=bool(images))
+                                                      references=bool(images), whole=whole)
         if not generate and not off and not paid:
             soft, soft_tip = bar.edit_drawn(pc, var.get())
         if layer_line:  # the figure is this computer's model's: a paid provider draws at a size of its own
@@ -541,7 +570,7 @@ def prompt(card):
             status_row.pack_forget()
         cw.enable(run, not off, (WAIT_JOB if busy else issue or blocked) or "Choose a model first.", ws.notice)
         if skip_row is not None:
-            skip["on"] = bool(images and not limit and not cloud and not bar.references.adding and pc.get("selection")
+            skip["on"] = bool(images and not limit and not bar.references.adding and (pc.get("selection") or whole)
                               and bar.model_choice.get() in bar._model_ids)
             _text(run, "  Run without references" if skip["on"] else "  Run edit")
             room = max(px(280), min(px(670), ws.width - px(74))) - pick.winfo_reqwidth() - px(12)
@@ -888,7 +917,8 @@ def advanced(card):
     def refresh():
         nonlocal last
         cloud = canvas_cloud.manual(bar._model())
-        show_refs = mode in ("fill", "generate") and (not cloud or bool(bar.references.current_rows()))
+        show_refs = mode in ("fill", "generate") and (not cloud or bool(bar.references.current_rows())
+                                                       or bool(canvas_cloud.reference_limit(bar)))
         reach = canvas_reach.reach(bar, mode)
         key = bar.model_choice.get(), cloud, show_refs, reach
         if key == last:

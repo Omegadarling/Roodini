@@ -80,7 +80,11 @@ def resolve(app, model, ratio, megapixels, *, prompt="", references=0, rows=None
     """Use the current engine's inventory. Never rescan a server on a keystroke."""
     if str(model).startswith("cloud:"):
         if references:
-            raise ValueError("Remove the references or choose a model that accepts them.")
+            from . import cloud_models
+
+            known = cloud_models.find(model)
+            if known is None or known.max_references("generate") < references:
+                raise ValueError("Remove the references or choose a model that accepts them.")
         value = parse(ratio, megapixels)
         a, b = map(float, ratio.split(":"))
         if max(a, b) > 3 * min(a, b) and not model.startswith("cloud:openrouter:"):

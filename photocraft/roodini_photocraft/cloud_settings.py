@@ -35,7 +35,7 @@ PROVIDERS = {
 }
 # What a provider is sent, where the Cloud services rows say it (Tk card, Engine panel and browser page).
 SENDS = {
-    "runware": "Sends your prompt, and the picture and selection when you allow sending them.",
+    "runware": "Sends your prompt, and the picture, selection and reference pictures when you allow sending them.",
     "bananaapi": "Sends only your prompt; never your picture.",
 }
 _SWITCHES = ("enabled", "allow_images", "allow_automatic")
@@ -181,16 +181,21 @@ class CloudSettings:
             raise RuntimeError("Could not refresh the model list. Your saved choices are unchanged.") from None
 
     def choices(self, task):
-        """Return only explicit, enabled additions. Never change local Automatic's inventory."""
+        """Return only the models a menu shows (cloud_menu), of enabled providers with a key. Never change local
+        Automatic's inventory. ``task``: a menu tool, or "instruct" for Edit's models that change the whole picture."""
+        from .cloud_models import TOOLS, tool_of
+
+        tool = tool_of(task)
+        wanted = TOOLS[tool] if task == tool else (task,)
         with self.lock:
             if not self._data.get("enabled") or (task != "generate" and not self._data.get("allow_images")):
                 return []
             menu = self._inventory()
             ready, choices = {}, []
-            for key, modes in menu.added.items():
-                if task not in modes or key in menu.missing:
-                    continue
+            for key, modes in menu.shown().items():
                 row = menu.rows[key]
+                if tool not in modes or key in menu.missing or not set(wanted) & set(row["tasks"]):
+                    continue
                 provider = row["provider"]
                 if provider not in ready:
                     config = self._data.get("providers", {}).get(provider, {})
@@ -200,13 +205,30 @@ class CloudSettings:
                     choices.append((key, label))
             return sorted(choices, key=lambda x: (x[1].casefold(), x[0]))
 
-    def manual(self, model_id, task):
-        """Recheck consent when executing. A stale or forged UI choice cannot opt in."""
+    def describe(self, model_id):
+        """What the menus may know of a model before a run: its tasks and how many reference pictures each takes
+        (0 for all while sending pictures is off). None for a model not in the catalog. Reads no key."""
+        with self.lock:
+            row = self._inventory().rows.get(model_id) if isinstance(model_id, str) else None
+            if row is None:
+                return None
+            pictures = bool(self._data.get("enabled") and self._data.get("allow_images"))
+            return {"tasks": list(row["tasks"]), "name": row["name"], "provider": row["provider"],
+                    "references": dict(row.get("references") or {}) if pictures else {},
+                    "takes_references": bool(row.get("references"))}
+
+    def manual(self, model_id, task, *, pictures=None):
+        """Recheck consent when executing. A stale or forged UI choice cannot opt in. ``pictures``: whether the request
+        sends any picture (by default every task but Generate does; Generate does with reference pictures)."""
+        if pictures is None:
+            pictures = task != "generate"
         with self.lock:
             row = self._inventory().require(model_id, task)
             if not self._data.get("enabled"):
                 raise ValueError("Turn on cloud services before using a cloud model.")
-            if task != "generate" and not self._data.get("allow_images"):
+            if (pictures or task != "generate") and not self._data.get("allow_images"):
+                if task == "generate":
+                    raise ValueError("Allow sending the image and mask in Cloud services to send reference pictures.")
                 raise ValueError("Allow sending the image and mask in Cloud services for this operation.")
             provider = row["provider"]
             config = self._data.get("providers", {}).get(provider, {})

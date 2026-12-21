@@ -59,13 +59,18 @@ def _models(ws, menu, choose):
 
 
 def _reference_models(ws, menu, choose):
-    """The Edit models that can use every attached reference (the Edit card's "Choose a model that can"). Cloud
-    models are left out: a cloud request takes no references."""
+    """The Edit models that can use every attached reference (the Edit card's "Choose a model that can"), cloud models
+    by their own limit for this Edit (a whole picture's or a selection's)."""
     bar = ws.bar
     need = max(1, len(bar.references.current_rows()))
     rows = {row.get("id"): row for row in (bar.refresher.get() or {}).get("rows") or []}
-    able = [(label, key) for label, key in bar._model_ids.items()
-            if not canvas_cloud.manual(key) and int((rows.get(key) or {}).get("max_references") or 0) >= need]
+
+    def limit(key):
+        if canvas_cloud.manual(key):
+            return canvas_cloud.reference_limit(bar, key)
+        return int((rows.get(key) or {}).get("max_references") or 0)
+
+    able = [(label, key) for label, key in bar._model_ids.items() if limit(key) >= need]
 
     def pick(label, model_id):
         if bar._model_ids.get(label) != model_id:

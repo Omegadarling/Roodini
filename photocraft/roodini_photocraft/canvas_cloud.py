@@ -18,6 +18,11 @@ TOOLS = {"generate": "Generate", "edit": "Edit", "remove": "Remove", "outpaint":
 NOTE = "1 result · charges may apply"
 UNAVAILABLE = "Cloud model unavailable"
 WORDS = "Only your words are sent."
+# Edit with no selection, or with Whole picture chosen: a model that changes the whole picture by an instruction.
+SELECTION_ONLY = ("This model changes only a selection. Choose Only the selection, or a model that changes the whole "
+                  "picture.")
+REFERENCES_OFF = "Allow sending the image and mask in Cloud services to send your references to this model."
+UNCHECKED = "Not checked live yet: "
 
 
 def manual(model):
@@ -57,9 +62,10 @@ def _rim(pc):
     return any(x <= px < x + w and y <= py < y + h for px, py in points)
 
 
-def automatic_route(bar, mode, pc, *, prompt="", size=None, values=None, references=False):
+def automatic_route(bar, mode, pc, *, prompt="", size=None, values=None, references=False, whole=False):
     """The paid providers the next Automatic run of this tool may use, from settings and the editor's facts alone:
-    never the network or the canvas. () where it stays on the artist's computers."""
+    never the network or the canvas. () where it stays on the artist's computers. ``whole``: Edit changes the whole
+    picture (``whole_edit``), which only a paid service that makes whole-picture edits does."""
     from . import cloud_jobs, cloud_route, generate
     from .edit_plan import AUTO_EDIT
     from .removal_advice import AUTO
@@ -70,7 +76,7 @@ def automatic_route(bar, mode, pc, *, prompt="", size=None, values=None, referen
     if mode == "generate":
         automatic = model == generate.AUTO and not references
     elif mode == "fill":
-        automatic = model == AUTO_EDIT and not layers  # + More stays on the computer
+        automatic = model == AUTO_EDIT and not layers and not (whole and references)  # + More stays on the computer
     elif mode == "remove":
         advice = getattr(bar, "_advice", None) or {}
         automatic = getattr(bar, "remove_scene", "") == AUTO and advice.get("method") == AUTO_REMOVAL and not layers
@@ -94,7 +100,7 @@ def automatic_route(bar, mode, pc, *, prompt="", size=None, values=None, referen
         local = cloud_route.local_models([i for i in getattr(bar, "_model_ids", {}).values() if isinstance(i, str)])
     # The shadow step is on unless the artist turned it off. It may widen what a removal sends.
     cast = getattr(getattr(bar, "remove_cast", None), "get", lambda: True)()
-    task = {"generate": "generate", "fill": "edit", "remove": "remove"}[mode]
+    task = {"generate": "generate", "fill": "instruct" if whole else "edit", "remove": "remove"}[mode]
     return cloud_jobs.automatic_providers(keys, task, prompt, size, share=selection_share(pc), local=local,
                                           edge=mode == "fill" and _rim(pc), wider=mode == "remove" and bool(cast))
 
@@ -105,6 +111,8 @@ def paid_line(bar, mode, pc, *, short=False, **facts):
     model = bar._model()
     if manual(model):
         names, sure, picture = provider_name(model), True, mode != "generate"
+        if not picture and facts.get("references") and reference_limit(bar, model):
+            return f"This uses {names} (paid) and sends your words and reference pictures."
     else:
         ids = automatic_route(bar, mode, pc, **facts)
         if not ids:
@@ -118,6 +126,79 @@ def paid_line(bar, mode, pc, *, short=False, **facts):
     if picture:
         return f"This {verb} {names} (paid) and {'sends' if sure else 'send'} the whole picture."
     return f"This {verb} {names} (paid). {WORDS}"
+
+
+def _selected(pc):
+    return bool(pc.get("selection"))
+
+
+def wants_whole(bar, pc):
+    """Edit asks for the whole picture: a picture is open and it has no selection, or the artist chose Whole picture
+    for this selection (``Workspace.edit_whole_for``, as Generate's ``whole_for``)."""
+    if not isinstance(pc, dict) or task(bar) != "edit" or not pc.get("document"):
+        return False
+    if not _selected(pc):
+        return True
+    from .canvas_submit import selection_id
+
+    key = selection_id(pc)
+    return key is not None and getattr(getattr(bar, "canvas_bars", None), "edit_whole_for", None) == key
+
+
+def describe(bar, model=None):
+    """The menus' facts of a cloud model (CloudSettings.describe), or None."""
+    model = bar._model() if model is None else model
+    cloud = getattr(bar.service, "cloud", None)
+    if not manual(model) or not isinstance(getattr(cloud, "revision", None), int):
+        return None
+    try:
+        facts = cloud.describe(model)
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    return facts if isinstance(facts, dict) else None
+
+
+def edits_selection(bar):
+    """Whether the Edit model in use can edit inside a selection (every local one can)."""
+    facts = describe(bar)
+    return facts is None or "edit" in facts["tasks"]
+
+
+def can_instruct(bar, pc, *, prompt=""):
+    """Whether this Edit can change the whole picture: a picked cloud model that makes whole-picture edits, or
+    Automatic when a paid service it may use makes them."""
+    from .edit_plan import AUTO_EDIT
+
+    model = bar._model()
+    if manual(model):
+        facts = describe(bar, model)
+        return bool(facts and "instruct" in facts["tasks"])
+    return model == AUTO_EDIT and bool(automatic_route(bar, "fill", pc, prompt=prompt or "edit", whole=True))
+
+
+def whole_edit(bar, pc, *, prompt=""):
+    """Whether the next Edit changes the whole picture: it asks for it (``wants_whole``) or its model edits only
+    whole pictures, and the model can."""
+    if not isinstance(pc, dict) or task(bar) != "edit" or not pc.get("document"):
+        return False
+    if not (wants_whole(bar, pc) or not edits_selection(bar)):
+        return False
+    return can_instruct(bar, pc, prompt=prompt)
+
+
+def reference_limit(bar, model=None, mode_task=None, *, consent=True):
+    """How many reference pictures a cloud model takes for the tool in use (0 for a local model: its row says).
+    ``consent``: 0 while sending pictures is off."""
+    facts = describe(bar, model)
+    if facts is None:
+        return 0
+    if mode_task is None:
+        mode_task = task(bar)
+        if mode_task == "edit" and (wants_whole(bar, bar.watcher.snapshot()) or "edit" not in facts["tasks"]):
+            mode_task = "instruct"
+    if not consent:
+        return 1 if facts.get("takes_references") else 0
+    return int((facts.get("references") or {}).get(mode_task, 0))
 
 
 def task(bar):
@@ -140,16 +221,19 @@ def pending_settings(ws):
 
 
 def _choices(bar, tool):
+    """The cloud models a menu offers for ``tool``, or "instruct" for Edit's that change the whole picture."""
     cloud = getattr(bar.service, "cloud", None)
     revision = getattr(cloud, "revision", None)
-    if not isinstance(revision, int) or tool not in TOOLS:
+    if not isinstance(revision, int) or (tool not in TOOLS and tool != "instruct"):
         return ()
     # Reading saved credentials can be expensive. Recheck on settings changes.
-    key = revision, tool
-    if getattr(bar, "_cloud_key", None) != key:
-        bar._cloud_choices = cloud.choices(tool)
-        bar._cloud_key = key
-    return bar._cloud_choices
+    lists = getattr(bar, "_cloud_lists", None)
+    if not isinstance(lists, dict) or lists.get("revision") != revision:
+        lists = bar._cloud_lists = {"revision": revision}
+    if tool not in lists:
+        lists[tool] = cloud.choices(tool)
+    bar._cloud_choices, bar._cloud_key = lists[tool], (revision, tool)
+    return lists[tool]
 
 
 def extend(bar, choices, wanted, *, keep=False):
@@ -166,7 +250,13 @@ def extend(bar, choices, wanted, *, keep=False):
     pick = bar._cloud_picks.get(tool)
     if pick:
         current = UNAVAILABLE
-    for model_id, label in _choices(bar, tool):
+    offered = list(_choices(bar, tool))
+    watcher = getattr(bar, "watcher", None)
+    if tool == "edit" and watcher is not None and wants_whole(bar, watcher.snapshot()):
+        # The whole picture: only models that change a whole picture are offered, and the pick stays as it is.
+        whole = list(_choices(bar, "instruct"))
+        offered = whole + [row for row in offered if row[0] == pick and row not in whole]
+    for model_id, label in offered:
         name = label
         index = 1
         while name in choices:
@@ -274,7 +364,10 @@ def _catalog(card, body, provider, pick, hint):
             destination = TOOLS.get(tool, "all supported tools")
             ui.tip(button, "Add to " + destination + ". This does not enable cloud services.")
         title = model_label(line, name, bar.fonts.bold, bold=True, expand=True)
-        ui.tip(title, name + "\n" + row["id"].split(":", 2)[-1])
+        facts = [row["id"].split(":", 2)[-1], row.get("price") or ""]
+        if row.get("unconfirmed"):
+            facts.append(UNCHECKED + row["unconfirmed"])
+        ui.tip(title, "\n".join([name] + [f for f in facts if f]))
         if not row["available"]:
             hint(listing, "No longer listed. Remove it or try refreshing.")
         elif not row["added"]:

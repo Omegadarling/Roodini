@@ -19,6 +19,7 @@ try:
     from roodini_photocraft import canvas_submit, cloud_advice, cloud_catalog, cloud_images, generate
     from roodini_photocraft.bridge import PCImage
     from roodini_photocraft.cloud_settings import PROVIDERS, CloudSettings
+    from roodini_photocraft.references import ReferenceImages
     from roodini_photocraft.service import JobState, Service
 
     from roodini.geometry import Rect
@@ -45,6 +46,7 @@ class ManualCloudTests(unittest.TestCase):
         svc.cloud.set_model(self.key, self.model["tasks"])
         svc.state = JobState()
         svc.layers = []
+        svc.references, svc.generate_references = ReferenceImages(), ReferenceImages()
         svc.app = Mock()
         svc.app.paths.temp = profile
         svc.app.settings = SimpleNamespace(remote_fibo=True, fibo_source="studio", hidden_models=[])

@@ -1637,6 +1637,9 @@ class Bar:
 
     def _reference_options(self, facts: dict[str, Any]) -> tuple[int, str]:
         model = self._model()
+        if canvas_cloud.manual(model):
+            # A cloud model's own limit for the tool in use, 0 while sending pictures is off (cloud_models).
+            return canvas_cloud.reference_limit(self, model), ""
         if self.tab.get() == gen.KIND:
             eligible = set(self._model_ids.values()).difference(gen._MAGIC) if model == gen.AUTO else {model}
             rows = [row for row in facts.get("rows") or [] if row["id"] in eligible]
@@ -1784,8 +1787,9 @@ class Bar:
                 self.reference_status.pack(anchor="w", pady=(6, 0))
         elif self.reference_status.winfo_manager():
             self.reference_status.pack_forget()
-        manual_edit = canvas_cloud.manual(self._model()) and canvas_cloud.task(self) == "edit"
-        blocked_refs = (tab == gen.KIND or manual_edit or bool(limit)) and (count > limit or self.references.adding)
+        # An Edit whose model takes no references runs without them only when the artist says so ("Run without
+        # references"), a cloud model's as a local one's.
+        blocked_refs = (tab == gen.KIND or bool(limit)) and (count > limit or self.references.adding)
         waiting = self.needs_computer() and not computer.live  # the computer must answer first
         self.go.set(disabled=busy or waiting_for_advice or self.model_choice.get() not in choices or blocked_refs
                     or waiting)
