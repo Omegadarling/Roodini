@@ -53,6 +53,22 @@ class AdviceTests(unittest.TestCase):
         self.assertFalse(schema["additionalProperties"])
         self.client.image.assert_not_called()
 
+    def test_every_cloud_task_can_be_advised(self):
+        # 0.51.0 refused "instruct" here although Automatic asked about it, so a whole-picture edit with an
+        # advisor and two eligible providers stopped before any request.
+        from roodini_photocraft import cloud_models
+
+        self.client.json.return_value = claude('{"route":"openai"}')
+        for task in cloud_models.TASKS:
+            with self.subTest(task=task):
+                self.assertEqual(
+                    advice.advise("anthropic", self.key, task, self.prompt, self.choices, "local", self.client), "openai"
+                )
+                self.assertEqual(json.loads(self.client.json.call_args.kwargs["data"]["system"].split("\n", 1)[1])["task"],
+                                 task)
+        with self.assertRaises(ValueError):
+            advice.advise("anthropic", self.key, "fill", self.prompt, self.choices, "local", self.client)
+
     def test_openrouter_wire(self):
         self.client.json.return_value = router('{"route":"openai"}')
         self.assertEqual(self.ask("openrouter"), "openai")

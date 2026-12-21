@@ -44,7 +44,7 @@ def _route(answer: str, candidates: dict[str, str]) -> str:
 
 def advise(provider: str, key: str, task: str, prompt: str, candidates: dict[str, str], preferred: str, client) -> str:
     """Ask for a single choice. The caller decides eligibility, fallback and whether to send a request."""
-    if provider not in ADVISORS or task not in ("generate", "edit", "remove", "outpaint"):
+    if provider not in ADVISORS or task not in ("generate", "edit", "instruct", "remove", "outpaint"):
         raise ValueError("Unsupported cloud advice request.")
     if preferred not in candidates or not all(re.fullmatch("[a-z0-9_-]{1,48}", k) for k in candidates):
         raise ValueError("Invalid cloud route choices.")
