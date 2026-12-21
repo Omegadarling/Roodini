@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-21
+
 ### 0.51.1
 
 - Automatic changes the whole picture when a text adviser (Anthropic or OpenRouter) is switched on. In 0.51.0 the adviser refused such edits, so Automatic stopped with "Automatic has no paid service that changes the whole picture" even with working keys.
