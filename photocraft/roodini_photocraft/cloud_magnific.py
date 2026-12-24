@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 
-from PIL import ImageOps
+from PIL import Image, ImageOps
 
 from . import cloud_http
 from . import cloud_models as cm
@@ -27,9 +27,10 @@ URL_V2 = "https://api.magnific.com/v2/"
 # A v1 task's finished picture: on cdn-magnific.freepik.com (live check of Magnific One, 2026-12-20); the
 # ai-statics hosts are the ones of 0.50, kept in case older tasks still answer with them.
 RESULT_HOSTS = ("cdn-magnific.freepik.com", "ai-statics.freepik.com", "ai-statics.magnific.com")
-# Where a v2 creation's picture may be fetched from. The docs name no host for it: cdn.freepik.com is the host of the
-# creations in their example of GET /v1/creations/recent (docs.magnific.com, 2026-12-20). Not checked live.
-RESULT_HOSTS_V2 = (*RESULT_HOSTS, "cdn.freepik.com")
+# Where a v2 creation's picture may be fetched from: pikaso.cdnpk.net (live checks of Nano Banana 3 and Seedream 5.5,
+# 2026-12-22). The docs name no host for it; cdn.freepik.com is the host in their example of GET
+# /v1/creations/recent (docs.magnific.com, 2026-12-20).
+RESULT_HOSTS_V2 = (*RESULT_HOSTS, "pikaso.cdnpk.net", "cdn.freepik.com")
 EXPAND = "image-expand/flux-pro"
 AUTOMATIC = {"generate": "mystic/realism", "outpaint": EXPAND}
 _MYSTIC = {
@@ -90,7 +91,11 @@ MYSTIC25 = {"v2/mystic-2-5": "Mystic 2.5", "v2/mystic-2-5-flexible": "Mystic 2.5
 # The most canvas pixels an expansion of these is sent: Ideogram draws about 1 MP whatever it is sent, and Seedream
 # 4.5 scales every canvas to at least 3,686,400 pixels and takes pictures of at most 10 MB.
 _MOST = {EXPAND_IDEOGRAM: 2 * 1024 * 1024, EXPAND_SEEDREAM: 3_686_400}
-_V2 = "API v2 (its reply and where its picture is kept) is from the docs, not checked live."
+_V2_NEW = "Only its request and price were checked live; no picture was drawn yet."
+# Asked to keep the canvas's shape ("auto"), these draw at a listed ratio and squeeze the whole picture into it (a 2:1
+# canvas came back 16:9, nothing cut off: live check, 2026-12-22), so the result is stretched back, never cropped.
+_SQUEEZES = (SEEDREAM55,)
+_MOST_SQUEEZED = 0.25  # the largest change of shape taken for that (log of the ratio)
 
 # Named ratios of the v1 models that take them, by the plain ratio Roodini's SizeRule chooses.
 _SEEDREAM_RATIOS = {"1:1": "square_1_1", "16:9": "widescreen_16_9", "9:16": "social_story_9_16",
@@ -153,11 +158,12 @@ def catalog():
         model(EXPAND_SEEDREAM, "Seedream 4.5 Expand", ("outpaint",),
               unconfirmed="Not checked live; it draws at least 3.7 MP."),
         model(BANANA3, "Nano Banana 3", ("generate", "instruct"), references={"generate": 6, "instruct": 5},
-              price=PRICES["nano-banana-3"], unconfirmed=_V2),
+              price=PRICES["nano-banana-3"],
+              unconfirmed="Reference pictures and whole-picture edits are from the docs, not checked live."),
         model(SEEDREAM55, "Seedream 5.5", ("generate", "instruct"), references={"generate": 6, "instruct": 5},
-              price=PRICES["seedream-5-5"], unconfirmed=_V2),
+              price=PRICES["seedream-5-5"]),
     ]
-    models += [model(path, name, ("generate",), price=PRICES[path.removeprefix("v2/")], unconfirmed=_V2)
+    models += [model(path, name, ("generate",), price=PRICES[path.removeprefix("v2/")], unconfirmed=_V2_NEW)
                for path, name in MYSTIC25.items()]
     return models
 
@@ -274,11 +280,17 @@ def _references(job, budget=12 * 1024 * 1024, most=1.6 * 1024 * 1024):
 def _shaped(client, job, result, drawn):
     """The picture at the canvas's size. ``drawn``: the plain ratio the model was asked for, or "auto" (it kept the
     shape of the picture it was given). A set shape that differs is cropped to fill the canvas, and a note says so;
-    a whole-picture edit asked for "auto" must keep its shape (``cm.aligned``), or it is cropped with a note."""
+    a whole-picture edit asked for "auto" must keep its shape (``cm.aligned``), or it is stretched back (``_SQUEEZES``)
+    or cropped, with a note."""
     if drawn == "auto":
         try:
             return cm.aligned(result, job.size)
         except ValueError:
+            change = abs(math.log(result.width * job.size[1] / (result.height * job.size[0])))
+            if job.model.model in _SQUEEZES and change <= _MOST_SQUEEZED:
+                client.notes.append(f"{job.model.name} squeezed the picture to a set shape, so Roodini stretched the "
+                                    "result back to fit it.")
+                return result.resize(job.size, Image.Resampling.LANCZOS)
             client.notes.append("Magnific changed the picture's shape, so Roodini cropped the result to fit it.")
             return cm.filled(result, job.size)
     a, b = map(float, drawn.split(":"))

@@ -9,11 +9,14 @@ Tk thread through call_soon.
 
 from __future__ import annotations
 
+import gc
 import io
 import json
+import os
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -28,13 +31,14 @@ from . import brand, canvas_cloud, edit_plan, engine_link, generate_size, layer_
 from . import generate as gen
 from .cast import OPTION as CAST_OPTION
 from .edit_plan import AUTO_EDIT
+from .howto import hint
 from .menu import Watcher
-from .modelinfo import choose_card_line, download_card_line, hardware_line, needed_by
+from .modelinfo import choose_card_line, hardware_line, needed_by
 from .removal_advice import AUTO, SCENE_PLACEHOLDER, removal_scenes, selection_hint
 from .scale import px
 from .selection_advice import area_label
 from .service import REMOVE_SELECTION, TEXTURE_LABEL, TEXTURE_REMOVAL, Service
-from .tips import CONTROLS
+from .tips import CONTROLS, TOGGLE_KEYS
 from .ui import ACCENT, BAD, BG, CW, DIM, LABEL_W, LINE, OK, PAD, PANEL, TEXT, WARN, W, photo
 
 if TYPE_CHECKING:
@@ -63,9 +67,10 @@ PLACEHOLDERS = {
     "expand": "Optional: describe what the new area shows.",
     "txt2img": "Describe the image you want.",
 }
+TOUCHPAD = ("TouchpadScroll", "39")  # the type of that event, by its name or as Tkinter tells one it does not know
+TURN = 40  # design pixels that two fingers move for one turn of a wheel
 NO_SELECTION = "Select an area first: Marquee, Lasso or Object Selection."
 SETUP_TIPS = {  # the setup card's buttons, by label
-    "Download ComfyUI": CONTROLS["setup.download"],
     "Choose folder": CONTROLS["setup.folder"],
     "How to install": CONTROLS["setup.help"],
     "Open model manager": CONTROLS["setup.models"],
@@ -167,13 +172,14 @@ class Refresher:
         self._hardware: str | None = self.facts.get("hardware") or None
         self._vendor: str | None = self.facts.get("gpu_vendor") or None  # nvidia, amd, intel, apple, none
         self._saved = ""
-        self._preflight: dict[str, Any] | None = None  # what a ComfyUI download would be (Windows)
         self.hw = None  # roodini.hardware.Hardware once detected (look), for the models suggested at a first start
         self._hw_tried = False  # hardware.detect ran in this run (look), also when the cache had the hardware line
         self._tried: set[str] = set()  # computers whose tunnel this toolbar opened once (_first_connection)
         self._down: dict[str, bool] = {}  # whether each computer did not answer at its last look
+        self._lost: dict[str, tuple[int, float]] = {}  # address of a lost tunnel -> (tries, when the next is due)
         self.lock = threading.Lock()
         self.wake = threading.Event()
+        service.parts_came = self.wake.set  # a part of the setup has arrived: the lists show it at once
         threading.Thread(target=self._loop, name="roodini-bar-refresh", daemon=True).start()
 
     def _load_cache(self, source: str | None = None) -> dict[str, Any]:
@@ -217,10 +223,13 @@ class Refresher:
                 return dict(self.inventories[key])
             if self.mode == "select":
                 facts = {"comfy_ok": True, "source": key[1], "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
-                if not app.settings.remote_fibo and "running" in self.facts and self.facts.get("source", "") == key[1]:
-                    # Before Select's first look: whether Roodini's own engine runs, as the other tools found it
-                    # (live, round 4 follow-up: the bar said "ready" for a second, then "not running").
-                    facts["running"] = self.facts["running"]
+                if (app is self.service.app and not app.settings.remote_fibo
+                        and self.facts.get("source", "") == key[1]):
+                    # Before Select's first look: what the other tools found of Roodini's own engine (live, round 4
+                    # follow-up: the bar said "ready" for a second, then "not running"), or that nobody looked yet.
+                    if not self.facts:
+                        return {}
+                    facts.update(self._of_engine(self.facts))
                 return facts
             if self.facts.get("source", "") != key[1]:
                 return {
@@ -283,7 +292,9 @@ class Refresher:
     def select_look(self, app) -> dict[str, Any]:
         """Select's facts. Select has no model list on the bars, so no models; on Roodini's own engine the rows of the
         models Select can use (capability "select"), with the downloads under way, so Manage models offers them and
-        shows how far they are. Never the other tools' rows: nothing else reads them as Select's."""
+        shows how far they are. Never the other tools' rows: nothing else reads them as Select's. The setup card, which
+        is about the whole engine, finds every row under "engine_rows". "select_model": whether Select's model is there
+        (``_select_model``). Where Select runs on another computer nothing of this is known, and nothing is said."""
         facts: dict[str, Any] = {"comfy_ok": True, "models": {}, "rows": [], "hardware": "WeVisOne-VL"}
         if app is not self.service.app or app.settings.remote_fibo or getattr(app, "selection_helper", False):
             return facts
@@ -292,10 +303,50 @@ class Refresher:
         except Exception:  # noqa: BLE001 - Select itself says what is wrong when it runs, as it always did
             return facts
         if not found.get("comfy_ok"):
-            return facts
-        facts["rows"] = [row for row in found.get("rows") or [] if "select" in (row.get("capabilities") or ())]
+            # An engine that answers at its address is enough for Select, also where Roodini knows no folder of it.
+            return facts if self._running(app) else {**facts, **self._of_engine(found)}
+        facts["engine_rows"] = found.get("rows") or []
+        facts["rows"] = [row for row in facts["engine_rows"] if "select" in (row.get("capabilities") or ())]
         facts.update({key: found[key] for key in ("current", "pending", "download", "running") if key in found})
+        facts["select_model"] = self._select_model(app, facts["rows"])
         return facts
+
+    @staticmethod
+    def _of_engine(found: dict[str, Any]) -> dict[str, Any]:
+        """What a look says about Roodini's own engine itself, which is as true for Select: that none is installed, or
+        whether it runs."""
+        keys = ("comfy_ok", "comfy_problem", "gpu_vendor") if found.get("comfy_ok") is False else ("running",)
+        return {key: found[key] for key in keys if key in found}
+
+    def _select_model(self, app, rows) -> bool | None:
+        """Whether Roodini's own engine has a model Select can use: any file of ``wevisone.MODEL``, not only the two of
+        the list. None where that is not certain, which nothing takes for missing: a running engine that could not say,
+        one too old for Select (it needs an update, not a model), or a stopped one that may read other folders than its
+        own (extra model paths, or the options of an artist who starts it by hand)."""
+        from roodini.comfy_api import ComfyClient
+        from roodini.config import comfy_layout
+
+        from . import wevisone
+
+        if any(row.get("installed") for row in rows):
+            return True
+        try:
+            for folder in ("text_encoders", "clip"):
+                for _path, _folders, names in os.walk(Path(app.models_root) / folder, followlinks=True):
+                    if any(wevisone.MODEL.fullmatch(name) for name in names):
+                        return True
+            if self._running(app):
+                try:
+                    return bool(wevisone.encoder(ComfyClient(app.server.url(), timeout=3.0)))
+                except wevisone.SelectModelMissing as err:
+                    return False if err.need == wevisone.MODEL_FILE else None
+            options = str(app.settings.extra_server_args or "")
+            folder = comfy_layout(app.settings.comfy_dir)["main"].parent
+            unsure = (not app.settings.autostart or "--extra-model-paths" in options or "--base-directory" in options
+                      or (folder / "extra_model_paths.yaml").exists() or wevisone.too_old(folder))
+            return None if unsure else False
+        except Exception:  # noqa: BLE001 - not known: Select says it itself when it runs
+            return None
 
     def _kept(self, mode: str, source: str, failure: dict[str, Any]) -> dict[str, Any]:
         """The last good facts of this tool's computer, marked stale, with why they could not be read now: its models,
@@ -313,22 +364,26 @@ class Refresher:
     def _look_around(self, app) -> bool | None:
         """Look at every computer the tools use, each once and at most four at a time. True when the current tool's
         computer answered (always for Roodini's own engine, which is never looked at here), False when it did not,
-        None while its tunnel is being opened. Periodic looks never start ssh: only the first connection does, once."""
+        None while its tunnel is being opened. A tunnel is opened for the first connection, and again when it is gone
+        (``_reopen``)."""
         from . import comfy_connection
 
         current = engine_link.for_app(app)
         if current is not None:
             self._first_connection(app, current)
             if comfy_connection.attempting(current.url):
+                self._down[current.url] = True  # what was read of it meanwhile is not worth keeping
                 return None
         links = {} if current is None else {current.url: current}
+        apps = {} if current is None else {current.url: app}
         for mode in ("generate", "select", "edit", "remove"):
             try:
-                link = engine_link.for_app(self.service.app_for(mode))
+                other = self.service.app_for(mode)
+                link = engine_link.for_app(other)
             except Exception:  # noqa: BLE001 - a tool without a computer of its own
                 continue
             if link is not None and link.url not in links and self._may_probe(link):
-                links[link.url] = link
+                links[link.url], apps[link.url] = link, other
         if len(links) == 1:
             results = {url: link.probe() for url, link in links.items()}
         elif links:
@@ -339,6 +394,11 @@ class Refresher:
                 results = {url: future.result() for url, future in futures.items()}
         else:
             results = {}
+        for url, link in links.items():
+            if results.get(url):
+                self._lost.pop(url, None)
+            elif link.tunnel_gone() and (link is current or link.answered):  # one that never came waits for its tool
+                self._reopen(apps[url], link)
         if current is None:
             return True
         answered = results.get(current.url, False)
@@ -363,24 +423,34 @@ class Refresher:
 
     def _first_connection(self, app, link) -> None:
         """Open the current tool's tunnel once, if nothing has tried yet: a routed computer's own first connection, or
-        the shared one's when the start-up connection did not run (for example after its settings were reloaded)."""
+        the shared one's when the start-up connection did not run (for example after its settings were reloaded).
+        Beside the looks: one that is not there takes up to 15 s, and the artist may have gone on to another tool."""
         from . import comfy_connection
 
-        first = getattr(app, "first_connection", None)
-        if callable(first):
-            try:
-                first()
-            except Exception:  # noqa: BLE001 - its outcome is kept for the bars
-                pass
-            return
         if (not link.tunnelled or link.url in self._tried or comfy_connection.attempting(link.url)
                 or comfy_connection.outcome(link.url) is not None):
             return
         self._tried.add(link.url)
-        try:
-            comfy_connection.ensure_connection(app.settings.url, app.paths.base.parent, source_id=app.settings.fibo_source)
-        except Exception:  # noqa: BLE001 - its outcome is kept for the bars
-            pass
+        comfy_connection.beside(link.url, getattr(app, "first_connection", None) or app.server.ensure_running)
+
+    # Seconds from one try to open a lost tunnel to the next; the last goes on for as long as it is gone.
+    REOPEN = (0.0, 15.0, 30.0, 60.0)
+
+    def _reopen(self, app, link) -> None:
+        """Open a tunnel again that is gone: the PhotoCraft that had opened it for all of them was closed, or the
+        network or the computer went away for a while. A job that waits then gets its result (``wait_for``)."""
+        from . import comfy_connection
+
+        found, now = comfy_connection.outcome(link.url) or {}, time.monotonic()
+        if comfy_connection.attempting(link.url) or found.get("cause") == "no-login":
+            return  # one that does not let this computer in will not next time either: Try again and Check still ask
+        tries, due = self._lost.get(link.url, (0, 0.0))
+        if not tries and found.get("ok") is False and link.answered < found["started"]:
+            tries, due = 1, found["ended"] + self.REOPEN[1]  # the first connection, or a check, has just tried it
+        if now >= due:
+            tries, due = tries + 1, now + self.REOPEN[min(tries + 1, len(self.REOPEN) - 1)]
+            comfy_connection.beside(link.url, app.server.ensure_running)
+        self._lost[link.url] = tries, due
 
     def look(self, app=None) -> dict[str, Any]:
         from roodini import catalog as cat
@@ -393,16 +463,6 @@ class Refresher:
             "comfy_problem": "" if comfy_ok else comfy_problem(app.settings.comfy_dir),
         }
         if not comfy_ok:
-            if sys.platform == "win32":
-                try:
-                    facts["setup"] = self.service.setup_progress()
-                    if facts["setup"] is None and comfy_layout(app.settings.comfy_dir) is not None:
-                        return self.look(app)  # the download just finished: ComfyUI is there now
-                    if self._preflight is None:
-                        self._preflight = self.service.comfy_preflight()
-                    facts["preflight"] = self._preflight
-                except Exception as err:  # noqa: BLE001 - the card offers the folder choice anyway
-                    facts["setup"] = {"error": str(err)}
             facts["gpu_vendor"] = self._gpu_vendor()
             return facts
         rows = app.model_rows(None)
@@ -466,7 +526,7 @@ class Refresher:
 
                 hw = hardware.detect(app.models_root, app.server.url())
                 self._hardware, self._vendor = hardware_line(hw), hw.gpu_vendor
-                self.hw = hw  # which models suit this computer (canvas_start.starters)
+                self.hw = self.service.hardware = hw  # which models suit this computer (canvas_start.select_choice)
             except Exception:  # noqa: BLE001 - only shown in the Models view
                 self._hardware, self._vendor = "", ""
         facts["hardware"] = self._hardware
@@ -517,6 +577,12 @@ def rounded(im: Image.Image, radius: int, bg: str) -> Image.Image:
     return base
 
 
+def swept(delta: int) -> int:
+    """How far two fingers moved, in pixels, up counted positive: the lower half of a <TouchpadScroll>'s number."""
+    low = delta & 0xFFFF
+    return low - 0x10000 if low >= 0x8000 else low
+
+
 class Bar:
     """The window. ``show(action)`` is what the Filter > Plug-ins entry calls."""
 
@@ -547,6 +613,7 @@ class Bar:
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
         scale.setup(self.root, self.prefs)
         self.fonts = ui.fonts(self.root)
+        ui.set_hints(self.root, self.prefs.get("hints"))
         self.small = self.fonts.small
         self.bold = self.fonts.bold
         try:
@@ -574,6 +641,12 @@ class Bar:
         self._last_state = ""
         self._note: tuple[str, str, str] | None = None  # (text, colour, the context it replaced)
         self._shown: dict[str, Any] = {}  # what each part last showed, so a tick changes only what changed
+        self._help_topic, self._help_shows = "", False  # the last hint's section of the guide, and whether it shows
+        self._in_front = False  # PhotoCraft or Roodini, at the last tick (_mind_the_front)
+        self.root._roodini_help = self._help_key
+        self.root.bind_all("<F1>", self._help_here, add="+")
+        for used in ("<KeyPress>", "<ButtonPress>"):
+            self.root.bind_all(used, self._hands_on, add="+")
         self._build()
         self._place()
         if not self.tether.available and self.root.tk.call("tk", "windowingsystem") == "aqua":
@@ -588,6 +661,13 @@ class Bar:
         self.root.after(30, self._drain)
 
     # setup ------------------------------------------------------------------------
+
+    def _hands_on(self, event: Any) -> None:
+        """Somebody types or presses something on Roodini's windows: no test of a tool begins now (try_out). On the setup's own card
+        it may be the test that was asked for."""
+        guide = getattr(getattr(self, "canvas_bars", None), "guide", None)
+        if guide is None or not f"{event.widget}.".startswith(f"{guide.window}."):
+            self.service.hands_on = time.monotonic()
 
     def _load_prefs(self) -> dict[str, Any]:
         try:
@@ -617,6 +697,7 @@ class Bar:
         root.bind_all("<MouseWheel>", self._wheel, add="+")
         root.bind_all("<Button-4>", self._wheel, add="+")
         root.bind_all("<Button-5>", self._wheel, add="+")
+        self._swept = 0
         try:  # Tk 9: precise touchpad scrolling
             root.bind_all("<TouchpadScroll>", self._wheel, add="+")
         except tk.TclError:
@@ -812,14 +893,13 @@ class Bar:
         ui.tip(self.cancel_button, c["cancel"])
 
     def _pill_tip(self) -> str:
-        from . import tips
-
+        joey = hint("bar.joey", keys=TOGGLE_KEYS)
         if not self.canvas_waiting:
-            return tips.CONTROLS["pill"]
+            return joey
         if self.tether.available and not self.tied:
             # PhotoCraft's main window is not on screen yet, as at a first start: nothing to enlarge.
-            return "Waiting for PhotoCraft's window to open. Roodini appears on it by itself."
-        return "Waiting for PhotoCraft. Enlarge its window to show Roodini."
+            return joey.but("Waiting for PhotoCraft's window to open. Roodini appears on it by itself.")
+        return joey.but("Waiting for PhotoCraft. Enlarge its window to show Roodini.")
 
     def _model_tip(self, label: str) -> str:
         """What the Model (or Method) entry ``label`` is good and bad at."""
@@ -933,7 +1013,7 @@ class Bar:
     def _wheel(self, event) -> str | None:
         try:
             if event.widget.winfo_toplevel() is not self.root:
-                return None
+                return self._as_a_wheel(event)
         except (KeyError, AttributeError, tk.TclError):
             return None
         if self.inner.winfo_reqheight() <= self.scroller.winfo_height():
@@ -943,12 +1023,8 @@ class Bar:
             px = -40
         elif num == 5:
             px = 40
-        elif str(event.type) in ("TouchpadScroll", "39"):
-            try:
-                _dx, dy = self.root.tk.splitlist(self.root.tk.call("tk::PreciseScrollDeltas", delta))
-                px = -int(float(dy))
-            except tk.TclError:
-                return None
+        elif str(event.type) in TOUCHPAD:
+            px = -swept(delta)
         elif sys.platform == "darwin":
             px = -delta * 8
         elif delta:  # Windows (and Tk 9 on X11): 120 per notch; a touchpad sends smaller steps
@@ -959,10 +1035,33 @@ class Bar:
             self.scroller.yview_scroll(px, "units")
         return None
 
+    def _as_a_wheel(self, event) -> None:
+        """The cards and the setup listen to <MouseWheel> alone. Two fingers on a trackpad are <TouchpadScroll> for Tk 9 on a
+        Mac, and a wheel is button 4 or 5 for Tk 8 on Linux: here both become the turns of a wheel."""
+        num = getattr(event, "num", 0)
+        if str(event.type) in TOUCHPAD:
+            sequence, dy = "<TouchpadScroll>", swept(event.delta)
+            self._swept = dy if self._swept * dy < 0 else self._swept + dy  # the other way begins anew
+            turns = int(self._swept / px(TURN))
+            self._swept -= turns * px(TURN)
+        elif num in (4, 5) and self.root.tk.call("tk", "windowingsystem") == "x11":
+            sequence, turns = f"<Button-{num}>", 1 if num == 4 else -1
+        else:
+            return
+        widget = event.widget
+        try:  # a Tk text or list has done it by itself: then only the window around it hears of it
+            if widget.bind_class(widget.winfo_class(), sequence):
+                widget = widget.winfo_toplevel()
+        except tk.TclError:  # an older Tk, which does not know the word
+            pass
+        for _turn in range(min(abs(turns), 8)):
+            widget.event_generate("<MouseWheel>", delta=120 if turns > 0 else -120)
+
     # where the windows go -------------------------------------------------------------
 
     def _place(self) -> None:
         from .canvas_bar import Workspace
+        from .canvas_start import open_setup
 
         self.canvas_bars = Workspace(self)
         self.tied = False
@@ -971,6 +1070,8 @@ class Bar:
         self.root.update_idletasks()
         self._tie()
         self.canvas_bars.open()
+        self.service.show_setup = lambda: self.call_soon(open_setup, self.canvas_bars)  # else the page in the browser shows it
+        self.service.hand_down = lambda: self.tether.down(1, 2)  # Windows' codes of the mouse buttons
 
     def _tie(self) -> None:
         if not self.tied and self.tether.available and self.tether.attach(self.pill):
@@ -1013,6 +1114,8 @@ class Bar:
                 self._aqua_toggle and self._aqua_toggle.poll(self._mac_shortcut)
             ):
                 self.toggle_gui()
+            if self.tether.pressed("help") is True:
+                self._show_help()
             while True:
                 fn, args = self.calls.get_nowait()
                 fn(*args)
@@ -1429,7 +1532,9 @@ class Bar:
             body["generation_settings"] = generation_options
         try:
             if kind in ("fill", "remove"):
-                if not (self.watcher.snapshot().get("selection")):
+                from .canvas_submit import as_made
+
+                if not as_made(self.service, self.watcher.snapshot()).get("selection"):
                     self._say(REMOVE_SELECTION if kind == "remove" else NO_SELECTION, BAD)
                     return
                 body.update(
@@ -1579,6 +1684,44 @@ class Bar:
     def open_page(self) -> None:
         self.select_view("models")
 
+    def _help_key(self, topic: str) -> bool:
+        """A hint shows whose section of the guide is ``topic``, or ("") it has gone: meanwhile F1 is Roodini's
+        (ui.Tips). Whether F1 opens the guide now: on Windows while PhotoCraft or Roodini is in front, but never when
+        another program has the key; elsewhere while Roodini itself has the keyboard (``_help_here``)."""
+        self._help_shows = bool(topic)
+        if not topic:
+            self.tether.want("help", False)
+            return False
+        self._help_topic = topic
+        self.tether.want("help", True)
+        if self.tether.available:
+            return self.tether.has("help") is True and bool(self.tether.focused_thread())
+        try:
+            return self.root.focus_get() is not None
+        except (KeyError, tk.TclError):  # a menu or a message box has it
+            return False
+
+    def _help_here(self, _event) -> str | None:
+        """F1 in one of Roodini's own windows, where nothing takes the key before Tk does."""
+        if not self._help_shows:
+            return None
+        self._show_help()
+        return "break"
+
+    def _show_help(self) -> None:
+        """F1 on a hint: the guide at its section, and the hint has done its work."""
+        ui.answer_tip(self.root)
+        self.open_guide(self._help_topic)
+
+    def open_guide(self, topic: str = "top") -> None:
+        """Open the guide in the browser at the section ``topic`` (howto.Hint.topic). Roodini's own page serves the one
+        that came with this version (guide.py), so it needs no internet, and opens while a job runs or results wait."""
+        address, _, key = self.page_url.partition("/?key=")
+        if key and not brand.env("NO_BROWSER"):
+            url = f"{address}/help?key={key}#help-{topic or 'top'}"
+            # Off Tk's thread: a browser that has to start first may keep the call waiting.
+            threading.Thread(target=webbrowser.open, args=(url, 2), name="Roodini guide", daemon=True).start()
+
     def choose_comfy(self) -> None:
         """Ask for the ComfyUI folder and use it."""
         from tkinter import filedialog
@@ -1596,23 +1739,8 @@ class Bar:
         self._say("ComfyUI found. It is starting in the background.", OK)
         self.refresher.wake.set()
 
-    def download_comfy(self) -> None:
-        """Download and install ComfyUI in the background (Windows); the setup card shows it."""
-
-        def work() -> None:
-            try:
-                self.service.setup_comfy()
-                self.call_soon(self._say, "Downloading ComfyUI. You can keep working in PhotoCraft.", OK)
-            except Exception as err:  # noqa: BLE001 - shown on the panel
-                self.call_soon(self._say, str(err), BAD)
-            self.refresher.wake.set()
-
-        threading.Thread(target=work, name="roodini-setup", daemon=True).start()
-
     def _comfy_help(self) -> None:
-        amd = (self.refresher.get() or {}).get("gpu_vendor") == "amd"
-        anchor = "amd-graphics-cards" if amd else "openfill-for-photocraft"
-        webbrowser.open(f"https://github.com/beckettharriman/openfill/blob/main/docs/install.md#{anchor}")
+        webbrowser.open(brand.install_guide((self.refresher.get() or {}).get("gpu_vendor") == "amd"))
 
     # updates ----------------------------------------------------------------------
 
@@ -1856,6 +1984,16 @@ class Bar:
                     self.context_icon.pack(side="left", anchor="n", pady=(1, 0), before=self.context)
                     self.context.pack_configure(padx=(6, 0))
 
+    def _mind_the_front(self) -> None:
+        """Another program has come to the front, as with Alt+Tab: the hint that shows goes. It lies above the windows
+        of every program, and would stay there until the pointer moves."""
+        if not self.tether.available:
+            return
+        front = bool(self.tether.focused_thread())
+        if self._in_front and not front:
+            ui.hide_tip(self.root)
+        self._in_front = front
+
     def _tick(self) -> None:
         try:
             while True:
@@ -1864,11 +2002,26 @@ class Bar:
         except queue.Empty:
             pass
         try:
+            self._mind_the_front()
             self._follow()
             self._update()
             self.canvas_bars.sync()
         finally:
+            self._tidy()
             self.root.after(250, self._tick)
+
+    @staticmethod
+    def _tidy() -> None:
+        """Python's garbage collection at Python's own limits, but on Tk's thread alone (``run``). On any other one a
+        picture or variable of a closed card that it frees asks Tk's thread to delete it and waits for the answer.
+        Where that one waits too, for a lock held there or for that very thread to start, both stand still for good,
+        and PhotoCraft with them as soon as its window is minimized or closed."""
+        if gc.isenabled():
+            return  # not the running program
+        count, limit = gc.get_count(), gc.get_threshold()
+        due = [generation for generation in range(3) if 0 < limit[generation] < count[generation]]
+        if due:
+            gc.collect(due[-1])
 
     def computer(self, mode: str | None = None) -> engine_link.Computer:
         """The computer of a tool (the current one by default), as every bar and card tells it: the same words for
@@ -1939,47 +2092,18 @@ class Bar:
     def _update_setup(self, facts: dict[str, Any]) -> None:
         """The setup card: ComfyUI not found, a download running, or no models yet."""
         key: tuple = ()
-        setup = facts.get("setup") or {}
-        pre = facts.get("preflight") or {}
         if self.tab.get() == "remove" and self._model() == TEXTURE_REMOVAL:
             pass  # Nearby texture runs inside PhotoCraft, including when ComfyUI is offline.
         elif self.service.app_for(self.tab.get()).settings.remote_fibo and facts.get("error"):
             label = self.service.app_for(self.tab.get()).source_label()
             key = ("remote", "warn", WARN, f"{label} is unavailable", str(facts["error"]), ())
-        elif facts and not facts.get("comfy_ok", True) and setup and "error" not in setup:
-            key = (
-                "setup",
-                "download",
-                ACCENT,
-                "Setting up ComfyUI",
-                "It downloads and unpacks in the background, which takes a few minutes. You can keep working.",
-                (),
-            )
-        elif facts and not facts.get("comfy_ok", True) and pre and not pre.get("blocked"):
-            line = download_card_line(pre)
-            if setup.get("error"):
-                line = f"The download stopped: {setup['error']} " + line
-            key = (
-                "comfy",
-                "warn",
-                WARN,
-                "AI engine not found",
-                line,
-                (
-                    ("Download ComfyUI", "accent", self.download_comfy),
-                    ("Choose folder", "secondary", self.choose_comfy),
-                ),
-            )
         elif facts and not facts.get("comfy_ok", True):
-            line = choose_card_line(facts.get("gpu_vendor") == "amd" and sys.platform != "win32")
-            if pre.get("blocked") and pre.get("text"):
-                line = pre["text"] + " " + line
             key = (
                 "comfy",
                 "warn",
                 WARN,
                 "AI engine not found",
-                line,
+                choose_card_line(facts.get("gpu_vendor") == "amd" and sys.platform != "win32"),
                 (("Choose folder", "accent", self.choose_comfy), ("How to install", "secondary", self._comfy_help)),
             )
         elif facts.get("download"):
@@ -2006,8 +2130,8 @@ class Bar:
         if shown_key != self._setup_key:
             self._setup_key = shown_key
             self._build_setup(key)
-        if key and key[0] in ("download", "setup"):
-            fraction = (facts["download"] if key[0] == "download" else setup)["fraction"]
+        if key and key[0] == "download":
+            fraction = facts["download"]["fraction"]
             self.setup_percent.configure(text=f"{int(fraction * 100)}%")
             self.setup_bar.set(fraction)
         was = self._shown.get("setup")
@@ -2029,7 +2153,7 @@ class Bar:
         ui.text(head, title, f.bold, bg=PANEL).pack(side="left", padx=(8, 0))
         self.setup_percent = ui.small(head, "", bg=PANEL, wrap=0)
         self.setup_percent.pack(side="right")
-        if kind in ("download", "setup"):
+        if kind == "download":
             self.setup_bar = ui.Progress(inner, CW - 24)
             self.setup_bar.pack(fill="x", pady=(8, 0))
         ui.small(inner, line, bg=PANEL, wrap=CW - 24).pack(fill="x", pady=(8, 0))
@@ -2194,6 +2318,7 @@ class Bar:
 
     def run(self, alive, *, editor_pid=None) -> None:
         """Tk's loop until ``alive()`` turns false (PhotoCraft closed)."""
+        gc.disable()  # from here on ``_tidy`` alone collects
 
         def check() -> None:
             if not alive():

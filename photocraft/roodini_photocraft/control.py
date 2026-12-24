@@ -12,7 +12,8 @@ import json
 import socket
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ IDLE_RECONNECT_S = 20.0  # below the app's 30 s idle limit
 # on a sleeping display draws no frames, so a request waits and is dropped after 60 s with
 # "timeout: not run", which is safe to send again. Keep trying this long.
 NOT_RUN_PATIENCE_S = 30 * 60.0
+LINES = 6  # connections for many small questions at once (ControlClient.each)
 
 
 class ControlError(RuntimeError):
@@ -143,6 +145,26 @@ class ControlClient:
     def run(self, command: str, **params: Any) -> Any:
         """Run an engine command by id (``engine.execute``)."""
         return self.call("engine.execute", command=command, params=params)
+
+    def each(self, command: str, many: Sequence[dict[str, Any]]) -> list[Any]:
+        """The answers to one command that only reads, for each of these parameters and in their order.
+
+        PhotoCraft answers a connection once per frame of its window, so 156 pixels one after another take 2.5 s. As long
+        as another connection still asks something it goes on in the same frame: over several they take 0.04 s, also in a
+        photo of 24 megapixels with five layers."""
+
+        def part(first: int) -> list[Any]:
+            line = ControlClient(self.port, self.token_file, self.host, self.timeout)
+            try:
+                return [line.run(command, **params) for params in many[first::LINES]]
+            finally:
+                line.close()
+
+        answers: list[Any] = [None] * len(many)
+        with ThreadPoolExecutor(LINES, thread_name_prefix="roodini-each") as pool:
+            for first, some in enumerate(pool.map(part, range(LINES))):
+                answers[first::LINES] = some
+        return answers
 
     def alive(self) -> bool:
         try:

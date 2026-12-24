@@ -4,8 +4,8 @@
 
 The ComfyUI that Roodini downloads is v0.45.0 from Comfy-Org (the first with the WeVisOne-VL Detect node), the
 catalog has the Select model in two sizes picked by this computer's graphics card, Manage models offers it in Select,
-the setup card offers it after the starters, and a computer that cannot run Select says what to do. No network, no
-downloads: every queue is a mock, and Tk windows stay withdrawn."""
+and a computer that cannot run Select says what to do. No network, no downloads: every queue is a mock, and Tk windows
+stay withdrawn."""
 
 import sys
 import unittest
@@ -18,7 +18,7 @@ sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT /
 
 from roodini_photocraft import bar as bar_module  # noqa: E402
 from roodini_photocraft import canvas_start, modelinfo, names, outcome, scale, ui, wevisone  # noqa: E402
-from test_r4_start import ENTRIES, Now, children, entry, own_bar, rows  # noqa: E402
+from test_r4_start import ENTRIES, Now, children, entry, newcomer, own_bar, rows  # noqa: E402
 
 from roodini import catalog as cat  # noqa: E402
 from roodini import comfy_setup, hardware  # noqa: E402
@@ -78,7 +78,7 @@ class ManifestTests(unittest.TestCase):
         # the manifest keeps a small margin over it. The AMD one is still an estimate that grows with its archive.
         self.assertTrue(4671545606 < m.unpacked_bytes <= 4671545606 * 1.1, m.unpacked_bytes)
         self.assertGreaterEqual(amd.unpacked_bytes, 6153559583 * 1688825308 // 1621312076)
-        self.assertEqual(m.amd_instructions, "https://github.com/Comfy-Org/ComfyUI#amd-gpus-windows-rocm-100")
+        self.assertEqual(m.amd_instructions, comfy_setup.MANUAL_INSTALL + "#amd-gpus-windows-rocm-100")
         # The pinned node and package were checked against v0.45.0 and stay.
         self.assertEqual([n.commit for n in m.nodes], ["5b7681746fe19e563113d27366ba85236bc1ba5b"])
         self.assertEqual(m.pip, ("opencv-python-headless==5.0.0.93",))
@@ -98,7 +98,7 @@ class ManifestTests(unittest.TestCase):
     def test_manual_install_pages_point_at_comfy_org(self):
         for url in (comfy_setup.MANUAL_INSTALL_MAC, comfy_setup.MANUAL_INSTALL_LINUX,
                     comfy_setup.MANUAL_INSTALL_LINUX_AMD):
-            self.assertTrue(url.startswith("https://github.com/Comfy-Org/ComfyUI#"), url)
+            self.assertTrue(url.startswith("https://github.com/Comfy-Org/ComfyUI/blob/master/docs/installation.md#"), url)
 
 
 # The Select model in the catalog -------------------------------------------------------------------------------------
@@ -264,7 +264,7 @@ class SelectFactsTests(unittest.TestCase):
         self.assertEqual(r.select_look(app), before)
         r.look.side_effect = None
         r.look.return_value = {"comfy_ok": False}
-        self.assertEqual(r.select_look(app), before)
+        self.assertEqual(r.select_look(app), {**before, "comfy_ok": False})  # said in Select too since 0.52
 
     def test_the_loop_keeps_them_for_select_and_never_caches_them(self):
         import threading
@@ -306,9 +306,11 @@ class CardTests(unittest.TestCase):
         self.bar = bar = select_bar(self.facts)
         bar.fonts = ui.fonts(self.root)
         self.service = bar.service
+        self.service.setup = newcomer()
+        self.service.download.side_effect = self.service.app.queue_download
         self.service.app.settings.comfy_dir = ""
         self.service.routes.describe.return_value = {"enabled": False, "routes": {}, "shared": "Local", "choices": []}
-        ws = SimpleNamespace(mode="fill", width=1280, height=720, panel=Mock(), notice=Mock())
+        ws = SimpleNamespace(bar=bar, mode="fill", width=1280, height=720, panel=Mock(), notice=Mock())
         self.card = SimpleNamespace(bar=bar, body=tk.Frame(self.root, bg=ce.cw.BG), ws=ws, close=Mock())
         self.card.body.pack()
 
@@ -375,40 +377,21 @@ class CardTests(unittest.TestCase):
         with_modes = dict(select_row(INT8), supportedModes=supported_modes(["select"], remote=False))
         self.assertEqual(len(self.ce._visible_rows([with_modes], False, "Select", "")), 1)
 
-    def test_the_setup_card_offers_it_after_the_starters_with_its_size(self):
+    def test_the_setup_brings_it_with_the_others(self):
+        """While nothing is there the form leads to the setup, which has Select's model among its parts. Once another model is there,
+        only Select's own card says that its one is missing."""
         refresh = self.ce.local_engine(self.card)
         self.root.update_idletasks()
         self.assertLessEqual(self.card.body.winfo_reqwidth(), 425)
         self.assertLessEqual(self.card.body.winfo_reqheight(), 590)
-        texts = self.texts()
-        self.assertIn("Start here: two free models that suit this computer.", texts)
-        self.assertIn(canvas_start.SELECT_OFFER, texts)
-        self.assertIn(names.CATALOG[INT8], texts)  # the size offered says how it differs (round 4 follow-up)
-        self.assertLess(texts.index("Get both (2.3 GB)"), texts.index(canvas_start.SELECT_OFFER))
-        with patch.object(canvas_start.threading, "Thread", Now):
-            (button,) = self.buttons("Get it (2.7 GB)")
-            button.invoke()
-        self.assertEqual([c.args[0] for c in self.service.app.queue_download.call_args_list], [INT8])
-        self.facts["rows"] = [*rows(), select_row(INT8, status="Downloading 5%"), select_row(BF16)]
+        self.assertIn(canvas_start.MENU, self.texts())
+        self.facts["rows"] = [*rows(lama_big=True), select_row(INT8), select_row(BF16)]
         refresh()
-        self.assertIn("Downloading 5%", self.texts())
-
-    def test_ready_then_the_select_model(self):
-        self.facts["rows"] = [*rows(), select_row(INT8), select_row(BF16)]
-        refresh = canvas_start.block(self.card, self.card.body)
-        with patch.object(canvas_start.threading, "Thread", Now):
-            self.buttons("Get both (2.3 GB)")[0].invoke()
-        self.facts["rows"] = [*rows(lama_big=True, dreamshaper_8_inpainting=True), select_row(INT8), select_row(BF16)]
-        refresh()
-        texts = self.texts()
-        self.assertIn(canvas_start.READY_LINE, texts)
-        self.assertIn(canvas_start.SELECT_OFFER, texts)
-        self.assertTrue(self.buttons("Get it (2.7 GB)"))
-        self.facts["rows"] = [*rows(lama_big=True, dreamshaper_8_inpainting=True), select_row(INT8, installed=True),
-                              select_row(BF16)]
-        refresh()
-        self.assertIn(canvas_start.READY_LINE, self.texts())
-        self.assertNotIn(canvas_start.SELECT_OFFER, self.texts())
+        self.assertNotIn(canvas_start.MENU, self.texts())
+        self.assertFalse([t for t in self.texts() if "Select" in t])
+        for card, model in ((12, BF16), (6, INT8)):  # the larger one for 8 GB or more
+            self.bar.refresher.hw = card_hw(card)
+            self.assertEqual(canvas_start.select_choice(self.bar)["id"], model)
 
 
 if __name__ == "__main__":

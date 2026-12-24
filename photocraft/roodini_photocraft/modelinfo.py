@@ -87,30 +87,6 @@ def needed_by(entries: list[Any], model_id: str) -> str:
     return "Needed by other models" if users else "Used by other models"
 
 
-def download_card_line(pre: dict[str, Any]) -> str:
-    """The setup card's text when ComfyUI can be downloaded (Windows); ``pre`` is
-    ``Service.comfy_preflight()``: an AMD card gets ComfyUI's version for AMD cards."""
-    if pre.get("amd"):
-        return (
-            f"Roodini runs on ComfyUI. Download ComfyUI's version for AMD cards ({pre['size']}, into "
-            f"{pre['folder']}), or choose the folder of one you have. AMD support is new and not tested on an "
-            "AMD card yet."
-        )
-    line = (
-        f"Roodini runs on ComfyUI. Download it ({pre['size']}, into {pre['folder']}), "
-        "or choose the folder of one you have."
-    )
-    if pre.get("cpu") and pre.get("gpu") == "amd":
-        line += (
-            " ComfyUI's download for AMD cards needs a Radeon RX 7000 or newer, so on this card it would run on "
-            "the processor, which is very slow. For an older Radeon, follow the AMD steps in the install guide, "
-            "then choose its folder."
-        )
-    elif pre.get("cpu"):
-        line += " No NVIDIA graphics card was found: it would run on the processor, which is very slow."
-    return line
-
-
 def choose_card_line(amd: bool = False) -> str:
     """The setup card's text where ComfyUI cannot be downloaded (Linux); ``amd``: the card is AMD."""
     if amd:

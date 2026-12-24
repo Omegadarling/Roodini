@@ -26,6 +26,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import __main__ as companion  # noqa: E402
 from roodini_photocraft import install, places, profiles  # noqa: E402
 
@@ -354,7 +355,7 @@ class StartWithoutTheSettings(Folders):
         self.told = []
         for name, value in (("default_profile", lambda: self.new), ("legacy_profile", lambda profile: self.old),
                             ("find_photocraft", lambda explicit: ["photocraft"]),
-                            ("running_companion", lambda profile: None), ("_keep_output", lambda profile: None),
+                            ("running_companion", lambda profile, *_patience: None), ("_keep_output", lambda profile: None),
                             ("tell", lambda title, text, ask=False: self.told.append((title, text)))):
             self.enterContext(patch.object(companion, name, value))
         self.start = self.enterContext(patch.object(companion, "_start", return_value=0))

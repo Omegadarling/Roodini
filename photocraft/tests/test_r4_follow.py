@@ -34,9 +34,10 @@ from roodini_photocraft import (  # noqa: E402
 )
 from roodini_photocraft import service as service_module  # noqa: E402
 from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 from roodini_photocraft.removal_advice import TEXTURE_REMOVAL  # noqa: E402
 from roodini_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
-from test_r4_start import own_bar, rows  # noqa: E402
+from test_r4_start import newcomer, own_bar, rows  # noqa: E402
 
 from roodini.config import Settings  # noqa: E402
 
@@ -172,7 +173,6 @@ class ComputerBarWays(unittest.TestCase):
         self.bar, self.ws, self.service = fixture.bar, fixture.canvas, fixture.service
         self.service.app.settings.remote_fibo = False
         self.service.engine = ""
-        self.bar.prefs[canvas_start.OFFERED] = [canvas_start.ENGINE, canvas_start.MODELS]
         self.facts = self.bar.refresher.get.return_value
         self.facts.clear()
 
@@ -356,14 +356,14 @@ class SetupCardButtons(unittest.TestCase):
         self.addCleanup(self.dispose)
         self.errors = []
         self.root.report_callback_exception = lambda _type, value, tb: self.errors.append(value)
-        pre = {"blocked": False, "folder": "C:/Roodini", "size": "about 1.9 GB"}
-        self.facts = {"comfy_ok": False, "preflight": pre}
+        self.facts = {"comfy_ok": False}
         self.bar = own_bar(self.facts)
         self.bar.fonts = ui.fonts(self.root)
+        self.bar.service.setup = newcomer()
         self.bar.service.app.settings.comfy_dir = ""
         self.bar.service.routes.describe.return_value = {"enabled": False, "routes": {}, "shared": "Local",
                                                          "choices": []}
-        ws = SimpleNamespace(mode="fill", width=1280, height=720, panel=Mock(), notice=Mock())
+        ws = SimpleNamespace(bar=self.bar, mode="fill", width=1280, height=720, panel=Mock(), notice=Mock())
         self.card = SimpleNamespace(bar=self.bar, body=tk.Frame(self.root, bg=canvas_engine.cw.BG), ws=ws, close=Mock())
         self.card.body.pack()
 
@@ -387,12 +387,12 @@ class SetupCardButtons(unittest.TestCase):
     def test_one_bright_button_per_state_and_no_stop_without_an_engine(self):
         refresh = canvas_engine.local_engine(self.card)
         self.assertNotIn(canvas_engine.STOP_ENGINE, self.buttons())
-        self.assertEqual(self.bright(), ["Download the AI engine (about 1.9 GB)"])
+        self.assertEqual(self.bright(), [canvas_start.MENU])
         self.facts.clear()
-        self.facts.update(comfy_ok=True, rows=rows())  # the engine came, no model yet: Get both leads
+        self.facts.update(comfy_ok=True, rows=rows())  # the engine came, no model yet: the setup still leads
         refresh()
         self.assertIn(canvas_engine.STOP_ENGINE, self.buttons())
-        self.assertEqual(self.bright(), ["Get both (2.3 GB)"])
+        self.assertEqual(self.bright(), [canvas_start.MENU])
         self.facts["rows"] = rows(lama_big=True, dreamshaper_8_inpainting=True)  # set up: Save is the main one
         refresh()
         self.assertEqual(self.bright(), ["Save settings"])
@@ -406,8 +406,13 @@ class SetupCardButtons(unittest.TestCase):
         refresh = canvas_engine._local_models(self.card, self.card.body)
         refresh()
         texts = [w.cget("text") for w in children(self.card.body) if isinstance(w, tk.Label)]
-        self.assertIn("No models installed yet.", texts)
+        self.assertIn("No model is installed yet.", texts)  # said once, beside the way to the setup
+        self.assertNotIn("No models installed yet.", texts)
         self.assertNotIn("No models available for this filter.", texts)
+        self.bar.service.setup = None  # a stand-in without a setup has no such line
+        refresh()
+        texts = [w.cget("text") for w in children(self.card.body) if isinstance(w, tk.Label)]
+        self.assertIn("No models installed yet.", texts)
 
     def test_the_installed_tab_for_one_tool(self):
         from test_r4_start import children
@@ -466,7 +471,7 @@ class ResultNames(unittest.TestCase):
         bar.tab.get.return_value = "remove"
         bar.computer.return_value = SimpleNamespace(name="Studio")
         bar.service.routes.describe.side_effect = RuntimeError("no routes")
-        self.assertEqual(canvas_bar._method_tip(bar, TEXTURE_LABEL), "Patch without AI · plain backgrounds, instant")
+        self.assertEqual(canvas_bar._method_tip(bar, TEXTURE_LABEL), "Patch without AI · plain backgrounds, fast")
         self.assertEqual(canvas_bar._method_tip(bar, "RORem (SDXL removal) · Studio"),
                          "RORem (SDXL removal) · Studio")  # a full name stays the tooltip
 
@@ -518,8 +523,8 @@ class ResultsCard(unittest.TestCase):
         self.assertEqual(review.title.cget("text"), "Patch without AI")
         self.assertEqual(review.method, "Local")  # what Rate results files it as
         tips = [ui.tip_of(w) for w in review.strip.winfo_children() if isinstance(w, tk.Canvas)]
-        self.assertIn("Patch without AI", tips)
-        self.assertNotIn("Local", tips)
+        self.assertIn("Patch without AI", [tip.partition("\n")[0] for tip in tips])
+        self.assertNotIn("Local", "".join(tips))
 
 
 # 6. The count's tooltip -----------------------------------------------------------------------------------------------
@@ -545,12 +550,12 @@ class CountTooltip(unittest.TestCase):
         canvas_tools._variation_buttons(row, bar, False)
         buttons = [w for w in row.winfo_children() if isinstance(w, tk.Button)]
         tips = [ui.tip_of(b) for b in buttons]
-        self.assertEqual(tips[0], "Make at least 1 result. Automatic tries more than one model and keeps a result from "
-                                  "each, so you may get more to compare.")
-        self.assertTrue(tips[2].startswith("Make at least 3 results."), tips[2])
+        self.assertEqual(tips[0], "At least 1 result. Automatic tries more than one model, so you may get more to "
+                                  "compare.")
+        self.assertTrue(tips[2].startswith("At least 3 results."), tips[2])
         self.assertFalse(any("Request" in tip for tip in tips))
         bar._model.return_value = "dreamshaper"  # a model picked by hand: as before
-        self.assertEqual(ui.tip_of(buttons[2]), "Make 3 results as separate layers")
+        self.assertEqual(ui.tip_of(buttons[2]), hint("card.count"))
 
 
 
@@ -633,10 +638,12 @@ class SelectModelOnly(unittest.TestCase):
 
 class SelectNamesReadWhole(SetupCardButtons):
     def test_both_fit_a_manage_models_row(self):
-        # 369 px: a row's title at Manage models' own size, 100% (live: the old names were cut there).
+        # 369 px: a row's title at Manage models' own size, 100% (live: the old names were cut there). On Linux and on a
+        # Mac the same row leaves it a little more (measured there too).
+        room = {"linux": 375, "darwin": 383}.get(sys.platform, 369)
         for model_id in ("wevisone-vl-2b-int8", "wevisone-vl-2b-bf16"):
             name = names.CATALOG[model_id]
-            self.assertEqual(ui.ellipsize(name, self.bar.fonts.bold, 369), name)
+            self.assertEqual(ui.ellipsize(name, self.bar.fonts.bold, room), name)
 
 
 if __name__ == "__main__":

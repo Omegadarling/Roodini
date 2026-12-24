@@ -231,14 +231,14 @@ class Router:
 
 MODELS = {
     # id: (tasks, most pictures for Generate, ratios count, resolution at 1 MP, output_format, sends n, default_on)
-    # Best-of: Nano Banana 3's Generate only (0.50's request); its whole-picture edit and FLUX 3 Klein stay out of the
-    # menus, as the live checks of 2026-12-20 were refused at the key (HTTP 401).
-    "google/gemini-nano-banana-3": (("generate", "instruct"), 14, 14, "1K", None, True, ("generate",)),
+    # Best-of: Nano Banana 3 and FLUX 3 Klein, for Generate and whole-picture edits (both checked live, 2026-12-22).
+    "google/gemini-nano-banana-3": (("generate", "instruct"), 14, 14, "1K", None, True, ("generate", "edit")),
     "google/gemini-nano-banana-2.1": (("generate", "instruct"), 14, 14, "1K", None, True, ()),
     "google/gemini-3.1-flash-image": (("generate", "instruct"), 14, 14, "1K", None, True, ()),
     "google/gemini-3.1-flash-lite-image": (("generate", "instruct"), 14, 14, "1K", None, True, ()),
-    "black-forest-labs/flux-3-1-image": (("generate", "instruct"), 10, 15, "1K", "png", True, ()),
-    "black-forest-labs/flux-3-image-klein": (("generate", "instruct"), 10, 15, "1K", "png", True, ()),
+    "black-forest-labs/flux-3-1-image": (("generate", "edit", "instruct"), 10, 15, "1K", "png", True, ()),
+    "black-forest-labs/flux-3-image-klein": (("generate", "instruct"), 10, 15, "1K", "png", True,
+                                             ("generate", "edit")),
     "bytedance-seed/seedream-5-5": (("generate", "instruct"), 10, 17, "1K", "png", True, ()),
     "meta/muse-image-2": (("generate", "instruct"), 10, 25, "1K", "png", True, ()),
     "minimax/minimax-h3-image": (("generate", "instruct"), 16, 23, "1K", "png", True, ()),
@@ -251,6 +251,9 @@ MODELS = {
     "krea/k3-edit": (("instruct",), 0, 7, "1K", None, False, ()),
 }
 FLUX31 = "cloud:openrouter:black-forest-labs/flux-3-1-image"
+# Checked live, 2026-12-22: these carry no note.
+LIVE = {"google/gemini-nano-banana-3", "black-forest-labs/flux-3-1-image", "black-forest-labs/flux-3-image-klein",
+        "meta/muse-image-2", "krea/k3-edit", "openai/gpt-image-2.6-flare"}
 KEY = "offline-router-key"
 
 
@@ -279,12 +282,13 @@ class OpenRouterModels(unittest.TestCase):
                 self.assertEqual(model.tasks, tasks)
                 self.assertEqual(model.max_references("generate"), most)
                 self.assertEqual(model.max_references("instruct"), (most or 8) - 1)
-                self.assertEqual(model.max_references("edit"), 0)
+                self.assertEqual(model.max_references("edit"), most - 1 if "edit" in tasks else 0)
                 self.assertEqual(len(model.size.ratios), ratios)
                 self.assertNotIn("auto", model.size.ratios)
                 self.assertEqual((model.options.get("output_format"), model.options["supports_n"]), (output, n))
                 self.assertEqual(model.default_on, on)
-                self.assertTrue(model.unconfirmed and model.price)
+                self.assertTrue(model.price)
+                self.assertEqual(not model.unconfirmed, model_id in LIVE)
                 self.assertEqual(model.mask, "white")
                 self.assertEqual(catalog.validate(json.loads(json.dumps(model.row()))), model.row())
         # The best-of list: at most two OpenRouter models per menu tool.
@@ -293,14 +297,19 @@ class OpenRouterModels(unittest.TestCase):
         self.assertEqual(self.models["black-forest-labs/flux-3-1-image"].options["quality"], "high")
         self.assertEqual(router.AUTOMATIC, {})
 
-    def test_unconfirmed_masked_edit_stays_hidden_until_switched_on(self):
-        self.assertFalse(router.OFFER_UNCONFIRMED)
-        self.assertNotIn("edit", cm.find(FLUX31).tasks)
-        with patch.object(router, "OFFER_UNCONFIRMED", True):
-            model = cm.find(FLUX31)
-            self.assertEqual((model.tasks, model.max_references("edit")), (("generate", "edit", "instruct"), 9))
-            self.assertIn("mask", model.unconfirmed)
-            self.assertFalse(model.default_on)
+    def test_the_masked_edit_can_be_hidden_again(self):
+        model = cm.find(FLUX31)
+        self.assertEqual((model.tasks, model.max_references("edit")), (("generate", "edit", "instruct"), 9))
+        with patch.object(router, "OFFER_MASKED", False):
+            self.assertNotIn("edit", cm.find(FLUX31).tasks)
+
+    def test_gpt_image_edits_ask_for_an_opaque_background(self):
+        for model_id in ("openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.6-flare", "meta/muse-image-2"):
+            with self.subTest(model=model_id):
+                client, _ = run(self.models[model_id], "instruct", self.canvas.size, picture=self.canvas)
+                self.assertEqual(client.body.get("background"), "opaque" if "gpt" in model_id else None)
+                client, _ = run(self.models[model_id], "generate", (900, 600))
+                self.assertNotIn("background", client.body)
 
     def test_generate_sends_words_ratio_and_tier_and_fits_the_canvas(self):
         for model_id, (tasks, _, _, resolution, output, n, _) in MODELS.items():
@@ -408,7 +417,7 @@ class OpenRouterModels(unittest.TestCase):
     def test_masked_edit_sends_the_selection_through_black_forest_labs_options(self):
         mask = Image.new("L", (900, 600))
         mask.paste(255, (300, 200, 600, 400))
-        with patch.object(router, "OFFER_UNCONFIRMED", True):
+        with self.subTest("sent"):
             model = cm.find(FLUX31)
             for polarity, inside, outside in (("white", 255, 0), ("black", 0, 255)):
                 with self.subTest(polarity=polarity):
@@ -430,7 +439,7 @@ class OpenRouterModels(unittest.TestCase):
             (self.models["krea/k3-edit"], "generate", None, ()),
             (self.models["microsoft/mai-image-2.7"], "generate", None, (self.refs[0],) * 6),
             (self.models["microsoft/mai-image-2.7"], "instruct", self.canvas, (self.refs[0],) * 5),
-            (self.models["black-forest-labs/flux-3-1-image"], "edit", self.canvas, ()),
+            (self.models["black-forest-labs/flux-3-image-klein"], "edit", self.canvas, ()),
             (self.models["google/gemini-nano-banana-3"], "remove", self.canvas, ()),
         )
         for model, task, picture, refs in cases:
@@ -486,7 +495,7 @@ class OpenRouterModels(unittest.TestCase):
     def test_a_saved_discovered_row_of_a_curated_model_becomes_the_curated_model(self):
         rows = refresh(entry("black-forest-labs/flux-3-1-image", aspect_ratio=enum("1:1")))
         row = next(r for r in rows if r["id"] == FLUX31)
-        self.assertEqual(row["tasks"], ["generate", "instruct"])
+        self.assertEqual(row["tasks"], ["generate", "edit", "instruct"])
         saved = {"id": FLUX31, "provider": "openrouter", "name": "FLUX", "tasks": ["generate"], "ratios": ["1:1"],
                  "supports_n": True}
         self.assertEqual(catalog.validate(saved), cm.find(FLUX31).row())

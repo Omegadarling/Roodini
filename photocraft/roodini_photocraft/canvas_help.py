@@ -10,10 +10,12 @@ import sys
 
 from . import __version__, ui, versions
 from . import canvas_widgets as cw
+from .howto import hint
 from .scale import px
 from .tips import TOGGLE_KEYS
 
 HELP_TITLE = "Help and shortcuts"
+OPEN_GUIDE = "Open the guide"  # guide.py, in the browser. The "?" in Settings and F1 on a hint open it too
 UNDO_KEYS = "Cmd+Z" if sys.platform == "darwin" else "Ctrl+Z"
 TOOLS = (
     ("Remove", "Select something and click Remove. Roodini paints in the background where it was."),
@@ -29,12 +31,12 @@ SHORTCUTS = (
     ("Enter", "Run. Shift+Enter starts a new line."),
     ("Up, Down", "Bring back your earlier prompts."),
     ("Esc", "Stop a running job, or close a card."),
-    (UNDO_KEYS, "In PhotoCraft: brings back results you discarded."),
+    ("F1", "Open the guide at the right place, while a hint shows."),
+    (UNDO_KEYS, "In PhotoCraft: brings back results you discarded. After Expand, press Bring back instead."),
 )
 VERSION_LINE = "Roodini for PhotoCraft {version}"
 GO_BACK_PLAIN = "Go back to the previous version"
 GO_BACK = GO_BACK_PLAIN + " ({version})"
-GO_BACK_TIP = "Start the version you had before this one, from the next start. Your settings and models stay."
 NO_BACK = "No earlier version is kept on this computer."
 CONFIRM = "Roodini starts {previous} the next time it starts. Your settings and models stay."
 # Going back across the rename: the version before it keeps its own settings, as they were before this update (live,
@@ -64,6 +66,9 @@ def build(card):
     """Settings > Help and shortcuts."""
     cw.header(card, HELP_TITLE)
     area = cw.frame(card.body, padx=12, pady=(4, 10))
+    guide = cw.button(cw.frame(area, pady=(2, 8)), OPEN_GUIDE, lambda: card.bar.open_guide(), tone="active",
+                      fill="x", expand=True)
+    ui.tip(guide, hint("settings.guide"))
     for name, words in TOOLS:
         row = cw.frame(area, pady=(0, 3))
         cw.label(row, name, bold=True).configure(width=max(len(n) for n, _ in TOOLS) + 1, anchor="nw")
@@ -101,18 +106,19 @@ def going_back(card, area):
         previous = where.previous if where is not None else None
         if previous is None:
             b = cw.button(cw.frame(area), GO_BACK_PLAIN, lambda: None, tone="flat")
+            ui.tip(b, hint("help.back"))
             cw.enable(b, False, NO_BACK, card.ws.notice)
             _line(area, NO_BACK, color=cw.DIM, small=True)
             return
         b = cw.button(cw.frame(area), GO_BACK.format(version=previous), ask, tone="flat")
         b.configure(anchor="w")
-        ui.tip(b, GO_BACK_TIP)
+        ui.tip(b, hint("help.back"))
 
     def ask():
         clear()
         _line(area, confirm_text(where), color=cw.WARN)
         row = cw.frame(area, pady=(4, 0))
-        cw.button(row, CONFIRM_GO, go, tone="go")
+        ui.tip(cw.button(row, CONFIRM_GO, go, tone="go"), hint("help.back"))
         cw.button(row, CANCEL, offer, tone="flat")
 
     def go():
@@ -128,7 +134,8 @@ def going_back(card, area):
         clear()
         _line(area, GONE_BACK.format(previous=where.previous), color=cw.MINT)
         if state["kept"] is not None:
-            cw.button(cw.frame(area, pady=(4, 0)), STAY.format(running=where.running), stay, tone="flat")
+            b = cw.button(cw.frame(area, pady=(4, 0)), STAY.format(running=where.running), stay, tone="flat")
+            ui.tip(b, hint("help.stay"))
 
     def stay():
         nonlocal where
@@ -193,5 +200,5 @@ def news_card(card):
     for text in getattr(card.ws, "news_lines", ()):
         _line(area, "•  " + text, width=380)
     row = cw.frame(area, pady=(6, 0))
-    cw.button(row, NEWS_MORE + "   ›", lambda: card.ws.panel("help"), tone="flat")
+    ui.tip(cw.button(row, NEWS_MORE + "   ›", lambda: card.ws.panel("help"), tone="flat"), hint("settings.help"))
     cw.button(row, NEWS_CLOSE, card.close, tone="go", side="right")

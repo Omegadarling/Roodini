@@ -17,8 +17,9 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests"), str(ROOT.parent / "gimp-roodini")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import cloud_http, cloud_route  # noqa: E402
 from roodini_photocraft import cloud_settings as cfg  # noqa: E402
 

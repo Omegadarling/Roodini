@@ -5,6 +5,7 @@ No ComfyUI, no network: engines are stand-ins whose folders are temporary folder
 """
 
 import ast
+import gc
 import importlib.util
 import json
 import os
@@ -26,6 +27,7 @@ sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
 from roodini_photocraft import engine_pictures as ep  # noqa: E402
 from roodini_photocraft import tips  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 from roodini_photocraft.service import PICTURES_BUSY, PICTURES_DELETING, JobState, Service  # noqa: E402
 
 from roodini import engine_files, png, workflow  # noqa: E402
@@ -723,6 +725,7 @@ class DeleteTests(TempCase):
 class JobCleanUpTests(TempCase):
     def setUp(self):
         super().setUp()
+        gc.collect()  # here, on the main thread: a window of an earlier test that the job's thread collects holds it up
         self.base = self.comfy()
         self.engine = FakeEngine(self.base)
         client = patch.object(engine_files, "_client", return_value=self.engine)
@@ -1036,7 +1039,7 @@ class PromptHistoryTests(TempCase):
         self.bar.restore_prompts(old)
         self.assertEqual(self.bar.prefs["prompts"][:3], ["p3", "p0", "p1"])
         self.assertEqual(len(self.bar.prefs["prompts"]), 30)
-        self.assertEqual(self.tips_text(), tips.CONTROLS["history.clear"])
+        self.assertEqual(self.tips_text(), hint("history.clear"))
 
     def tips_text(self):
         self.canvas_tools.history(self.card)

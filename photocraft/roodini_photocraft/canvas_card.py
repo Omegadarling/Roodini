@@ -7,6 +7,7 @@ import tkinter as tk
 
 from . import ui
 from .canvas_strip import BG, DIM, LINE, SETTLE, SLACK, moved
+from .howto import hint
 from .scale import px
 
 # Put first in the bind tags of every widget of a card that is settling, so a press
@@ -141,7 +142,7 @@ class Card:
             typing = False
         if typing:
             self.window.focus_set()
-        elif self.ws.side is self or self.ws.toast is self:
+        elif self.ws.side is self or self.ws.toast is self or getattr(self.ws, "guide", None) is self:
             self.close()
         else:
             self.ws.escape()
@@ -160,6 +161,10 @@ class Card:
             self.ws.notice("")
         elif getattr(self.ws, "said", None) is self:
             self.ws.dismiss()  # the Remove bar's line (canvas_say.dock): it goes, the bar stays
+        elif getattr(self.ws, "guide", None) is self:
+            from . import guide_card  # it draws on this card: imported here, not at the top
+
+            guide_card.close(self)
         else:
             self.ws.fold()
 
@@ -184,6 +189,7 @@ class Card:
             return False
         self.closed = True
         self.press = self.tap = None
+        ui.hide_tip(self.window)
         try:
             if self.cleanup:
                 self.cleanup()
@@ -269,6 +275,12 @@ class Card:
                 # A click meant for what was here a moment ago must not press this card's controls.
                 self.settle(SETTLE)
 
+    def put_away(self):
+        """Out of sight, with everything on it: ``show`` brings it back."""
+        self.cancel_drag()
+        self.point = None
+        self.window.withdraw()
+
     def wheel(self, event):
         if self.vertical.winfo_manager() and event.delta:
             self.viewport.yview_scroll(-1 if event.delta > 0 else 1, "units")
@@ -281,7 +293,7 @@ class Card:
 
     def down(self, event):
         hit = event.widget
-        if not self.point or not isinstance(hit, (tk.Label, tk.Frame, tk.Button, tk.Checkbutton)):
+        if not self.point or not (isinstance(hit, (tk.Label, tk.Frame, tk.Button, tk.Checkbutton)) or hasattr(hit, "no_drag")):
             return
         if getattr(hit, "no_drag", False):
             return
@@ -371,7 +383,7 @@ class ModelsCard(Card):
             x = px(21 if direction > 0 else 3)
             for offset in px((4, 8, 12)):
                 grip.create_line(x - direction * offset, px(15), x, px(15) - offset, width=px(2), fill=DIM)
-            ui.tip(grip, "Drag either bottom corner to resize Manage models.")
+            ui.tip(grip, hint("models.size"))
         if self.window.tk.call("tk", "windowingsystem") == "x11":
             self.window.bind("<Button-4>", self.wheel, add="+")
             self.window.bind("<Button-5>", self.wheel, add="+")

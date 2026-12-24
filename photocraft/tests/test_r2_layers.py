@@ -4,8 +4,8 @@
 "This layer and what is below it" reads the layer the artist chose and the layers under it, and puts the result
 directly above that layer, so the layers above stay on top. "Whole picture" (``PCImage.place`` None) runs as before.
 
-The stand-in PhotoCraft places a copied layer as PhotoCraft does (confirmed live): directly above the active layer in
-its folder; above a clipped layer it goes above the whole clip stack, unclipped; above a clip base it joins the clip."""
+The stand-in PhotoCraft places a copied layer as PhotoCraft does (measured in its engine, 0.24.6): directly above the
+active layer in its folder, and clipped when the layer above that is, so not above the topmost layer of a clip."""
 
 import json
 import sys
@@ -123,10 +123,10 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([i["id"] for i in base.above], [41, 42])
         top = layer_scope.resolve(tree, 41)
         self.assertEqual((top.clip, top.base, top.below, top.own), ("clipped", "Frame", 41, []))
-        lower = layer_scope.resolve(tree, 42)  # the copy lands above the clip stack: Shine is covered, and read
-        self.assertEqual((lower.below, [i["id"] for i in lower.own], lower.above), (41, [41], []))
+        lower = layer_scope.resolve(tree, 42)  # the copy lands between the two: Shine stays on top and is not read
+        self.assertEqual((lower.below, lower.own, [i["id"] for i in lower.above]), (42, [], [41]))
         view = layer_scope.view(pc_with(tree, 43), "remove", True)
-        self.assertIn("The result is clipped to Frame, like a layer you add there in PhotoCraft.", view.tip)
+        self.assertIn("The result is clipped to \u201cFrame\u201d, like a layer you add there in PhotoCraft.", view.tip)
 
     def test_names_are_short_and_lists_stop_at_three(self):
         self.assertEqual(layer_scope.short("  A   very long layer name that goes on  "), "A very long layer name…")
@@ -162,16 +162,8 @@ class LayerEditor(Editor):
                 self.log.append((command, p))
                 source = self.docs[p.get("source", self.active)]
                 new = self._clone(self.row(p["layers"][0], source), target)
-                if active.get("clipped"):
-                    top = k
-                    while top > 0 and siblings[top - 1].get("clipped"):
-                        top -= 1
-                    new["clipped"] = False
-                    siblings.insert(top, new)
-                else:
-                    if k > 0 and siblings[k - 1].get("clipped"):
-                        new["clipped"] = True  # above a clip base it joins the clip
-                    siblings.insert(k, new)
+                new["clipped"] = k > 0 and bool(siblings[k - 1].get("clipped"))  # in between, it joins the clip
+                siblings.insert(k, new)
                 target["active"] = new["id"]
                 self._step(target, "Duplicate Layer")
                 return {"layers": [new["id"]]}
@@ -275,7 +267,7 @@ class PlacementTests(PlacementRig):
         self.assertEqual(pc.root_names(), ["Texture", "Generative Fill", "Frame", "Back"])
         self.assertTrue(pc.row(layer.id)["clipped"])
         self.assertEqual((image.steps, self.notes), (1, []))
-        self.stage(bridge, place)  # + More: above the base again, so it is clipped too
+        self.stage(bridge, place)  # + More: above the first one, still in the clip
         self.assertTrue(all(row["clipped"] for row in pc.artist["layers"][:3]))
 
     def test_above_a_clipped_layer_the_result_is_clipped_afterwards_as_one_counted_step_more(self):

@@ -6,7 +6,10 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from statistics import median
+
+from .control import ControlError
 
 
 def document_key(index, name, revision, width, height, bounds, active_layer=None):
@@ -159,6 +162,16 @@ def inspect_pixels(size, bounds, pixel):
     }
 
 
+LOOK_AGAIN = 2.0  # seconds after which a selection that could not be read is read once more
+
+
+def points(size, bounds):
+    """Every pixel that ``inspect_pixels`` may ask for."""
+    asked = []
+    inspect_pixels(size, bounds, lambda x, y: asked.append((x, y)) or (0.5, 0.5, 0.5, 1.0))
+    return asked
+
+
 class SelectionSampler:
     """Only sample on demand. Coalesce panel polls and discard obsolete work."""
 
@@ -169,6 +182,7 @@ class SelectionSampler:
         self.running = False
         self.completed = ""
         self.result = None
+        self.failed = 0.0
 
     def request(self, snapshot):
         key = snapshot.get("selectionKey") or ""
@@ -178,11 +192,28 @@ class SelectionSampler:
                 self.completed, self.result = "", None
                 return {"status": "empty", "tip": "Select the object and any shadow you want removed."}
             if key == self.completed:
+                # A dialog of PhotoCraft's may have been open. Look again, and say what is known until then: else Remove would stay
+                # off until the selection is made anew.
+                if (self.result["status"] == "unavailable" and not self.running
+                        and time.monotonic() - self.failed >= LOOK_AGAIN):
+                    self.running, self.failed = True, time.monotonic()
+                    threading.Thread(target=self._sample, args=(snapshot, key), name="roodini-advice", daemon=True).start()
                 return dict(self.result, key=key)
             if not self.running:
                 self.running = True
                 threading.Thread(target=self._sample, args=(snapshot, key), name="roodini-advice", daemon=True).start()
         return {"status": "sampling", "tip": "Reading colors and edges around the selection…", "key": key}
+
+    def _at_once(self, asked):
+        """These pixels' colors, or None where PhotoCraft has to be asked for one after another."""
+        each = getattr(self.client, "each", None)
+        if each is None:
+            return None
+        try:
+            colors = each("document.sampleColor", [dict(x=x, y=y, size=1, sampleLayer="all") for x, y in asked])
+        except ControlError:
+            return None
+        return dict(zip(asked, colors, strict=True))
 
     def _sample(self, snapshot, key):
         result = None
@@ -200,13 +231,18 @@ class SelectionSampler:
                     raise InterruptedError
                 return self.client.run("document.sampleColor", x=x, y=y, size=1, sampleLayer="all")
 
-            values = inspect_pixels((doc["width"], doc["height"]), snapshot["selection"], pixel)
+            size, bounds = (doc["width"], doc["height"]), snapshot["selection"]
+            known = self._at_once(points(size, bounds))
+            if self.wanted != key:
+                return
+            values = inspect_pixels(size, bounds, pixel if known is None else lambda x, y: known[x, y])
             if live_selection_key(self.client) == key:
                 result = {"status": "ready", "features": values}
         except InterruptedError:
             pass
         except Exception:  # A manual method is always usable if the host cannot sample.
             result = {"status": "unavailable", "tip": "PhotoCraft could not sample this selection. Choose a Method."}
+            self.failed = time.monotonic()
         finally:
             with self.lock:
                 if result is not None and self.wanted == key:

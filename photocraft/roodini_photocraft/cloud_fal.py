@@ -14,7 +14,8 @@ and Expand, and ``image_size`` for Generate. The 0.51 models (``_ROUTES``) each 
 - ``banana`` (Nano Banana 3): as ``ratio``, and Edit or Remove inside a selection with ``mask_url`` (white edits) on
   ``image_urls[0]``. The canvas is padded to the ratio it is drawn at, so the result lines up.
 - ``sized`` (FLUX 3 Klein, Seedream, Muse, Qwen Image 3, GPT Image 2.6): ``image_size`` {width, height} at the canvas's
-  shape; edits as ``ratio``; GPT Image also edits inside a selection with ``mask_url`` (white edits).
+  shape; edits as ``ratio``; GPT Image also edits inside a selection with ``mask_url`` (white edits), and is asked
+  for an opaque background whenever it is sent the canvas.
 - ``ideogram`` (Ideogram 4.6): ``image_url`` and ``mask_url``, black where it edits (Job.mask inverts), precise edits
   that keep every pixel outside the selection; ``reference_image_urls`` for references.
 - ``erase`` (FLUX Erase, Ideogram Object Removal): ``image_url`` and ``mask_url`` (white is removed), no words.
@@ -25,7 +26,8 @@ Checked live (2026-12-20): FLUX 3.1 and FLUX 3 Klein (Generate, and whole-pictur
 Nano Banana 3 (Generate, and Edit inside a selection with nine references: white edits, the padded 16:9 shape kept),
 FLUX Erase and FLUX 2 Pro Outpaint. Each answered ``images[0].url`` as a data URI (sync_mode); FLUX Erase rescales
 its result to multiples of 32 (1456 x 720 came back 1440 x 704, lined up), which ``cm.aligned`` fits back. What was
-not checked with a real call is said in the model's ``unconfirmed`` note.
+not checked with a real call is said in the model's ``unconfirmed`` note. Checked live (2026-12-22): every other 0.51
+model. GPT Image 2.6 answered masked edits with transparent areas, so an edit asks for an opaque background.
 """
 
 from __future__ import annotations
@@ -72,7 +74,6 @@ _BANANA_SIZE = cm.SizeRule("ratios", ratios=("21:9", "16:9", "3:2", "4:3", "5:4"
 _KLEIN_SIZE = cm.SizeRule(low=256)
 _IDEOGRAM_SIZE = cm.SizeRule(low=256, multiple=32)
 _PNG = {"output_format": "png"}
-_NOT_LIVE = "Not checked with a real call yet: the request and reply follow fal's published schema."
 
 # model id: (way of asking, edit path or None, fixed body fields, reference limits (least side, longest side, RGB)).
 _ROUTES = {
@@ -111,8 +112,7 @@ def _new():
         model("fal", FLUX31, "FLUX 3.1 · best quality", generate_edit, references={"generate": 10, "instruct": 9},
               size=_FLUX31_SIZE, price="$0.03 at 1K, $0.06 at 2K", default_on=("generate",)),
         model("fal", "blackforestlabs/flux-3.1/fast/text-to-image", "FLUX 3.1 Fast · cheaper", generate_edit,
-              references={"generate": 10, "instruct": 9}, size=_FLUX31_SIZE, price="$0.015 at 1K, $0.04 at 2K",
-              unconfirmed=_NOT_LIVE),
+              references={"generate": 10, "instruct": 9}, size=_FLUX31_SIZE, price="$0.015 at 1K, $0.04 at 2K"),
         model("fal", "blackforestlabs/flux-3/klein/text-to-image", "FLUX 3 Klein · fast and cheap", generate_edit,
               references={"generate": 10, "instruct": 9}, size=_KLEIN_SIZE, seed=True, count=True,
               price="$0.009 at 1K, $0.014 at 2K", default_on=("generate", "edit")),
@@ -122,33 +122,32 @@ def _new():
               unconfirmed="Checked live at 16:9 only; its other ratios are from Google's list."),
         model("fal", "openai/gpt-image-2.6/sunburst/text-to-image", "GPT Image 2.6 Sunburst", cm.TASKS,
               references={"generate": 16, "edit": 15, "instruct": 15}, count=True,
-              price="Billed by tokens: $8 in, $30 out per million picture tokens", unconfirmed=_NOT_LIVE),
+              price="Billed by tokens: $8 in, $30 out per million picture tokens"),
         model("fal", "openai/gpt-image-2.6/flare/text-to-image", "GPT Image 2.6 Flare", cm.TASKS,
               references={"generate": 16, "edit": 15, "instruct": 15}, count=True,
-              price="Billed by tokens: $8 in, $30 out per million picture tokens", unconfirmed=_NOT_LIVE),
+              price="Billed by tokens: $8 in, $30 out per million picture tokens"),
         model("fal", "bytedance/seedream/v5.5/text-to-image", "Seedream 5.5", generate_edit,
               references={"generate": 10, "instruct": 9}, count=True,
-              price="$0.03 at 1K, $0.0525 at 2K; edits add $0.012 per picture sent", unconfirmed=_NOT_LIVE),
+              price="$0.03 at 1K, $0.0525 at 2K; edits add $0.012 per picture sent"),
         model("fal", "ideogram/v4.6", "Ideogram 4.6 · lettering", ("generate", "edit", "instruct"),
               references={"edit": 3, "instruct": 4}, mask="black", size=_IDEOGRAM_SIZE, seed=True, count=True,
               price="$0.06 at medium quality, up to 2K",
-              unconfirmed=_NOT_LIVE + " Black edits in its mask, and its price, are from the docs."),
+              unconfirmed="Whole-picture edits and the price are from fal's docs, not checked live."),
         model("fal", "meta/muse-image-2", "Muse Image 2 · low cost", generate_edit,
-              references={"generate": 10, "instruct": 9}, count=True, price="$0.01", unconfirmed=_NOT_LIVE),
+              references={"generate": 10, "instruct": 9}, count=True, price="$0.01",
+              unconfirmed="Reference pictures are from fal's docs, not checked live."),
         model("fal", "alibaba/qwen-image-3/text-to-image", "Qwen Image 3", generate_edit,
               references={"generate": 3, "instruct": 2}, seed=True, negative=True, count=True,
               price="Edits $0.04 at 1K, $0.075 at 2K",
-              unconfirmed=_NOT_LIVE + " The price of a new picture is not published."),
+              unconfirmed="The price of a new picture is not published."),
         model("fal", "fal-ai/flux-pro/v1/erase", "FLUX Erase · removes without words", ("remove",),
               price="$0.03 for the first megapixel, $0.004 for each more", default_on=("remove",)),
-        model("fal", "fal-ai/ideogram/object-removal", "Ideogram Object Removal", ("remove",), price="$0.03",
-              unconfirmed=_NOT_LIVE),
+        model("fal", "fal-ai/ideogram/object-removal", "Ideogram Object Removal", ("remove",), price="$0.03"),
         model("fal", "fal-ai/flux-2-pro/outpaint", "FLUX 2 Pro Outpaint", ("outpaint",),
               price="$0.03 for the first megapixel, $0.015 for each more", default_on=("outpaint",)),
-        model("fal", "pixelcut/expand", "Pixelcut Expand · cheapest", ("outpaint",), price="$0.02",
-              unconfirmed=_NOT_LIVE + " It takes no words."),
+        model("fal", "pixelcut/expand", "Pixelcut Expand · cheapest", ("outpaint",), price="$0.02"),
         model("fal", "bria/fibo-edit-1.5/expand", "Bria Expand (FIBO Edit 1.5)", ("outpaint",), seed=True,
-              price="$0.04", unconfirmed=_NOT_LIVE),
+              price="$0.04"),
     ]
 
 
@@ -269,6 +268,8 @@ def _sized(client, key, job, edit, fixed, limits):
     if job.task == "generate" and not job.references:
         return cm.aligned(_send(client, key, job.model.model, body), job.size)
     body["image_urls"] = _pictures(job, limits, work)
+    if job.picture is not None and job.model.model.startswith("openai/"):
+        body["background"] = "opaque"  # "auto" left parts of an edit transparent (live check, 2026-12-22)
     if job.task in cm.MASKED:
         body["mask_url"] = cm.data_uri(job.mask(work))
     return cm.aligned(_send(client, key, edit, body), job.size)

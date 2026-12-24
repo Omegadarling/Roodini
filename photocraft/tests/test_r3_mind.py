@@ -25,6 +25,7 @@ import test_r2_survive as survive  # noqa: E402
 from roodini_photocraft import canvas_bar, canvas_results, canvas_say, outcome  # noqa: E402
 from roodini_photocraft import service as service_module  # noqa: E402
 from roodini_photocraft.bridge import PCImage  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 from roodini_photocraft.service import (  # noqa: E402
     ASIDE_WORDS,
     BRING_CLOSED,
@@ -221,8 +222,10 @@ class StopAndUseTests(unittest.TestCase):
     """Item 2: Stop and use this one stops the candidates Automatic has not finished and keeps the finished ones."""
 
     def setUp(self):
+        import gc
         import tempfile
 
+        gc.collect()  # here, on the main thread: a window of an earlier test that another thread collects ends it
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.profile = Path(folder.name)
@@ -383,7 +386,7 @@ class ProgressCardTests(TkCase):
         self.assertEqual(actions.winfo_children()[:2], [preview, cancel])  # where the earlier tests find them
         slaves = actions.pack_slaves()
         self.assertEqual(slaves.index(use), slaves.index(preview) + 1)  # beside Preview, away from Cancel
-        self.assertEqual(self.ui.tip_of(use), canvas_results.use_tip(1))
+        self.assertEqual(self.ui.tip_of(use), hint("job.finished"))
         self.assertEqual(self.ui.tip_of(cancel), canvas_results.cancel_tip(1))
         use.invoke()
         self.service.use_finished.assert_called_once()
@@ -397,7 +400,7 @@ class ProgressCardTests(TkCase):
                 _refresh, actions = self.card(stage=stage, candidates_done=done)
                 self.assertIsNone(self.offered(actions))
                 cancel = actions.winfo_children()[1]
-                self.assertEqual(self.ui.tip_of(cancel), "")
+                self.assertEqual(self.ui.tip_of(cancel), hint("job.cancel"))
 
     def test_once_pressed_the_card_says_so_and_cancel_goes_dark(self):
         _refresh, actions = self.card(stage=(1, 3), candidates_done=1, use_finished=True)
@@ -456,7 +459,7 @@ class ResultsCardTests(TkCase):
                 pad = group.pack_info()["padx"]
                 first = pad[0] if isinstance(pad, (tuple, list)) else str(pad).split()[0]
                 self.assertEqual(int(str(first)), gap)
-                self.assertEqual(self.ui.tip_of(review.discard), canvas_results.DISCARD_TIP)
+                self.assertEqual(self.ui.tip_of(review.discard), hint("results.discard"))
                 self.root.update_idletasks()
                 self.assertLessEqual(card.body.winfo_reqwidth(), width - 14)
 

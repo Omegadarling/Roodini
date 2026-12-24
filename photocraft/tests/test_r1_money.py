@@ -23,8 +23,9 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests"), str(ROOT.parent / "gimp-roodini")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import (  # noqa: E402
     canvas_cloud,
     cloud_advice,
@@ -735,11 +736,13 @@ if tk is not None:
             self.ws.sync()
             display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
             self.assertEqual(display.count, "May use fal.ai (paid) · sends the whole picture")
-            self.assertEqual(display.explanation,
-                             "Automatic compares repairs.\nThis may use fal.ai (paid) and send the whole picture.")
+            who = "This may use fal.ai (paid) and send the whole picture."
+            self.assertEqual(display.explanation, who + " Click to change the method.")
+            for tip in (display.method_tip, display.go_tip):
+                self.assertTrue(tip.endswith(who), tip)
             self.cloud.configure({"allow_automatic": False})
             display = canvas_bar.describe(self.bar, self.fixture.pc, self.ws.pixels, False)
-            self.assertNotIn("paid", display.count + display.explanation)
+            self.assertNotIn("paid", display.count + display.explanation + display.method_tip + display.go_tip)
 
         def test_after_generate_the_canvas_shows_who_made_the_picture(self):
             text = "Automatic used fal.ai (FLUX.2 Pro), a paid service."

@@ -335,19 +335,6 @@ class PickOnThePicture(drafts.TkCase):
         self.card.close.assert_not_called()
 
 
-class InsideMySelection(unittest.TestCase):
-    def test_the_box_is_the_selection_bounds(self):
-        pc = {"selection": [120, 380, 300, 180], "document": {"width": 2000, "height": 1500}}
-        box = select.inside_box(pc)
-        for got, want in zip(box, (0.06, 380 / 1500, 0.21, 560 / 1500), strict=True):
-            self.assertAlmostEqual(got, want)
-        pc["selection"] = [-50, -50, 100, 100]  # partly beyond the canvas: cut to it
-        self.assertEqual(select.inside_box(pc)[:2], (0.0, 0.0))
-        for broken in ({}, {"selection": None}, {"selection": [10, 10, 0, 5], "document": {"width": 9, "height": 9}},
-                       {"selection": [1, 1, 2, 2], "document": {}}):
-            self.assertIsNone(select.inside_box(broken))
-
-
 class SelectBarButtons(extras.CanvasFixture):
     """The Select card of the real Canvas bar: Select what is inside my selection, and Brush on the picture."""
 
@@ -359,34 +346,33 @@ class SelectBarButtons(extras.CanvasFixture):
     def button(self, text):
         return next(b for b in extras.widgets(self.ws.main.body, tk.Button) if b.cget("text").strip() == text)
 
-    def test_inside_replaces_a_rough_selection_with_the_object(self):
-        service = self.service
-        service.selection_preview.side_effect = None
+    def test_inside_asks_for_the_exact_object_in_the_shape_that_was_drawn(self):
+        """No box pick on the selection's bounds any more: a pick of its own (exact.py), in line with the others."""
         self.bar.select_view_panel._operation("add")  # the bar's Add does not apply: the rough one is replaced
-        run = patch.object(select, "_run", side_effect=lambda card, work, ready: ready(work(), ""))
-        run.start()
-        self.addCleanup(run.stop)
         inside = self.button(select.INSIDE)
         self.assertEqual(str(inside.cget("state")), "normal")
-        inside.invoke()
-        kind, params = service.start.call_args.args
-        self.assertEqual((kind, params["action"], params["operation"], params["key"]), ("select", "box", "replace",
-                                                                                         "doc"))
-        for got, want in zip(params["box"], (0.06, 380 / 1500, 0.21, 560 / 1500), strict=True):
-            self.assertAlmostEqual(got, want)
+        with patch.object(self.ws.picks, "add") as add:
+            inside.invoke()
+        (pick,) = add.call_args.args
+        self.assertEqual((pick.action, pick.operation, pick.words, pick.target, pick.tool),
+                         ("exact", "replace", "", None, "select"))
+        self.service.start.assert_not_called()
 
-    def test_without_a_selection_both_say_what_to_do(self):
+    def test_without_a_selection_inside_says_what_to_do_and_the_brush_works(self):
         self.pc["selection"] = None
         self.sync()
         inside, brush = self.button(select.INSIDE), self.button(select.BRUSH)
         self.assertEqual((str(inside.cget("state")), inside.why), ("disabled", select.NO_ROUGH))
-        self.assertEqual((str(brush.cget("state")), brush.why), ("disabled", select.BRUSH_FIRST))
+        self.assertEqual(str(brush.cget("state")), "normal")
 
     def test_brush_switches_on_photocrafts_selection_brush(self):
-        with patch.object(self.ws, "_editor") as editor:
-            self.button(select.BRUSH).invoke()
-        editor.assert_called_once_with("add", "doc")
-        self.assertIn(select.BRUSH_ON, self.toast())
+        for selection in ([120, 380, 300, 180], None):
+            self.pc["selection"] = selection
+            self.sync()
+            with patch.object(self.ws, "_editor") as editor:
+                self.button(select.BRUSH).invoke()
+            editor.assert_called_once_with("add", "doc")
+            self.assertIn(select.BRUSH_ON, self.toast())
 
 
 class OnTheCanvasBar(extras.CanvasFixture):

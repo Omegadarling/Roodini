@@ -95,10 +95,12 @@ PENUMBRA = 0.08   # the find is grown by this share of the square root of its ar
 # A loose selection (an oval, a box or a brush around the object) holds the object, but the model's matte for its
 # name covers only a fifth to a third of it, so no name leads back and nothing was asked about its shadow. With
 # LOOSE on, a name whose mattes lie at least INSIDE within the selection, and make up LOOSE_MIN of it or more,
-# stands for the object: its outline is then the selection the shadow questions are asked about. The thresholds are
-# first guesses from synthetic geometry, so LOOSE stays off until a GPU replay of loose and boxed selections
-# (tests/eval_cast.py find --variants loose,box) shows no wrong shadow where today nothing is taken.
-LOOSE = False
+# stands for the object: its outline is then the selection the shadow questions are asked about.
+# On since 0.52, after a GPU replay of 202 rough selections (101 pictures, each brushed over and with a lasso around,
+# 2026-12-22). Of the shadows outside the selection it found 23 of 28 after a brush instead of 7, and 26 of 29 after a
+# lasso instead of 18, and nothing wrong was added because of it. Only where no name leads back does it ask, two
+# questions more: 2 to 4 seconds. A selection whose name leads back (89 of the 101 exact ones) is asked as before.
+LOOSE = True
 INSIDE = 0.9
 LOOSE_MIN = 0.05
 

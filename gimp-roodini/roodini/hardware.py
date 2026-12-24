@@ -30,10 +30,11 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 GB = 1024**3
 
@@ -71,6 +72,7 @@ class Hardware:
     gpu_source: str = ""  # "nvidia-smi", "nvml", "dxgi", "registry", "sysfs", "comfyui", "apple-silicon" or ""
     compute_capability: float | None = None  # NVIDIA CUDA compute capability, e.g. 6.1 (GTX 10) or 8.9 (RTX 40)
     gpu_vendor: str = ""  # "nvidia", "amd", "intel", "apple", "none" (no graphics card found) or "" (unknown)
+    driver: str = ""  # the NVIDIA driver, e.g. "591.44"
 
     @property
     def is_amd(self) -> bool:
@@ -112,6 +114,7 @@ class Hardware:
             "os_name": self.os_name,
             "gpu_source": self.gpu_source,
             "gpu_vendor": self.gpu_vendor,
+            "driver": self.driver,
         }
 
 
@@ -142,42 +145,71 @@ def _hidden() -> dict[str, Any]:
     return {}
 
 
-def parse_nvidia_smi(text: str) -> tuple[str, int] | None:
-    """``"NVIDIA GeForce RTX 4070 Laptop GPU, 8188"`` -> (name, bytes) of the card with the most memory."""
-    best: tuple[str, int] | None = None
-    for line in (text or "").splitlines():
-        name, _, mem = line.rpartition(",")
+@dataclass(frozen=True)
+class NvidiaCard:
+    """An NVIDIA card. Everything here is about this one, also where a second one sits beside it."""
+
+    name: str
+    vram_bytes: int | None
+    capability: float | None = None  # what PyTorch's builds go by: 6.1 (GTX 10), 8.9 (RTX 40), 12.0 (RTX 50)
+    driver: str = ""  # "591.44"
+
+
+def strongest(cards: list[NvidiaCard]) -> NvidiaCard | None:
+    """The card the engine computes on. One that today's PyTorch has code for goes before an old one with more memory: with an
+    RTX 50 beside a GTX 1080 Ti only the first makes sense."""
+    return max(cards, key=lambda c: (c.capability is None or c.capability >= 7.5, c.vram_bytes or 0), default=None)
+
+
+def parse_nvidia_smi(text: str, fields: tuple[str, ...] = ("name", "memory.total", "compute_cap", "driver_version")
+                     ) -> NvidiaCard | None:
+    """The strongest card in the answer of ``nvidia-smi --query-gpu=<fields> --format=csv,noheader,nounits``, which has a line
+    for each: ``NVIDIA GeForce RTX 4070 Laptop GPU, 8188, 8.9, 591.44``. What it does not know reads ``[N/A]``."""
+
+    def number(value: str) -> float | None:
         try:
-            mib = int(float(mem.strip()))
+            return float(value)
         except ValueError:
+            return None
+
+    cards = []
+    for line in (text or "").splitlines():
+        parts = [part.strip() for part in line.rsplit(",", len(fields) - 1)]
+        if len(parts) != len(fields) or not parts[0]:
             continue
-        name = name.strip()
-        if name and (best is None or mib * 1024 * 1024 > best[1]):
-            best = (name, mib * 1024 * 1024)
-    return best
+        said = dict(zip(fields, parts, strict=True))
+        mib, driver = number(said["memory.total"]), said.get("driver_version", "")
+        cards.append(NvidiaCard(said["name"], int(mib) * 1024 * 1024 if mib else None, number(said.get("compute_cap", "")),
+                                driver if number(driver) is not None else ""))
+    return strongest(cards)
 
 
-def gpu_from_nvidia_smi(runner: Callable[..., Any] = subprocess.run) -> tuple[str, int] | None:
-    """Name and total memory of the largest NVIDIA card, or None when nvidia-smi is missing or fails."""
-    exe = shutil.which("nvidia-smi")
-    if exe is None and sys.platform == "win32":
-        candidate = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
-        exe = str(candidate) if candidate.is_file() else None
+def nvidia_smi() -> str | None:
+    """The driver's own tool. Older drivers kept it in a folder that is not on the PATH."""
+    found = shutil.which("nvidia-smi")
+    if found or sys.platform != "win32":
+        return found
+    places = (Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32",
+              Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI")
+    return next((str(place / "nvidia-smi.exe") for place in places if (place / "nvidia-smi.exe").is_file()), None)
+
+
+def nvidia_card_from_smi(runner: Callable[..., Any] = subprocess.run) -> NvidiaCard | None:
+    """The strongest NVIDIA card as nvidia-smi knows it, None when it is missing or fails. One that is too old for
+    ``compute_cap`` refuses the whole question, so it is asked once more without."""
+    exe = nvidia_smi()
     if exe is None:
         return None
-    try:
-        r = runner(
-            [exe, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            **_hidden(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if getattr(r, "returncode", 1) != 0:
-        return None
-    return parse_nvidia_smi(r.stdout or "")
+    for fields in (("name", "memory.total", "compute_cap", "driver_version"), ("name", "memory.total", "driver_version")):
+        try:
+            r = runner([exe, "--query-gpu=" + ",".join(fields), "--format=csv,noheader,nounits"],
+                       capture_output=True, text=True, timeout=10, **_hidden())
+        except (OSError, subprocess.SubprocessError):
+            return None
+        card = parse_nvidia_smi(r.stdout or "", fields) if getattr(r, "returncode", 1) == 0 else None
+        if card is not None:
+            return card
+    return None
 
 
 class _NvmlMemory(ctypes.Structure):
@@ -199,8 +231,8 @@ def _load_nvml() -> Any:
     return None
 
 
-def gpu_from_nvml(loader: Callable[[], Any] = _load_nvml) -> tuple[str, int] | None:
-    """Name and total memory of the largest NVIDIA card from the driver's NVML library, or None.
+def nvidia_card_from_nvml(loader: Callable[[], Any] = _load_nvml) -> NvidiaCard | None:
+    """The strongest NVIDIA card as the driver's NVML library knows it, or None.
 
     Needs no nvidia-smi, so it also works inside the GIMP Flatpak, whose NVIDIA
     GL extension ships ``libnvidia-ml.so.1`` but no ``nvidia-smi``.
@@ -211,7 +243,7 @@ def gpu_from_nvml(loader: Callable[[], Any] = _load_nvml) -> tuple[str, int] | N
             return None
     except (OSError, AttributeError):
         return None
-    best: tuple[str, int] | None = None
+    cards: list[NvidiaCard] = []
     try:
         count = ctypes.c_uint(0)
         if lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) != 0:
@@ -227,8 +259,8 @@ def gpu_from_nvml(loader: Callable[[], Any] = _load_nvml) -> tuple[str, int] | N
             if lib.nvmlDeviceGetName(handle, name, ctypes.sizeof(name)) != 0:
                 continue
             label = name.value.decode("utf-8", "replace").strip()
-            if label and mem.total > 0 and (best is None or mem.total > best[1]):
-                best = (label, int(mem.total))
+            if label and mem.total > 0:
+                cards.append(NvidiaCard(label, int(mem.total), _nvml_capability(lib, handle), _nvml_driver(lib)))
     except (OSError, AttributeError, ValueError):
         return None
     finally:
@@ -236,7 +268,51 @@ def gpu_from_nvml(loader: Callable[[], Any] = _load_nvml) -> tuple[str, int] | N
             lib.nvmlShutdown()
         except (OSError, AttributeError):
             pass
-    return best
+    return strongest(cards)
+
+
+def _nvml_capability(lib: Any, handle: ctypes.c_void_p) -> float | None:
+    major, minor = ctypes.c_int(0), ctypes.c_int(0)
+    try:
+        if lib.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(major), ctypes.byref(minor)) != 0:
+            return None
+    except (OSError, AttributeError):
+        return None
+    return major.value + minor.value / 10
+
+
+def _nvml_driver(lib: Any) -> str:
+    version = ctypes.create_string_buffer(80)
+    try:
+        return version.value.decode("ascii", "replace") if lib.nvmlSystemGetDriverVersion(version, 80) == 0 else ""
+    except (OSError, AttributeError):
+        return ""
+
+
+def _nvidia(smi: Callable[[], Any], nvml: Callable[[], Any]) -> tuple[NvidiaCard | None, str]:
+    """(the strongest NVIDIA card, who knew it and its memory: nvidia-smi, nvml or ""). Never raises."""
+
+    def ask(tool: Callable[[], Any]) -> NvidiaCard | None:
+        try:
+            found = tool()
+        except Exception:  # noqa: BLE001
+            return None
+        return NvidiaCard(*found) if isinstance(found, tuple) else found
+
+    card = ask(smi)
+    if card is None or not card.vram_bytes:
+        other = ask(nvml)
+        return (other, "nvml") if other is not None and other.vram_bytes else (card, "")
+    if card.capability is None:  # an old nvidia-smi does not know it, the library beside it does
+        twin = ask(nvml)
+        if twin is not None and twin.name == card.name:
+            card = replace(card, capability=twin.capability)
+    return card, "nvidia-smi"
+
+
+def nvidia_card() -> NvidiaCard | None:
+    """The strongest NVIDIA card in this computer, with its memory, capability and driver as far as anybody knows them."""
+    return _nvidia(nvidia_card_from_smi, nvidia_card_from_nvml)[0]
 
 
 # PCI vendor ids of the graphics cards Roodini tells apart.
@@ -653,70 +729,6 @@ def rocm_env(
     return {}
 
 
-def parse_compute_capability(text: str) -> float | None:
-    """Lowest ``compute_cap`` in ``nvidia-smi --query-gpu=compute_cap`` output (one card per line)."""
-    caps = []
-    for line in (text or "").splitlines():
-        try:
-            caps.append(float(line.strip()))
-        except ValueError:
-            continue
-    return min(caps) if caps else None
-
-
-def gpu_compute_capability(
-    runner: Callable[..., Any] = subprocess.run, loader: Callable[[], Any] = _load_nvml
-) -> float | None:
-    """CUDA compute capability of the NVIDIA card (the lowest, with several), or None.
-
-    From ``nvidia-smi`` when it is there, else from NVML. Decides which PyTorch
-    build can run the card: CUDA 12.8 and newer builds start at 7.5 (RTX 20 / GTX 16).
-    """
-    exe = shutil.which("nvidia-smi")
-    if exe is None and sys.platform == "win32":
-        candidate = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
-        exe = str(candidate) if candidate.is_file() else None
-    if exe is not None:
-        try:
-            r = runner(
-                [exe, "--query-gpu=compute_cap", "--format=csv,noheader"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                **_hidden(),
-            )
-            if getattr(r, "returncode", 1) == 0:
-                cap = parse_compute_capability(r.stdout or "")
-                if cap is not None:
-                    return cap
-        except (OSError, subprocess.SubprocessError):
-            pass
-    try:
-        lib = loader()
-        if lib is None or lib.nvmlInit_v2() != 0:
-            return None
-    except (OSError, AttributeError):
-        return None
-    caps = []
-    try:
-        count = ctypes.c_uint(0)
-        if lib.nvmlDeviceGetCount_v2(ctypes.byref(count)) == 0:
-            for i in range(count.value):
-                handle, major, minor = ctypes.c_void_p(), ctypes.c_int(0), ctypes.c_int(0)
-                if lib.nvmlDeviceGetHandleByIndex_v2(i, ctypes.byref(handle)) != 0:
-                    continue
-                if lib.nvmlDeviceGetCudaComputeCapability(handle, ctypes.byref(major), ctypes.byref(minor)) == 0:
-                    caps.append(major.value + minor.value / 10)
-    except (OSError, AttributeError, ValueError):
-        return None
-    finally:
-        try:
-            lib.nvmlShutdown()
-        except (OSError, AttributeError):
-            pass
-    return min(caps) if caps else None
-
-
 def parse_system_stats(data: dict[str, Any]) -> tuple[str, int, int | None] | None:
     """(gpu name, vram bytes, ram bytes) from ComfyUI's ``/system_stats``; None without a GPU device."""
     devices = [d for d in data.get("devices") or [] if isinstance(d, dict)]
@@ -786,11 +798,15 @@ def gpu_from_apple_silicon(
 
 
 def gpu_from_comfyui(
-    url: str, opener: Callable[..., Any] = urlopen, timeout: float = 2.0
+    url: str, opener: Callable[..., Any] | None = None, timeout: float = 2.0
 ) -> tuple[str, int, int | None] | None:
-    """``parse_system_stats`` of the ComfyUI at ``url``, or None when it does not answer."""
+    """``parse_system_stats`` of the ComfyUI at ``url``, or None when it does not answer. One on this computer is never asked
+    through a proxy: Windows sends even that to a company's, which knows nothing of it."""
     if not url:
         return None
+    if opener is None:
+        here = (urlparse(url).hostname or "") in ("127.0.0.1", "localhost", "::1")
+        opener = build_opener(ProxyHandler({})).open if here else urlopen
     try:
         req = Request(url.rstrip("/") + "/system_stats", headers={"User-Agent": "gimp-roodini"})
         with opener(req, timeout=timeout) as resp:
@@ -859,9 +875,8 @@ def os_name() -> str:
 def detect(
     models_root: str | Path | None = None,
     comfy_url: str | None = None,
-    nvidia: Callable[[], tuple[str, int] | None] = gpu_from_nvidia_smi,
-    nvml: Callable[[], tuple[str, int] | None] = gpu_from_nvml,
-    compute: Callable[[], float | None] = gpu_compute_capability,
+    nvidia: Callable[[], NvidiaCard | tuple | None] = nvidia_card_from_smi,
+    nvml: Callable[[], NvidiaCard | tuple | None] = nvidia_card_from_nvml,
     comfy: Callable[[str], Any] = gpu_from_comfyui,
     apple: Callable[[], tuple[str, int, int] | None] = gpu_from_apple_silicon,
     adapters: Callable[[], list[Adapter] | None] | None = None,
@@ -870,23 +885,10 @@ def detect(
     ram = system_ram()
     name: str | None = None
     vram: int | None = None
-    source = ""
     vendor = ""
-    try:
-        found = nvidia()
-    except Exception:  # noqa: BLE001
-        found = None
-    if found:
-        name, vram = found
-        source, vendor = "nvidia-smi", "nvidia"
-    else:
-        try:
-            found = nvml()
-        except Exception:  # noqa: BLE001
-            found = None
-        if found:
-            name, vram = found
-            source, vendor = "nvml", "nvidia"
+    card, source = _nvidia(nvidia, nvml)
+    if card is not None and source:
+        name, vram, vendor = card.name, card.vram_bytes, "nvidia"
     listed: list[Adapter] | None = None  # None: not asked, or the system could not be asked
     if not source:
         try:
@@ -919,15 +921,12 @@ def detect(
         best = pick_adapter(listed)
         if best is not None:  # a card whose memory could not be read: its name and maker still help
             name, source, vendor = best.name, best.source, best.vendor
+        elif card is not None:
+            name, source, vendor = card.name, "nvidia-smi", "nvidia"
         elif listed is not None:
             vendor = "none"  # the system was asked and lists no graphics card
-    cap = None
-    if source in ("nvidia-smi", "nvml"):
-        try:
-            cap = compute()
-        except Exception:  # noqa: BLE001
-            cap = None
-    return Hardware(name, vram, ram, disk_free(models_root), os_name(), source, cap, vendor)
+    known = card if vendor == "nvidia" and card is not None else NvidiaCard("", None)
+    return Hardware(name, vram, ram, disk_free(models_root), os_name(), source, known.capability, vendor, known.driver)
 
 
 # --------------------------------------------------------------------- fit ----

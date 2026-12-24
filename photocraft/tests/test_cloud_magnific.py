@@ -125,7 +125,7 @@ class Catalog(Case):
         "v2/mystic-2-5-flexible": (("generate",), {}, "white", ()),
         "v2/mystic-2-5-fluid": (("generate",), {}, "white", ()),
     }
-    LIVE = ("magnific-one", "text-to-image/nano-banana-2-1", "ideogram-image-edit")
+    LIVE = ("magnific-one", "text-to-image/nano-banana-2-1", "ideogram-image-edit", "v2/seedream-5-5")
     OLD = ("mystic/realism", "mystic/super_real", "mystic/editorial_portraits", "mystic/fluid", "mystic/zen",
            "mystic/flexible", "image-expand/flux-pro")
 
@@ -138,7 +138,7 @@ class Catalog(Case):
                 self.assertEqual((found.tasks, dict(found.references), found.mask, found.default_on),
                                  (tasks, references, mask, on))
                 self.assertTrue(found.price)
-                # Checked live, 2026-12-20: no note left; every other new model says what is not checked.
+                # Checked live, 2026-12-20 and 2026-12-22: no note left; every other new model says what is not checked.
                 self.assertEqual(not found.unconfirmed, path in self.LIVE)
                 self.assertTrue(found.sends_pictures)
         self.assertEqual(models["mystic/realism"].references, {"generate": 1})
@@ -486,6 +486,22 @@ class ApiV2(Case):
             self.run_model("v2/imagen-nano-banana-3", "instruct", references=self.references + self.references[:1])
         self.assertEqual(self.client.mock_calls, [])
 
+    def test_a_picture_squeezed_into_a_set_shape_is_stretched_back(self):
+        # Seedream 5.5 answered a 2:1 canvas at 16:9 with the whole picture squeezed in (live check, 2026-12-22).
+        done = {"data": [{"creation_id": "ab12CdE", "status": "completed", "url": "https://pikaso.cdnpk.net/x.png"}]}
+        drawn = Image.new("RGBA", (1376, 768), "green")
+        drawn.paste((255, 0, 0, 255), (0, 0, 1376, 38))  # a band along the top edge: cropping would cut it off
+        for path, kept in (("v2/seedream-5-5", True), ("v2/imagen-nano-banana-3", False)):
+            with self.subTest(path=path):
+                self.client.notes = []
+                self.client.json.side_effect = [done]
+                self.client.image.side_effect, self.client.image.return_value = None, drawn
+                result = cm.render(model(path), KEY, "instruct", "Make it night", (832, 416),
+                                   Image.new("RGB", (832, 416), "blue"), None, self.client)
+                self.assertEqual(result.size, (832, 416))
+                self.assertEqual(result.getpixel((400, 4))[0] > 200, kept)
+                self.assertIn("stretched the result back" if kept else "cropped the result", self.client.notes[0])
+
     def test_mystic_2_5_has_no_resolution(self):
         self.client.json.side_effect = [queued(), creation()]
         self.run_model("v2/mystic-2-5-fluid", "generate", size=(900, 1200))
@@ -604,6 +620,8 @@ class Recorded(Case):
     def test_the_result_host_is_allowed_for_v1_and_v2(self):
         self.assertIn("cdn-magnific.freepik.com", cloud_magnific.RESULT_HOSTS)
         self.assertIn("cdn-magnific.freepik.com", cloud_magnific.RESULT_HOSTS_V2)
+        self.assertIn("pikaso.cdnpk.net", cloud_magnific.RESULT_HOSTS_V2)  # API v2, live check of 2026-12-22
+        self.assertNotIn("pikaso.cdnpk.net", cloud_magnific.RESULT_HOSTS)
         # Prices from Magnific's credit list (GET /v2/credit-prices, 2026-12-20).
         self.assertTrue(model("magnific-one").price.startswith("325 Magnific credits at 1K"))
         self.assertTrue(model("mystic/realism").price.startswith("50 Magnific credits"))

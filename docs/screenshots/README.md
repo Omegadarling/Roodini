@@ -1,6 +1,38 @@
-# Screenshots
+# Pictures
 
-## PhotoCraft 0.20.3
+## PhotoCraft guide
+
+The pictures in the [PhotoCraft guide](../../photocraft/README.md) and on the project page are in
+`photocraft/roodini_photocraft/help/`, so that they travel with the installed app. They show Roodini
+0.53 and 0.54 in PhotoCraft 0.24.6 on Windows, on December 23, 2026: real screens with real results,
+cropped and numbered. *This computer* is the AI engine that Roodini’s setup had just installed;
+*Studio computer* is another one with more models.
+
+| File | Shows | Made by |
+| --- | --- | --- |
+| `how-it-works.jpg`, `first-removal.jpg`, `toolbar.jpg`, `remove-bar.jpg`, `results.jpg`, `layers.jpg` | A person removed from a beach photo | RORem |
+| `how-loose.jpg` | Four outlines drawn on the same photo | |
+| `select-card.jpg` | Select on macOS and Linux: its card, and the card its arrow opens | WeVisOne-VL |
+| `edit-card.jpg`, `edit-result.jpg` | A grey sofa turned into dark green velvet | MOSS AnyPaint |
+| `expand-card.jpg`, `expand-result.jpg` | The same room, 400 pixels wider on the right. The new part was painted with Edit | MOSS AnyPaint |
+| `generate-card.jpg`, `generate-result.jpg` | A bicycle, and flowers in its basket | MOSS Image, then MOSS AnyPaint |
+| `settings-card.jpg` | The Settings card | |
+| `set-up.jpg` | The first window of the setup, and the first step of the guided removal | |
+
+The small pictures in `photocraft/roodini_photocraft/howto/` show how a control works, in Roodini’s
+hints and in the guide. They are drawings on photos, not screens.
+
+None of the photos show real people or places. The beach, the room, the kitchen and the bicycle in the
+small pictures were made with [Qwen-Image-2512](https://huggingface.co/Qwen/Qwen-Image-2512) and its
+[Lightning adapter](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning), changes in the small
+pictures also with [Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509), and what is
+gone in them was removed with [RORem](https://huggingface.co/LetsThink/RORem). All the
+models named here for making pictures are under the Apache License 2.0. The pictures may be used like
+the rest of Roodini.
+
+<a id="photocraft-0203"></a>
+
+## Archive: the browser view of 0.20.3
 
 Captured on November 15, 2026 from the unchanged 0.20.3 browser panel
 (`photocraft/openfill_photocraft/static/index.html`). These are browser screenshots

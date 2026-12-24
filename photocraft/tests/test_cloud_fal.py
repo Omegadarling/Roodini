@@ -652,14 +652,28 @@ class Catalog(unittest.TestCase):
         self.assertEqual(set(cloud_fal._ROUTES) - set(rows), set())
 
     def test_every_new_model_says_its_price_and_what_is_unconfirmed(self):
-        # Checked live, 2026-12-20: no note left. Every other new model says what is not checked.
-        live = {"blackforestlabs/flux-3.1/text-to-image", "blackforestlabs/flux-3/klein/text-to-image",
-                "fal-ai/flux-pro/v1/erase", "fal-ai/flux-2-pro/outpaint"}
+        # Checked live, 2026-12-20 and 2026-12-22: no note left, but for what these four say.
+        noted = {"google/nano-banana-3", "ideogram/v4.6", "meta/muse-image-2", "alibaba/qwen-image-3/text-to-image"}
         for item in cloud_fal.catalog():
             if item.model in cloud_fal._ROUTES:
                 self.assertTrue(item.price, item.model)
-                self.assertEqual(not item.unconfirmed, item.model in live, item.model)
+                self.assertEqual(bool(item.unconfirmed), item.model in noted, item.model)
         self.assertIn("16:9", model("google/nano-banana-3").unconfirmed)
+
+    def test_gpt_image_edits_ask_for_an_opaque_background(self):
+        # "auto" answered an edit with transparent areas (live check, 2026-12-22). A new picture may still have them.
+        picture, selection = Image.new("RGB", (1024, 506), "blue"), Image.new("L", (1024, 506), 0)
+        selection.paste(255, (100, 100, 400, 300))
+        for kind in ("sunburst", "flare"):
+            path = f"openai/gpt-image-2.6/{kind}/text-to-image"
+            for task, extra in (("edit", {"picture": picture, "mask": selection}), ("instruct", {"picture": picture}),
+                                ("generate", {})):
+                with self.subTest(kind=kind, task=task):
+                    client = Fal()
+                    cm.render(model(path), KEY, task, "a balloon", (1024, 506), extra.get("picture"),
+                              extra.get("mask"), client)
+                    self.assertEqual(client.body.get("background"),
+                                     None if task == "generate" else "opaque")
 
     def test_automatic_sends_whole_picture_edits_to_flux_31(self):
         self.assertEqual(cloud_images.MODELS["fal", "instruct"], "FLUX 3.1 · best quality")

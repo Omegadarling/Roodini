@@ -63,6 +63,10 @@ class StatusTextTests(unittest.TestCase):
             ut.plain_step_text("Starting the AI backend... 14 s"),
             "Starting the AI backend, 14 s",
         )
+        self.assertEqual(
+            ut.plain_step_text("Starting the AI backend. The first time takes some minutes. 45 s"),
+            "Starting the AI backend. The first time takes some minutes, 45 s",
+        )
         self.assertEqual(ut.plain_step_text("Downloading result..."), "Placing the result")
         self.assertEqual(ut.plain_step_text("Running node 7..."), "Loading the model")
         self.assertEqual(ut.plain_step_text("Uploading selection..."), "Sending the selection to the AI backend")
@@ -263,6 +267,8 @@ class PrimaryButtonTests(unittest.TestCase):
         self.assertEqual(ut.primary_action(self.row(), None), ("Download", "download", True))
         cur = {"model_id": "m", "type": "download", "done": 43, "total": 100}
         self.assertEqual(ut.primary_action(self.row(), cur), ("Downloading 43% - Cancel", "cancel", True))
+        waiting = {**cur, "waiting": {"why": "network"}}
+        self.assertEqual(ut.primary_action(self.row(), waiting), ("No connection, 43% - Cancel", "cancel", True))
         self.assertEqual(ut.primary_action(self.row(installed=True), None), ("Set active", "activate", True))
         self.assertEqual(ut.primary_action(self.row(installed=True, active=True), None), ("Active", None, False))
 

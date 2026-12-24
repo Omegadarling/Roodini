@@ -2,11 +2,15 @@
 """ComfyClient against a stub HTTP server (no websocket: exercises the polling path)."""
 
 import json
+import os
 import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+from urllib.request import Request
 
+from roodini import comfy_api
 from roodini.backend import InpaintRequest, ModelMissing, ModelSpec, OutOfMemory, Sampling, WorkflowRejected
 from roodini.backends.comfy import ComfyBackend
 from roodini.comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError
@@ -151,6 +155,31 @@ class ComfyClientTests(unittest.TestCase):
     def setUp(self):
         STATE.__init__()
         self.client = ComfyClient(self.url, timeout=5)
+
+    def test_this_computer_is_reached_straight_and_others_as_the_settings_say(self):
+        # A fixed proxy in Windows' settings has no exception for 127.0.0.1 as long as nobody ticks that box.
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}):
+            self.assertTrue(self.client.is_alive())
+            for host in ("127.0.0.1", "localhost", "[::1]"):
+                with mock.patch.object(comfy_api, "open_as_set", side_effect=AssertionError("went to the proxy")), \
+                        mock.patch.object(comfy_api, "_straight") as straight:
+                    straight.open.return_value = "straight"
+                    self.assertEqual(comfy_api.urlopen(f"http://{host}:8188/x", timeout=2), "straight")
+                self.assertEqual(straight.open.call_args.kwargs, {"timeout": 2})
+            request = Request("http://192.0.2.5:8188/x")
+            with mock.patch.object(comfy_api, "open_as_set", return_value="as set") as other:
+                self.assertEqual(comfy_api.urlopen(request, timeout=2), "as set")
+            other.assert_called_once_with(request, timeout=2)
+
+    def test_what_it_was_started_with(self):
+        self.assertEqual(self.client.runs_from(), "")  # this one does not say
+        for answer, main in (({"system": {"argv": ["C:/x/main.py", "--port"]}}, "C:/x/main.py"), ({"system": {"argv": []}}, ""),
+                             ({"system": 5}, ""), ({}, "")):
+            with mock.patch.object(ComfyClient, "_json", return_value=answer):
+                self.assertEqual(self.client.runs_from(), main)
+        with mock.patch.object(ComfyClient, "_json", side_effect=ComfyApiError("no")):
+            self.assertIsNone(self.client.runs_from())
+        self.assertIsNone(ComfyClient("http://127.0.0.1:9").runs_from(timeout=0.5))
 
     def test_health_and_options(self):
         self.assertTrue(self.client.is_alive())

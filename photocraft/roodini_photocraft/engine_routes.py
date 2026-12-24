@@ -18,7 +18,7 @@ from roodini.comfy_api import ComfyClient
 from roodini.config import Paths
 from roodini.remote_models import RemoteModels
 from roodini.server import ServerManager
-from roodini.sources import Source, new_source, sources
+from roodini.sources import FOR_ALL, Source, new_source, sources
 
 from .comfy_connection import ensure_connection
 
@@ -105,7 +105,10 @@ class ExternalServer(ServerManager):
 
     def ensure_running(self, progress=None, cancel=None):
         if self.source.ssh_alias:
-            ensure_connection(self.source.url, self.profile, source_id=self.source.id)
+            try:
+                ensure_connection(self.source.url, self.profile, source_id=self.source.id)
+            except (OSError, RuntimeError) as err:  # as the shared computer's (ServerManager): the job knows it is lost
+                raise BackendUnavailable(str(err)) from err
         elif not ComfyClient(self.source.url, timeout=3).is_alive(timeout=3):
             raise BackendUnavailable(f"{self.source.label} is not answering at {self.source.url}.")
         return self.source.url
@@ -198,6 +201,20 @@ class EngineRoutes:
                 settings.save_server(self.base.paths.config, asdict(source))
             return source
 
+    def remove_server(self, key):
+        """Take a computer off the list that the artist added. One in use stays: nothing would take its place."""
+        with self.lock:
+            source = self.sources.get(key)
+            if source is None or not key.startswith("server-"):
+                raise ValueError("Only a computer you added can be removed.")
+            if key == self.shared_id or (self.enabled and key in self.routes.values()):
+                raise ValueError(f"{source.label} is in use. Choose another computer first.")
+            if key in self.routes.values():  # as it was when each tool had one of its own
+                self.save(False, {mode: SHARED if at == key else at for mode, at in self.routes.items()})
+            self.base.settings.drop_server(self.base.paths.config, key)
+            self.sessions.pop(key, None)
+            return source
+
     @property
     def shared_id(self):
         return self.base.settings.fibo_source if self.base.settings.remote_fibo else self.managed_shared
@@ -224,7 +241,11 @@ class EngineRoutes:
             if not 1 <= port <= 65535:
                 raise ValueError("Invalid local selection engine port.")
             return Source(HELPER, "Local WeVisOne", f"http://127.0.0.1:{port}")
-        return self.sources.get(key) or custom_source(key)
+        known = self.sources
+        if key in known:
+            return known[key]
+        other = custom_source(key)
+        return next((s for s in known.values() if s.url == other.url), other)  # one that has a name keeps it
 
     @staticmethod
     def _with_generate(routes):
@@ -261,7 +282,7 @@ class EngineRoutes:
             servers = [{"id": s.id, "name": s.label, "address": s.address} for s in registered.values()]
             if not self.base.settings.remote_fibo:
                 servers.insert(0, {"id": MANAGED, "name": "This computer", "address": ""})
-            choices = [{"id": SHARED, "name": f"Shared · {shared}", "modes": MODES}]
+            choices = [{"id": SHARED, "name": f"{FOR_ALL} · {shared}", "modes": MODES}]
             choices.extend({"id": s.id, "name": s.label, "modes": MODES} for s in registered.values())
             if self.helper_config.is_file():
                 choices.append({"id": HELPER, "name": HELPER_NAME, "modes": ["select"]})

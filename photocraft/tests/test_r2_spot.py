@@ -342,7 +342,7 @@ def inspect_reply(zoom=0.5, rects=True, **view):
         "views": [{"center": [400, 300], "doc_size": [800, 600], "zoom": 1.0, "rotation": 0.0},
                   {"center": [2000, 1500], "doc_size": [4000, 3000], "zoom": zoom, "rotation": 0.0,
                    "fit_pending": False, "fill_pending": False}],
-        "rects": {"canvas.0": [80, 100, 1680, 1000]} if rects else {},
+        "rects": {"canvas.1": [80, 100, 1680, 1000]} if rects else {},
         "window": {"width": 2000, "height": 1100, "pixelsPerPoint": 1.25},
         "view": {"arrange": "tabs", "flip_horizontal": False, **view},
     }
@@ -366,7 +366,7 @@ class ViewTests(unittest.TestCase):
         for broken in (rotated, pending, missing):
             self.assertIsNone(menu.view_of(broken, active, broken["session"]["documents"]))
         # The current PhotoCraft (live, round 3) sends no "arrange": its view is read. Floating in a window it sends no
-        # "canvas.0" (refused above as rects=False).
+        # canvas (refused above as rects=False).
         current = inspect_reply()
         del current["view"]["arrange"]
         self.assertEqual(menu.view_of(current, active, current["session"]["documents"])["zoom"], 0.5)
@@ -533,10 +533,13 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(service.review.spot, (30, 30, 190, 140))
         service._make_review(SimpleNamespace(source=None, shift=(0, 0)), SimpleNamespace(source=None), [first])
         self.assertIsNotNone(service.review)
-        # "This layer and what is below it" with layers above it: the read lacks them, so no original is shown.
-        hidden = SimpleNamespace(source=(source, (0, 0)), shift=(0, 0), place=SimpleNamespace(hide=(7,)))
+        # "This layer and what is below it" with layers above it: the read lacks them, so before and after are shown
+        # without them, and the review names the layer for the cards to say so (0.52.0; before, neither was shown).
+        hidden = SimpleNamespace(source=(source, (0, 0)), shift=(0, 0),
+                                 place=SimpleNamespace(hide=(7,), name="Photo"))
         service._make_review(hidden, hidden, [])
-        self.assertIsNone(service.review)
+        self.assertEqual((service.review.above, first.above), ("Photo", ""))
+        self.assertEqual(service.review.spot, (30, 30, 190, 140))
         # An Expand: the old picture is placed at the shift.
         grown = SimpleNamespace(source=(source, (0, 0)), shift=(40, 0), place=None)
         service.layers = [layer_with_mask((0, 0, 240, 150), square=(0, 0, 40, 150))]

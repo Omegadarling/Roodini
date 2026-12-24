@@ -25,8 +25,9 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests"), str(ROOT.parent / "gimp-roodini")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import (  # noqa: E402
     cloud_banana,
     cloud_catalog,
@@ -416,7 +417,7 @@ class Words(unittest.TestCase):
 
         self.assertEqual(canvas_cloud._prerequisites(data, "bananaapi"),
                          "Generate only. Sends only your prompt; never your picture.")
-        self.assertEqual(canvas_engine.ROLES["bananaapi"], "Render from words")
+        self.assertIn("from words only", canvas_engine.ROLES["bananaapi"])
 
     def test_the_page_shows_the_line(self):
         page = (ROOT / "roodini_photocraft" / "static" / "index.html").read_text("utf-8")

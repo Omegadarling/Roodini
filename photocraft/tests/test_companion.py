@@ -124,6 +124,22 @@ class ControlClientTests(unittest.TestCase):
         self.assertEqual((len(tries), waits), (3, [True, False]))
         server.close()
 
+    def test_many_small_questions_at_once(self):
+        """In their order, over connections of their own; one that is refused is told."""
+        def handler(_method, params):
+            if params["params"]["x"] == 99:
+                raise RuntimeError("no such pixel")
+            return params["params"]["x"] * 2
+
+        server = FakeServer("a" * 64, handler)
+        client = control.ControlClient(server.port, self.token)
+        for n in (0, 1, 5, 156):
+            self.assertEqual(client.each("document.sampleColor", [{"x": 100 + x} for x in range(n)]), [2 * (100 + x) for x in range(n)])
+        self.assertIsNone(client._sock, "the connection that the toolbar works with is left alone")
+        with self.assertRaises(control.ControlError):
+            client.each("document.sampleColor", [{"x": x} for x in range(95, 105)])
+        server.close()
+
     def test_reconnects_after_idle(self):
         server = FakeServer("a" * 64, lambda m, p: 1)
         client = control.ControlClient(server.port, self.token)
@@ -648,7 +664,8 @@ class BridgeTests(unittest.TestCase):
         service.keep("selected")
         self.assertEqual(self.target["history"], ["Open", "Generative Expand"])
         self.assertEqual(self.target["size"], (104, 48))  # the canvas stays
-        self.assertEqual(len(self.target["layers"][0]["children"]), 1)
+        top = self.target["layers"][0]
+        self.assertEqual((top["name"], "children" in top), ("E", False))  # the one kept, without a folder or a number
         self.pc.run("history.deleteState", state=1)  # one Undo takes the whole expand back
         self.assertEqual((self.target["size"], len(self.target["layers"])), ((64, 48), 1))
 
@@ -937,6 +954,10 @@ class WindowsUninstallTests(unittest.TestCase):
         with (
             mock.patch.object(ctypes, "windll", create=True) as dll,
             mock.patch.object(install, "uninstall_windows") as remove,
+            # Every question here is answered with Yes: never about the engine of the computer that runs the tests.
+            mock.patch.object(install.own_engine, "folder", return_value=None),
+            mock.patch.object(install.own_engine, "photocraft_is_open", return_value=False),
+            mock.patch.object(install, "remove_own_python"),
         ):
             message = dll.user32.MessageBoxW
             message.return_value = 7
@@ -987,6 +1008,12 @@ class MacInstallTests(unittest.TestCase):
         window.tk.call.assert_called_once_with("wm", "overrideredirect", ".pill", True)
         window.overrideredirect.assert_not_called()
 
+    def assert_runs(self, output, module, *args):
+        """What the stand-in Python was given: the module, started without the current folder (install.run_lines)."""
+        how, program, *given = output.read_text().splitlines()
+        self.assertEqual((how, given), ("-c", list(args)))
+        self.assertIn(f'runpy.run_module("{module}", run_name="__main__"', program)
+
     def test_install_launch_and_uninstall_preserve_settings(self):
         import plistlib
         import subprocess
@@ -1016,16 +1043,14 @@ class MacInstallTests(unittest.TestCase):
                 self.assertEqual(info["CFBundleIdentifier"], install.MAC_BUNDLE_ID)
                 if os.name != "nt":  # Windows cannot execute a Unix shell launcher.
                     subprocess.run([str(bundle / "Contents/MacOS/roodini-photocraft"), "a picture.png"], check=True)
-                    self.assertEqual(output.read_text().splitlines(), ["-m", "roodini_photocraft", "a picture.png"])
+                    self.assert_runs(output, "roodini_photocraft", "a picture.png")
                 self.assertTrue((home / "app/roodini_photocraft").is_dir())
                 remove_bundle = install.mac_uninstall_app()
                 info = plistlib.loads((remove_bundle / "Contents/Info.plist").read_bytes())
                 self.assertEqual(info["CFBundleIdentifier"], install.MAC_BUNDLE_ID + ".uninstall")
                 if os.name != "nt":  # Windows cannot execute a Unix shell launcher.
                     subprocess.run([str(remove_bundle / "Contents/MacOS/roodini-uninstall")], check=True)
-                    self.assertEqual(
-                        output.read_text().splitlines(), ["-m", "roodini_photocraft.install", "--uninstall-dialog"]
-                    )
+                    self.assert_runs(output, "roodini_photocraft.install", "--uninstall-dialog")
                 install.uninstall_mac()
                 self.assertFalse(remove_bundle.exists())
                 self.assertFalse(bundle.exists())
@@ -1184,18 +1209,8 @@ class ModelInfoTests(unittest.TestCase):
         )
 
     def test_setup_card_lines(self):
-        from roodini_photocraft.modelinfo import choose_card_line, download_card_line
+        from roodini_photocraft.modelinfo import choose_card_line
 
-        base = {"size": "about 1.9 GB", "folder": r"C:\Users\a\AppData\Local\OpenFill\ComfyUI"}
-        self.assertNotIn("very slow", download_card_line(base))
-        self.assertIn("No NVIDIA", download_card_line({**base, "cpu": True, "gpu": "none"}))
-        amd = download_card_line({**base, "size": "about 1.5 GB", "amd": True, "gpu": "amd"})
-        self.assertIn("version for AMD cards (about 1.5 GB", amd)
-        self.assertIn("not tested on an AMD card", amd)
-        old = download_card_line({**base, "cpu": True, "gpu": "amd"})
-        self.assertIn("RX 7000 or newer", old)
-        self.assertIn("very slow", old)
-        self.assertNotIn("No NVIDIA", old)
         self.assertIn("ROCm", choose_card_line(True))
         self.assertNotIn("ROCm", choose_card_line(False))
 
@@ -1453,59 +1468,6 @@ class ServiceModelTests(unittest.TestCase):
             self.assertEqual(service.app.settings.active_model, "")
 
 
-class ServiceSetupTests(unittest.TestCase):
-    """The ComfyUI download (Windows first run) as the panel follows it."""
-
-    def test_progress_then_the_folder_is_taken_into_use(self):
-        from types import SimpleNamespace
-
-        from roodini_photocraft.service import Service
-
-        status = {"current": {"type": "setup_comfy", "state": "downloading", "done": 2**30, "total": 2**31}}
-        calls = []
-        service = Service.__new__(Service)
-        service.app = SimpleNamespace(task_status=lambda: status, reload_settings=lambda: calls.append("reload"))
-        service.rescan_models = lambda: calls.append("rescan")
-        service.warm_up = lambda: calls.append("warm")
-        service.setup_task = "t1"
-        step = service.setup_progress()
-        self.assertEqual(step["text"], "Downloading ComfyUI: 1.0 GB of 2.0 GB")
-        self.assertGreater(step["fraction"], 0)
-        status = {"current": None, "history": [{"task_id": "t1", "state": "done"}]}
-        self.assertIsNone(service.setup_progress())
-        self.assertEqual(calls, ["reload", "rescan", "warm"])
-        self.assertEqual(service.setup_task, "")
-        service.setup_task = "t2"
-        status = {"current": None, "history": [{"task_id": "t2", "state": "error", "message": "no network"}]}
-        self.assertEqual(service.setup_progress(), {"error": "no network"})
-
-    def test_preflight_names_the_archive_it_would_download(self):
-        from types import SimpleNamespace
-
-        from roodini_photocraft.service import Service
-
-        from roodini import comfy_setup
-
-        manifest = comfy_setup.load_manifest(ROOT / "models" / "comfy_setup.json")
-        for older, amd in ((False, False), (True, False), (False, True)):
-            pre = SimpleNamespace(
-                older_gpu=older,
-                amd_build=amd,
-                gpu="amd" if amd else "nvidia",
-                blocked=False,
-                needs_cpu_choice=False,
-                text=lambda: "",
-            )
-            service = Service.__new__(Service)
-            service.app = SimpleNamespace(setup_preflight=lambda d, pre=pre: (manifest, pre))
-            info = service.comfy_preflight()
-            want = manifest.for_amd() if amd else manifest.for_older_gpus() if older else manifest
-            self.assertEqual(info["amd"], amd)
-            self.assertEqual(info["url"], want.archive_url)
-            self.assertEqual(info["bytes"], want.archive_size)
-            self.assertTrue(info["url"].startswith("https://github.com/Comfy-Org/ComfyUI/releases/download/"))
-
-
 class PageTests(unittest.TestCase):
     def test_loopback_page_requires_key_without_hostname_lookup(self):
         from roodini_photocraft import web
@@ -1613,7 +1575,9 @@ class ShellInterpreterTests(unittest.TestCase):
             (package / "install.py").write_text(recorder)
             (package / "__main__.py").write_text(recorder)
             # Every interpreter sees Pillow but cannot import Tk.
-            (root / "PIL.py").write_text("")
+            (root / "PIL").mkdir()
+            (root / "PIL" / "__init__.py").write_text("")
+            (root / "PIL" / "ImageMath.py").write_text("def lambda_eval(): pass\n")  # a Pillow that is new enough
             (root / "tkinter.py").write_text("raise ImportError('test: no Tk')\n")
             env = dict(os.environ, PYTHONPATH=str(root), TEST_LOG=str(root / "result.json"))
             env.pop("ROODINI_PYTHON", None)
@@ -1622,9 +1586,18 @@ class ShellInterpreterTests(unittest.TestCase):
                 python = root / "Comfy Python"
                 python.symlink_to(sys.executable)
                 env["ROODINI_PYTHON"] = str(python)
+            else:  # a Mac may have none on its PATH but Apple's, which is too old
+                (root / "bin").mkdir()
+                (root / "bin" / "python3").symlink_to(sys.executable)
+                env["PATH"] = f"{root / 'bin'}{os.pathsep}{env['PATH']}"
+            older = root / "an older one"
+            (older / "roodini_photocraft").mkdir(parents=True)
+            for name in ("__init__", "__main__", "install"):
+                (older / "roodini_photocraft" / f"{name}.py").write_text("raise SystemExit('the older one was started')\n")
             result = subprocess.run(
                 ["sh", str(root / script), "--test-argument", "a path with spaces"],
                 env=env,
+                cwd=older,  # "python -m" looks in the current folder first: what starts must be the script's own all the same
                 capture_output=True,
                 text=True,
                 timeout=15,

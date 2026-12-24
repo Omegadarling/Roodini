@@ -38,7 +38,7 @@ class Host:
             request = json.loads(line)
             method = request["method"]
             self.events.append((index, "send", method))
-            if method == "engine.execute":
+            if method == "engine.execute" and request["params"]["command"] != "history.options":
                 self.writes.append(request["params"])
                 if self.failure == "send":
                     raise BrokenPipeError()
@@ -53,7 +53,7 @@ class Host:
                 raise TimeoutError("busy during handshake")
             if method == "ui.inspect":
                 reply["result"] = next(self.views)
-            if method == "engine.execute":
+            if method == "engine.execute" and request["params"]["command"] != "history.options":
                 if self.failure == "eof":
                     return b""
                 if self.failure == "malformed":

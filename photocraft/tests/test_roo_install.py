@@ -102,7 +102,7 @@ def new_install(root):
 
 class Folders(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Roodini rename ")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Roodini rename "))).resolve()  # a Mac's is a link
         self.out = self.root / "ran.json"
 
     def run_launcher(self, launcher, **env):

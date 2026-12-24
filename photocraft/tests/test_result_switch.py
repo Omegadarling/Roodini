@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
     from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge
+    from roodini_photocraft.control import ControlError
     from roodini_photocraft.service import JobState, Service
 finally:
     del sys.path[:3]
@@ -28,6 +29,7 @@ class Editor:
                     "layers": [{"id": 4, "children": self.rows}, {"id": 9, "visible": True}]}
         self.active = 1
         self.after_write = lambda: None
+        self.undoable = None   # History Options, Make Layer Visibility Changes Undoable; None: a PhotoCraft without it
 
     @contextmanager
     def sequence(self):
@@ -48,6 +50,11 @@ class Editor:
 
     def run(self, command, **params):
         assert self.locked
+        if command == "history.options":
+            if self.undoable is None:
+                raise ControlError("engine.execute: unknown command `history.options`")
+            self.undoable = params.get("makeLayerVisibilityChangesUndoable", self.undoable)
+            return {"makeLayerVisibilityChangesUndoable": self.undoable}
         self.calls.append(command)
         if command == "document.inspect":
             return deepcopy(self.doc)
@@ -57,7 +64,8 @@ class Editor:
             row = next(r for r in self.rows if r["id"] == params["layer"])
             row["visible"] = params["visible"]
             assert any(r["visible"] for r in self.rows)
-            self.doc["history"].append("Layer Visibility")
+            if self.undoable is not False:
+                self.doc["history"].append("Layer Visibility")
         else:
             assert command == "layer.select" and set(params) == {"layer"}
             self.doc["activeLayer"] = params["layer"]
@@ -70,6 +78,7 @@ class PickerTests(unittest.TestCase):
         svc = self.service = Service.__new__(Service)
         editor = self.editor = svc.client = Editor()
         svc.bridge = PhotoCraftBridge.__new__(PhotoCraftBridge)
+        svc.bridge.behind = lambda _image: None   # no other picture in front
         svc.image = PCImage(svc.bridge, "Suitcase", 1)
         svc._operation_lock, svc._thread = threading.Lock(), None
         svc.state = JobState(state="done")
@@ -94,6 +103,34 @@ class PickerTests(unittest.TestCase):
             self.assertEqual(svc._expected_history, editor.doc["history"])
             self.assertEqual(svc._expected_revision, editor.doc["revision"] - 2)
             svc.watcher.own_revisions.assert_called_with(1, "Suitcase")
+
+    def test_looks_leave_the_history_as_it_was(self):
+        # Live, 2026-12-24: 21 looks took 42 of the artist's 50 Undo steps for good.
+        svc, editor = self.service, self.editor
+        for theirs in (True, False):   # History Options as the artist has them
+            editor.undoable, before = theirs, list(editor.doc["history"])
+            for index in (2, 1, 0):
+                svc.show_variation(index)
+                self.assertEqual((editor.doc["history"], editor.undoable), (before, theirs))
+                self.assertEqual([r["visible"] for r in editor.rows], [i == index for i in range(3)])
+                self.assertEqual((svc._expected_history, svc._expected_revision), (before, editor.doc["revision"] - 2))
+
+    def test_an_option_photocraft_would_not_take_back_is_put_back_at_a_later_look(self):
+        svc, editor = self.service, self.editor
+        editor.undoable, run, shut = True, editor.run, [True]
+
+        def refuses(command, **params):   # a dialog opened while the result was switched
+            if command == "history.options" and params.get("makeLayerVisibilityChangesUndoable") and shut[0]:
+                raise ControlError("engine.execute: a dialog is open")
+            return run(command, **params)
+
+        editor.run = refuses
+        svc.show_variation(1)
+        self.assertEqual((svc.state.shown, editor.undoable), (1, False))
+        shut[0] = False
+        with editor.sequence():
+            svc._follow_look({})
+        self.assertIs(editor.undoable, True)
 
     def test_earlier_artist_change_cannot_be_rewound(self):
         self.editor.doc["revision"] += 2  # same step labels after an Undo and paint

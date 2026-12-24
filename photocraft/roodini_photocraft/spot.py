@@ -240,6 +240,7 @@ class Review:
     spot: Box
     area: Box
     copies: tuple[_Copy, ...] = field(default=())
+    above: str = ""  # the chosen layer's name when the job read the picture without the layers above it, else ""
 
     @classmethod
     def build(cls, source, offset, layers, canvas=None) -> Review | None:

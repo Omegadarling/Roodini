@@ -861,7 +861,7 @@ class ModelsPanel(Gtk.Box):
             text=f"Delete the files of '{r['name']}' ({r['size']})?",
         )
         dialog.format_secondary_text(
-            "Files shared with other downloaded models are kept. You can download it again later."
+            "Files shared with other downloaded models are kept. " + cat.after_removal(r)
         )
         answer = dialog.run()
         dialog.destroy()

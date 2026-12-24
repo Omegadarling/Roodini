@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 from .control import ControlClient, ControlError
@@ -11,6 +12,33 @@ from .control import ControlClient, ControlError
 def _stamp(view):
     doc = view.get("document") or {}
     return (view.get("session") or {}).get("active"), doc.get("name"), doc.get("revision"), doc.get("activeLayer")
+
+
+# History Options, "Make Layer Visibility Changes Undoable" (on by default): each eye is then a History state.
+OPTION = "makeLayerVisibilityChangesUndoable"
+
+
+def keep_out(client) -> bool | None:
+    """Keep the eyes that show another result out of PhotoCraft's History: it holds 50 states, and once it is full each
+    of them costs the artist one of their own for good. None where PhotoCraft does not say, True where the artist's own
+    option was on and ``let_in`` has to put it back, False where eyes were no states anyway."""
+    try:
+        counted = (client.run("history.options") or {}).get(OPTION)
+        if counted is True:
+            client.eyes_owed = True
+            client.run("history.options", **{OPTION: False})
+        return counted if isinstance(counted, bool) else None
+    except (AttributeError, ControlError, TypeError):
+        return None
+
+
+def let_in(client) -> None:
+    """The artist's own option again. Refused (a dialog opened meanwhile): ``eyes_owed`` stays, and the watcher's next
+    look tries again (``Service._follow_look``)."""
+    if getattr(client, "eyes_owed", False) is True:
+        with contextlib.suppress(ControlError):
+            client.run("history.options", **{OPTION: True})
+            client.eyes_owed = False
 
 
 class LayerSteps:
@@ -25,6 +53,7 @@ class LayerSteps:
         self.client = client
         self.writer = None
         self.stamp = None
+        self.counted = True  # whether a layer's eye is a History state now (``keep_out``)
 
     def __enter__(self):
         if type(self.client) is ControlClient and self.client.host == "127.0.0.1":
@@ -38,9 +67,11 @@ class LayerSteps:
                 writer.close()  # Busy or single-connection host. Keep serial inspection.
             else:
                 self.writer = writer
+        self.counted = keep_out(self.client) is None
         return self
 
     def __exit__(self, *_):
+        let_in(self.client)
         if self.writer is not None:
             self.writer.close()
 

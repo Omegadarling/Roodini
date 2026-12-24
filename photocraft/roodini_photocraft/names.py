@@ -65,7 +65,7 @@ EDIT = {
 REMOVE = {
     "default": "LaMa · wires and patterns, fast",
     LAMA_ID: "LaMa · wires and patterns, fast",
-    ROREM_ID: "RORem · small objects",
+    ROREM_ID: "RORem · people and objects",
     FLUX3_KLEIN_ID: "FLUX 3 · medium and large objects",
     QWEN21_LIGHTNING_ID: "Qwen Lightning · hidden shapes such as a wheel",
     IDEOGRAM46_INT8_ID: "Ideogram 4.6 · railings, grass and lines",
@@ -73,7 +73,7 @@ REMOVE = {
     H3_IMAGE_ID: "MiniMax H3 · fills from the background",
     MOSS_ANYPAINT_ID: "MOSS AnyPaint · fills from the surroundings",
     DEV_ID: "FIBO Dev · water and bubbles, slow",
-    TEXTURE_REMOVAL: "Patch without AI · plain backgrounds, instant",
+    TEXTURE_REMOVAL: "Patch without AI · plain backgrounds, fast",
 }
 # Generate: what each model draws best.
 GENERATE = {
@@ -103,7 +103,7 @@ CATALOG = {
     "qwen-image-edit-2511-gguf-q4": "Qwen Image Edit · follows instructions",
     "lama-big": "LaMa · wires and patterns, fast",
     "mat-places512": "MAT · small objects, fast",
-    "rorem-sdxl": "RORem · small objects",
+    "rorem-sdxl": "RORem · people and objects",
     "flux1-fill-object-removal-lora": "FLUX removal · large selections, slow",
     "realistic-vision-v6-inpainting": "Realistic Vision 6 · photos",
     "dreamshaper-8-inpainting": "DreamShaper 8 · all-round, fast",
@@ -125,7 +125,7 @@ RESULTS = {
 # A removal model in Edit's list, where it removes what is selected.
 REMOVES_IN_EDIT = {
     LAMA_ID: "LaMa · removes objects, fast",
-    ROREM_ID: "RORem · removes small objects",
+    ROREM_ID: "RORem · removes people and objects",
     IDEOGRAM46_INT8_ID: "Ideogram 4.6 · removes objects",
     IDEOGRAM46_BF16_ID: "Ideogram 4.6 full size · removes objects",
 }

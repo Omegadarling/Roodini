@@ -26,6 +26,7 @@ from roodini.backend import (
 )
 
 from . import engine_link
+from .setup_words import BETTER
 
 CANCELLED = "Cancelled. Nothing was changed."
 THIS = "this computer"
@@ -41,14 +42,25 @@ ACTIONS = {
     "log": "View logs",
     "again": "Try again",
     "bring": "Bring back",  # the results a Discard or a Keep took out (canvas_results.bring_back)
+    "better": BETTER[1],  # one more part of the AI, for something this large (canvas_start.get_better)
+    "outline": "Show it",  # PhotoCraft's outline around selections (canvas_bar.NO_OUTLINE, uncover.Uncover.show)
+    "undo": "Undo",  # the last pick of the new Select, on its own bar
+    "parts": "Add it",  # what hangs on the picked object, there too
+    "unmask": "Leave Quick Mask",  # quick_mask.leave
 }
 # Sentences of the shared core that point at GIMP's menus or files: never shown, and dropped from Details too.
 GIMP_WORDS = ("Filters > Roodini", "Filters > OpenFill", "Engine > Check", "GIMP profile", "Generative Fill Settings",
               "roodini.log", "openfill.log", "Check backend")
 STOPPED = "stopped while it was generating"  # backends/comfy.py CONNECTION_LOST
 SOMETHING = "Something went wrong, and your picture was not changed."
+ENGINE_STOPS = "The AI engine did not start, so your picture was not changed. Roodini is finding out why."
+ENGINE_COMES = "The AI engine is still being put in place, so nothing was changed. The line below “This computer” shows how far it is."
 COMMITTING = ("Something went wrong while the result was being added. Check the Layers panel: Undo in PhotoCraft "
               "takes it back.")
+
+# What the sentences of a failed or cancelled job say about a picture nothing went into (``but_left``).
+UNTOUCHED = (" - the image was left unchanged", ", so your picture was not changed",
+             ", and your picture was not changed", ", so nothing was added", " Nothing was changed.")
 
 
 class Said(RuntimeError):
@@ -189,17 +201,19 @@ def _answering(name: str, app, tool: str) -> Told:
     if link is not None:
         text = link.sentence(engine_link.NOT_ANSWERING)
     else:
-        text = engine_link.SENTENCES["comfyui-off-retry"].format(name=_upper(name))
+        text = engine_link.SENTENCES["comfyui-off"].format(name=_upper(name))
     if tool == "select":
         text += " Nothing was selected."
     return Told(text, actions=("computer", "again"))
 
 
 # A computer that cannot run Select (wevisone.SelectModelMissing), by what it lacks and where it is.
-SELECT_NO_MODEL = "Select needs its model on this computer. Get it in Settings > Manage models."
+SELECT_NO_MODEL = engine_link.OWN_NO_SELECT_MODEL  # the Computer bar's words for the same
 SELECT_TOO_OLD = ("The AI engine on this computer is too old for Select: it needs ComfyUI {version} or newer. To "
                   "update it, close Roodini, run update_comfyui_stable.bat in the update folder of ComfyUI, then "
                   "start Roodini again. Or choose another computer for Select.")
+SELECT_RENEW = ("The AI engine on this computer is too old for Select. Open Settings, Set up Roodini, "
+                "Repair or remove, and click Repair the AI engine. Your parts stay.")
 SELECT_TOO_OLD_THERE = ("{name} cannot run Select: its ComfyUI is too old. Update it there to version {version} or "
                         "newer, or choose another computer for Select.")
 SELECT_NO_MODEL_THERE = ("{name} cannot run Select: its model for Select is missing. Add it on {name}, or choose "
@@ -211,6 +225,8 @@ SELECT_CANNOT = ("{name} cannot run Select: its ComfyUI is too old or Select's m
 def _no_select(err: BaseException, name: str, app) -> tuple:
     """What a computer that cannot run Select says, and the button that helps: on Roodini's own engine, where to get
     the model or how to update the engine; on another computer, what to do there."""
+    from roodini import engine_removal
+
     from .wevisone import ENGINE, FIRST_VERSION, MODEL_FILE
 
     need = getattr(err, "need", "")
@@ -219,6 +235,8 @@ def _no_select(err: BaseException, name: str, app) -> tuple:
         if need == MODEL_FILE:
             return SELECT_NO_MODEL, "models"
         if need == ENGINE:
+            if engine_removal.ours(getattr(getattr(app, "settings", None), "comfy_dir", "") or ""):
+                return SELECT_RENEW, "computer"
             return SELECT_TOO_OLD.format(version=FIRST_VERSION), "computer"
     who = "The local selection engine" if helper else _upper(name)
     if need == ENGINE:
@@ -253,8 +271,10 @@ def explain(err: BaseException, *, tool: str = "", app=None, committing: bool = 
                         "log", "again")
         # The computer group's words (Service._job's engine_lost, the reconnect card).
         return told(f"{_upper(name)} stopped answering. Nothing was changed.", "computer", "again")
+    if local and "is still being put in place" in low:
+        return told(ENGINE_COMES)
     if local and ("was not found at" in low or "no comfyui folder" in low):
-        return told("Roodini needs an AI engine on this computer. Download one, or choose its folder, in Computer "
+        return told("Roodini needs an AI engine on this computer. Set it up, or choose its folder, in Computer "
                     "settings.", "setup")
     if local and "is used by another program" in low:
         return told("Another program is using the AI engine's port on this computer. Close it, or choose another port "
@@ -317,6 +337,14 @@ def explain(err: BaseException, *, tool: str = "", app=None, committing: bool = 
     if committing:
         return told(COMMITTING)
     return told(SOMETHING, "log", "again")
+
+
+def but_left(text: str, left: str) -> str:
+    """``text``, what a job that stopped says, for an Expand that had already changed the canvas: without the words that
+    nothing was changed, and with ``left``, what is left of it and how to go back (Service._take_back)."""
+    for words in UNTOUCHED:
+        text = text.replace(words, "")
+    return f"{text} {left}"
 
 
 def reason(err: BaseException, app=None) -> str:

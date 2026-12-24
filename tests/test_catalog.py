@@ -481,6 +481,8 @@ class ViewModelTests(unittest.TestCase):
         self.assertEqual(cat.row_status(vm_row("a"), pending=["a"]), "Waiting")
         cur = {"model_id": "a", "type": "download", "done": 43, "total": 100}
         self.assertEqual(cat.row_status(vm_row("a"), cur), "Downloading 43%")
+        for why, words in (("network", "Waiting at 43%: no connection"), ("drive", "Waiting at 43%: the drive is not there"), ("new", "Waiting at 43%")):
+            self.assertEqual(cat.row_status(vm_row("a"), {**cur, "waiting": {"why": why}}), words)
 
     def test_row_details_flags(self):
         text = cat.row_details(

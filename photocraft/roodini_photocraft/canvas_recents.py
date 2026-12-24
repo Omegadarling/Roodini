@@ -14,6 +14,7 @@ from PIL import Image, ImageOps
 from . import canvas_batch, ui
 from . import canvas_widgets as cw
 from .bar import rounded
+from .howto import hint
 from .scale import px
 
 _LIMIT = 5
@@ -203,10 +204,10 @@ def populate(card, row, prompt_var):
             text = " ".join(recent.prompt.split())
             excerpt = text if len(text) <= 180 else text[:179] + "…"
             if linked:
-                tip = f"Show picture {i+1} of {len(batch.layers)} · Shift-click to use its prompt"
+                about = hint("card.recent.show", number=i + 1, count=len(batch.layers))
             else:
-                tip = "Shift-click to use this prompt"
-            ui.tip(button, f"{tip} · {w} × {h} px\n{excerpt}")
+                about = hint("card.recent", size=f"{w} × {h}")
+            ui.tip(button, about.but(f"{about}\n{excerpt}"))  # its words, which show nowhere else
 
     refresh()
     return refresh

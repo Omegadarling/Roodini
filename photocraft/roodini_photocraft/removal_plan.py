@@ -108,6 +108,17 @@ def results(share: float, available) -> int:
     return RESULTS + len(extras(share, available))
 
 
+def planned(share: float, available, variations: int = 1) -> int:
+    """How many results Automatic plans on this engine for a selection covering ``share``, as the removal counts them
+    and the Remove bar announces them: ``results``, or as many as the methods installed here can make. Where none of the
+    rated methods is, the older advice's method makes ``variations``, with each extra method's result beside them. A
+    patch without AI on plain surroundings comes on top."""
+    made_by_steps = sum(count for _method, count in steps(share, available, variations))
+    if not rated(share, available):
+        return variations + made_by_steps
+    return min(max(results(share, available), variations), made_by_steps)
+
+
 def greyed(method: str) -> bool:
     """Whether ``method`` is shown its selection as flat grey, which it may leave in the picture
     (``removal_check.guide_left``)."""

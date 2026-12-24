@@ -5,7 +5,8 @@
 ``record()`` runs every built-in model on each of its tasks (cloud_catalog.render) and Automatic's choice for each
 provider and task (cloud_images.render) through a fake client that answers as each provider does, and returns what
 went out: addresses, headers, bodies (pictures as hashes of their bytes) and form files. cloud_requests_050.json is
-this record made from 0.50 (``python cloud_wire.py --record`` in a copy of it).
+this record made from 0.50 (``python cloud_wire.py --record`` in a copy of it), on Windows. Another build of zlib packs
+the same picture in other bytes, so cloud_pictures_050.json has what each picture in the record ``shows``.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -30,10 +32,30 @@ KEY = "offline-wire-key"
 SIZE = (832, 416)
 PROMPT = "A quiet harbour at dawn"
 SKIP = ("instruct",)  # tasks 0.50 did not have
+SENT = {}  # every picture that went out, by its hash
 
 
 def _hash(data):
-    return "sha:" + hashlib.sha256(data).hexdigest()[:20]
+    name = "sha:" + hashlib.sha256(data).hexdigest()[:20]
+    SENT[name] = data
+    return name
+
+
+def shows(data):
+    """What does not depend on who packed the picture: how it is sent, its format, mode and size, what else is in the
+    file, and a hash of its pixels."""
+    way = "file"
+    if not data.startswith(b"\x89PNG"):
+        way, _, text = data.decode("ascii").rpartition(",")  # an address that holds the picture, or base64 alone
+        way, data = way or "base64", base64.b64decode(text)
+    with Image.open(io.BytesIO(data)) as image:
+        pixels = hashlib.sha256(image.tobytes()).hexdigest()[:20]
+        return " ".join([way, image.format, image.mode, f"{image.width}x{image.height}", *sorted(image.info), pixels])
+
+
+def unpacked(cases, shown):
+    """``cases`` with what each picture shows in the place of its hash."""
+    return json.loads(re.sub(r"sha:[0-9a-f]{20}", lambda found: shown[found[0]], json.dumps(cases)))
 
 
 def _png_b64(size=(64, 32)):

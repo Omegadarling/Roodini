@@ -87,7 +87,7 @@ class RecentTests(unittest.TestCase):
                 refresh()
             button = holder.winfo_children()[1]
             self.assertIn("Beach", button.tip_text)
-            self.assertIn("Shift-click to use this prompt", button.tip_text)
+            self.assertIn("Shift-click to use its words again.", button.tip_text)
             self.assertEqual((button.symbol.width(), button.symbol.height()), (55, 48))  # the batch just made
             refresh()
             self.assertIs(button, holder.winfo_children()[1])

@@ -12,7 +12,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
 from roodini_photocraft import wevisone  # noqa: E402
-from roodini_photocraft.wevisone import DEFAULT_QUERY, POINT_QUESTION, WeVisOne, close_up, cut_off  # noqa: E402
+from roodini_photocraft.wevisone import (  # noqa: E402
+    DEFAULT_QUERY,
+    PEOPLE,
+    PEOPLE_QUESTION,
+    POINT_QUESTION,
+    WeVisOne,
+    close_up,
+    cut_off,
+)
 
 from roodini.backend import GenerationCancelled  # noqa: E402
 
@@ -32,9 +40,13 @@ def at(result, x, y):
     return result.getpixel((x * result.width // SIZE[0], y * result.height // SIZE[1]))
 
 
-def helper(instances, answers=None, named=None):
+NOBODY = "<ref>people</ref><point>none</point>\nTotal number: 0."  # as the model answers PEOPLE_QUESTION
+TWO = "<ref>people</ref><point><500><500>,<200><500></point>\nTotal number: 2."
+
+
+def helper(instances, answers=None, named=None, people=NOBODY):
     """A WeVisOne whose model returns ``instances[n]`` for its n-th list of objects, answers a point
-    question with ``answers`` and selects ``named`` for the name it gave."""
+    question with ``answers``, the one about people with ``people``, and selects ``named`` for the name it gave."""
     model = WeVisOne.__new__(WeVisOne)
     model._client = Mock(return_value=Mock())
     calls = []
@@ -52,6 +64,8 @@ def helper(instances, answers=None, named=None):
             raise answers
 
         def ask(picture, question):
+            if question == PEOPLE_QUESTION:
+                return people
             asked.append(question)
             return answers
 
@@ -79,6 +93,13 @@ class GeometryTests(unittest.TestCase):
         self.assertTrue(cut_off(at_left, (True, False, False, False)))
         self.assertFalse(cut_off(at_left, (False, True, True, True)))   # there the picture itself ends
         self.assertFalse(cut_off(Image.new("L", (8, 8)), (True, True, True, True)))
+        corner, wall = matte((800, 800), (400, 300, 799, 799)), Image.new("L", (800, 800), 255)
+        self.assertEqual([cut_off(m, (True, True, True, True)) for m in (at_left, corner, wall)], [1, 2, 4])
+        self.assertEqual(cut_off(wall, (True, True, True, False)), 3)
+        # The pavement of a square, cut off at both sides, as the model gave it: it faded out a pixel before each edge.
+        ground = matte((998, 998), (1, 719, 996, 997))
+        self.assertEqual(cut_off(ground, (True, True, True, False)), 2)
+        self.assertEqual(cut_off(matte((998, 998), (4, 719, 993, 900)), (True, True, True, True)), 0)
 
 
 class ClickTests(unittest.TestCase):
@@ -157,6 +178,97 @@ class ClickTests(unittest.TestCase):
             self.assertEqual(result.getpixel((1000, 500)), 255)
             self.assertEqual(result.getpixel((250, 500)), 0)   # beyond the wider close-up nothing is known
 
+    def test_a_square_out_of_something_large_is_never_selected(self):
+        """A wall, the ground, half a man: cut off in straight lines at two sides or more, and told as a success."""
+        for name, box in (("a wall", (0, 0, 799, 799)), ("the ground", (0, 300, 799, 700)),
+                          ("half a man", (300, 200, 799, 799))):
+            with self.subTest(name):
+                cut = matte((800, 800), box)
+                point = (0.5, 0.5)
+                model, _calls, _asked, patches = helper([[], [cut], []], answers="<ref>A cloud</ref>", named=[])
+                with self.assertRaisesRegex(ValueError, "No object found at that point"):
+                    self.select(model, patches, point=point)
+                # The thing that the model names there has an outline of its own, however small it is.
+                jacket = matte(SIZE, (950, 450, 1050, 550))
+                model, _calls, _asked, patches = helper([[], [cut], []], answers="<ref>A blue jacket</ref>",
+                                                        named=[jacket])
+                result, _said = self.select(model, patches, point=point)
+                self.assertEqual((at(result, 1000, 500), at(result, 1100, 500)), (255, 0))
+
+    # Two people: one under the click in the middle, one at the left.
+    PAIR = (matte((1536, 768), (700, 100, 830, 700)), matte((1536, 768), (280, 100, 340, 700)))
+
+    def test_a_person_the_list_left_out_is_selected(self):
+        """The list of a picture of tourists holds their backpacks and shoes. A click on a head found nothing."""
+        model, calls, asked, patches = helper([[], [], self.PAIR], people=TWO)
+        result, said = self.select(model, patches)
+        self.assertEqual((at(result, 1000, 500), at(result, 400, 500)), (255, 0))
+        self.assertEqual(calls[2], ((1536, 768), PEOPLE, True))  # kept: a click on the next one asks nothing
+        self.assertEqual((asked, said), ([], ["Looking closer at that point…"]))
+
+    def test_the_next_person_is_there_at_once(self):
+        """What the first click has brought is looked at before the close-ups, which take seconds each."""
+        model = WeVisOne(".")
+        client, asked, told = Mock(base_url="u"), [], set()
+
+        def ask(_client, key, source, _data, _progress, _cancel, answers):
+            asked.append(key[4])
+            if source.size != (1536, 768):
+                return []  # a close-up: nothing in it
+            masks = list(self.PAIR) if key[4] == PEOPLE else [matte(source.size, (0, 700, 60, 767))]  # somebody's shoe
+            answers.put(key, "", masks)
+            return masks
+
+        def questions(_client, _name, _cancel, _seconds, answers=None):
+            def tell(_picture, question):
+                if question not in told:
+                    asked.append(question)
+                told.add(question)  # kept, as wevisone.questions keeps every answer
+                return TWO
+
+            return tell, None
+
+        with patch.object(model, "_client", return_value=client), patch.object(model, "_ask", side_effect=ask), \
+                patch.object(wevisone, "encoder", return_value="m"), patch.object(wevisone, "questions", questions):
+            for x, y, new in ((0.5, 0.5, [DEFAULT_QUERY, DEFAULT_QUERY, PEOPLE_QUESTION, PEOPLE]), (0.2, 0.5, [])):
+                asked.clear()
+                found = model.mask(Mock(), Image.new("RGB", SIZE), DEFAULT_QUERY, (x, y), lambda *_: None,
+                                   lambda: False)
+                self.assertEqual(found.getpixel((int(x * found.width), int(y * found.height))), 255)
+                self.assertEqual(asked, new)
+
+    def test_a_person_the_close_ups_cut_off_is_selected_whole(self):
+        half = matte((800, 800), (300, 0, 799, 799))
+        model, _calls, asked, patches = helper([[], [half], [], self.PAIR], people=TWO)
+        result, _said = self.select(model, patches)
+        self.assertEqual((at(result, 1000, 160), at(result, 1300, 500), asked), (255, 0, []))
+
+    def test_where_the_model_sees_nobody_its_people_are_not_asked_for(self):
+        """Asked for all people it always finds some: nine knives in a kitchen, strips of a mountain lake."""
+        for people in (NOBODY, "", "<ref>Are there any people in this picture?</ref>no", "No."):
+            with self.subTest(people):
+                model, calls, _asked, patches = helper([[], []], answers="<ref>The white swan</ref>",
+                                                       named=[matte(SIZE, SWAN)], people=people)
+                result, _said = self.select(model, patches)
+                self.assertEqual((at(result, 1000, 500), len(calls)), (255, 2))
+
+    def test_a_matte_without_one_of_the_points_is_nobody(self):
+        strip = matte((1536, 768), (600, 0, 900, 767))
+        elsewhere = "<ref>people</ref><point><100><500></point>\nTotal number: 1."
+        model, _calls, _asked, patches = helper([[], [], [strip]], answers="<ref>The white swan</ref>",
+                                                named=[matte(SIZE, SWAN)], people=elsewhere)
+        result, _said = self.select(model, patches)
+        self.assertEqual((at(result, 1000, 500), at(result, 1000, 50)), (255, 0))
+
+    def test_where_it_lists_far_more_than_it_counted_it_guesses(self):
+        """An empty boat on a mountain lake: one point, then fifteen strips of the picture, one under the click."""
+        one = "<ref>people</ref><point><500><500></point>\nTotal number: 1."
+        strips = [matte((1536, 768), (100 * n + 20, 0, 100 * n + 90, 767)) for n in range(15)]
+        self.assertTrue(any(strip.getpixel((768, 384)) for strip in strips))
+        model, _calls, _asked, patches = helper([[], [], strips], answers="<ref>A cloud</ref>", named=[], people=one)
+        with self.assertRaisesRegex(ValueError, "No object found at that point"):
+            self.select(model, patches)
+
     def test_nothing_anywhere_says_so_as_before(self):
         model, _calls, _asked, patches = helper([[], []], answers="<ref>A cloud</ref>", named=[matte(SIZE, (0, 0, 50, 50))])
         with self.assertRaisesRegex(ValueError, "No object found at that point"):
@@ -225,6 +337,44 @@ class ClickTests(unittest.TestCase):
             result = model.mask(Mock(), Image.new("RGB", small), DEFAULT_QUERY, (0.5, 0.5), lambda *a: None, lambda: False)
         self.assertEqual(result.getpixel((35, 35)), 255)
         self.assertEqual(sizes, [small])
+
+    def boxed(self, model, patches, box):
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        return model.mask(Mock(), Image.new("RGB", SIZE), DEFAULT_QUERY, None, lambda *_: None, lambda: False, box=box)
+
+    BOX = 0.44, 0.1, 0.56, 0.95  # round the person in the middle: 425 to 665 and 100 to 950 of the crop asked first
+    CROP = 1090, 1000
+
+    def test_a_box_round_a_person_does_not_select_their_backpack(self):
+        backpack = matte(self.CROP, (500, 300, 580, 420))
+        model, calls, _asked, patches = helper([[backpack], self.PAIR], people=TWO)
+        result = self.boxed(model, patches, self.BOX)
+        self.assertEqual((at(result, 1000, 850), at(result, 400, 500)), (255, 0))
+        self.assertEqual(calls[-1][1], PEOPLE)
+
+    def test_a_box_that_the_object_fills_asks_no_more(self):
+        lamp = matte(self.CROP, (430, 110, 660, 930))
+        model, calls, _asked, patches = helper([[lamp]], people=TWO)
+        self.boxed(model, patches, self.BOX)
+        self.assertEqual([c[1] for c in calls], [DEFAULT_QUERY])
+
+    def test_a_box_keeps_what_it_found_where_nobody_is(self):
+        cup = matte(self.CROP, (500, 300, 580, 420))
+        for people, more in ((NOBODY, []), (TWO, [[self.PAIR[1]]])):  # nobody at all; somebody, but not in the box
+            with self.subTest(people):
+                model, _calls, _asked, patches = helper([[cup], *more], people=people)
+                result = self.boxed(model, patches, self.BOX)
+                self.assertIsNotNone(result.getbbox())
+                self.assertEqual(at(result, 1000, 850), 0)
+
+    def test_an_empty_box_says_so_unless_a_person_is_in_it(self):
+        model, _calls, _asked, patches = helper([[], []])
+        with self.assertRaisesRegex(wevisone.NothingFound, "No object found in that box"):
+            self.boxed(model, patches, self.BOX)
+        model, _calls, _asked, patches = helper([[], [], self.PAIR], people=TWO)
+        self.assertEqual(at(self.boxed(model, patches, self.BOX), 1000, 850), 255)
 
     def test_a_cancel_while_asking_is_a_cancel(self):
         model, _calls, _asked, patches = helper([[], []], answers=GenerationCancelled("Selection cancelled."))

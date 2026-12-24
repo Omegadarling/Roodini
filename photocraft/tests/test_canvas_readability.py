@@ -13,6 +13,7 @@ else:
     import test_canvas_bar as canvas
 
 from roodini_photocraft import canvas_recents, names, ui
+from roodini_photocraft.howto import hint
 
 
 class ReadabilityTests(unittest.TestCase):
@@ -46,7 +47,8 @@ class ReadabilityTests(unittest.TestCase):
                 self.assert_fits(ws.main)
                 labels = self.fixture._widgets(ws.main.body, canvas.tk.Label)
                 self.assertIn("Recent  5/5", [label["text"] for label in labels])
-                tiles = [b for b in self.buttons(ws.main) if str(getattr(b, "tip_text", "")).startswith("Show picture")]
+                tiles = [b for b in self.buttons(ws.main)
+                         if getattr(getattr(b, "tip_text", ""), "title", "") == "Show this picture"]
                 self.assertEqual(len(tiles), 5)
                 self.assertTrue(all(b.winfo_manager() == "pack" and b.winfo_reqwidth() >= 32 for b in tiles))
         self.fixture.service.start.assert_not_called()
@@ -65,7 +67,8 @@ class ReadabilityTests(unittest.TestCase):
                     self.resize(width)
                     self.assert_fits(ws.main)
                     model = next(b for b in self.buttons(ws.main) if b["text"].startswith(name.split()[0]))
-                    self.assertEqual(model.tip_text(None), name)  # the full name, with its codes and computer
+                    # The full name, with its codes and computer.
+                    self.assertEqual(model.tip_text(None), hint("card.model.own", model=name))
                     # The button shows the model's plain words in full (round 4 #29): no codes, no computer.
                     shown = names.shown_model(bar, name)
                     self.assertNotIn("· Studio", shown)
@@ -91,10 +94,12 @@ class ReadabilityTests(unittest.TestCase):
                     draft = self.fixture.bar.select_view_panel.query if mode == "select" else ws.drafts[mode]
                     field = ws.main.field
                     draft.set("")
-                    hint = ui.tip_of(field)
-                    self.assertIn("Describe", hint)
+                    usual = ui.tip_of(field)
+                    self.assertTrue(usual)
+                    if mode != "select":  # the Select card has hints of its own
+                        self.assertEqual(usual, hint("words." + mode))
                     draft.set("Teapot")
-                    self.assertEqual(ui.tip_of(field), hint)
+                    self.assertEqual(ui.tip_of(field), usual)
                     text = "Preserve  detail, " * 25 + "keep the far edge"
                     draft.set(text)
                     if isinstance(field, canvas.tk.Text):
@@ -107,13 +112,13 @@ class ReadabilityTests(unittest.TestCase):
                         for start in (0, 1):
                             field.yview_moveto(start)
                             before = field.yview()
-                            self.assertEqual(ui.tip_of(field), text if clipped else hint)
+                            self.assertEqual(ui.tip_of(field), text if clipped else usual)
                             self.assertEqual(field.yview(), before)
                         draft.set("Two lines\n  with spaces")
                         field.update_idletasks()
-                        self.assertEqual(ui.tip_of(field), hint)  # both lines show in the box
+                        self.assertEqual(ui.tip_of(field), usual)  # both lines show in the box
                         draft.set("Cup")
-                        self.assertEqual(ui.tip_of(field), hint)
+                        self.assertEqual(ui.tip_of(field), usual)
                         continue
                     for start in (0, 1):
                         field.xview_moveto(start)
@@ -123,19 +128,19 @@ class ReadabilityTests(unittest.TestCase):
                     draft.set("Two lines\n  with spaces")
                     self.assertEqual(ui.tip_of(field), draft.get())
                     draft.set("Cup")
-                    self.assertEqual(ui.tip_of(field), hint)
+                    self.assertEqual(ui.tip_of(field), usual)
         self.fixture.service.start.assert_not_called()
 
-    def test_advanced_avoid_tip_only_shows_clipped_text(self):
+    def test_advanced_avoid_tip_shows_clipped_text(self):
         ws = self.fixture.canvas
         ws.navigate("generate")
         ws.panel("advanced")
         seed, avoid = self.fixture._widgets(ws.side.body, canvas.tk.Entry)
         avoid.insert(0, "Snow")
-        self.assertEqual(ui.tip_of(avoid), "")
+        self.assertEqual(ui.tip_of(avoid), hint("run.avoid"))
         avoid.insert("end", ", fog and haze" * 25)
         self.assertEqual(ui.tip_of(avoid), avoid.get())
-        self.assertEqual(ui.tip_of(seed), "")
+        self.assertEqual(ui.tip_of(seed), hint("run.seed"))
         self.fixture.service.start.assert_not_called()
 
     def test_history_rewraps_and_recalls_the_original_prompt(self):
@@ -150,7 +155,7 @@ class ReadabilityTests(unittest.TestCase):
             self.assertTrue(ws.side.vertical.winfo_manager())
             button = next(b for b in self.buttons(ws.side) if b["text"].startswith("First"))
             self.assertEqual("".join(button["text"].split()), "".join(prompt.split()))
-            self.assertEqual(button.tip_text, prompt)
+            self.assertEqual(ui.tip_of(button), "")  # all of it is on the button
         button.invoke()
         self.assertEqual(ws.drafts["generate"].get(), prompt)
         self.assertIsNone(ws.side)

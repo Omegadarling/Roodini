@@ -61,7 +61,7 @@ def selection_run(model, params, has_selection=False):
     selection.model = model
     loaded = {}
     bridge = Mock()
-    bridge._open.side_effect = lambda guide, stem: (loaded.update(alpha=guide.getchannel("A")), (7, 70))[1]
+    bridge._open.side_effect = lambda guide, stem, back=None: (loaded.update(alpha=guide.getchannel("A")), (7, 70))[1]
     bridge.session.return_value = {"active": 7}
     bridge.client.call.return_value = {"document": doc, "session": {"active": 0}}
     bridge.client.run.return_value = doc
@@ -75,7 +75,8 @@ def selection_run(model, params, has_selection=False):
 
 
 class StaleDescriptionTests(unittest.TestCase):
-    """The description field keeps its text after Enter. A later click or box on something else still selects it."""
+    """The description field keeps its text after Enter. A later click or box never uses it (0.52): the words are for a
+    search of the whole picture alone, and every view sends them along."""
 
     def model(self, first=None):
         calls = []
@@ -90,26 +91,25 @@ class StaleDescriptionTests(unittest.TestCase):
 
         return SimpleNamespace(mask=mask, whole=lambda app, source, chosen, described, cancel: chosen), calls
 
-    def test_a_click_on_something_else_selects_it_and_says_the_description_was_not_used(self):
-        model, calls = self.model(first=NothingFound("No object found at that point. Click inside it or describe what to select."))
-        message, alpha, said = selection_run(model, {"action": "click", "point": [0.69, 0.43], "query": "the cup"})
-        self.assertEqual(calls, [("the cup", [0.69, 0.43], None), (DEFAULT_QUERY, [0.69, 0.43], None)])
-        self.assertEqual((alpha.getpixel((270, 130)), alpha.getpixel((100, 100))), (255, 0))
-        self.assertEqual(message, "Object selected. Nothing there matched the description, so it was not used.")
-        self.assertIn("Nothing there matches the description. Looking for any object…", said)
-
-    def test_a_box_around_something_else_selects_it(self):
-        box = [0.6, 0.35, 0.8, 0.5]
-        model, calls = self.model(first=NothingFound("No object found in that box. Draw a box around the whole object or describe it."))
-        message, alpha, _said = selection_run(model, {"action": "box", "box": box, "query": "the cup"})
-        self.assertEqual(calls, [("the cup", None, box), (DEFAULT_QUERY, None, box)])
-        self.assertEqual(alpha.getpixel((270, 130)), 255)
-        self.assertIn("not used", message)
-
-    def test_a_click_on_the_described_thing_keeps_to_the_description(self):
+    def test_a_click_selects_what_is_there_whatever_the_field_holds(self):
         model, calls = self.model()
-        message, alpha, _said = selection_run(model, {"action": "click", "point": [0.25, 0.35], "query": "the cup"})
-        self.assertEqual(len(calls), 1)
+        message, alpha, _said = selection_run(model, {"action": "click", "point": [0.69, 0.43], "query": "the cup"})
+        self.assertEqual(calls, [(DEFAULT_QUERY, [0.69, 0.43], None)])
+        self.assertEqual((alpha.getpixel((270, 130)), alpha.getpixel((100, 100))), (255, 0))
+        self.assertEqual(message, "Object selected.")
+
+    def test_a_box_selects_what_is_in_it_whatever_the_field_holds(self):
+        box = [0.6, 0.35, 0.8, 0.5]
+        model, calls = self.model()
+        message, alpha, _said = selection_run(model, {"action": "box", "box": box, "query": "the cup"})
+        self.assertEqual(calls, [(DEFAULT_QUERY, None, box)])
+        self.assertEqual(alpha.getpixel((270, 130)), 255)
+        self.assertEqual(message, "Object selected.")
+
+    def test_a_description_searches_the_whole_picture(self):
+        model, calls = self.model()
+        message, alpha, _said = selection_run(model, {"action": "describe", "query": " the cup "})
+        self.assertEqual(calls, [("the cup", None, None)])
         self.assertEqual(alpha.getpixel((100, 100)), 255)
         self.assertEqual(message, "Object selected.")
 
@@ -122,7 +122,7 @@ class StaleDescriptionTests(unittest.TestCase):
     def test_an_engine_error_is_not_retried_without_the_description(self):
         model, calls = self.model(first=ValueError("The selection mask does not match the image dimensions."))
         with self.assertRaisesRegex(ValueError, "dimensions"):
-            selection_run(model, {"action": "click", "point": [0.69, 0.43], "query": "the cup"})
+            selection_run(model, {"action": "describe", "query": "the cup"})
         self.assertEqual(len(calls), 1)
 
     def test_the_selection_model_says_nothing_found_for_a_description_that_is_not_at_the_click(self):

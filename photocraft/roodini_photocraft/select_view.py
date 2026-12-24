@@ -305,7 +305,11 @@ class SelectView(tk.Frame):
 
     def _artist_here(self):
         """True while the artist is at the panel: the pointer is over one of its windows or it has the keyboard.
-        Where the pointer cannot be followed, only the keyboard counts (a click in the panel gives it)."""
+        Where the pointer cannot be followed, only the keyboard counts (a click in the panel gives it). Never while the
+        Canvas bars are used: nobody sees this panel then, and every bar would pass for one of its windows, so the
+        picture would be read whenever the pointer crosses one. Select's card reads it for itself."""
+        if getattr(getattr(self.bar, "canvas_bars", None), "active", False) is True:
+            return False
         root = self.bar.root
         try:
             over = pointer_is_followed() and root.winfo_containing(*root.winfo_pointerxy()) is not None

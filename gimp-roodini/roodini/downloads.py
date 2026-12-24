@@ -4,7 +4,8 @@
 """Resumable, verified model downloads and custom-node installation.
 
 Pure Python (urllib + subprocess). Used by the supervisor's task worker and by
-unit tests; nothing here touches GIMP.
+unit tests; nothing here touches GIMP. :func:`download_file` is one try,
+:func:`patient` goes on until the file is there.
 """
 
 from __future__ import annotations
@@ -12,21 +13,29 @@ from __future__ import annotations
 import errno
 import hashlib
 import http.client
+import itertools
 import os
+import queue
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
+import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, urlopen
+
+from .shared_files import claim
 
 CHUNK = 1024 * 1024
 USER_AGENT = "roodini/2.0 (+https://github.com/Omegadarling/Roodini)"
@@ -43,14 +52,30 @@ _CONTENT_RANGE_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 
 ProgressFn = Callable[[int, "int | None", float], None]  # done, total, bytes/sec
 CancelFn = Callable[[], bool]
+CheckFn = Callable[[int, int], None]  # bytes read, bytes in all, while a file's checksum is worked out
 
 
 class DownloadError(RuntimeError):
-    """``code`` is one of: auth, notfound, disk, hash, network, cancelled, size."""
+    """``code`` is one of: auth, notfound, disk, hash, network, busy, held (another program has the file open), other
+    (another Roodini loads this very file), write (the drive refused the file), drive (it is not there), scanner (the file
+    was taken away as soon as it was here), cancelled, size, exists."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        need: int = 0,
+        after: float = 0.0,
+        cut: bool = False,
+        ready: DownloadResult | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.need = need  # disk: the bytes that have to be free
+        self.after = after  # busy: seconds after which the server wants to be asked again (0: it named none)
+        self.cut = cut  # size: the line ended early, and what arrived is kept
+        self.ready = ready  # held: the file is whole and checked, only its name is missing
 
 
 @dataclass
@@ -165,10 +190,30 @@ def auth_message(url: str, code: int) -> str:
     )
 
 
+def _busy_for(err: HTTPError) -> float:
+    """The server's ``Retry-After`` in seconds (a number or a date), 0 when it names none."""
+    text = str((err.headers.get("Retry-After") if err.headers else "") or "").strip()
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    try:
+        return max(0.0, parsedate_to_datetime(text).timestamp() - time.time())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return 0.0
+
+
 def _in_use_message(path: Path, err: BaseException) -> str:
     return (
         f"{path.name} cannot be changed ({err.__class__.__name__}); another program, often the AI backend, "
         "may be using it. Stop the AI backend, then press Download again."
+    )
+
+
+def is_disk_full(err: BaseException) -> bool:
+    """``err`` says that a drive has no room left (Windows: errors 39 and 112)."""
+    return isinstance(err, OSError) and (
+        err.errno == errno.ENOSPC or getattr(err, "winerror", None) in (39, 112) or "No space" in str(err)
     )
 
 
@@ -187,17 +232,62 @@ def part_path(dest: Path) -> Path:
     return dest.with_name(dest.name + ".part")
 
 
-def _sha256_of(path: Path, cancel: CancelFn | None = None) -> str:
+def _sha256_of(path: Path, cancel: CancelFn | None = None, checking: CheckFn | None = None) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
+        total, done, told = os.fstat(fh.fileno()).st_size, 0, 0.0
         while True:
+            now = time.monotonic()
+            if checking and now - told >= 0.5:
+                told = now
+                checking(done, total)
             block = fh.read(CHUNK * 4)
             if not block:
                 break
             h.update(block)
+            done += len(block)
             if cancel and cancel():
                 raise DownloadError("cancelled", "cancelled during verification")
     return h.hexdigest()
+
+
+HELD_FOR = 30.0  # seconds a finished file is given: a virus scanner reads new files, and holds them meanwhile
+
+
+def _exists_error(dest: Path) -> DownloadError:
+    return DownloadError(
+        "exists",
+        f"{dest.name} is already in {dest.parent} but it is not the file this model lists, so it was "
+        "left alone. Move or delete it yourself, then press Download again.",
+    )
+
+
+def _taken_error(part: Path) -> DownloadError:
+    return DownloadError("scanner", f"{part.name} was taken away as soon as it was here, most likely by a virus scanner")
+
+
+def _put_in_place(
+    part: Path, result: DownloadResult, cancel: CancelFn | None = None, keep_existing: bool = False
+) -> DownloadResult:
+    """The finished, checked file gets its name, once its bytes are on the drive: after a power cut a file with the
+    right name and length must also have the right contents. ``keep_existing``: one that came there meanwhile stays."""
+    end = time.monotonic() + HELD_FOR
+    while True:
+        try:
+            with open(part, "rb+") as fh:
+                os.fsync(fh.fileno())
+            if keep_existing and result.path.exists():
+                raise _exists_error(result.path)
+            os.replace(part, result.path)
+            return result
+        except FileNotFoundError as err:
+            raise _taken_error(part) from err
+        except PermissionError as err:
+            if time.monotonic() >= end:
+                raise DownloadError("held", _in_use_message(result.path, err), ready=result) from err
+        if cancel and cancel():
+            raise DownloadError("cancelled", "download cancelled")
+        time.sleep(0.2)
 
 
 def _unlink_quietly(path: Path) -> None:
@@ -205,6 +295,45 @@ def _unlink_quietly(path: Path) -> None:
         path.unlink()
     except OSError:
         pass
+
+
+def _sound_length(part: Path, length: int) -> int:
+    """How much of an unfinished file can be relied on. When the power goes, Windows may keep the length of a file whose
+    last bytes never reached the drive; it ends in zeros then, and nobody would notice before the last byte has come."""
+    end = length
+    with open(part, "rb") as fh:
+        while end:
+            begin = (end - 1) // CHUNK * CHUNK
+            fh.seek(begin)
+            if kept := len(fh.read(end - begin).rstrip(b"\0")):
+                end = begin + kept
+                break
+            end = begin
+    return end if length - end >= 4096 else length  # a few zeros are nothing unusual
+
+
+@contextmanager
+def _sole_writer(part: Path, length: int, offset: int) -> Iterator[None]:
+    """Another Roodini (GIMP's beside PhotoCraft's) may load the same file into the same folder: only one of them writes
+    it. A file that has another ``length`` by now was written to by the other one. What lies behind ``offset`` goes, and
+    whatever is there when that is 0 is not used at all."""
+    fd = os.open(part, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0))
+    try:
+        if not claim(fd) or (offset and os.fstat(fd).st_size != length):
+            raise DownloadError("other", f"another Roodini is downloading {part.stem} right now")
+        if 0 < offset < length:
+            os.ftruncate(fd, offset)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _length(answer: Any) -> int | None:
+    """How long the answer says it is, None when it does not say, or nothing that makes sense."""
+    try:
+        return max(0, int(answer.headers.get("Content-Length")))
+    except (TypeError, ValueError):
+        return None
 
 
 def _open(
@@ -234,6 +363,7 @@ def download_file(
     token_hosts: Iterable[str] = HF_TOKEN_HOSTS,
     _fresh_retry: bool = False,
     keep_existing: bool = False,
+    checking: CheckFn | None = None,
 ) -> DownloadResult:
     """Download ``url`` to ``dest`` with resume (HTTP Range), verification and
     atomic rename. Raises :class:`DownloadError` with a user-facing ``code``.
@@ -244,31 +374,33 @@ def download_file(
     known) are checked before the ``.part`` file is renamed onto ``dest``.
 
     A file already at ``dest`` that does not match is deleted and fetched again,
-    unless ``keep_existing`` is set (live hub entries): then it may be the user's
-    own file, so it is left alone and the download stops with an explanation.
+    unless ``keep_existing`` is set (live hub entries, every part of the setup): then
+    it may be the user's own file, so it is left alone and the download stops with an
+    explanation.
+
+    ``checking(done, total)`` is told about the reading for a checksum, which takes
+    a while for a large file.
     """
     dest = Path(dest)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.is_file():
             size_ok = expected_size is None or dest.stat().st_size == expected_size
-            if size_ok and (expected_sha256 is None or _sha256_of(dest, cancel) == expected_sha256):
+            if size_ok and (expected_sha256 is None or _sha256_of(dest, cancel, checking) == expected_sha256):
+                if expected_sha256:
+                    _unlink_quietly(part_path(dest))  # of a try that another way to the file made needless
                 return DownloadResult(dest, 0, expected_sha256, 0, skipped=True)
             if keep_existing:
-                raise DownloadError(
-                    "exists",
-                    f"{dest.name} is already in {dest.parent} but it is not the file this model lists, so it was "
-                    "left alone. Move or delete it yourself, then press Download again.",
-                )
+                raise _exists_error(dest)
             dest.unlink()  # wrong size or hash: start over
+        part = part_path(dest)
+        length = part.stat().st_size if part.is_file() else 0
+        if expected_size and length > expected_size:
+            part.unlink()
+            length = 0
+        offset = _sound_length(part, length) if length else 0
     except PermissionError as err:
-        raise DownloadError("disk", _in_use_message(dest, err)) from err
-
-    part = part_path(dest)
-    offset = part.stat().st_size if part.is_file() else 0
-    if expected_size and offset > expected_size:
-        part.unlink()
-        offset = 0
+        raise DownloadError("held", _in_use_message(dest, err)) from err
 
     headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
     authorization = f"Bearer {token}" if token and token_allowed(url, token_hosts) else None
@@ -276,22 +408,25 @@ def download_file(
         headers["Range"] = f"bytes={offset}-"
 
     try:
-        resp = _open(url, headers, opener, authorization=authorization)
+        # A file that is whole already (cut off after its last byte) needs no line, only its check.
+        whole = bool(expected_size) and offset == expected_size
+        resp = None if whole else _open(url, headers, opener, authorization=authorization)
     except HTTPError as err:
         err.close()  # release the connection; only the status code is used
         if err.code in (401, 403):
             raise DownloadError("auth", auth_message(url, err.code)) from err
-        if err.code == 404:
-            raise DownloadError("notfound", f"HTTP 404: the file is no longer at {url}") from err
+        if err.code in (404, 410):
+            raise DownloadError("notfound", f"HTTP {err.code}: the file is no longer at {url}") from err
         if err.code == 416 and offset:
             # The partial file is already complete (or the server disagrees); verify below.
             resp = None
         elif err.code == 429 or err.code >= 500:
             host = urlparse(url).hostname or url
             raise DownloadError(
-                "network",
+                "busy" if err.code in (429, 503) else "network",
                 f"{host} is busy or limiting downloads right now (HTTP {err.code}). Wait a few minutes, "
                 "then press Download again (a partly downloaded file is kept and resumes).",
+                after=_busy_for(err),
             ) from err
         else:
             raise DownloadError("network", f"HTTP {err.code} while fetching {url}") from err
@@ -307,10 +442,11 @@ def download_file(
 
     written = 0
     resumed_from = offset
+    short = resp is None and not whole  # the server has fewer bytes than are here already, or exactly as many
     if resp is not None:
         with resp:
             status = getattr(resp, "status", None) or resp.getcode()
-            length = resp.headers.get("Content-Length")
+            coming = _length(resp)
             total: int | None = None
             if status == 206 and offset:
                 match = _CONTENT_RANGE_RE.match(resp.headers.get("Content-Range") or "")
@@ -322,12 +458,12 @@ def download_file(
                         "the partial file was deleted, retry to start over",
                     )
                 mode = "ab"
-                total = offset + int(length) if length else expected_size
+                total = offset + coming if coming else expected_size
             else:
                 mode = "wb"
                 resumed_from = 0
                 offset = 0
-                total = int(length) if length else expected_size
+                total = coming or expected_size
             if expected_size and total and total != expected_size:
                 raise DownloadError("size", f"server reports {total} bytes, catalog expects {expected_size}")
             if total:
@@ -341,12 +477,14 @@ def download_file(
                         f"not enough disk space on {dest.parent.anchor or dest.parent}: the download needs "
                         f"{_human(total - offset + min_free_bytes)} (with a safety margin), {_human(free)} is free. "
                         "Free up space on that drive, then press Download again.",
+                        need=total - offset + min_free_bytes,
                     )
             limit = expected_size or total
             started = time.monotonic()
             last_report = 0.0
+            writing = False
             try:
-                with open(part, mode) as fh:
+                with _sole_writer(part, length, offset), open(part, mode) as fh:
                     while True:
                         if cancel and cancel():
                             raise DownloadError("cancelled", "download cancelled")
@@ -355,7 +493,9 @@ def download_file(
                             break
                         if limit and offset + written + len(block) > limit:
                             raise DownloadError("size", f"server sent more than the expected {limit} bytes")
+                        writing = True
                         fh.write(block)
+                        writing = False
                         written += len(block)
                         now = time.monotonic()
                         if progress and (now - last_report >= 0.5 or (total and offset + written >= total)):
@@ -373,51 +513,528 @@ def download_file(
                     "downloaded is kept and resumes.",
                 ) from err
             except PermissionError as err:
-                raise DownloadError("disk", _in_use_message(part, err)) from err
+                raise DownloadError("held", _in_use_message(part, err)) from err
             except OSError as err:
-                if err.errno in (errno.ENOSPC, 28) or "No space" in str(err):
+                if is_disk_full(err):
                     raise DownloadError(
                         "disk",
                         f"the disk filled up during the download ({dest.parent.anchor or dest.parent}). Free up "
                         "space on that drive, then press Download again; the part already downloaded is kept.",
+                        need=max(0, (total or 0) - offset - written) + min_free_bytes,
                     ) from err
-                raise DownloadError("network", f"read/write error: {err}") from err
+                raise DownloadError("write" if writing else "network", f"read/write error: {err}") from err
+            expected_size = expected_size or total  # where no list names the size, the server's word finds a cut line
 
     final_size = part.stat().st_size if part.is_file() else 0
+    if written and not final_size:
+        raise _taken_error(part)
     if expected_size and final_size != expected_size:
         raise DownloadError(
-            "size", f"downloaded {final_size} bytes, expected {expected_size}; the partial file is kept for resume"
+            "size",
+            f"downloaded {final_size} bytes, expected {expected_size}; the partial file is kept for resume",
+            cut=not short,
         )
-    digest = None
-    if expected_sha256:
-        digest = _sha256_of(part, cancel)
-        if digest != expected_sha256:
-            part.unlink()
-            if resumed_from and not _fresh_retry:
-                # the bytes kept from an earlier attempt were bad (a corrupt .part): fetch once from zero
-                return download_file(
-                    url,
-                    dest,
-                    expected_size,
-                    expected_sha256,
-                    token,
-                    progress,
-                    cancel,
-                    opener,
-                    min_free_bytes,
-                    token_hosts,
-                    _fresh_retry=True,
-                    keep_existing=keep_existing,
-                )
-            raise DownloadError(
-                "hash",
-                f"checksum mismatch for {dest.name}: got {digest[:12]}..., "
-                f"expected {expected_sha256[:12]}...; the file was deleted",
+    try:
+        digest = _sha256_of(part, cancel, checking)
+    except FileNotFoundError as err:
+        raise _taken_error(part) from err
+    if expected_sha256 and digest != expected_sha256:
+        part.unlink()
+        if resumed_from and not _fresh_retry:
+            # the bytes kept from an earlier attempt were bad (a corrupt .part): fetch once from zero
+            return download_file(
+                url,
+                dest,
+                expected_size,
+                expected_sha256,
+                token,
+                progress,
+                cancel,
+                opener,
+                min_free_bytes,
+                token_hosts,
+                _fresh_retry=True,
+                keep_existing=keep_existing,
+                checking=checking,
             )
-    elif part.is_file():
-        digest = _sha256_of(part, cancel)
-    os.replace(part, dest)
-    return DownloadResult(dest, written, digest, resumed_from)
+        raise DownloadError(
+            "hash",
+            f"checksum mismatch for {dest.name}: got {digest[:12]}..., "
+            f"expected {expected_sha256[:12]}...; the file was deleted",
+        )
+    return _put_in_place(part, DownloadResult(dest, written, digest, resumed_from), cancel, keep_existing)
+
+
+# ------------------------------------------------------- patient download ----
+
+PAUSES = (2, 5, 10, 30, 60)  # seconds before the next try; the last one again and again
+# Seconds between two looks where something else than the line is missing.
+LOOK_AGAIN = {"disk": 5.0, "drive": 5.0, "held": 5.0, "other": 5.0, "signin": 10.0}
+NOT_TOLD = 3.0  # a break that is over sooner is no news
+# What a download waits for, in a few words for a list of models. It goes on by itself when that is over.
+WAITS_FOR = {
+    "network": "No connection",
+    "busy": "The server is busy",
+    "signin": "This network wants a sign-in",
+    "blocked": "Something blocks the download",
+    "disk": "The drive is full",
+    "drive": "The drive is not there",
+    "held": "Another program holds the file",
+    "other": "Another Roodini downloads it",
+}
+LONGEST_BUSY = 3600.0  # a server that wants to be left alone for longer is asked after this
+CONNECT_IN = 10.0  # seconds for one address of a host
+SLOWEST, SLOW_FOR = 10 * 1024, 60.0  # bytes a second, and for how long, before a trickle counts as a broken line
+MOVED_AFTER = 3  # answers in a row that are no web page and have another length than the file
+# Windows' own question whether a network leads to the internet. A network that wants a sign-in first answers in its place.
+CONNECT_TEST = ("http://www.msftconnecttest.com/connecttest.txt", b"Microsoft Connect Test")
+
+
+class NotTheFile(OSError):
+    """The answer is a web page, or something else of another length: a sign-in page or a filter. Nothing of it may touch
+    the ``.part`` file."""
+
+
+class _Answer:
+    """What a server sends, read on a thread of its own and handed on as it arrives. A name that is looked up, a
+    connection and a read can each hang for half a minute, and none of them can be interrupted; so nobody waits for them
+    here: Pause works at once, and a line that says nothing for ``silence`` seconds is left alone."""
+
+    BLOCK = 256 * 1024
+
+    def __init__(self, ask: Callable[[], Any], silence: float, cancel: CancelFn | None) -> None:
+        self._arrived: queue.Queue[Any] = queue.Queue(8)
+        self._left = threading.Event()
+        self._silence, self._cancel, self._ended = silence, cancel, False
+        self._since, self._bytes = time.monotonic(), 0
+        threading.Thread(target=self._read, args=(ask,), name="download", daemon=True).start()
+        self._answer = self._next(2 * silence)  # a redirect asks a second host
+        self._since = time.monotonic()
+
+    def __getattr__(self, name: str) -> Any:  # status, headers, url, getcode, geturl
+        return getattr(self.__dict__["_answer"], name)
+
+    def __enter__(self) -> _Answer:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._left.set()  # its thread closes the connection
+
+    # the thread ----------------------------------------------------------
+
+    def _read(self, ask: Callable[[], Any]) -> None:
+        answer = None
+        try:
+            answer = ask()
+            self._hand_on(answer)
+            read = getattr(answer, "read1", answer.read)  # what has arrived, instead of a whole block
+            while not self._left.is_set():
+                block = read(self.BLOCK)
+                self._hand_on(block)
+                if not block:
+                    return
+        except Exception as err:  # noqa: BLE001 - told to whoever waits
+            self._hand_on(err)
+        finally:
+            if answer is not None:
+                try:
+                    answer.close()
+                except OSError:
+                    pass
+
+    def _hand_on(self, what: Any) -> None:
+        while not self._left.is_set():
+            try:
+                self._arrived.put(what, timeout=0.25)
+                return
+            except queue.Full:
+                continue
+
+    # whoever waits -------------------------------------------------------
+
+    def _next(self, limit: float) -> Any:
+        end = time.monotonic() + limit
+        while True:
+            try:
+                got = self._arrived.get(timeout=0.1)
+            except queue.Empty:
+                if self._cancel and self._cancel():
+                    self.close()
+                    raise DownloadError("cancelled", "download cancelled") from None
+                if time.monotonic() >= end:
+                    self.close()
+                    raise TimeoutError(f"timed out: nothing came for {limit:.0f} seconds") from None
+                continue
+            if isinstance(got, Exception):
+                self.close()
+                raise got
+            return got
+
+    def read(self, _size: int = 0) -> bytes:
+        if self._ended:
+            return b""
+        block = self._next(self._silence)
+        self._ended = not block
+        self._bytes += len(block)
+        now = time.monotonic()
+        if now - self._since >= SLOW_FOR:
+            if block and self._bytes < SLOWEST * SLOW_FOR:
+                self.close()
+                raise TimeoutError(f"timed out: only {self._bytes} bytes in {now - self._since:.0f} seconds")
+            self._since, self._bytes = now, 0
+        return block
+
+
+def _connect(address: tuple[str, int], timeout: float = 60.0, source_address: Any = None) -> socket.socket:
+    """``socket.create_connection``, but with the new and the old kind of address in turn and ten seconds for each: where
+    one kind leads nowhere (IPv6 in many homes), the other still gets its chance."""
+    found = socket.getaddrinfo(*address, 0, socket.SOCK_STREAM)
+    first = [a for a in found if a[0] == found[0][0]]
+    other = [a for a in found if a[0] != found[0][0]]
+    for_now = [a for pair in itertools.zip_longest(first, other) for a in pair if a]
+    problem: OSError = OSError(f"no address for {address[0]}")
+    for family, kind, proto, _name, where in for_now:
+        s = socket.socket(family, kind, proto)
+        try:
+            s.settimeout(min(CONNECT_IN, timeout))
+            if source_address:
+                s.bind(source_address)
+            s.connect(where)
+            s.settimeout(timeout)
+            return s
+        except OSError as err:
+            s.close()
+            problem = err
+    raise problem
+
+
+class _Https(HTTPSHandler):
+    """https over :func:`_connect`."""
+
+    def __init__(self, context: ssl.SSLContext) -> None:
+        super().__init__(context=context)
+        self._checked = context
+
+    def https_open(self, req: Request) -> Any:
+        def connection(host: str, **kw: Any) -> http.client.HTTPSConnection:
+            made = http.client.HTTPSConnection(host, context=self._checked, **kw)
+            made._create_connection = _connect  # type: ignore[attr-defined]
+            return made
+
+        return self.do_open(connection, req)
+
+
+class _Way:
+    """How this computer reaches a host: first as urllib finds it, straight or through the fixed proxy of Windows'
+    settings. When that fails, as Windows itself does it: through the proxy that its script names, and with the root
+    certificate that Windows fetches when it needs one for the first time. Windows is asked in the background, for it can
+    take its time."""
+
+    ASK_AGAIN = 600.0
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self.proxy, self.lenient = "", False
+        self._asked, self._answer, self._for_cert = 0.0, None, False
+
+    @classmethod
+    def to(cls, url: str) -> _Way:
+        """The way to the host of ``url``; what was found out for one file holds for the next."""
+        parts = urlparse(url)
+        root = f"{parts.scheme}://{parts.netloc}/"
+        return _WAYS.setdefault(root, cls(root))
+
+    def open(self, req: Request, timeout: float = 60.0, *more: Any) -> Any:
+        context = ssl.create_default_context()
+        if self.lenient:
+            context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        handlers: list[Any] = [_Https(context), *more]
+        if self.proxy:
+            handlers.append(ProxyHandler({"http": self.proxy, "https": self.proxy}))
+        return build_opener(*handlers).open(req, timeout=timeout)
+
+    def less_strict(self) -> bool:
+        """After a certificate was refused: True when it is worth asking once more, less strictly. Python 3.13 refuses the
+        certificates of some company filters that everything else on the computer accepts. They are still checked, and the
+        SHA-256 decides about the file."""
+        if self.lenient or not ssl.create_default_context().verify_flags & ssl.VERIFY_X509_STRICT:
+            return False
+        self.lenient = True
+        return True
+
+    def ask(self, cert: bool) -> None:
+        """Let Windows look for another way, at most every ten minutes."""
+        now = time.monotonic()
+        if not self.root.startswith("https:") or (self._asked and now - self._asked < self.ASK_AGAIN):
+            return
+        self._asked, self._for_cert = now, cert
+        answer = self._answer = queue.Queue(1)
+        threading.Thread(target=lambda: answer.put(ask_windows(self.root)), name="ask", daemon=True).start()
+
+    def news(self) -> bool:
+        """Windows has found one that is worth a try now."""
+        if self._answer is None or self._answer.empty():
+            return False
+        proxy, trusted = self._answer.get()
+        self._answer = None
+        changed = bool(proxy) and proxy != self.proxy
+        self.proxy = proxy or self.proxy
+        return changed or (trusted and self._for_cert)
+
+
+_WAYS: dict[str, _Way] = {}  # by host
+
+
+def ask_windows(root: str, runner: Callable[..., Any] = subprocess.run) -> tuple[str, bool]:
+    """``(the proxy Windows uses for the address root, "" for none; whether Windows trusts what answers there)``. Asked
+    in a hidden PowerShell: the proxy may come from a script that only Windows can run, and Windows fetches a missing root
+    certificate while it looks."""
+    if sys.platform != "win32" or not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?/", root):
+        return "", False
+    script = (
+        "$ErrorActionPreference='Stop'; $p=[System.Net.WebRequest]::GetSystemWebProxy(); "
+        "$p.Credentials=[System.Net.CredentialCache]::DefaultCredentials; $q=$p.GetProxy('" + root + "').AbsoluteUri; "
+        "$t='no'; try { $r=[System.Net.WebRequest]::Create('" + root + "'); $r.Method='HEAD'; $r.Timeout=15000; "
+        "$r.Proxy=$p; $r.GetResponse().Close(); $t='yes' } catch [System.Net.WebException] { "
+        "if ($_.Exception.Response) { $t='yes' } }; \"$q $t\""
+    )
+    system = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
+    try:
+        r = runner(
+            [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=40, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        proxy, trusted = (r.stdout or "").strip().splitlines()[-1].split()
+    except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+        return "", False
+    return ("" if proxy.lower() == root.lower() else proxy), trusted == "yes"
+
+
+def _may_be_the_file(answer: Any, req: Request, size: int | None) -> bool:
+    if str(answer.headers.get("Content-Type") or "").lower().startswith("text/html"):
+        return False
+    status = getattr(answer, "status", None) or answer.getcode()
+    # Asked for the rest and answered with everything: only the file itself may start over. Where no list names its size (a
+    # zip that GitHub makes on the spot, and never continues) there is nothing to compare, and little to lose.
+    return not (status == 200 and req.get_header("Range") and size and _length(answer) != size)
+
+
+def _internet(opener: Callable[..., Any], cancel: CancelFn | None) -> str:
+    """"yes", "signin" when something else answers in its place, "no" when nothing does."""
+    url, right = CONNECT_TEST
+    try:
+        with _Answer(lambda: opener(Request(url, headers={"User-Agent": USER_AGENT}), timeout=10), 10, cancel) as answer:
+            return "yes" if answer.read().strip() == right else "signin"
+    except HTTPError as err:
+        err.close()
+        return "signin"
+    except (OSError, http.client.HTTPException):
+        return "no"
+
+
+def drive_gone(path: Path) -> bool:
+    """The drive (or the share) of ``path`` is not there: unplugged, asleep, not connected."""
+    root = Path(path).anchor
+    return bool(root) and not os.path.exists(root)
+
+
+def _size_of(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _cause(err: BaseException | None, kind: type[BaseException]) -> Any:
+    """The ``kind`` that ``err`` is or was made from, or None."""
+    for _ in range(4):
+        if err is None or isinstance(err, kind):
+            return err
+        reason = getattr(err, "reason", None)
+        err = reason if isinstance(reason, BaseException) else err.__cause__
+    return None
+
+
+# A proxy, or the network itself, wants somebody to sign in.
+_SIGN_IN_RE = re.compile(r"\bHTTP (?:407|511)\b|\b407 Proxy")
+
+
+def patient(
+    url: str,
+    dest: Path,
+    size: int | None,
+    sha256: str | None,
+    *,
+    token: str | None = None,
+    opener: Callable[..., Any] | None = None,
+    cancel: CancelFn | None = None,
+    progress: ProgressFn | None = None,
+    waiting: Callable[..., None] = lambda **_k: None,
+    nudged: Callable[[], float] = lambda: 0.0,
+    pauses: tuple[float, ...] = PAUSES,
+    silence: float = 30.0,
+    checking: CheckFn | None = None,
+    public: bool = True,
+    keep_existing: bool = False,
+    min_free_bytes: int = 256 * 1024 * 1024,
+) -> DownloadResult:
+    """:func:`download_file` until it is there: a break in the line, a full drive or a held file is a pause, never an end.
+
+    ``waiting(why=, until=, have=, host=, detail=, need=)`` tells about a pause (``why=""``: it is over); a new answer of
+    ``nudged()`` ends it at once. ``why`` is network, busy, signin (this network wants one first), blocked (the internet is
+    there, this host is not), disk, drive, held or other. Raised is what only the person can end: notfound, exists, a second
+    hash, a file that is taken away a second time (scanner), auth, cancelled. ``public``: anybody may load the file, so a
+    refusal comes from something on the way."""
+    dest = Path(dest)
+    part, host = part_path(dest), urlparse(url).hostname or url
+    way = None if opener else _Way.to(url)
+    ask = opener or way.open
+    told, held_since, ready = "", 0.0, None
+    fails = odd = missed = damaged = broken = taken = need = 0
+
+    def look_first(req: Request, timeout: float = 60.0) -> _Answer:
+        answer = _Answer(lambda: ask(req, timeout=silence), silence, cancel)
+        if not _may_be_the_file(answer, req, size):
+            answer.close()
+            raise NotTheFile(f"{host} answered with something else than the file")
+        return answer
+
+    def goes_on() -> None:
+        nonlocal told
+        if told:
+            told = ""
+            waiting(why="")
+
+    def moves(done: int, total: int | None, speed: float) -> None:
+        goes_on()
+        if progress:
+            progress(done, total, speed)
+
+    def checks(done: int, total: int) -> None:
+        goes_on()
+        if checking:
+            checking(done, total)
+
+    def reason(err: BaseException) -> str:
+        """Why the last try failed, as a word of ``waiting``; "again": once more at once. Raises what ends the download."""
+        nonlocal odd, missed, damaged, broken, taken, need, ready
+        code = err.code if isinstance(err, DownloadError) else ""
+        refused = _cause(err, HTTPError) if code == "auth" else None
+        if refused is not None and public and refused.headers and refused.headers.get("X-Error-Code"):
+            code = "notfound"  # Hugging Face itself says so about a model that was taken away; no filter on the way does
+        if code in ("cancelled", "exists") or (code == "auth" and not public):
+            raise err
+        if code == "hash":
+            damaged += 1
+            if damaged > 1:
+                raise err
+            return "again"
+        if code == "notfound":  # asked twice before it is believed
+            missed += 1
+            if missed > 1:
+                raise DownloadError("notfound", str(err)) from err
+            return "network"
+        if code == "size" and not err.cut:
+            odd += 1
+            if not public:
+                raise err
+            if odd >= MOVED_AFTER:
+                raise DownloadError("notfound", f"{host} has another file at {url}: {err}") from err
+            return "network"
+        if code == "held":
+            ready = err.ready
+        if code == "disk":
+            need = err.need
+        if code in ("disk", "held", "other", "busy", "drive"):
+            return code
+        if isinstance(err, PermissionError):
+            return "held"
+        if is_disk_full(err):
+            need = min_free_bytes
+            return "disk"
+        if drive_gone(dest):
+            return "drive"
+        if code == "scanner":
+            taken += 1
+            if taken > 1:  # it would be loaded and taken away for ever
+                raise err
+            return "held"
+        if not code or code == "write":  # the drive, not the line
+            broken += 1
+            if broken >= 5:
+                raise err
+            return "held"
+        page = code == "auth" or bool(_cause(err, NotTheFile)) or bool(_SIGN_IN_RE.search(str(err)))
+        cert = bool(_cause(err, ssl.SSLCertVerificationError))
+        if way and cert and way.less_strict():
+            return "again"
+        if way and (page or cert or fails):
+            way.ask(cert)
+        if not (page or cert):
+            return "network"
+        found = _internet(ask, cancel)
+        if found == "yes" and not public:
+            raise DownloadError("auth", auth_message(url, 401)) from err
+        return {"yes": "blocked", "signin": "signin"}.get(found, "network")
+
+    def one_try() -> DownloadResult:
+        nonlocal need
+        if drive_gone(dest):
+            raise DownloadError("drive", f"{dest.anchor} is not there")
+        if need and (free := _free(dest.parent)) is not None and free < need:
+            raise DownloadError("disk", f"{_human(free)} are free, {_human(need)} are needed", need=need)
+        need = 0
+        if ready is not None and part.is_file():
+            return _put_in_place(part, ready, cancel, keep_existing)
+        return download_file(
+            url, dest, size, sha256, token, moves, cancel, opener=look_first, min_free_bytes=min_free_bytes,
+            keep_existing=keep_existing, checking=checks, _fresh_retry=True,
+        )
+
+    while True:
+        had, mark = _size_of(part), nudged()
+        try:
+            result = one_try()
+            goes_on()
+            return result
+        except (DownloadError, OSError, http.client.HTTPException) as err:
+            why, detail, after = reason(err), str(err), getattr(err, "after", 0.0)
+        have = _size_of(part)
+        if have > had:
+            fails = odd = missed = 0
+        if why == "again":
+            continue
+        now = time.monotonic()
+        held_since = (held_since or now - (HELD_FOR if ready else 0)) if why == "held" else 0.0
+        pause = LOOK_AGAIN.get(why)
+        if pause is None:
+            pause = pauses[min(fails, len(pauses) - 1)]
+            fails += 1
+        if why == "busy" and after:
+            pause = min(after, LONGEST_BUSY)
+        # A break of the line that is over in a moment is no news, and neither is a scanner; whatever else is missing is.
+        news = now - held_since >= HELD_FOR if why == "held" else why in LOOK_AGAIN or pause >= NOT_TOLD
+        if told or news:
+            told = why
+            waiting(why=why, until=time.time() + pause, have=have, host=host, detail=detail,
+                    need=max(0, need - (_free(dest.parent) or 0)) if why == "disk" else 0)
+        end = now + pause
+        while time.monotonic() < end and nudged() == mark and not (way and way.news()):
+            if cancel and cancel():
+                raise DownloadError("cancelled", "paused")
+            time.sleep(min(0.25, pause))
+
+
+def _free(folder: Path) -> int | None:
+    """Bytes free on the drive of ``folder``, None when they cannot be read."""
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
 
 
 # ---------------------------------------------------------- custom nodes ----
@@ -472,6 +1089,12 @@ def _safe_zip_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return out
 
 
+def node_archive(repo: str, folder: str, commit: str, custom_nodes_dir: Path) -> tuple[str, Path]:
+    """The address of GitHub's zip of ``commit``, and where :func:`install_node_from_zip` puts it. One that is there already
+    is used: whoever has more patience than that function loads it first."""
+    return f"{repo.rstrip('/').removesuffix('.git')}/archive/{commit}.zip", Path(custom_nodes_dir) / f".{folder}.zip"
+
+
 def install_node_from_zip(
     repo: str,
     folder: str,
@@ -486,15 +1109,13 @@ def install_node_from_zip(
     is checked against the pin before anything is unpacked.
     """
     validate_node_spec(repo, folder, commit)
-    base = repo.rstrip("/")
-    base = base[:-4] if base.endswith(".git") else base
     nodes = Path(custom_nodes_dir)
     nodes.mkdir(parents=True, exist_ok=True)
-    zip_path = nodes / f".{folder}.zip"
+    url, zip_path = node_archive(repo, folder, commit, nodes)
     work = nodes / f".{folder}.unpack"
     shutil.rmtree(work, ignore_errors=True)
     try:
-        download_file(f"{base}/archive/{commit}.zip", zip_path, cancel=cancel, opener=opener)
+        download_file(url, zip_path, cancel=cancel, opener=opener)
         with zipfile.ZipFile(zip_path) as zf:
             comment = zf.comment.decode("ascii", "replace").strip()
             if comment != commit:

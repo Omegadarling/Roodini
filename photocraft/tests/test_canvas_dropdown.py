@@ -133,7 +133,7 @@ class DropdownTests(unittest.TestCase):
             with patch.object(tk.Menu, "tk_popup", autospec=True) as show, patch.object(self.ws, "notice") as notice:
                 canvas_dropdown.show(self.ws, strip.cv, action, (method[0], method[1]))
                 show.assert_not_called()
-                notice.assert_called_with("Finish the current operation or review its results first.")
+                notice.assert_called_with("Keep or discard the results first.")
 
     def test_computer_menu_dismissal_and_explicit_settings(self):
         menu = self.strip_menu("engine", "engine")

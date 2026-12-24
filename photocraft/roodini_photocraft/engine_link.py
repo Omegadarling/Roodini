@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from roodini import comfy_api
 
 from . import comfy_connection
+from . import setup_words as w
 
 READY, CONNECTING, NOT_ANSWERING = "ready", "connecting", "not answering"
 STARTING, NOT_INSTALLED, CLOUD = "starting", "not installed", "cloud"
@@ -41,16 +42,19 @@ EPISODE_GAP = 60.0  # a new outage, and a new reconnect card, only after being r
 CLEAR_STOP = ("refused", "closed")
 PROBE_TIMEOUT = 3.0
 OWN = "This computer"  # the name Roodini's own engine goes by on the toolbars (names.THIS_COMPUTER)
-# Why a computer does not answer, always naming it ("connects by itself" only where that is true).
+# Why a computer does not answer, always naming it. These stand where there is no button beside them too, so they name
+# none. That Roodini connects by itself is true for each: a tunnel that is gone is opened again (bar.Refresher._reopen).
 SENTENCES = {
     "comfyui-off": "ComfyUI is not running on {name}. Start it there, and Roodini connects by itself.",
-    "comfyui-off-retry": "ComfyUI is not running on {name}. Start it there, then press Try again.",
-    "unreachable": "Roodini cannot reach {name}. Check that it is on and connected (a VPN can block it), then press "
-                   "Try again.",
+    "unreachable": "Roodini cannot reach {name}. Check that it is on and connected (a VPN can block it). Roodini keeps "
+                   "trying.",
+    "no-login": "{name} is there, but this computer may not log in to it (SSH). Choose another computer.",
     "slow": "{name} does not answer. It may be busy, asleep or off the network. Roodini keeps trying.",
-    "port-taken": "Another program is using the connection Roodini needs for {name}. Close it, then press Try again.",
+    "port-taken": "Another program is using the connection Roodini needs for {name}. Close it, and Roodini connects by "
+                  "itself.",
 }
 MODELS_UNREAD = "{name} answers, but Roodini could not read its models. It tries again in a moment."
+NO_ANSWER_NOW = "{name} did not answer just now. Roodini asks again in a moment."  # one look, which may be a hiccup
 OWN_SENTENCES = {
     READY: "The AI engine on this computer is ready.",
     STARTING: "The AI engine on this computer is starting. The first start takes about a minute.",
@@ -63,6 +67,10 @@ OWN_SENTENCES = {
 }
 OWN_NO_TOOL_MODEL = ("The AI engine on this computer has no model for this tool yet. Get one in Settings > Manage "
                      "models.")
+OWN_NO_SELECT_MODEL = "Select needs its model on this computer. Get it in Settings > Manage models."
+# While the setup of the AI on this computer is under way (setup_words.BAR gives the bar's second line).
+SETTING_UP = {"getting": "Roodini is setting up the AI on this computer.", "paused": "The setup of the AI on this computer is paused.",
+              "stuck": "The setup of the AI on this computer is waiting.", "needs": "The setup of the AI on this computer needs you."}
 # The models of each tool on Roodini's own engine (bar.Refresher.look's "models", by capability): Edit's list also
 # offers the removal models (bar.fill_choices), and Edit's computer is Expand's.
 TOOL_MODELS = {"generate": ("txt2img",), "edit": ("fill", "expand", "edit", "remove"), "remove": ("remove",)}
@@ -194,16 +202,20 @@ class EngineLink:
                 return False
             return not self.tunnelled or all(kind == "closed" for _when, kind in self._tail())
 
-    def listening(self) -> bool:
-        """Whether the way to the computer is up: a direct address, this process's tunnel still runs, or the last
-        failure was a closed connection (something still listens on the tunnel's port)."""
+    def tunnel_gone(self) -> bool:
+        """Whether nothing listens any more where the computer's tunnel was: only a new ssh reaches it then. Never while
+        something does, as a busy computer and the tunnel of a second Roodini do: those answer again by themselves."""
         if not self.tunnelled or comfy_connection.tunnel_alive(self.url):
-            return True
+            return False
         with self.lock:
-            return bool(self.failures) and self.failures[-1][1] == "closed"
+            return bool(self.failures) and self.failures[-1][1] == "refused"
+
+    def away(self) -> bool:
+        """Whether it stopped answering and has not answered since, also while Roodini tries to connect again."""
+        return self.state() != READY and self._down
 
     def cause(self) -> str:
-        """Why it does not answer: comfyui-off, comfyui-off-retry, unreachable, port-taken or slow."""
+        """Why it does not answer: a key of SENTENCES."""
         found = comfy_connection.outcome(self.url)
         with self.lock:
             kind = self.failures[-1][1] if self.failures else ""
@@ -212,6 +224,8 @@ class EngineLink:
         told = found and not found.get("ok") and found.get("cause") and answered < found.get("started", 0.0)
         if told and found.get("ended", 0.0) >= last:
             cause = found["cause"]  # the attempt came after the last failed request: it knows best
+        elif told and found["cause"] == "no-login":
+            cause = "no-login"  # its tunnel never came, so a look that was refused knows no better
         elif kind == "refused":
             cause = "unreachable" if self.tunnelled else "comfyui-off"  # through a tunnel: the tunnel is gone
         elif kind == "closed":
@@ -222,8 +236,6 @@ class EngineLink:
             cause = found["cause"]
         else:
             cause = "slow"
-        if cause == "comfyui-off" and self.tunnelled and not self.listening():
-            cause = "comfyui-off-retry"
         return cause if cause in SENTENCES else "slow"
 
     def sentence(self, state: str | None = None) -> str:
@@ -338,6 +350,8 @@ class Computer:
     quiet: float = 0.0
     live: bool = True  # whether a job on this computer may start now
     remote: bool = False
+    tone: str = ""  # the state whose colour and mark the Computer bar shows, where that is not ``state``
+    setup: str = ""  # the key of setup_words.BAR while the setup is under way
 
 
 def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = "") -> Computer:
@@ -379,7 +393,7 @@ def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = ""
         state = CONNECTING  # it answers, but its models have not been read since Roodini started
     live = state == READY and (mode == "select" or fresh)
     if state == READY and not live:
-        sentence = MODELS_UNREAD.format(name=link.label)
+        sentence = (NO_ANSWER_NOW if link.failing() else MODELS_UNREAD).format(name=link.label)
     else:
         sentence = link.sentence(state)
     return Computer(state, WORDS[state], sentence, link.label, link.url, link.episode,
@@ -389,6 +403,8 @@ def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = ""
 def _no_model(facts: dict, mode: str) -> str:
     """Why Roodini's own engine cannot run ``mode`` for want of a model, from the toolbars' facts, or "" (it has
     one, or its models were not read)."""
+    if mode == "select":  # only a model that was looked for and is not there (bar.Refresher._select_model)
+        return OWN_NO_SELECT_MODEL if facts.get("select_model") is False else ""
     models = facts.get("models")
     if facts.get("comfy_ok") is not True or not isinstance(models, dict) or mode not in TOOL_MODELS:
         return ""
@@ -402,6 +418,26 @@ def _no_model(facts: dict, mode: str) -> str:
 
 
 def _own(service, app, mode: str, facts: dict, *, unread: bool = False) -> Computer:
+    """``_own_engine``. While the setup of the AI on this computer is under way the Computer bar says how far it is, calmly, and in
+    amber only when it needs the person. What a tool can do now stays as it is, and so does what keeps it from working beside the
+    setup: an engine that Roodini is not to start."""
+    from .setup_run import Setup
+
+    found, setup = _own_engine(service, app, mode, facts, unread=unread), getattr(service, "setup", None)
+    key = setting_up(setup) if isinstance(setup, Setup) and found.key == "own" else ""
+    if not key:
+        return found
+    sentence = f"{SETTING_UP[key]} {found.sentence}" if found.state == NOT_RUNNING else SETTING_UP[key]
+    return replace(found, words=setup.bar_line(), sentence=sentence, tone=NOT_ANSWERING if key == "needs" else STARTING, setup=key)
+
+
+def setting_up(setup) -> str:
+    """Where the setup of the AI on this computer stands (a key of SETTING_UP), "" when it is over or nobody asked for one."""
+    line = setup.bar_line()
+    return next((k for k in SETTING_UP if line and line.startswith(w.BAR[k].partition(" ·")[0])), "")
+
+
+def _own_engine(service, app, mode: str, facts: dict, *, unread: bool = False) -> Computer:
     """Roodini's own engine, or Select's local engine: its state from the warm-up, never a network look. ``unread``:
     the toolbars have not looked at it yet, so it says that Roodini is starting rather than "ready". "Ready" only for
     an engine that has a model for the tool and runs, or that Roodini starts when a job needs it: NO_MODELS without
@@ -413,16 +449,16 @@ def _own(service, app, mode: str, facts: dict, *, unread: bool = False) -> Compu
                         "helper")
     engine = getattr(service, "engine", "")
     engine = engine if isinstance(engine, str) else ""
-    if mode != "select" and facts.get("comfy_ok") is False:
+    if facts.get("comfy_ok") is False and not facts.get("remote"):
         state = NOT_INSTALLED
     elif engine == "starting":
         state = STARTING
     elif engine not in ("", "ready"):
         state = NOT_ANSWERING  # the warm-up failed; a job tries to start it again
-    elif unread and engine == "" and mode != "select":
+    elif unread and engine == "":
         # The first look (which may take some seconds where no engine is installed) has not ended: never "ready".
         return Computer(STARTING, WORDS[STARTING], OWN_LOOKING, OWN, "own")
-    elif mode != "select" and (missing := _no_model(facts, mode)):
+    elif missing := _no_model(facts, mode):
         return Computer(NO_MODELS, WORDS[NO_MODELS], missing, OWN, "own")
     elif facts.get("running") is False:
         state = NOT_RUNNING  # a job would fail at once: it waits, as for a computer that does not answer

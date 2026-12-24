@@ -459,6 +459,27 @@ def plan(prompt: str, share: float, available, selection=None) -> list[Step]:
     return result
 
 
+def _names_a_thing(prompt: str) -> bool:
+    """True when ``prompt`` is no instruction but says what is to be there: "a red kettle", "two candles on a plate"."""
+    said = prompt.casefold().replace("’", "'")
+    clause = next((words for part in _CLAUSE.split(said) if (words := _WORD.findall(part))), [])
+    end = next((n for n, word in enumerate(clause) if word in {"of", "with", "on", "in", "at", "under", "from"}), len(clause))
+    return end > 1 and clause[0] in _ARTICLE and _different([], clause[:end])
+
+
+def by_hand(model: str, prompt: str, share: float, selection=None, references=()) -> dict:
+    """What a model picked by hand runs with in place of the saved settings: FIBO in Replace for a new or a different
+    object, as its line in the list promises. The saved Preserve starts from the old pixels and keeps their shapes: asked
+    for a kettle or a cactus it left the toaster standing in 6 of 6 runs, and Replace drew the kettle in 4 of 4
+    (2026-12-24). A new look, lettering, the whole picture and every other model run as saved."""
+    if model not in FAMILIES["fibo"] or share >= WHOLE or _LETTERING.search(prompt) or _lettered(prompt):
+        return {}
+    intent = _intent(prompt, share)
+    new = (intent in ("swap", "retarget") or _shape(intent, selection) == "spot" or _names_a_thing(prompt)
+           or (references and not _ATTRIBUTE.intersection(_WORD.findall(prompt.casefold()))))
+    return {"fibo_edit_mode": MODES["replace"][0]["fibo_edit_mode"]} if new else {}
+
+
 def steps(prompt: str, share: float, available) -> list[str]:
     """Installed models to use, in the order their results are shown, for ``prompt`` on a selection covering
     ``share`` (0..1) of the picture. At most ``RESULTS``, one per family."""

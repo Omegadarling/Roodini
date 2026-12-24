@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Round 4, start: #27 "A first start that leads somewhere".
 
-On a computer without Roodini's AI engine the setup card opens by itself once and says what is missing; with an
-engine and no model it offers one or two models that suit this computer with one button; the toolbars never say
-"ready" before Roodini has looked, and a start shows a small window at once. Withdrawn windows, stand-in services,
-no network, no downloads (every queue is a mock)."""
+On a computer without Roodini's AI engine, or without a model for it, the toolbars and the settings say so and lead to the setup of
+the AI (its card is guide_card's); the toolbars never say "ready" before Roodini has looked, and a start shows a small window at once.
+Withdrawn windows, stand-in services, no network, no downloads."""
 
 import contextlib
 import io
@@ -19,10 +18,10 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
-from roodini_photocraft import canvas_start, engine_link, scale, starting, ui  # noqa: E402
+from roodini_photocraft import canvas_start, engine_link, guide_card, scale, starting, ui  # noqa: E402
+from roodini_photocraft.setup_run import Setup  # noqa: E402
 
 from roodini import hardware  # noqa: E402
-from roodini.backend import ModelMissing  # noqa: E402
 from roodini.config import Settings  # noqa: E402
 
 try:
@@ -75,8 +74,15 @@ def own_bar(facts, *, remote=False, tab="fill"):
     return bar
 
 
+def newcomer(**more):
+    """The setup of the AI on this computer as the cards ask it, for somebody who has not used it."""
+    setup = Mock(spec=Setup, **{"offered": True, "wish": None, "opened": False, **more})
+    setup.bar_line.return_value = ""
+    return setup
+
+
 class Now:
-    """threading.Thread whose start runs its target at once (canvas_start.get, in order)."""
+    """threading.Thread whose start runs its target at once (Manage models' requests, in order)."""
 
     def __init__(self, target=None, **_kwargs):
         self.target = target
@@ -107,7 +113,7 @@ class FirstLookTests(unittest.TestCase):
         self.assertEqual(engine_link.tool_state(self.service("ready"), "edit", {}).state, engine_link.READY)
         self.assertEqual(engine_link.tool_state(self.service("starting"), "edit", {}).sentence,
                          engine_link.OWN_SENTENCES[engine_link.STARTING])
-        self.assertEqual(engine_link.tool_state(self.service(), "select", {}).state, engine_link.READY)
+        self.assertEqual(engine_link.tool_state(self.service(), "select", {}).words, "starting…")  # as the others, 0.52
 
 
 # What is missing, and what to start with ---------------------------------------------------------------------------
@@ -116,6 +122,7 @@ class FirstLookTests(unittest.TestCase):
 class NeedsTests(unittest.TestCase):
     def test_engine_models_or_nothing(self):
         self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": False})), canvas_start.ENGINE)
+        self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": False}, tab="select")), canvas_start.ENGINE)
         self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": True, "rows": rows()})), canvas_start.MODELS)
         self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": True, "rows": rows(lama_big=True)})), "")
 
@@ -125,23 +132,14 @@ class NeedsTests(unittest.TestCase):
             with self.subTest(facts=facts):
                 self.assertEqual(canvas_start.needs_setup(own_bar(facts)), "")
         self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": False}, remote=True)), "")
-        self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": False}, tab="select")), "")
+        self.assertEqual(canvas_start.needs_setup(own_bar({"comfy_ok": False}, tab="select", remote=True)), "")
         routed = own_bar({"comfy_ok": False})
         routed.service.app_for.return_value = Mock()
         self.assertEqual(canvas_start.needs_setup(routed), "")
 
-    def test_two_starters_that_fit_this_computer_in_plain_words(self):
-        bar = own_bar({"comfy_ok": True, "rows": rows()})
-        bar.refresher.hw = hardware.Hardware("RTX", 8 * GB, 32 * GB, 100 * GB, "Windows 11", "nvml", None, "nvidia")
-        picked = canvas_start.starters(bar)
-        self.assertEqual([r["id"] for r in picked], ["lama-big", "dreamshaper-8-inpainting"])
-        self.assertEqual([canvas_start.plain_name(r) for r in picked],
+    def test_the_usual_models_in_plain_words(self):
+        self.assertEqual([canvas_start.plain_name(row(model)) for model in ("lama-big", "dreamshaper-8-inpainting")],
                          ["LaMa · removes objects, fast", "DreamShaper 8 · new pictures, edits and Expand"])
-        # 2 GB free: DreamShaper does not fit, so the other small remover comes instead.
-        bar.refresher.hw = hardware.Hardware("RTX", 8 * GB, 32 * GB, 2 * GB, "Windows 11", "nvml", None, "nvidia")
-        self.assertEqual([r["id"] for r in canvas_start.starters(bar)], ["lama-big", "mat-places512"])
-        bar.refresher.hw = None  # not detected yet: the usual two
-        self.assertEqual(len(canvas_start.starters(bar)), 2)
 
     def test_the_graphics_card_is_read_also_when_the_last_run_named_it(self):
         # Live (round 4): from the second start on, bar-models.json had the hardware line, look() skipped
@@ -171,24 +169,6 @@ class NeedsTests(unittest.TestCase):
                                                   "capabilities": ["txt2img", "fill"]}),
                          "Painter XL · new pictures, edits")
 
-    def test_one_press_queues_each_model_with_its_parts(self):
-        bar = own_bar({"comfy_ok": True, "rows": rows()})
-        app = bar.service.app
-        said = []
-        with patch.object(canvas_start.threading, "Thread", Now):
-            canvas_start.get(bar, ("lama-big", "dreamshaper-8-inpainting"), said.append)
-        self.assertEqual([c[0] for c in app.method_calls if c[0].startswith("queue")],
-                         ["queue_node_install", "queue_download", "queue_node_install", "queue_download"])
-        self.assertEqual(said, [""])
-        app.queue_download.side_effect = ModelMissing("not enough disk space for 'LaMa': needs 0.2 GB, 0.1 GB free")
-        with patch.object(canvas_start.threading, "Thread", Now):
-            canvas_start.get(bar, ("lama-big",), said.append)
-        self.assertEqual(said[-1], "not enough disk space for 'LaMa': needs 0.2 GB, 0.1 GB free")
-        app.queue_download.side_effect = OSError("http://secret:8188 refused")
-        with patch.object(canvas_start.threading, "Thread", Now):
-            canvas_start.get(bar, ("lama-big",), said.append)
-        self.assertEqual(said[-1], canvas_start.NOT_STARTED)
-
     def test_no_model_lines_never_wait_forever(self):
         own = SimpleNamespace(name="This computer", remote=False)
         self.assertEqual(canvas_start.no_models_line(own_bar({}), own), "Looking for models on this computer…")
@@ -212,6 +192,14 @@ def children(frame):
         yield from children(widget)
 
 
+def standing(frame):
+    """The words that show on a card, as they stand there: a frame above another comes first."""
+    for widget in frame.pack_slaves():
+        if isinstance(widget, (tk.Label, tk.Button)):
+            yield " ".join(widget.cget("text").split())
+        yield from standing(widget)
+
+
 @unittest.skipIf(tk is None, "Tk not installed")
 class SetupCardTests(unittest.TestCase):
     def setUp(self):
@@ -226,14 +214,14 @@ class SetupCardTests(unittest.TestCase):
         self.addCleanup(self.dispose)
         self.errors = []
         self.root.report_callback_exception = lambda _type, value, tb: self.errors.append(value)
-        pre = {"blocked": False, "folder": "C:/Roodini", "size": "about 1.9 GB"}
-        self.facts = {"comfy_ok": False, "preflight": pre}
+        self.facts = {"comfy_ok": False}
         self.bar = bar = own_bar(self.facts)
         bar.fonts = ui.fonts(self.root)
         self.service = bar.service
+        self.service.setup = newcomer()
         self.service.app.settings.comfy_dir = ""
         self.service.routes.describe.return_value = {"enabled": False, "routes": {}, "shared": "Local", "choices": []}
-        ws = SimpleNamespace(mode="fill", width=1280, height=720, panel=Mock(), notice=Mock())
+        ws = SimpleNamespace(bar=bar, mode="fill", width=1280, height=720, panel=Mock(), notice=Mock())
         self.card = SimpleNamespace(bar=bar, body=tk.Frame(self.root, bg=ce.cw.BG), ws=ws, close=Mock())
         self.card.body.pack()
 
@@ -257,77 +245,70 @@ class SetupCardTests(unittest.TestCase):
         self.assertLessEqual(self.card.body.winfo_reqwidth(), 425)
         self.assertLessEqual(self.card.body.winfo_reqheight(), 590)
 
-    def test_without_an_engine_it_says_so_and_offers_the_download_first(self):
-        refresh = self.ce.local_engine(self.card)
+    def leads(self, words):
+        """The form says ``words``, and its one bright button opens the setup's card."""
         self.measure()
-        texts = self.texts()
-        self.assertIn(canvas_start.TITLE, texts)
-        self.assertIn(canvas_start.HEADLINE, texts)
-        self.assertIn(canvas_start.THEN_MODELS, texts)
-        download = self.find("Download the AI engine (about 1.9 GB)")
-        self.assertEqual(download.cget("bg"), self.ce.cw.MINT)  # the bright one, not Save
+        self.assertIn(words, self.texts())
+        button, shown = self.find(canvas_start.MENU), list(standing(self.card.body))
+        self.assertLess(shown.index(canvas_start.MENU), shown.index("ComfyUI folder"))
+        self.assertEqual(button.cget("bg"), self.ce.cw.MINT)
         self.assertNotEqual(self.find("Save settings").cget("bg"), self.ce.cw.MINT)
-        with patch.object(self.ce.threading, "Thread") as thread:
-            download.invoke()
-            thread.call_args.kwargs["target"]()
-        self.service.setup_comfy.assert_called_once()
-        self.facts["setup"] = {"text": "Downloading 12%", "fraction": 0.1}
-        refresh()
-        self.assertIn("Downloading 12%", self.texts())
+        with patch.object(guide_card, "open_card") as opened:
+            button.invoke()
+        opened.assert_called_once_with(self.card.ws)
 
-    def test_i_already_have_comfyui_uses_the_folder_at_once(self):
+    def test_without_an_engine_it_says_so_and_leads_to_the_setup(self):
+        self.ce.local_engine(self.card)
+        self.leads(engine_link.OWN_SENTENCES[engine_link.NOT_INSTALLED])
+        self.assertIn(self.ce.OWN_TITLE, self.texts())
+        self.assertFalse([t for t in self.texts() if t.startswith("Download")], "the setup loads, this form does not")
+
+    def test_a_comfyui_of_ones_own_is_used_from_its_folder(self):
         self.ce.local_engine(self.card)
         with patch.object(self.ce.filedialog, "askdirectory", return_value="D:/ComfyUI"):
-            self.find(canvas_start.EXISTING).invoke()
+            self.find("Browse").invoke()
+        self.find("Save settings").invoke()
         self.service.app.use_comfy_dir.assert_called_once_with("D:/ComfyUI")
         self.card.close.assert_called_once()
 
-    def test_a_computer_that_cannot_download_still_leads(self):
-        self.facts["preflight"] = {"blocked": True, "text": "Download ComfyUI only sets up the Windows build."}
-        self.ce.local_engine(self.card)
-        self.assertIn(canvas_start.HEADLINE, self.texts())
-        self.find("How to install")
-        self.find(canvas_start.EXISTING)
-
-    def test_with_an_engine_and_no_model_one_button_gets_both(self):
+    def test_with_an_engine_and_no_model_it_leads_there_too(self):
         self.facts.clear()
         self.facts.update(comfy_ok=True, rows=rows())
         refresh = self.ce.local_engine(self.card)
-        self.measure()
-        texts = self.texts()
-        self.assertIn("Start here: two free models that suit this computer.", texts)
-        self.assertIn("LaMa · removes objects, fast", texts)
-        self.assertNotIn(canvas_start.HEADLINE, texts)
-        with patch.object(canvas_start.threading, "Thread", Now):
-            self.find("Get both (2.3 GB)").invoke()
-        app = self.service.app
-        self.assertEqual([c.args[0] for c in app.queue_download.call_args_list],
-                         ["lama-big", "dreamshaper-8-inpainting"])
-        self.facts["rows"] = [dict(r, statusText="Downloading 40%") if r["id"] == "lama-big" else r for r in rows()]
+        self.leads("No model is installed yet.")
+        self.service.setup.bar_line.return_value = "setting up · 12%"
         refresh()
-        self.assertIn("Downloading 40%", self.texts())
-        self.assertIn(canvas_start.GETTING, self.texts())
+        self.assertIn(engine_link.SETTING_UP["getting"], self.texts())
         self.facts["rows"] = rows(lama_big=True, dreamshaper_8_inpainting=True)
         refresh()
-        self.assertIn(canvas_start.READY_LINE, self.texts())
+        self.assertNotIn(canvas_start.MENU, self.texts())
+        self.assertEqual(self.find("Save settings").cget("bg"), self.ce.cw.MINT)
 
     def test_set_up_engine_needs_no_block(self):
         self.facts.clear()
         self.facts.update(comfy_ok=True, rows=rows(lama_big=True))
         self.ce.local_engine(self.card)
         texts = self.texts()
-        self.assertIn("AI engine on this computer", texts)
-        self.assertFalse([t for t in texts if t.startswith(("Start here", "Get both"))])
+        self.assertIn("AI engine settings", texts)
+        self.assertNotIn(canvas_start.MENU, texts)
 
-    def test_the_models_card_offers_the_same_start(self):
+    def test_the_models_card_leads_there_too(self):
         self.facts.clear()
         self.facts.update(comfy_ok=True, rows=rows())
         refresh = self.ce._local_models(self.card, self.card.body)
         refresh()
-        self.find("Get both (2.3 GB)")
+        shown = list(standing(self.card.body))
+        self.assertTrue(shown.index("Installed") < shown.index(canvas_start.MENU) < shown.index("Refresh"), shown)
+        self.assertNotEqual(self.find(canvas_start.MENU).cget("bg"), self.ce.cw.MINT)  # one bright button: Done
+        with patch.object(guide_card, "open_card") as opened:
+            self.find(canvas_start.MENU).invoke()
+        opened.assert_called_once_with(self.card.ws)
+        self.facts["rows"] = rows(lama_big=True)
+        refresh()
+        self.assertNotIn(canvas_start.MENU, self.texts())
 
 
-# The toolbars: the card by itself, once; the Computer bar's way there ------------------------------------------------
+# The toolbars: the Computer bar's way there -------------------------------------------------------------------------
 
 
 @unittest.skipIf(tk is None, "Tk not installed")
@@ -348,21 +329,15 @@ class WorkspaceTests(unittest.TestCase):
     def tearDown(self):
         del self.bar, self.ws, self.service, self.fixture
 
-    def test_the_setup_card_opens_by_itself_once_for_each_need(self):
-        self.ws.sync()
+    def test_no_engine_card_opens_by_itself(self):
+        """Setup's own card leads (test_guide_card.py). Without an engine and without a model, this one waits to be asked for."""
+        for facts in ({"comfy_ok": False}, {"comfy_ok": True, "rows": rows(), "models": {}}):
+            self.facts.clear()
+            self.facts.update(facts)
+            self.ws.sync()
+            self.assertIsNone(self.ws.side)
+        self.ws.panel("local_engine")
         self.assertEqual(self.ws.side_key, "local_engine")
-        self.assertEqual(self.bar.prefs[canvas_start.OFFERED], [canvas_start.ENGINE])
-        self.assertIn(canvas_start.OFFERED, self.bar.settings_file.read_text(encoding="utf-8"))
-        self.ws.side.close()
-        self.ws.sync()
-        self.assertIsNone(self.ws.side)  # closed is closed
-        self.facts.update(comfy_ok=True, rows=rows(), models={})
-        self.ws.sync()
-        self.assertEqual(self.ws.side_key, "local_engine")  # the engine came: now the models
-        self.assertEqual(self.bar.prefs[canvas_start.OFFERED], [canvas_start.ENGINE, canvas_start.MODELS])
-        self.ws.side.close()
-        self.ws.sync()
-        self.assertIsNone(self.ws.side)
 
     def test_not_while_a_job_runs_nor_on_a_shared_computer(self):
         self.service.busy.return_value = True
@@ -376,7 +351,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_the_computer_bar_leads_to_setup(self):
         from roodini_photocraft import canvas_engine
 
-        self.bar.prefs[canvas_start.OFFERED] = [canvas_start.ENGINE]
+        self.service.setup = newcomer()
         self.ws.sync()
         state = self.ws.strips["engine"].state
         self.assertEqual(state.status, "not installed")
@@ -384,12 +359,11 @@ class WorkspaceTests(unittest.TestCase):
         menu = tk.Menu(self.bar.root, tearoff=False)
         canvas_engine.engine_menu(self.ws, menu, lambda fn: fn)
         self.assertEqual(menu.entrycget(0, "label"), canvas_start.MENU)
-        with patch.object(self.ws, "panel") as panel:
+        with patch.object(guide_card, "open_card") as opened:
             menu.invoke(0)
-        panel.assert_called_once_with("local_engine")
+        opened.assert_called_once_with(self.ws)
 
     def test_edit_says_no_model_instead_of_waiting(self):
-        self.bar.prefs[canvas_start.OFFERED] = [canvas_start.ENGINE, canvas_start.MODELS]
         self.facts.update(comfy_ok=True, rows=rows(), models={})
         self.ws.navigate("fill")
         self.ws.sync()

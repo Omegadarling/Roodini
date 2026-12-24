@@ -11,24 +11,27 @@ from __future__ import annotations
 
 import contextlib
 import gc
+import itertools
 import json
 import re
 import threading
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from roodini import engine_files, png
+from roodini import engine_files, png, setup_plan
 from roodini.app import App, NothingSelected
-from roodini.backend import BackendUnavailable, GenerationCancelled, describe_error
+from roodini.backend import BackendError, BackendUnavailable, GenerationCancelled, describe_error
 from roodini.comfy_api import ComfyApiError
 from roodini.config import model_visible, validate_generation_settings
 from roodini.job_inputs import reuse_inputs
 from roodini.progress import parse_preview_frame
 from roodini.remote_models import H3_IMAGE_ID
+from roodini.server import EngineDidNotStart
+from roodini.setup_plan import PART_OF, PARTS
 from roodini.supervisor import process_name
-from roodini.workflow import generate_reference_limit
+from roodini.workflow import SELECTION_EDIT_TEMPLATES, generate_reference_limit, model_display_name
 
 from . import (
     brand,
@@ -39,12 +42,16 @@ from . import (
     generate_size,
     keep_order,
     layer_scope,
+    layer_steps,
     outcome,
     outpaint,
+    quick_mask,
     removal_plan,
     selection_advice,
+    setup_words,
     sharpness,
     spot,
+    try_out,
 )
 from . import names as vocabulary
 from .bridge import (
@@ -63,12 +70,32 @@ from .cloud_settings import CloudSettings
 from .control import ControlClient, ControlError
 from .edit_plan import AUTO_EDIT
 from .engine_routes import EngineRoutes, mode_for
+from .gimp_side import gimp_comfy_dirs
+from .lent_tool import LentTool
 from .menu import ENTRIES as MENU_ENTRIES
+from .menu import facts_of
 from .references import ReferenceImages
 from .removal_advice import H3_TIP, TEXTURE_REMOVAL, recommend
 from .removal_plan import AUTO_REMOVAL
-from .selection import MASK_ONLY_EDITS, Selection, key_for
-from .selection_advice import SelectionSampler, live_selection_key, selection_key
+from .selection import (
+    DRAW_FIRST,
+    MASK_ONLY_EDITS,
+    NOTHING_TO,
+    OTHER_PICTURE,
+    SELECT_AND_MASK,
+    STALE,
+    Outcome,
+    Parts,
+    Refused,
+    Selection,
+    key_for,
+    lit_in,
+    selection_only,
+)
+from .selection_advice import SelectionSampler, live_selection_key, picture_key, selection_key, tab_file
+from .selection_cache import Cut, alike
+from .setup_run import Setup
+from .setup_view import HARD, SOFT
 from .staged_preview import offer as offer_preview
 from .tips import NO_PICTURE
 from .uncover import Uncover
@@ -77,11 +104,19 @@ NO_SELECTION = "Select an area first: Marquee, Lasso or Object Selection. Select
 TEXTURE_LABEL = "Local background repair"  # the saved key of the patch without AI (names.RESULTS shows its name)
 # Round 4's words where the results are told (names.RESULTS for their labels): a patch, not a repair; no "Local".
 PATCHED = "Background patched."
+STOPS_SOON = "The AI engine stops in a moment."
 LETTERING_NOTE = "Lettering without AI fits the new word across the spaces between the original letters."
 REMOVE_SELECTION = "Select the object and its shadow, leaving some background outside the selection."
 # How long a job's check waits once for the menu watcher (menu.Watcher.interval 0.4 s) to take out the step a pick of
 # Roodini's entry left, before it calls a changed revision a change.
 PICK_SETTLE = 0.6
+
+# The setup on the page in the browser (Service.setup_progress): the screens that ask, those that say how far it is or what is in its
+# way, and the buttons that need neither a card of their own nor Windows' folder window.
+ASKING = ("look", "plan", "plan_way", "no_room", "sac_first", "comfy_app", "intel_mac")
+UNDER_WAY = ("run", "paused", "part", "fault", "elsewhere", *SOFT.values(), *HARD.values())
+ON_THE_PAGE = ("start", "pause", "go_on", "now", "again", "retest", "redo", "other_build", "no_card", "without", "runtime", "nvidia", "sac",
+               "browser", "storage", "release", "comfy_page", "open_folder")
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -108,10 +143,15 @@ QUESTIONS = {
     "blocked": lambda n: (f"PhotoCraft did not take the {_plural(n, 'result', 'results')}. "
                           "Close any open dialog and try again."),
     "dialog": READY_WAIT,
+    "elsewhere": lambda n: (f"Your {_plural(n, 'result is', 'results are')} ready. "
+                            f"{_plural(n, 'It goes', 'They go')} in as soon as you are back in the picture."),
+    "drawing": lambda n: (f"Your {_plural(n, 'result is', 'results are')} ready. "
+                          f"{_plural(n, 'It goes', 'They go')} in as soon as your hand rests."),
 }
 # The answers each question offers (the waiting card's and the browser's buttons): Add (or Try again), New picture,
 # Discard. While a dialog is open only Discard.
-CHOICES = {"dialog": ("discard",), "changed": ("add", "discard"), "resized": ("new", "discard"),
+CHOICES = {"dialog": ("discard",), "elsewhere": ("add", "discard"), "drawing": ("add", "discard"),
+           "changed": ("add", "discard"), "resized": ("new", "discard"),
            "closed": ("new", "discard"), "alike": ("new", "discard"), "blocked": ("add", "new", "discard")}
 NEW_PICTURE = {
     "closed": lambda n: f"Your picture was closed, so the {_plural(n, 'result', 'results')} opened as a new picture.",
@@ -125,7 +165,15 @@ FRAME_LEFT = ("Discarded. The canvas grew, but the results were not added. Check
               "to take the new size back.")
 DIALOG_FIRST = "Close the PhotoCraft dialog first, then try again."
 HELD_FIRST = "Add or discard the waiting results first."
+RUNNING = "A job is already running."
+RESULTS_FIRST = "Keep or discard the results before changing the selection."
 NOTHING_WAITING = "Nothing is waiting for that answer."
+# While finished results go in, PhotoCraft shows helper tabs for two to four seconds: a stroke or a lasso under way is
+# cut off, and the next one is drawn in a helper tab. So nothing goes in while a mouse button is down or was in the last
+# HAND_PAUSE. Where one was, the artist draws: the waiting card says that the results are there, and they go in once the
+# hand has rested for HAND_RESTS. After a run of less than SHORT_RUN it still lies on Roodini's button: no pause then.
+HAND_PAUSE, HAND_RESTS, SHORT_RUN = 0.5, 1.5, 5.0
+PICK_LIMIT, LASSO_ENDS = 20.0, 0.25  # s a pick waits for a lasso that is being drawn; until PhotoCraft has closed that
 # Tries of the final copy while PhotoCraft refuses it because of a dialog it does not list (Service._commit_when_free).
 COMMIT_TRIES = 4
 
@@ -167,6 +215,11 @@ MORE_ELSEWHERE = "Go back to {name} to add more results."
 TWO_ALIKE = "Two open pictures look the same, so Roodini changed neither. Close one of them and try again."
 TWO_ALIKE_JOB = "Two open pictures look the same, so Roodini added the results to neither."
 CANVAS_STAYS = "The canvas keeps its new size, because the picture changed after Expand."
+# An Expand on Roodini's own engine that stopped partway, when its new canvas could not be taken back
+# (Service._take_back): what is left, and how to go back.
+EXPAND_LEFT = ("The canvas of {name} has already changed. "
+               "To go back, use Undo in PhotoCraft until the old canvas returns.")
+EXPAND_LEFT_CLOSED = "If you saved {name} before closing it, the file already has the new canvas."
 # + More after an Expand is greyed with this where it cannot add to the results (Service.expand_more).
 EXPAND_ONE = "This Expand cannot make more results. To try again, press Discard, then Expand."
 LAYERS_CHANGED = "The result layers changed. Check the Layers panel in PhotoCraft."
@@ -179,6 +232,8 @@ MADE_HIDDEN = "Kept. PhotoCraft would not delete the other pictures, so they sta
 # Change this one: Keep the picture, select all of it, then Edit. When the Select All did not happen.
 CHANGE_SELECT = "Kept. Choose Select All in PhotoCraft, then describe the change."
 CHANGE_NONE = "There is no generated picture to change."
+# An Edit with a model picked by hand that gave the selection back as it was (edit_check.unchanged).
+EDIT_UNCHANGED = "{name} changed almost nothing here. Try {other}."
 NOTE_LEVELS = ("warn", "done", "info")
 TOOLS = ("generate", "fill", "select", "remove", "expand")
 # Results that Discard or Keep took out stay in Roodini's memory until the next run starts, for Bring back
@@ -194,6 +249,7 @@ COLLECT_AFTER = 64 * 1024 * 1024
 NOTHING_TO_BRING = "There is nothing to bring back. Results are kept only until you run again."
 BRING_CLOSED = "The picture these results were made in is closed, so they cannot come back."
 BRING_RESIZED = "The picture changed size since these results were made, so they cannot come back."
+BRING_MOVED = "The canvas changed since these results were made, so they cannot come back."
 BRING_FIRST = "Keep or discard the current results first."
 BRING_WAIT = "Wait for the current job to finish."
 # Stop and use this one: Automatic stops the candidates it has not finished and offers the ones it has.
@@ -205,11 +261,23 @@ def STOPPED_EARLY(n):  # noqa: N802 - a sentence, as the constants around it
                                                       "These are the results it had finished."))
 
 
+def LOST_LATER(name, n, planned):  # noqa: N802 - a sentence
+    """The computer stopped answering when some of the results were finished: those are kept."""
+    return f"{name} stopped answering after {n} of {planned} results."
+
+
 def ASIDE_WORDS(how, n):  # noqa: N802 - a sentence
-    """The line a Discard or a Keep leaves when the results it took out can come back (Bring back)."""
+    """The line a Discard or a Keep leaves when the results it took out can come back (Bring back). "closed": a new
+    picture of Generate's that Discard closed, whose own note (MADE_CLOSED) comes before it."""
     head = {"kept": _plural(n, "The other result was taken out.", "The other results were taken out."),
-            "held": DISCARDED}.get(how, _plural(n, "Result discarded.", "Results discarded."))
-    return f"{head} You can bring {_plural(n, 'it', 'them')} back until you run again."
+            "held": DISCARDED, "closed": ""}.get(how, _plural(n, "Result discarded.", "Results discarded."))
+    return f"{head} You can bring {_plural(n, 'it', 'them')} back until you run again.".strip()
+
+
+class Light(tuple):
+    """(the source picture, its objects), as ``Service.things`` gives them."""
+
+    picture: tuple | None = None  # selection_advice.picture_key of the picture they are of
 
 
 class Busy(RuntimeError):
@@ -248,6 +316,7 @@ class JobState:
     # How sharp each is where that shows: "58%" for one drawn at 58% of the picture's resolution (sharpness.figure)
     variation_figures: list[str] = field(default_factory=list)
     stage: tuple[int, int] = (0, 1)  # which of several results an automatic removal or edit is making
+    told: str = ""  # what the last finished step said (WebRunner.done), for the end of the job
     stage_word: str = "Result"  # what one of those results is called in the progress line
     shown: int = 0
     removal_summary: str = ""
@@ -257,6 +326,9 @@ class JobState:
     # another one is in front ("" in front); why + More cannot add to it now ("" when it can).
     review_note: str = ""
     review_note_seq: int = 0
+    # How the results of the last run ended (Service._clear_choices): kept, kept_all, discarded, undone, gone or closed.
+    # "" from the start of a run until then.
+    ended: str = ""
     review_where: str = ""
     more_blocked: str = ""
     # A Discard left Generate's new picture open because it changed (MADE_STAYS): true until that picture is closed,
@@ -276,6 +348,8 @@ class JobState:
     serial: int = 0
     tool: str = ""
     detail: str = ""
+    # What an Expand that stopped partway left in the picture (Service._take_back, also in ``message``), "" for nothing.
+    left: str = ""
     actions: list[str] = field(default_factory=list)
     notes: list[tuple[str, str]] = field(default_factory=list)
     batch: int = 1
@@ -321,6 +395,7 @@ class JobState:
                 "usingFinished": self.use_finished,
                 "engineLost": self.engine_lost,
                 "finished": self.finished,
+                "ended": self.ended,
                 "reviewNote": {"seq": self.review_note_seq, "text": self.review_note},
                 "reviewWhere": self.review_where,
                 "moreBlocked": self.more_blocked,
@@ -333,6 +408,7 @@ class JobState:
                 "serial": self.serial,
                 "tool": self.tool,
                 "detail": self.detail,
+                "left": self.left,
                 "actions": list(self.actions),
                 "notes": [{"text": text, "level": level} for text, level in self.notes],
                 "document": self.document,
@@ -351,12 +427,15 @@ class WebRunner:
         # result being finished, not the model loading (outcome.progress_line).
         self.computer = outcome.computer_name(app)
         self.drawn = False
+        self.name, self.sent = model_name, 0.0  # the model, and when its last picture was asked for
         with self.state.lock:
             self.state.title, self.state.model = title, model_name
             if self.state.state != "running":
                 self.state.state, self.state.started, self.state.fraction = "running", time.time(), 0.0
 
     def _progress(self, fraction: float, text: str) -> None:
+        if "Submitting" in text:  # the engine is asked now (ComfyBackend)
+            self.sent = time.monotonic()
         with self.state.lock:
             index, count = self.state.stage
             fraction = max(0.0, min(1.0, float(fraction)))
@@ -388,14 +467,18 @@ class WebRunner:
         pass
 
     def run(self, job: Any) -> object:
+        self.drawn = False  # a removal's guide was drawn by the same runner: its model loads now, nothing is finished
         result = job(self._progress, self._preview, self._cancelled)
         if self.state.cancel_requested:
             raise GenerationCancelled("cancelled by the user after the result arrived")
+        worked = getattr(self.app, "model_worked", None)  # only the app of this computer's own engine has it (Service)
+        if self.sent and callable(worked):
+            worked(self.name, time.monotonic() - self.sent, result)
         return result
 
     def done(self, message: str = "Done", close_after_ms: int = 1000) -> None:
         with self.state.lock:
-            self.state.text = message
+            self.state.told = message  # said when the job ends: "Added layer" is not true yet, more results may follow
 
     def fail(self, error: BaseException) -> None:
         pass  # Service records the outcome
@@ -403,6 +486,18 @@ class WebRunner:
 
 class Service:
     """Owns the PhotoCraft connection, Roodini's App and the one running job."""
+
+    engine = ""  # how the last start of the AI engine went (``__init__`` says more)
+    setup: Setup | None = None  # the setup of the AI on this computer, one for the whole companion
+    tester: try_out.Tester | None = None  # tries what it has put there (``warm_up`` begins it)
+    renewing = False  # ``_warm`` stops the engine before it starts it: a pick waits for that too
+    _front: dict | None = None  # the picture the artist has in front while Roodini works in another one (``_front_again``)
+    _beginning = threading.Lock()  # held for the moment in which a job begins, or that stop: whichever comes second sees the other
+    parts_came: Any = None  # the toolbars' next look at the models comes at once (bar.Refresher)
+    show_setup: Any = None  # opens the setup's card (bar.Bar)
+    hardware: Any = None  # what this computer's graphics card is, once the toolbars have looked (bar.Refresher)
+    hand_down: Any = None  # tells whether a mouse button is down now (tether.Tether.down); set by the bar
+    hands_on: float = float("-inf")  # when the person has last pressed or typed something on Roodini's own windows (bar.Bar)
 
     def __init__(self, client: ControlClient, bridge: PhotoCraftBridge) -> None:
         self.client = client
@@ -416,11 +511,15 @@ class Service:
         self._choice = ""
         self.app = App(interactive=True, io=bridge, runner_cls=WebRunner)
         self.app.job_state = self.state
+        self.app.model_worked = self._model_worked
         self.routes = EngineRoutes(self.app, bridge.profile)
         self.cloud = CloudSettings(bridge.profile)
         self._cloud_active = False
         if not self.routes.app_for("edit").settings.remote_fibo:
-            self._find_comfy()
+            try:
+                self._find_comfy()
+            except BackendError as err:  # a full drive: the folder is used all the same, and stored with the next change
+                self.app.log.warning("the ComfyUI folder was not stored: %s", err)
         # ComfyUI stops when this companion ends (it is what the backend serves).
         import os
 
@@ -439,10 +538,10 @@ class Service:
         self.watcher = None  # menu.Watcher, set by the launcher: keeps the document's facts current
         self.engine = ""  # "" not started by us, "starting", "ready", or why it failed
         self._warm: threading.Thread | None = None
+        self._unwanted = threading.Event()  # nobody wants the engine any more that is starting (``stop_engine``)
         self.image: PCImage | None = None
         self.layers: list[PCLayer] = []
         self._choice_kind = ""
-        self.setup_task = ""  # the ComfyUI download this companion queued
         # The document's history before the last job, and as the job and the picker left it:
         # while it is still that, Keep and Discard can take the result back and leave one
         # clean step (Keep) or none (Discard) instead of piling deletes on top.
@@ -450,6 +549,13 @@ class Service:
         self._expected_history: list[str] = []
         self._expected_revision: int | None = None
         self._collapsed = False  # the job's several steps were made into one (an expand)
+        # The picture's History as Roodini last left it with the waiting results: + More compares with it, as a job does
+        # (_same_picture). Kept also when Keep and Discard can no longer take the batch's own steps back.
+        self._history_left: list[str] = []
+        # What the waiting batch was made from (_job), for + More, Bring back and Redo: "selection", the one its first
+        # run read (PIL "L"; None with "whole", an Edit of the whole picture), and "grown", how an Expand changed the
+        # canvas (_grown).
+        self._batch: dict[str, Any] = {}
         # The results card's picture as the watcher follows it (follow_results): looks in a row that saw the results
         # missing, the History length while they were there, and the batch an Undo took away, for Redo to bring back.
         self._suspect = 0
@@ -472,16 +578,30 @@ class Service:
         # The selection outline Roodini hides while results wait, and puts back (uncover.Uncover).
         self.uncover = Uncover(client, getattr(bridge, "profile", None), busy=self.busy,
                                log=getattr(self.app, "log", None))
+        # PhotoCraft's tool while Pick or the brush has it, and the artist's own to give back (lent_tool.LentTool).
+        self.lent = LentTool(client, getattr(bridge, "profile", None), busy=self.busy,
+                             log=getattr(self.app, "log", None))
+        # The launcher starts it and ends it.
+        self.setup = Setup(self.app, getattr(bridge, "profile", None) or self.app.paths.base)
+        self.tester = try_out.Tester(self)
 
     def _find_comfy(self) -> None:
-        """First start: use the ComfyUI the GIMP plug-in uses (as Roodini or OpenFill), or one already on this
-        computer."""
-        from roodini.comfy_setup import detect_comfy
+        """First start: use the ComfyUI the GIMP plug-in uses (as Roodini or OpenFill). Any other one on this computer is only
+        named by the setup, never used by itself."""
+        from pathlib import Path
+
+        from roodini import setup_state
         from roodini.config import comfy_layout
 
         if self.app.settings.remote_fibo:
             return
         if comfy_layout(self.app.settings.comfy_dir) is not None:
+            return
+        wish = setup_state.Wish.load(self.app.paths.base)
+        if wish is not None and wish.made:  # the setup was answered: it says which ComfyUI the tools work with, or that there is none
+            folder = setup_state.engine_folder(wish)
+            if folder is not None and Path(self.app.settings.comfy_dir) != folder:  # config.json was lost, or damaged by a power cut
+                self.app.expect_engine(folder.parent)
             return
         for folder in gimp_comfy_dirs():
             if comfy_layout(folder) is not None:
@@ -489,11 +609,6 @@ class Service:
                 self.app.log.info("using the ComfyUI the GIMP plug-in uses: %s", folder)
                 self.rescan_models()
                 return
-        found = detect_comfy()
-        if found:
-            self.app.use_comfy_dir(str(found[0].path))
-            self.app.log.info("using the ComfyUI found at %s (%s)", found[0].path, found[0].source)
-            self.rescan_models()
 
     def rescan_models(self) -> None:
         """The catalog plus the user's own model files in the (new) ComfyUI folder."""
@@ -535,28 +650,144 @@ class Service:
         else:
             self._notice(text)
 
+    @property
+    def beginner(self) -> bool:
+        """The first removal is being shown, or parts of the AI are still on their way to this computer: a note about missing methods
+        and engines would only confuse (``_first_notes``)."""
+        setup = getattr(self, "setup", None)
+        return isinstance(setup, Setup) and setup.beginner()
+
+    @staticmethod
+    def _on_the_sample(image) -> bool:
+        """Whether ``image`` is the picture the first removal is shown on. Nothing that is done there is a choice of the artist's."""
+        from .first_lesson import is_sample  # it stands on the bars, and they on this module
+
+        return image is not None and is_sample({"name": getattr(image, "name", ""), "path": getattr(image, "path", None)})
+
+    def _first_notes(self, image, how: str, app) -> None:
+        """What somebody who is new to this reads under a removal in place of the notes about methods and engines: nothing at all
+        under a step of the first one, whose card says what there is to say, and else two things, each once."""
+        from .first_lesson import led
+
+        wish, kept = self.setup.wish, getattr(image, "_snapshot", None)
+        box = kept[2].getbbox() if isinstance(kept, tuple) and len(kept) == 3 and kept[2] is not None else None
+        if self._on_the_sample(image) and led(wish.lesson, box and (box[0], box[1], box[2] - box[0], box[3] - box[1])):
+            with self.state.lock:
+                self.state.notices.clear()
+                self.state.notes.clear()
+            return
+        waits = wish.made and wish.way in ("here", "theirs") and not app.installed_models("remove")
+        if how == TEXTURE_REMOVAL and waits and self.setup.once("without_ai"):
+            self._noted(setup_words.WITHOUT_AI.format(soon=self.setup.until("small")), "info")
+        if self._cast_missed and self.setup.once("shadow"):
+            self._noted(setup_words.SHADOW, "info")
+
     def warm_up(self) -> None:
         """Start ComfyUI in the background so the first Generate does not wait for it (only
         when it is set up and a model is there to use)."""
+        if self.tester is not None:
+            self.tester.begin()
+        app = self.app_for("edit")
+        if self.starts_engine(app) and (app.has_model_for("fill") or app.has_model_for("remove")):
+            self.start_engine(app)
+
+    def starts_engine(self, app: App | None = None) -> bool:
+        """There is an AI engine on this computer, and Roodini starts it when it is needed."""
         from roodini.config import comfy_layout
 
-        app = self.app_for("edit")
-        if app.settings.remote_fibo or comfy_layout(app.settings.comfy_dir) is None or not app.settings.autostart:
-            return
-        if not (app.has_model_for("fill") or app.has_model_for("remove")):
-            return
+        settings = (app or self.app).settings
+        return not settings.remote_fibo and comfy_layout(settings.comfy_dir) is not None and bool(settings.autostart)
 
-        def run() -> None:
-            self.engine = "starting"
-            try:
-                health = app.check_backend()
-                self.engine = "ready" if health.ok else (health.detail or "not running")
-            except Exception as err:  # noqa: BLE001 - shown on the bar; a job tries again
-                self.engine = describe_error(err)
-            app.log.info("warm-up: %s", self.engine)
+    def start_engine(self, app: App | None = None, *, anew: bool = False) -> bool:
+        """Start the engine beside everything else, unless that is under way. ``anew``: one that runs is stopped first. False: not
+        now, for a job of the person's own needs the one that runs."""
+        with self._beginning:
+            if anew and self.busy():
+                return False
+            if self._warm is None or not self._warm.is_alive():
+                self._unwanted.clear()
+                self.renewing, self.engine = anew, "starting"
+                self._warm = threading.Thread(target=self._start_engine, args=(app or self.app, anew), name="roodini-warm-up",
+                                              daemon=True)
+                self._warm.start()
+        return True
 
-        self._warm = threading.Thread(target=run, name="roodini-warm-up", daemon=True)
-        self._warm.start()
+    def _start_engine(self, app: App, anew: bool) -> None:
+        said = ""
+        try:
+            if anew and app.server.request_stop():
+                end = time.monotonic() + 40
+                while app.server.read_state() and time.monotonic() < end:
+                    time.sleep(0.2)
+            app.server.ensure_running(None, self._unwanted.is_set)
+            health = app.check_backend()
+            said = "ready" if health.ok else (health.detail or "not running")
+        except EngineDidNotStart as err:
+            app.log.warning("the AI engine did not start (%s)", err.reason)
+            # From here on the setup says where the engine stands. A failure kept here would still be shown when it works again.
+            said = "" if self._setup_looks_into_it() else describe_error(err)
+        except GenerationCancelled:  # ``stop_engine``. The program that looks after the engine may only just have come, and not know
+            end = time.monotonic() + 10
+            while not self.busy() and not app.server.request_stop() and time.monotonic() < end:
+                time.sleep(0.2)
+        except Exception as err:  # noqa: BLE001 - shown on the bar; a job tries again
+            said = describe_error(err)
+        finally:
+            self.engine, self.renewing = said, False
+        app.log.info("warm-up: %s", said or "the AI engine did not start")
+
+    def stop_engine(self) -> str:
+        """"Stop the AI engine" was pressed: it stays stopped until a job of the person's own needs it (try_out.Tester.rest)."""
+        if self.tester is not None:
+            self.tester.rest()
+        self._unwanted.set()  # whoever waits for one that is still starting would start it once more when it ends
+        soon = self.engine == "starting" and not self.app.server.read_state()  # nobody can be asked yet, see ``_start_engine``
+        said, self.engine = STOPS_SOON if soon else self.app.stop_backend(), ""
+        return said
+
+    def engine_works(self) -> None:
+        """Roodini's own engine answers: whatever was said of its last start is over."""
+        if getattr(self, "engine", "") != "starting":
+            self.engine = "ready"
+
+    def _setup_looks_into_it(self) -> bool:
+        """The AI engine did not start. Where the setup has put it there, it tests it once more, and its card says what is in the
+        way and what helps. False: there is no setup that could."""
+        return isinstance(self.setup, Setup) and self.setup.engine_failed()
+
+    def something_came(self) -> None:
+        """A part of the setup has arrived (try_out.Tester, which starts the engine for its test): whatever needs it works from now
+        on, without a restart."""
+        self.rescan_models()
+        if self.parts_came is not None:
+            self.parts_came()
+
+    def _model_worked(self, name: str, seconds: float, result: Any) -> None:
+        """A job of the person's own got a picture from a model on this computer (WebRunner.run): the engine runs, whatever was said of
+        its last start, and that model needs no test any more. ``name``: as the job's card shows it."""
+        if self.app.settings.remote_fibo:
+            return  # this profile works on another computer as a whole
+        self.engine_works()
+        setup = self.setup
+        wish = setup.wish if isinstance(setup, Setup) else None
+        model = next((e.id for e in self.app.catalog if e.id in PART_OF and model_display_name(e.name) == name), "")
+        if wish is None or model not in wish.models or (wish.proven.get(model) or {}).get("ok"):
+            return
+        try:
+            seconds = try_out.worth(result, seconds, slow=try_out.on_the_processor(self.app, wish))
+        except Exception as err:  # noqa: BLE001 - never worth failing a finished job: the test says it later
+            self.app.log.info("could not tell whether %s worked: %s", model, err)
+            return
+        if seconds:
+            setup.worked(model, seconds)
+
+    def _select_worked(self, seconds: float) -> None:
+        """The same for a pick of the person's own."""
+        self.engine_works()
+        setup = self.setup
+        wish = setup.wish if isinstance(setup, Setup) and not self.app.settings.remote_fibo else None
+        for model in (m for m in PARTS["select"] if wish is not None and m in wish.models):
+            setup.worked(model, seconds)
 
     # status -------------------------------------------------------------------------
 
@@ -658,6 +889,195 @@ class Service:
                 raise RuntimeError("Finish the current job and keep or discard its results before selecting.")
             return self.selection.capture(key, show_mask=show_mask, read=read)
 
+    # the new Select, all off the Tk thread ------------------------------------------------
+
+    _light = None  # (the picture the objects were found in, its objects): for the light (``things``)
+    _reading = False  # that picture is being read in PhotoCraft now: a pick waits for it
+    read_took = 0.0  # s, the last read of a picture there
+    _pick_error: BaseException | None = None  # why the last select job failed (``_job``)
+
+    def pick(self, params: dict, *, wait: float = 10.0) -> Outcome:
+        """One pick, from the click to PhotoCraft's selection. ``params``: action, operation, picture; point or box or
+        query; lit and source. ``wait``: how long another read of PhotoCraft may take first. Raises what the job
+        raised, and Refused where it cannot be made as things are.
+
+        Its line (pick_queue.PickQueue) also gives ``stopped()``, True once Esc stopped it, and ``numbers``, the set in
+        which its job's number stands before anybody can see that job, so that no card takes it for another one."""
+        params = dict(params)
+        stopped, numbers = params.pop("stopped", lambda: False), params.pop("numbers", set())
+        picture, action = params.pop("picture", ()), params.get("action")
+        operation = params.get("operation", "replace")
+        self._my_turn(wait, stopped)
+        try:
+            if self.layers or self.busy():
+                raise Refused(RESULTS_FIRST if self.layers else RUNNING)
+            for again in range(3):
+                key, seen = self._can_pick(picture, action, operation)
+                try:
+                    key = self.selection.look(key, mask=action == "exact", seen=seen)
+                    if stopped():
+                        raise GenerationCancelled("stopped before the object was looked for")
+                    number = self.state.serial + 1
+                    numbers.add(number)
+                    try:
+                        self._start("select", {**params, "key": key, "whole": False, "_seen": self.selection.seen})
+                    finally:
+                        if self.state.serial != number:  # refused: the next job that has this number is another one
+                            numbers.discard(number)
+                    break
+                except ValueError as err:
+                    # The artist chose a layer or selected something in that very moment: look once more.
+                    if str(err) != STALE or again == 2:
+                        raise
+            job = self._thread
+        finally:
+            self._operation_lock.release()
+        job.join()
+        error, self._pick_error = self._pick_error, None
+        if error is not None:
+            raise error
+        return self.selection.outcome
+
+    @property
+    def reading(self) -> bool:
+        """Whether the picture is being read for the light now: with layers a copy of it is in front for a moment."""
+        return self._reading
+
+    def _my_turn(self, wait: float, stopped) -> None:
+        """Take the operation lock for a pick, once a Grow or a pick that was stopped is over. The first look at the
+        picture for the light may take as long as it does; anything else that reads PhotoCraft ``wait`` seconds."""
+        since = time.monotonic()
+        while True:
+            if self._operation_lock.acquire(timeout=0.05):
+                if not self.busy() or self.state.kind != "select":
+                    return
+                self._operation_lock.release()
+                time.sleep(0.05)
+            if stopped():
+                raise GenerationCancelled("stopped before its turn came")
+            if self._reading:
+                since = time.monotonic()
+            elif time.monotonic() - since > wait:
+                raise Busy(BUSY)
+
+    def _can_pick(self, picture, action, operation) -> tuple[str, tuple[int, dict]]:
+        """(the key of the picture in front, its tab and document), where this pick can be made in it now; else
+        Refused."""
+        ui = self.client.call("ui.inspect")
+        front, doc = (ui.get("session") or {}).get("active"), ui.get("document") or {}
+        if not doc:
+            raise Refused(NO_PICTURE)
+        if ui.get("dialogs"):
+            raise Refused(DIALOG_FIRST)
+        if facts_of(ui)["quickMask"]:
+            raise Refused(quick_mask.WORDS)
+        if picture and self._name_of(ui) != picture:
+            raise Refused(OTHER_PICTURE)
+        if not doc.get("hasSelection"):
+            if action == "exact":
+                raise Refused(DRAW_FIRST)
+            if operation in NOTHING_TO and action != "parts":
+                raise Refused(NOTHING_TO[operation])
+        return key_for(front, doc), (front, doc)
+
+    @staticmethod
+    def _name_of(ui):
+        """The picture_key of the picture in front, as the watcher's snapshot gives it (menu.DocInfo): the line of picks
+        and the light take it from there."""
+        return picture_key({"document": {**ui["document"], "path": tab_file(ui),
+                                         "index": (ui.get("session") or {}).get("active")}})
+
+    def things(self, cancel) -> tuple[object, list[Cut]]:
+        """(the source picture, its objects), for the light. EngineNotRunning where no engine runs: none is started for
+        it, and nothing is read. What was found in a picture is remembered as long as that one is."""
+        light, _read = self.glance(cancel)
+        if light is not None:
+            return light
+        app, model = self.app_for("select"), self.selection.model
+        model.ready(app, cancel)
+        self.hands_on = time.monotonic()  # somebody points at the picture, and waits for it to light up
+        if self.tester is not None:
+            self.tester.give_way()
+        source, picture = self._picture(cancel, read=True)
+        light = self._light
+        if light is None or light[0] is not source:
+            self._light = None  # so that two large pictures are not kept for longer than needed
+            light = self._light = Light((source, model.objects(app, source, cancel)))
+            light.picture = picture
+        return light
+
+    def _light_up(self) -> None:
+        """What a pick has just found where nothing lit up lights up from now on: the model's list of a picture's objects
+        leaves some out, and those it was asked for one by one are as sure as the others. The next click on it is at once."""
+        from PIL import Image
+
+        from .wevisone import model_frame
+
+        light, told = self._light, self.selection.outcome
+        found = told.matte if told is not None else None
+        if light is None or found is None or light[0] is not self.selection.source:
+            return
+        cuts = light[1]
+        if cuts and found.size != cuts[0].size:
+            found = found.resize(cuts[0].size, Image.Resampling.BILINEAR)
+        cut = Cut(found if cuts else model_frame(found))
+        if cut.getextrema()[1] and not any(alike(cut, one) for one in cuts):
+            cuts.append(cut)  # the list that is kept for this picture too (WeVisOne.objects)
+
+    def glance(self, cancel) -> tuple[tuple[object, list[Cut]] | None, bool]:
+        """What is known of the picture in front without reading it: (what ``things`` gives for it, or None; whether it
+        has been read)."""
+        (source, _picture), light = self._picture(cancel, read=False), self._light
+        return light if light is not None and source is light[0] else None, source is not None
+
+    def _picture(self, cancel, *, read: bool) -> tuple[object, tuple | None]:
+        """(the picture in front as Select reads it, its picture_key), under the operation lock and never beside a job.
+        With ``read`` False the first is None where it would have to be read first."""
+        while True:
+            if self._operation_lock.acquire(timeout=0.05):
+                if not self.busy():
+                    break
+                self._operation_lock.release()
+                time.sleep(0.05)
+            if cancel():
+                raise GenerationCancelled("the light is not wanted any more")
+        try:
+            self._reading, before, since = read, self.selection.source, time.monotonic()
+            ui = self.client.call("ui.inspect")
+            front, doc = (ui.get("session") or {}).get("active"), ui.get("document") or {}
+            if not doc:
+                raise ValueError(NO_PICTURE)
+            picture = self._name_of(ui)
+            try:
+                self.selection.look(key_for(front, doc), read=read)
+            except ValueError as err:
+                if read or str(err) != STALE:
+                    raise
+                return None, picture
+            if self.selection.source is not before:
+                self.read_took = time.monotonic() - since
+            return self.selection.source, picture
+        finally:
+            self._reading = False
+            self._operation_lock.release()
+
+    def parts(self, outcome: Outcome, cancel) -> Parts | None:
+        """What hangs on the object just picked, or None. It is asked of an engine that runs already, for twenty seconds
+        at most (whole.SECONDS), and nothing is read in PhotoCraft."""
+        from PIL import ImageChops
+
+        from .wevisone import SURE
+
+        matte, source = outcome.matte, self.selection.source
+        if matte is None or source is None or source.size != matte.size:
+            return None
+        try:
+            whole = self.selection.model.whole(self.app_for("select"), source, matte, outcome.words, cancel)
+        except GenerationCancelled:
+            return None
+        extra = ImageChops.subtract(whole, matte)
+        return Parts(Cut(extra), Cut(whole)) if extra.getextrema()[1] >= SURE else None
+
     # jobs -------------------------------------------------------------------------------
 
     def busy(self) -> bool:
@@ -699,6 +1119,16 @@ class Service:
             return discover(tuple(self.routes.sources.values()))
         finally:
             self._discovery_lock.release()
+
+    def remove_server(self, source_id):
+        if not self._operation_lock.acquire(blocking=False):
+            raise RuntimeError("Roodini is reading the canvas or checking a computer. Try again in a moment.")
+        try:
+            if self.busy():
+                raise RuntimeError("Wait for the current job to finish before removing a computer.")
+            return self.routes.remove_server(source_id).label
+        finally:
+            self._operation_lock.release()
 
     def _hold(self, wait: float) -> None:
         """Take the operation lock for a check: at once, or within ``wait`` seconds (a canvas read ends meanwhile)."""
@@ -768,7 +1198,7 @@ class Service:
             link = engine_link.for_app(app)
             self._connecting = link.label if link is not None else ""
             started = link.begin_attempt() if link is not None else 0.0
-            health = None
+            health, answers = None, False
             try:
                 if mode_for(mode) == "select":
                     from roodini.backend import HealthStatus
@@ -777,6 +1207,7 @@ class Service:
 
                     try:
                         client = self.selection.model._client(app, lambda *_: None, lambda: False)
+                        answers = True  # ComfyUI does, also where only Select's model is missing
                         health = HealthStatus(True, f"WeVisOne-VL is available: {encoder(client)}")
                     except Exception as err:
                         health = HealthStatus(False, str(err))
@@ -786,6 +1217,8 @@ class Service:
             finally:
                 if link is not None:
                     link.end_attempt(started, bool(getattr(health, "ok", False)))
+                elif (answers or getattr(health, "ok", False)) and getattr(app, "selection_helper", False) is not True:
+                    self.engine = "ready"  # Roodini's own engine answers now: an earlier start that failed is over
         finally:
             self._switching = False
             self._connecting = ""
@@ -853,16 +1286,24 @@ class Service:
                 raise RuntimeError("Describe the desired edit or selected content.")
         _check_scope(params)
         if self.busy():
-            raise RuntimeError("A job is already running.")
-        if self._dialog_open():  # no job, and no helper tab, while PhotoCraft refuses commands
+            raise RuntimeError(RUNNING)
+        seen = params.pop("_seen", None)  # a pick has just looked, and refused what is refused here (_can_pick)
+        if seen is None and self._dialog_open():  # no job, and no helper tab, while PhotoCraft refuses commands
             raise RuntimeError(DIALOG_FIRST)
+        # In Quick Mask PhotoCraft tells of no selection and throws one away that is loaded. An Edit of the whole
+        # picture and Expand need none.
+        margins = getattr(params.get("_canvas_request"), "margins", None)
+        needs = kind == "select" or (kind == "fill" and params.get("wholePicture") is not True and not margins)
+        if seen is None and needs and self._quick_mask():
+            raise ValueError(quick_mask.WORDS)
         self._sweep()
         if kind == "select":
             if self.layers:
-                raise RuntimeError("Keep or discard the results before changing the selection.")
-            self.selection.validate(params)
+                raise RuntimeError(RESULTS_FIRST)
+            self.selection.validate(params, *([seen] if seen else []))
             params = {
-                k: params[k] for k in ("action", "key", "pixels", "query", "point", "box", "operation", "whole") if k in params
+                k: params[k] for k in ("action", "key", "pixels", "query", "point", "box", "operation", "whole", "lit",
+                                       "source") if k in params
             }
         if removing and "adviceKey" in params:
             key = params["adviceKey"]
@@ -894,12 +1335,13 @@ class Service:
         else:
             cloud_jobs.check_whole(self, kind, params, manual=False)  # Edit's whole picture: Automatic's cloud only
         local_removal = removing and params.get("removal") == TEXTURE_REMOVAL
-        if not manual and not local_removal and not (kind == "select" and params.get("action") == "grow"):
+        needs_engine = kind != "select" or (params.get("action") != "grow" and lit_in(self.selection, params) is None)
+        if not manual and not local_removal and needs_engine:
             # A computer that has just failed to answer gets no job: say why at once instead of waiting on it.
             link = engine_link.for_app(app)
             if (link is not None and link.state() == engine_link.NOT_ANSWERING
                     and link.failed_lately(REFUSE_WITHIN)):
-                raise RuntimeError(link.sentence(engine_link.NOT_ANSWERING))
+                raise outcome.Said(link.sentence(engine_link.NOT_ANSWERING), actions=("computer", "again"))
         if removing and (local_removal or app.settings.remote_fibo):
             params.pop("generation_settings", None)
         if removing and not 1 <= int(params.get("variations", 1)) <= 5:
@@ -941,14 +1383,21 @@ class Service:
             self.state.ready, self.state.held, self.state.held_count, self.state.held_name = False, "", 0, ""
             # A new run: its line starts empty, and the tool card's line of the last run goes (canvas_say).
             self.state.serial = getattr(self.state, "serial", 0) + 1
-            self.state.tool = tool
+            self.state.tool, self.state.ended = tool, ""
             self.state.detail, self.state.actions, self.state.notes, self.state.document = "", [], [], ""
+            self.state.left = self.state.told = ""
             count = params.get("variations", 1)
             self.state.batch = count if kind == generate.KIND and type(count) is int else 1
             self.state.clear_preview_locked()
         self._job_app = app  # immutable destination for this job, including any cancellation
-        self._thread = threading.Thread(target=self._job, args=(kind, params), name="roodini-job", daemon=True)
-        self._thread.start()
+        self._run(kind, params)
+
+    def _run(self, kind: str, params: dict[str, Any]) -> None:
+        with self._beginning:
+            self._thread = threading.Thread(target=self._job, args=(kind, params), name="roodini-job", daemon=True)
+            self._thread.start()
+        if self.tester is not None:
+            self.tester.give_way()  # after ``busy`` says so: a test that begins right now sees it
 
     def cancel(self) -> None:
         """Stop the running job without ever waiting on its computer: the flag at once, and the computer is told in
@@ -1033,12 +1482,16 @@ class Service:
         image = None
         made = None  # a new picture the results opened in (_as_new_picture)
         layers = previous = None  # read by the held Discard below (_set_aside) once the results were finished
-        let_go = self._held_bytes((getattr(self, "_aside", None) or {}).get("layers") or [])
-        self._aside = None  # the next run: results Discard or Keep took out can no longer be brought back
-        self._made_left = None  # a run clears the tool's line that said Generate's new picture stays open
-        with self.state.lock:
-            self.state.made_stays = False
-        if kind != "select":
+        base = canvas = new_frame = None  # the History before the job, an Expand's canvas before it, and its frame
+        delivered = False  # the results are in the picture: from then on nothing is taken back (_take_back)
+        if kind == "select":
+            self._pick_error = None
+        else:  # a pick is no run: what those before it left can still be brought back after it
+            let_go = self._held_bytes((getattr(self, "_aside", None) or {}).get("layers") or [])
+            self._aside = None  # the next run: results Discard or Keep took out can no longer be brought back
+            self._made_left = None  # a run clears the tool's line that said Generate's new picture stays open
+            with self.state.lock:
+                self.state.made_stays = False
             let_go += self._held_bytes((getattr(self, "_last_batch", None) or {}).get("layers") or [])
             self._last_batch = None  # a run in PhotoCraft: Redo of results an Undo took away no longer brings them back
             self._undone_parts = []  # nor + More's results an Undo took off the card
@@ -1047,7 +1500,7 @@ class Service:
         use_document = not new_image and (kind != "txt2img" or p.get("target") == "layer")
         warming = (
             app is self.app
-            and kind != "select"
+            and (kind != "select" or self.renewing)  # a pick waits for a start by itself, but it could meet an engine that stops
             and not manual
             and not self.state.local_removal
             and self._warm is not None
@@ -1087,8 +1540,15 @@ class Service:
                     with self.state.lock:
                         self.state.fraction, self.state.text = fraction, line
 
+                lit = lit_in(self.selection, p)
+                asks = app is self.app and p.get("action") != "grow" and lit is None  # the engine, now
+                began = time.monotonic()
                 message = self.selection.run(app, p, progress, lambda: self.state.cancel_requested,
                                              self._before_select_commit)
+                if asks:
+                    self._select_worked(time.monotonic() - began)
+                if lit is None and p.get("action") in ("click", "box"):
+                    self._light_up()
                 with self.state.lock:
                     self.state.state, self.state.fraction = "done", 1.0
                     self.state.text = self.state.message = message
@@ -1156,6 +1616,8 @@ class Service:
                 if (image.index, image.name) != (self.image.index, self.image.name):
                     raise RuntimeError("Keep or discard the results before generating on another picture.")
                 image.excluded_layers = tuple(layer.id for layer in previous if layer.id is not None)
+                if "selection" in self._batch_of():  # whatever is selected now, or nothing
+                    image.chosen, image.given = self._batch["selection"], True
             if image is not None and kind in ("fill", "expand", generate.KIND):
                 # "This layer and what is below it": fixed here, before any engine time. + More goes on with the first
                 # run's layer (the same place, so its results stack above the earlier ones); the panel's is ignored.
@@ -1163,10 +1625,11 @@ class Service:
                     image.place = getattr(self.image, "place", None)
                 elif p.get("scope") == layer_scope.LAYER and hasattr(self.bridge, "layer_place"):
                     image.place = self.bridge.layer_place(image, p.get("layer"), p.get("layerName"))
-            base: list[str] | None = None
             if image is not None:
                 self.bridge.track(image)
                 base = self.bridge.history(image)
+                if (kind == "expand" or expanding) and not previous:
+                    canvas = self._canvas_now(image)
             # What the job found, compared once its results are ready (_place): nothing stops it on the way, so a
             # layer click, a new selection or another tab in front never costs finished work. An expand is left out:
             # it changes the canvas itself, round by round.
@@ -1174,13 +1637,15 @@ class Service:
             start = self._picture_now(image, revision, base) if revision is not None else None
             if p.get("adviceKey") and live_selection_key(self.client) != p["adviceKey"]:
                 raise RuntimeError("The selection changed before removal started. Review the updated suggestion.")
-            if previous and not self._batch_intact(base, revision):
+            if previous and not self._same_picture(base):
                 raise RuntimeError(PICTURE_CHANGED)
+            # Something done since that is no change of the picture (a Deselect, a click on another layer) stays the
+            # artist's: Keep and Discard then work by layer instead of taking the batch's steps back.
+            intact = bool(previous) and self._batch_intact(base, revision)
             seed = int(p.get("seed", -1))
             variations = int(p.get("variations", 1))
             model = str(p.get("model") or "active")
             expanded = None
-            new_frame = None
             if expanding:
                 draft = canvas_work.render(self, image, app, p, seed, variations, model, request, frame=frame,
                                            first=len(previous))
@@ -1229,6 +1694,7 @@ class Service:
                     self.state.removal_summary = _joined([layer.label for layer in layers])
             elif kind == "fill" and p.get("remove"):
                 layers = self._remove(image, p, seed, variations, more=more)
+                self._better_part(image, app, layers)
                 if p.get("removal") == AUTO_REMOVAL and not getattr(self, "_removal_older", ""):
                     with self.state.lock:
                         self.state.removal_summary = _joined([layer.label for layer in layers])
@@ -1254,18 +1720,7 @@ class Service:
                 with self.state.lock:
                     self.state.removal_summary = _joined([layer.label for layer in layers])
             elif kind == "fill":
-                references = p.get("_reference_images", ())
-                layers = app.generative_fill(
-                    image,
-                    str(p.get("prompt", "")),
-                    str(p.get("negative", "")),
-                    variations,
-                    None if app.settings.remote_fibo and p.get("strength") is None else float(p.get("strength", 1.0)),
-                    seed,
-                    model,
-                    remove=bool(p.get("remove")),
-                    **({"reference_images": references} if references else {}),
-                )
+                layers = self._edit_by_hand(image, app, p, seed, variations, model)
             elif kind == "expand":
                 layers = app.generative_expand(
                     image,
@@ -1295,9 +1750,8 @@ class Service:
             elif kind == generate.KIND:
                 references = p.get("_reference_images", ())
                 if model in ("active", generate.AUTO):
-                    shown = [e.id for e in app.installed_models(generate.CAPABILITY)
-                             if model_visible(app.settings, e.id, generate.KIND)
-                             and (not references or generate_reference_limit(e) >= len(references))]
+                    shown = [e.id for e in self._shown(app, generate.CAPABILITY, generate.KIND)
+                             if not references or generate_reference_limit(e) >= len(references)]
                     if references and not shown:
                         raise RuntimeError("No visible generator supports this many references. "
                                            "Remove a reference or show another model in Generate.")
@@ -1328,7 +1782,7 @@ class Service:
                 layers = []
             else:
                 raise RuntimeError(f"unknown job {kind}")
-            done_text = self.state.text or "Done"
+            done_text = getattr(self.state, "told", "") or self.state.text or "Done"
             if image is not None:
                 # From here the results are finished: Cancel and Esc no longer drop them (a Cancel pressed before is
                 # still honoured), and they go where the artist says (_deliver).
@@ -1338,16 +1792,17 @@ class Service:
                 image, base, previous, note, opened = self._deliver(
                     kind, image, draft, start, base, previous, layers, request.margins if draft is not None else None,
                     adding)
+                delivered = True
                 if image is not job_image:
                     made = image
                     if note:
                         done_text = note
                         self._notice(note)
                 if not opened:
-                    if layers and not previous and kind in ("fill", "expand"):
+                    if layers and not previous and kind in ("fill", "expand") and self._front is None:
                         # First, so that the History and revision Keep and + More compare already include it.
                         self._hide_outline(image)
-                    original_base = self._job_base if previous else []
+                    original_base = self._job_base if intact and previous else []
                     self._job_base, self._expected_history, self._collapsed = [], [], False
                     self._expected_revision = None
                     dropped = self._one_step(image, base)
@@ -1361,6 +1816,8 @@ class Service:
                         created(results, image, tuple(getattr(layer, "id", None) for layer in results))
                 if made is not None:
                     draft = None  # the results went into a picture of their own: no expand of the closed one
+                    self._front = None  # and that one is to be seen
+                self._front_again()
             reviewed = []
             if kind == generate.KIND and not previous:
                 # Generate's pictures go to the same results card as Edit's and Remove's (round 3 #26): the new layers
@@ -1386,6 +1843,10 @@ class Service:
             self.layers = previous + list(layers or [])
             self._suspect = 0
             if image is not None and self.layers:
+                if not previous:
+                    self._batch = self._made_from(job_image, p) if kind == "fill" and not expanding else {}
+                    if canvas is not None and made is None:
+                        self._batch["grown"] = self._grown(image, canvas, self.layers)
                 self._make_review(image, job_image, previous, made is not None and expanding)
             elif not self.layers:
                 self.review = None
@@ -1432,13 +1893,21 @@ class Service:
                     self.state.shown = 0
         except BaseException as err:  # noqa: BLE001 - reported on the page
             cancelled = isinstance(err, GenerationCancelled) or self.state.cancel_requested
+            # The setup's card then says why the engine did not start, and what helps: no lines of a log here.
+            looked_into = (isinstance(err, EngineDidNotStart) and app is self.app and not cancelled
+                           and self._setup_looks_into_it())
+            if kind == "select":
+                self._pick_error = outcome.Said(outcome.ENGINE_STOPS) if looked_into else err
             self.app.log.warning("job %s failed: %s\n%s", kind, err, traceback.format_exc())
             lost = not cancelled and not manual and not self.state.local_removal and self._engine_lost(app, err)
-            told = None
+            told, left, committing = None, "", self.state.committing
+            if kind == "expand" and not delivered:
+                left = self._take_back(image, base, canvas)
+                committing = committing and bool(left)  # taken back: nothing of it is in the picture any more
             if not cancelled:
                 try:
-                    told = outcome.explain(err, tool=getattr(self.state, "tool", ""), app=app,
-                                           committing=self.state.committing)
+                    told = (outcome.Told(outcome.ENGINE_STOPS) if looked_into else
+                            outcome.explain(err, tool=getattr(self.state, "tool", ""), app=app, committing=committing))
                     self.app.log.info("told %r", told.text)
                 except Exception:  # noqa: BLE001 - the words must never hide the failure itself
                     self.app.log.warning("could not explain the failure", exc_info=True)
@@ -1469,11 +1938,17 @@ class Service:
                     self.state.message = told.text
                 else:
                     self.state.message = describe_error(err)
-            if (isinstance(err, ResultsDiscarded) and kind == "fill" and draft is None and not previous
+                self.state.left = left
+                if left:  # none of the sentences above may say that nothing was changed
+                    self.state.message = outcome.but_left(self.state.message, left)
+            if looked_into and self.show_setup is not None and not getattr(self, "layers", None):  # not over results that wait
+                self.show_setup()
+            if (isinstance(err, ResultsDiscarded) and kind == "fill" and not previous
+                    and (draft is None or canvas is not None)  # an Expand's canvas, where it is known
                     and image is not None and isinstance(layers, list) and getattr(image, "landed", None) is None
                     and all(getattr(layer, "id", 0) is None for layer in layers)):
                 # Discard on the waiting card: results that never went in can be brought back, as an Add.
-                self._set_aside_held(image, layers, p)
+                self._set_aside_held(image, layers, p, draft=draft, canvas=canvas, frame=new_frame)
         finally:
             self._cloud_active = False
             self._ready_at = None
@@ -1483,6 +1958,7 @@ class Service:
             for picture in {id(p): p for p in (image, made) if p is not None}.values():
                 self.bridge.discard(picture)  # whatever did not reach the document is dropped
             self._sweep()  # helper tabs a refused close left open
+            self._front_again()  # after a job that stopped on the way in
             with self.state.lock:
                 self.state.finished = time.time()
                 self.state.committing = False
@@ -1606,6 +2082,23 @@ class Service:
             cause = cause.__cause__
         return not link.probe()
 
+    @staticmethod
+    def _shown(app, capability: str, mode: str) -> list:
+        """The models a job on ``app``'s computer may choose from, without the ones hidden in its tool. A list that is
+        empty because the computer could not be asked says nothing about its models: it is asked again, its tunnel
+        opened first, and one that does not answer ends the job (``_engine_lost``). It is never taken for a computer
+        without models, for which Automatic has the patch without AI."""
+        def shown() -> list:
+            return [e for e in app.installed_models(capability) if model_visible(app.settings, e.id, mode)]
+
+        found = shown()
+        error = getattr(getattr(app, "remote_models", None), "error", "")
+        if not found and isinstance(error, str) and error and app.settings.remote_fibo:
+            app.server.ensure_running()
+            app.refresh_remote_models(force=True)
+            found = shown()
+        return found
+
     def _begin_commit(self) -> None:
         """Atomically accept a late cancel or enter the indivisible history commit."""
         with self.state.lock:
@@ -1637,6 +2130,13 @@ class Service:
         try:
             return self.bridge.dialog_open() is True
         except Exception:  # noqa: BLE001 - not proof of a dialog
+            return False
+
+    def _quick_mask(self) -> bool:
+        """Whether the picture in front is in Quick Mask now. A PhotoCraft that does not say: no."""
+        try:
+            return facts_of(self.client.call("ui.inspect"))["quickMask"] is True
+        except Exception:  # noqa: BLE001 - not proof of one
             return False
 
     def _sweep(self) -> None:
@@ -1692,6 +2192,63 @@ class Service:
             with self.state.lock:
                 self.state.text = before
 
+    def _elsewhere(self, image: PCImage) -> bool:
+        """Whether the artist is in another picture than ``image``. One that is closed, or cannot be told from another,
+        and a read that failed count as no: what comes next finds that out."""
+        if getattr(type(getattr(self, "bridge", None)), "in_front", None) is None:
+            return False
+        try:
+            return self.bridge.in_front(image) is False
+        except (BridgeError, ControlError):
+            return False
+
+    def _wait_while_elsewhere(self, image: PCImage, n: int) -> bool:
+        """The artist has gone on in another picture. Adding the results would pull them out of it, with whatever they
+        draw there: they wait until the artist is back in the job's picture, or presses Add. Discard drops them. Whether
+        Add was pressed: that is a wish to see them, so their picture stays in front."""
+        return self._elsewhere(image) and self._hold_while(
+            "elsewhere", n, str(getattr(image, "name", "") or ""), lambda: self._elsewhere(image), 0.2)
+
+    def _wait_while_drawing(self, n: int) -> None:
+        """Not while the artist draws (HAND_PAUSE), in whichever picture."""
+        down = getattr(self, "hand_down", None)
+        if down is None:
+            return
+        pause = HAND_PAUSE if time.time() - self.state.started >= SHORT_RUN else 0.0
+        since = time.monotonic()
+        while down() is not True:
+            if time.monotonic() - since >= pause:
+                return
+            time.sleep(0.02)
+        last = [time.monotonic()]
+
+        def draws():
+            if down() is True:
+                last[0] = time.monotonic()
+            return time.monotonic() - last[0] < HAND_RESTS
+
+        with self.state.lock:
+            name = self.state.held_name
+        self._hold_while("drawing", n, name, draws, 0.02)
+
+    def _hold_while(self, reason: str, n: int, name: str, still, every: float) -> bool:
+        """Hold the finished results as long as ``still()``, or until the artist presses Add (True); Discard drops
+        them."""
+        with self.state.lock:
+            before = self.state.text
+        event = self._hold_results(reason, n, name, CHOICES[reason], QUESTIONS[reason](n))
+        try:
+            while still():
+                if event.wait(every):
+                    if self._choice == "discard":
+                        raise ResultsDiscarded(f"discarded while they waited ({reason})")
+                    return True
+            return False
+        finally:
+            self._release()
+            with self.state.lock:
+                self.state.text = before
+
     def _dialog_gate(self) -> None:
         """``PhotoCraftBridge.before_helpers``: in the job's own thread, wait while a dialog is open before a helper tab
         is opened, so none is left that PhotoCraft will not close. Other threads (the cards' previews) go on."""
@@ -1707,13 +2264,32 @@ class Service:
         open in a picture of their own. They are finished: wait while a dialog is open, then go in."""
         self._mark_ready()
         self._wait_while_dialog(READY_WAIT(getattr(self, "_ready_n", 1)))
+        self._wait_while_drawing(getattr(self, "_ready_n", 1))
         self._begin_commit()
 
     def _before_select_commit(self) -> None:
-        """Select's commit (``Selection.run``): the pick is ready; wait while a dialog is open, then load it."""
+        """Select's commit (``Selection.run``): the pick is ready; wait while a dialog is open, then load it. Nor does
+        it go in while the artist transforms something: PhotoCraft would drop that."""
         self._mark_ready()
         self._wait_while_dialog(SELECTION_WAIT)
+        while getattr(getattr(self, "lent", None), "transforming", ""):
+            time.sleep(0.1)
+        self._wait_for_the_lasso()
         self._begin_commit()
+
+    def _wait_for_the_lasso(self) -> None:
+        """A pick shows a helper tab for a moment: a lasso, a marquee or a stroke under way then would be gone. So it
+        waits until that is done, and what was selected with it stands (``selection.newer``). While Pick is on nothing
+        is drawn in PhotoCraft."""
+        down, since = getattr(self, "hand_down", None), time.monotonic()
+        if down is None or getattr(getattr(self, "lent", None), "use", "") == "pick":
+            return
+        drawn = False
+        while down() is True and time.monotonic() - since < PICK_LIMIT:
+            drawn = True
+            time.sleep(0.02)
+        if drawn:
+            time.sleep(LASSO_ENDS)
 
     def _ask(self, reason: str, n: int, name: str, choices: tuple | None = None) -> str:
         """Hold the finished results and ask the artist (``QUESTIONS``) until ``decide`` answers. The job's thread
@@ -1785,7 +2361,7 @@ class Service:
             except ControlError:
                 return ""
             added = history_steps(start.get("history") or [], now.get("history") or [])
-        if added is None or any(step not in BENIGN_STEPS for step in added):
+        if added is None or not selection_only(added, now, BENIGN_STEPS):
             return "changed"
         if added or now.get("active") != start.get("active"):
             return ""
@@ -1816,6 +2392,8 @@ class Service:
             self.state.held_count, self.state.held_name = n, str(getattr(image, "name", "") or "")
         generated = kind in (generate.KIND, "txt2img")
         self._wait_while_dialog(READY_WAIT(n))
+        shows = self._wait_while_elsewhere(image, n)
+        self._wait_while_drawing(n)
         reason = self._what_changed(image, start)
         target, framed, renamed = image, False, False
         while True:
@@ -1860,7 +2438,7 @@ class Service:
                 count = len(getattr(target, "layers", ()))
                 transfer(f"Adding {count} layers to PhotoCraft…" if count > 1 else "Adding layer to PhotoCraft…")
             try:
-                self._commit_when_free(target, draft, margins, n)
+                self._commit_when_free(target, draft, margins, n, shows=shows)
             except (PictureGone, PicturesAlike) as err:
                 if target is not image:
                     raise
@@ -1874,15 +2452,22 @@ class Service:
                 transfer("Finishing in PhotoCraft…")
             return target, base, previous, "", False
 
-    def _commit_when_free(self, target, draft, margins, n: int) -> None:
+    def _commit_when_free(self, target, draft, margins, n: int, *, shows: bool = False) -> None:
         """The results into ``target`` (``draft``: an Expand's frame), waiting while PhotoCraft shows a dialog and
         trying again a few times when it refuses the copy because of one it does not list. A try again never copies a
         result twice: results stay pending until they are in, and a copy refused afterwards only takes the ids
         (``PCImage.landed``). Raises _NotTaken when PhotoCraft still did not take them."""
         from . import canvas_work
 
+        if self._front is None and not shows:  # the artist may be in another picture by now: it comes back (_front_again)
+            self._front = self._in_front_of(target)
         for attempt in range(COMMIT_TRIES):
-            self._wait_while_dialog(READY_WAIT(n))
+            try:
+                self._wait_while_dialog(READY_WAIT(n))
+            except ResultsDiscarded:
+                if getattr(draft, "framed", False):
+                    raise RuntimeError(FRAME_LEFT) from None  # the canvas has grown: not "nothing was changed"
+                raise
             self._sweep()
             try:
                 if draft is not None:
@@ -1893,6 +2478,8 @@ class Service:
             except (PictureGone, PicturesAlike):
                 raise
             except canvas_work.FrameNotFinished as err:
+                if isinstance(err.__cause__, ResultsDiscarded):  # pressed while a helper tab waited (_dialog_gate)
+                    raise RuntimeError(FRAME_LEFT) from None
                 if not PhotoCraftBridge.modal(err.__cause__) or attempt == COMMIT_TRIES - 1:
                     raise _NotTaken(str(err), framed=True) from err
             except (ControlError, BridgeError) as err:
@@ -1900,6 +2487,17 @@ class Service:
                     self.app.log.warning("PhotoCraft did not take the results: %s", err)
                     raise _NotTaken(str(err), framed=bool(getattr(draft, "framed", False))) from err
             time.sleep(0.5)
+
+    def _in_front_of(self, image: PCImage | None) -> dict | None:
+        """The other picture in front of ``image`` (``PhotoCraftBridge.behind``), None for a bridge without the look."""
+        look = getattr(type(self.bridge), "behind", None)
+        return self.bridge.behind(image) if look is not None and image is not None else None
+
+    def _front_again(self) -> None:
+        """The results are in: the picture the artist went on working in comes to the front again."""
+        front, self._front = self._front, None
+        if front is not None:
+            self.bridge.put_back(front)
 
     @staticmethod
     def _can_open(source) -> bool:
@@ -1955,6 +2553,36 @@ class Service:
     # two-pass "LaMa + a generation model", which LaMa at full resolution replaced.
     OLD_REMOVALS = {"lama": "lama-big", "mat": "mat-places512"}
 
+    def _better_part(self, image: PCImage, app: App, layers: list) -> None:
+        """Once, under what LaMa alone made of a person or another large thing: one more part of the setup does better. For an artist
+        who came before the setup, with a graphics card that can use it; whoever has used the setup sees it there."""
+        try:
+            lama = {removal_plan.SHORT[model] for model in PARTS["small"]}
+            if not layers or any(layer.label not in lama for layer in layers) or not self._could_do_better(app):
+                return
+            mask, installed = image._snapshot[2], {*PARTS["small"], *(e.id for e in app.installed_models("remove"))}
+            share = sum(level * n for level, n in enumerate(mask.histogram())) / 255 / (mask.width * mask.height)
+            with self.state.lock:
+                first = not any(level in ("fail", "warn") for _text, level in self.state.notes)  # one of those is read first
+            if first and not removal_plan.rated(share, installed) and self.setup.once("better"):
+                self._noted(setup_words.BETTER[0].format(size=self.setup.size("people")), "done")
+                with self.state.lock:  # before what was removed too: only the first line of a card shows its button
+                    self.state.notes.insert(0, self.state.notes.pop())
+        except Exception as err:  # noqa: BLE001 - a note is never worth failing a finished removal
+            self.app.log.info("could not tell whether one more part does better: %s", err)
+
+    def _could_do_better(self, app: App) -> bool:
+        """The part for people and large things suits this computer, is not here, and nobody has decided about it yet."""
+        setup, hw = self.setup, self.hardware
+        if (app is not self.app or hw is None or not isinstance(setup, Setup) or not setup.offered or (setup.wish is not None and setup.wish.made)
+                or any(e.id in PARTS["people"] for e in app.installed_models("remove"))):
+            return False
+        facts = setup_plan.Facts(vendor=hw.gpu_vendor, card=hw.gpu_name or "", vram=hw.vram_gb, ram=hw.ram_gb)
+        build = "cpu" if "--cpu" in (app.settings.extra_server_args or "").split() else setup_plan.THEIRS  # an engine is there, whichever it is
+        part = next((m for m in setup_plan.models_for(facts, build, app.catalog)[0] if PART_OF[m] == "people"), "")
+        size, room = next((e.total_size for e in app.catalog if e.id == part), 0), hw.disk_free_bytes
+        return bool(part) and (room is None or room >= size + setup_plan.KEEP_WINDOWS)
+
     def _remove(self, image: PCImage, p: dict[str, Any], seed: int, variations: int, *,
                 more: bool | None = None) -> list:
         """Stage texture or model-based removal through the usual variation and commit path. ``more``: results were
@@ -1995,7 +2623,9 @@ class Service:
             layers = self._remove_with(image, app, how, seed, variations)
         # Both when the look-up was skipped and the rim step still took the object's edge: the rim's words then say
         # only what it took (RIM_ONLY_WORDS), and the shadow the look-up would have found stays.
-        if self._cast_missed:
+        # The setup is about this computer alone; the first removal is led wherever it is made.
+        beginner = not manual and getattr(self, "beginner", False) and (app is self.app or self._on_the_sample(image))
+        if self._cast_missed and not beginner:
             # Grey when the computer cannot run Select at all: every removal says so, as one quiet line.
             self._noted(cast.missed(self._cast_missed, self._cast_computer),
                         "info" if self._cast_missed == "model" else "warn")
@@ -2005,6 +2635,8 @@ class Service:
             # Asked, and nothing taken along: the shadow, if there is one, stays. Already selected or most of the
             # picture: nothing to say.
             self._noted(cast.NOT_FOUND, "warn")
+        if beginner:
+            self._first_notes(image, how, app)
         return layers
 
     def _take_cast_along(self, image: PCImage, app, how: str) -> None:
@@ -2151,8 +2783,12 @@ class Service:
             if how.startswith("refine:") or how == "default":
                 how = "active"
             how = self.OLD_REMOVALS.get(how, how)
-            with _choices(app, **removal_plan.SETTINGS):
-                layers = app.generative_fill(image, "", "", variations, 1.0, seed, how, remove=True, as_picked=how != "active")
+            label = removal_plan.SHORT.get(how) or self._method_name(app, how) or how
+            seen = sum(getattr(layer, "label", "") == label for layer in getattr(self, "layers", None) or ())
+            # + More with a method that has no chance in it (LaMa) goes on from there: it had the same picture again.
+            with _choices(app, **({"views_seen": seen} if seen else {})):  # noqa: SIM117
+                with _choices(app, **removal_plan.SETTINGS):
+                    layers = app.generative_fill(image, "", "", variations, 1.0, seed, how, remove=True, as_picked=how != "active")
             for index, layer in enumerate(layers):
                 layer.name = "Object Removal" if len(layers) == 1 else f"Object Removal ({index + 1})"
             if image.pending_group:
@@ -2197,7 +2833,7 @@ class Service:
         area = sum(level * count for level, count in enumerate(selection.histogram())) / 255
         share = area / (selection.width * selection.height)
         self._removal_share = round(share, 5)
-        names = {e.id: e.name for e in app.installed_models("remove") if model_visible(app.settings, e.id, "remove")}
+        names = {e.id: e.name for e in self._shown(app, "remove", "remove")}
         available = set(names)
         plan = removal_plan.steps(share, available, variations)
         told = removal_plan.size_notice(share, available)   # fewer repairs than a selection of another size gets
@@ -2212,17 +2848,19 @@ class Service:
                     f"{vocabulary.result(removal_plan.short_label(how, names.get(how, '')))}")
             if not plan:
                 layers = self._remove_with(image, app, how, seed, variations)
-                self._notice(told + ".")
+                if app is not self.app or not self.beginner:
+                    self._notice(told + ".")
                 return layers
             # An extra method is installed for a selection this size: its repair is shown beside that method's, and
             # one that kept the guide's grey is dropped as anywhere else, with the older method's repair still there.
             beside = " and ".join(removal_plan.short_label(method, names.get(method, "")) for method, _count in plan)
-            told += f", with {beside} beside it."
+            told = "" if app is self.app and self.beginner else f"{told}, with {beside} beside it."
             plan = [(how, variations), *plan]
             wanted = sum(count for _method, count in plan)
         discarded: list[PCLayer] = []   # repairs that kept the guide's grey: never shown, not even as a last resort
-        # What the progress line counts: no more repairs than the methods installed for this size can make.
-        planned = min(wanted, sum(count for _method, count in plan))
+        # What the progress line counts, and the Remove bar said before: no more repairs than the methods installed for
+        # this size can make.
+        planned = removal_plan.planned(share, available, variations)
         kept: list[PCLayer] = []
         kept_methods: list[str] = []
         doubtful: list[PCLayer] = []
@@ -2283,8 +2921,13 @@ class Service:
             except Exception as err:  # the next method still gets its turn
                 if self._using_finished():
                     break
-                if self.state.cancel_requested or self._engine_lost(app, err):
-                    raise  # a computer that stopped answering stops the job: no Local-only hand-back
+                if self.state.cancel_requested:
+                    raise
+                if self._engine_lost(app, err):
+                    if not kept:
+                        raise  # a computer that stopped answering stops the job: no Local-only hand-back
+                    notes.append(LOST_LATER(app.source_label(), len(kept), planned))
+                    break  # what it had finished is here already
                 staged = []
                 failures.append(err)
                 app.log.info("auto remove: %s failed: %s", label, err)
@@ -2417,9 +3060,10 @@ class Service:
         with self.state.lock:
             self.state.stage_word = "Part" if total > variations else "Result"
 
-        def paint(todo: list, canvas, fresh: bool, settings: dict, number: int) -> tuple:
+        def paint(todo: list, canvas, fresh: bool, settings: dict, number: int, draft=None) -> tuple:
             """Paint the parts ``todo`` in order for result ``number``, each carrying on from the canvas with the
-            parts before it (``fresh``: ``canvas`` is the document as it is, so the first part reads the document).
+            parts before it (``fresh``: ``canvas`` is the document as it is, so the first part reads the document;
+            ``draft``: the canvas they are redrawn from, ``outpaint.ground``).
             The canvas with the parts on it, and each part's selection with its result."""
             nonlocal done
             made = []
@@ -2430,7 +3074,8 @@ class Service:
                 with self.state.lock:
                     self.state.stage = (done, total)
                 chosen = outpaint.mask(found.size, part)
-                image.widened, image.painted = chosen, None if fresh and not made else canvas
+                under = canvas if draft is None else outpaint.ground(canvas, draft, chosen, made, part.context)
+                image.widened, image.painted = chosen, None if fresh and not made else under
                 with _choices(app, **settings, context_rect=part.context):
                     # A negative seed is the panel's "random": each result then draws its own.
                     staged = app.generative_fill(image, words, negative, 1, strength,
@@ -2456,7 +3101,7 @@ class Service:
                             view = outpaint.CLOSE
                             self.app.log.info("outpaint: the draft of result %d left a band empty; the close view instead", number + 1)
                         else:
-                            _, made = paint(parts, drafted, False, outpaint.REDRAW, number)
+                            _, made = paint(parts, drafted, False, outpaint.REDRAW, number, drafted)
                     if made is None:
                         _, made = paint(parts, visible, True, outpaint.SETTINGS, number)
                 except (GenerationCancelled, NothingSelected):
@@ -2501,6 +3146,51 @@ class Service:
             self.state.stage = (0, 1)
         return kept
 
+    def _edit_by_hand(self, image: PCImage, app, p: dict[str, Any], seed: int, variations: int, model: str) -> list:
+        """An Edit with the model the artist picked, in the settings they saved, but for FIBO's mode where they ask for
+        a new object (``edit_plan.by_hand``). One that changed nothing says so: nobody should have to look for it."""
+        prompt, references = str(p.get("prompt", "")), p.get("_reference_images", ())
+        strength = None if app.settings.remote_fibo and p.get("strength") is None else float(p.get("strength", 1.0))
+        settings, percent = {}, 0.0
+        entry = next((e for e in app.installed_models("fill") if e.id == model), None)
+        if getattr(entry, "template", "") in SELECTION_EDIT_TEMPLATES and app.option("auto_feather"):
+            percent = float(app.option("auto_feather_percent"))  # these edits fade in over the selection's own rim...
+        if percent or model in edit_plan.FAMILIES["fibo"]:
+            _visible, chosen = self.bridge._snapshot(image)
+            if chosen is not None and percent and not edit_plan.drawn_box(chosen):
+                # ...so one that follows an object is grown first, as Automatic does: else the old look stays as a line
+                # round the object. A box is the place the artist gave: grown, it only covered 11 px more on each side.
+                image.widened = edit_plan.roomy(chosen, "look", percent)[0]
+            if chosen is not None and chosen.getbbox() is not None:
+                share = sum(level * count for level, count in enumerate(chosen.histogram())) / 255 / (
+                    chosen.width * chosen.height)
+                settings = edit_plan.by_hand(model, prompt, share, chosen, references)
+        with _choices(app, **settings):
+            layers = app.generative_fill(
+                image,
+                prompt,
+                str(p.get("negative", "")),
+                variations,
+                strength,
+                seed,
+                model,
+                remove=bool(p.get("remove")),
+                **({"reference_images": references} if references else {}),
+            )
+        read = getattr(image, "_snapshot", None)  # the picture and the selection as this job read them
+        if isinstance(read, tuple) and len(read) == 3 and read[2] is not None and strength in (None, 1.0):
+            from . import edit_check
+
+            try:
+                if edit_check.unchanged(read[1], read[2], layers):
+                    shown = {e.id: e.name for e in app.installed_models("fill") if model_visible(app.settings, e.id, "edit")}
+                    name = vocabulary.model(shown.get(model, ""), model, "fill").partition(" · ")[0] or "This model"
+                    other = "Automatic or another model" if edit_plan.offered(shown) else "other words or another model"
+                    self._noted(EDIT_UNCHANGED.format(name=name, other=other), "warn")
+            except Exception as err:  # noqa: BLE001 - a note is never worth failing a finished edit
+                app.log.info("could not tell whether the edit changed anything: %s", err)
+        return layers
+
     @reuse_inputs()
     def _edit_auto(self, image: PCImage, app, prompt: str, negative: str, strength, seed: int, variations: int,
                    *, local_alternative: bool = True) -> list:
@@ -2535,7 +3225,7 @@ class Service:
                     working = line
             except Exception as err:  # noqa: BLE001 - keep the exact artist mask on an uncertain line
                 app.log.info("auto edit: left text selection unchanged (%s)", err)
-        names = {e.id: e.name for e in app.installed_models("fill") if model_visible(app.settings, e.id, "edit")}
+        names = {e.id: e.name for e in self._shown(app, "fill", "edit")}
         plan = edit_plan.plan(prompt, work_share, set(names), working)
         if not plan:
             raise RuntimeError("None of Automatic's edit models is installed on this computer. Choose a Model and try "
@@ -2557,6 +3247,12 @@ class Service:
                 method = local_text if words else recolor
                 local = method.make_layer(visible, selection, prompt)
                 local_first = local is not None and bool(words and words[0])
+                if local_first and working is selection:
+                    # The old word was found in the ink: these are letters, whether or not the prompt says "word".
+                    line = word_line.space_for_letters(visible, selection, f'Change the word "{words[0]}" to "{words[1]}"')
+                    if line is not None:
+                        work_share = sum(i * n for i, n in enumerate(line.histogram())) / (255 * line.width * line.height)
+                        working = line
                 if local is not None and not words and variations == 1 and strength in (None, 1.0):
                     # The preview stays independent of all generated alternatives.
                     color_preview = recolor.prefer_first(prompt, local, selection)
@@ -2603,8 +3299,8 @@ class Service:
                 break
             label = step.label or edit_plan.short_label(step.model, names.get(step.model, ""))
             self._check_document()
-            with self.state.lock:
-                self.state.stage = (len(kept), wanted)
+            with self.state.lock:  # counted with the one made without AI, which is there already
+                self.state.stage = (len(kept) + (local is not None), wanted + (local is not None))
             try:
                 with _choices(app, **step.settings):
                     # A step may word the instruction for its model (Qwen told where a drawn box is) and run another seed.
@@ -2622,8 +3318,14 @@ class Service:
             except Exception as err:  # the next model still gets its turn
                 if self._using_finished():
                     break
-                if self.state.cancel_requested or self._engine_lost(app, err):
-                    raise  # a computer that stopped answering stops the job
+                if self.state.cancel_requested:
+                    raise
+                if self._engine_lost(app, err):
+                    if not kept:
+                        raise  # a computer that stopped answering stops the job
+                    failures.append(err)
+                    notes.append(LOST_LATER(app.source_label(), len(kept), wanted))
+                    break  # what it had finished is here already
                 staged = []
                 failures.append(err)
                 if position == 2 and order == [0, 2, 1] and ranks == [0, 2]:
@@ -2685,78 +3387,67 @@ class Service:
             self.state.stage = (0, 1)
         return kept
 
-    # ComfyUI ----------------------------------------------------------------------------
-
-    def comfy_preflight(self) -> dict[str, Any]:
-        """What a ComfyUI download would be (Windows): its size, where it goes, and the checks
-        (disk space, graphics card). ``blocked`` when it cannot run."""
-        from roodini import comfy_setup
-
-        install_dir = comfy_setup.default_install_dir()
-        manifest, pre = self.app.setup_preflight(install_dir)
-        chosen = manifest.chosen(pre.older_gpu, getattr(pre, "amd_build", False))
-        size = comfy_setup.download_notice(chosen)
-        return {
-            "folder": str(install_dir),
-            "size": size,
-            "url": chosen.archive_url,
-            "bytes": chosen.archive_size,
-            "blocked": pre.blocked,
-            "cpu": pre.needs_cpu_choice,
-            "older_gpu": pre.older_gpu,
-            "amd": bool(getattr(pre, "amd_build", False)),
-            "gpu": getattr(pre, "gpu", ""),
-            "text": pre.text(),
-        }
-
-    def setup_comfy(self) -> str:
-        self.app._require_local_management()
-        """Download and install ComfyUI's portable build (the version the GIMP plug-in
-        installs, checked against its SHA-256) as a background task. The supervisor saves the
-        folder in the settings when it is done (see ``setup_progress``)."""
-        from roodini import comfy_setup
-
-        pre = self.comfy_preflight()
-        if pre["blocked"]:
-            raise RuntimeError(pre["text"] or "ComfyUI cannot be installed here.")
-        self.setup_task = self.app.queue_comfy_setup(
-            comfy_setup.default_install_dir(), bool(pre["cpu"]), bool(pre["older_gpu"]), bool(pre["amd"])
-        )
-        return self.setup_task
+    # the setup, for the page in the browser (web.py) ------------------------------------------------------------------
 
     def setup_progress(self) -> dict[str, Any] | None:
-        """The ComfyUI download while it runs ({fraction, text}), its error when it failed, or
-        None. When it has finished, the new folder is taken into use here."""
-        from roodini import comfy_setup
+        """What the page says of the AI on this computer: the question, how far the setup is, or what is in its way, with the one
+        button that helps (``setup_comfy``). None: there is nothing to say. Without toolbars the page is the setup's own window."""
+        from roodini.config import comfy_layout
 
-        status = self.app.task_status()
-        current = status.get("current") or {}
-        if current.get("type") == "setup_comfy":
-            state = str(current.get("state") or "")
-            done, total = int(current.get("done") or 0), int(current.get("total") or 0)
-            fraction = float(current.get("fraction") or comfy_setup.overall_fraction(state, done, total))
-            return {"fraction": fraction, "text": setup_step_text(state, done, total)}
-        task = getattr(self, "setup_task", "")
-        if not task:
+        setup = self.setup
+        if not isinstance(setup, Setup) or not setup.offered:
             return None
-        last = next((h for h in status.get("history") or [] if h.get("task_id") == task), None)
-        if last is None:
-            return {"fraction": 0.0, "text": "Getting ready..."}
-        self.setup_task = ""
-        if last.get("state") != "done":
-            return {"error": str(last.get("message") or last.get("state") or "the download stopped")}
-        self.app.reload_settings()
-        self.rescan_models()
-        self.warm_up()
-        return None
+        line, state = setup.bar_line(), engine_link.setting_up(setup)
+        if line and self.show_setup is None and not setup.opened:
+            setup.open()
+        view = setup.view()
+        if view is not None and (view.key in ASKING or view.key in UNDER_WAY):
+            press = next((b for b in (view.main, *view.more) if b and b[0] in ON_THE_PAGE), None)
+            told = {"title": view.title, "button": press, "part": view.part, "guide": any(b[0] == "guide" for b in view.links),
+                    "lines": [[text, tone] for text, tone in itertools.zip_longest(view.lines, view.tones, fillvalue="") if text]}
+        elif line or comfy_layout(self.app.settings.comfy_dir) is None:  # its card is closed, or shows a lesson
+            said = engine_link.SETTING_UP[state] if line else engine_link.OWN_SENTENCES[engine_link.NOT_INSTALLED]
+            told = {"title": setup_words.HOME, "button": ("open", setup_words.MENU), "part": "", "guide": False, "lines": [[said, ""]]}
+        else:
+            return None
+        share = re.search(r"(\d+)%", line)
+        return {**told, "asks": not line, "percent": int(share[1]) if share else None, "amber": state == "needs"}
+
+    def comfy_preflight(self) -> dict[str, Any]:
+        """What "Set it up" would load and where to, before it was pressed: the question itself. Empty: nothing is asked."""
+        told = self.setup_progress()
+        return told if told and told["asks"] else {}
+
+    def setup_comfy(self, action: str = "start", part: str = "") -> None:
+        """The setup's button on the page was pressed."""
+        self.app._require_local_management()
+        if action == "open":
+            (self.show_setup or self.setup.open)()  # the card beside the toolbars, else the page itself
+        elif action in ON_THE_PAGE:
+            self.setup.act(action, part)
+        else:
+            raise ValueError("This button has no use here.")
 
     # models -----------------------------------------------------------------------------
+
+    def download(self, model_id: str) -> list[str]:
+        """Get one model. A part of the setup is loaded by the setup, in its order and with its patience."""
+        if self.setup is not None and self.setup.want(model_id) is True:
+            return [model_id]
+        return self.app.queue_download(model_id)
+
+    def _leave_out(self, model_id: str) -> None:
+        """Stop or Remove was pressed: the setup would go on with a part of its own, or bring it back."""
+        wish = getattr(self.setup, "wish", None)
+        if wish is not None and model_id in wish.models:
+            self.setup.leave_out(model_id)
 
     def uninstall(self, model_id: str) -> str:
         """Delete one installed model's files (a task for the download worker). Files another
         installed model also uses stay; companion entries (the Fooocus patch) are their own
         entries and stay too. The model set active by hand falls back to the automatic choice."""
         app = self.app
+        self._leave_out(model_id)
         task = app.remove_model(model_id)
         if app.settings.active_model == model_id:
             app.settings.active_model = ""
@@ -2770,6 +3461,7 @@ class Service:
         stopped."""
         from roodini import catalog as cat
 
+        self._leave_out(model_id)
         server = self.app.server
         queued = [t for t in server.pending_tasks() if t.get("type") == "download"]
         try:
@@ -2865,33 +3557,36 @@ class Service:
         # Unchanged since the job, also when PhotoCraft dropped its oldest History states meanwhile (a full History).
         fell = self._dropped_since(before, revision) if before else None
         unchanged = fell is not None
+        same = self._same_picture(before)  # nothing but the selection or the chosen layer changed: + More stays on
         # A partial switch must never authorize Keep or Discard to rewind the document.
         self._expected_history, self._expected_revision = [], None
         desired = {layer: layer == ids[index] for layer in ids}
         changed = [layer for layer in ids if visible[layer] != desired[layer]]
-        expected = before.copy()
+        each = 1 if steps.counted else 0  # the History states an eye makes: none while PhotoCraft leaves them out
         # Show the new result first so a failed second write leaves artwork visible.
         for step, layer in enumerate(sorted(changed, key=desired.__getitem__, reverse=True), 1):
             view = steps.change("layer.setProps", layer=layer, visible=desired[layer])
             visible[layer] = desired[layer]
-            expected.append("Layer Visibility")
             current, _, actual, history, now = self._result_view(image, ids, view)
             if (current != identity or actual != visible or now > revision + step
                     or len(history) > len(before) + step):
                 raise RuntimeError("The image changed while switching results.")
             # Unfamiliar step labels cannot authorize a rewind; the oldest states falling off a full History can.
-            unchanged = unchanged and _visibility_steps(history, before, step)
+            unchanged = unchanged and _visibility_steps(history, before, step * each)
         view = steps.change("layer.select", layer=ids[index])
         current, active, visible, after, final = self._result_view(image, ids, view)
         if current != identity or active != ids[index] or visible != desired:
             raise RuntimeError("The image changed while switching results.")
         for layer in self.layers:
             layer.visible = visible[layer.id]
-        # Visibility changes add one history step each. Selecting the layer
-        # may advance the revision without adding another history step.
-        if (unchanged and _visibility_steps(after, before, len(changed))
+        added = len(changed) * each
+        if same and _visibility_steps(after, before, added):
+            self._history_left = after
+        # Visibility changes move the revision, and add a history step each where PhotoCraft counts them. Selecting the
+        # layer may advance the revision without adding another history step.
+        if (unchanged and _visibility_steps(after, before, added)
                 and len(changed) <= final - revision <= len(changed) + 1):
-            fell += history_added(after, before, len(changed))
+            fell += history_added(after, before, added)
             if self._trim(fell):
                 self._expected_history, self._expected_revision = after, final
 
@@ -2906,12 +3601,11 @@ class Service:
             try:
                 if (self._choice_kind == "fill" and isinstance(self.bridge, PhotoCraftBridge)
                         and not self.image.pending and hasattr(self.client, "sequence")):
-                    from .layer_steps import LayerSteps
-
-                    with self.client.sequence(), LayerSteps(self.client) as steps:
+                    with self.client.sequence(), layer_steps.LayerSteps(self.client) as steps:
                         self._switch_result(self.image, index, steps)
                 else:
                     unchanged = self._unchanged_since_job()
+                    same = self._choice_kind == "expand" and self._same_picture(self.bridge.history(self.image))
                     made = getattr(self, "_made_picture", None) is self.image
                     # A new picture Generate made, as it was made: Roodini's own switch leaves it so for Discard.
                     untouched = made and self._revision_or_none(self.image) == self._made_revision
@@ -2923,6 +3617,8 @@ class Service:
                     else:
                         self._expected_history = []
                         self._expected_revision = None
+                    if same:  # + More after an Expand
+                        self._history_left = self._expected_history or self.bridge.history(self.image)
             except RuntimeError as err:
                 # Results undone, deleted or closed in PhotoCraft: the card ends with the reason (or follows a result
                 # deleted by hand) instead of refusing every thumbnail. A failed look changes nothing.
@@ -2941,20 +3637,29 @@ class Service:
     def _make_review(self, image: PCImage, job_image: PCImage, previous: list, skip: bool = False) -> None:
         """The batch's changed spot and its original, from the canvas the job read first (``PCImage.source``), for the
         thumbnails, Compare and Hold (spot.Review). + More builds it again with every result, so all thumbnails show
-        the same area. Left out (the results are then shown alone): "This layer and what is below it" with layers
-        above it, whose read lacks them, and an Expand opened as a new picture."""
+        the same area. Left out (the results are then shown alone): an Expand opened as a new picture."""
         built = None
         try:
-            place = getattr(job_image, "place", None)
-            if not skip and not (place is not None and tuple(getattr(place, "hide", ()) or ())):
-                source = getattr(image, "source", None) or getattr(job_image, "source", None)
-                if isinstance(source, tuple) and len(source) == 2:
-                    picture, at = source
-                    shift = tuple(getattr(image, "shift", (0, 0)) or (0, 0))
-                    built = spot.Review.build(picture, (shift[0] - at[0], shift[1] - at[1]), self.layers)
+            if not skip:
+                built = self._review_from(getattr(image, "source", None) or getattr(job_image, "source", None),
+                                          getattr(image, "shift", None), getattr(job_image, "place", None), self.layers)
         except Exception:  # noqa: BLE001 - never fails a finished job
             built = None
         self.review = built or (getattr(self, "review", None) if previous else None)
+
+    @staticmethod
+    def _review_from(source, shift, place, layers):
+        """A spot.Review of ``layers`` on ``source``, a job's first read of its picture (``PCImage.source``), which lies
+        at ``shift`` by now; None without one. In "This layer and what is below it" that read lacks the layers above
+        the chosen one, and so do the pictures: the review names that layer (``above``), and Compare and Hold say so."""
+        if not isinstance(source, tuple) or len(source) != 2:
+            return None
+        picture, at = source
+        shift = tuple(shift or (0, 0))
+        built = spot.Review.build(picture, (shift[0] - at[0], shift[1] - at[1]), layers)
+        if built is not None and place is not None and tuple(getattr(place, "hide", ()) or ()):
+            built = replace(built, above=str(getattr(place, "name", "") or "") or layer_scope.UNNAMED)
+        return built
 
     def _hide_outline(self, image: PCImage) -> None:
         """Results have just arrived: the selection outline and a covering tool off the picture (uncover.Uncover)."""
@@ -2974,6 +3679,31 @@ class Service:
         try:
             uncover.restore()
         except Exception:  # noqa: BLE001 - the eye button still shows it
+            pass
+
+    def follow_view(self, ui: dict) -> None:
+        """On the watcher's thread, every look but those of Roodini's own tabs (``menu.Watcher.on_ui``): what Roodini
+        has hidden or borrowed in PhotoCraft gives way to what the artist does there. One that fails never keeps the
+        look from the other."""
+        for keeper in (getattr(self, "uncover", None), getattr(self, "lent", None)):
+            if keeper is None:
+                continue
+            try:
+                keeper.watch(ui)
+            except Exception as err:  # noqa: BLE001 - never stop watching
+                self.app.log.debug("%s did not follow PhotoCraft: %s", type(keeper).__name__, err)
+
+    def leave_view(self) -> None:
+        """Roodini closes: the selection outline comes back, and the artist's own tool. A test that runs ends. Never raises."""
+        if self.tester is not None:
+            self.tester.end()
+        self.restore_view()
+        lent = getattr(self, "lent", None)
+        if lent is None:
+            return
+        try:
+            lent.end()
+        except Exception:  # noqa: BLE001 - its file mends it at the next start
             pass
 
     def quiet_view(self, command: str) -> None:
@@ -3008,7 +3738,7 @@ class Service:
         the result went in is never folded into Roodini's step or taken back by Discard: the History then is not the
         job's alone, nothing is recorded, and Keep and Discard work by layer (``PhotoCraftBridge.tidy``)."""
         try:
-            after = self.bridge.history(image)
+            after = self._history_left = self.bridge.history(image)
             self._review_len = len(after)
             if base is None:
                 return None
@@ -3027,7 +3757,7 @@ class Service:
             if steps > 1:
                 self.bridge.collapse(image, len(base), self.state.title or brand.RESULT_STEP)
                 self._collapsed = True
-                after = self.bridge.history(image)
+                after = self._history_left = self.bridge.history(image)
                 more = history_added(after, base, 1)
                 if more is None or len(base) - more < 1:
                     self.app.log.info("the job's steps were made one, but the History is not as expected")
@@ -3053,7 +3783,11 @@ class Service:
                 raise RuntimeError("Wait for the job to finish before keeping or discarding results.")
             if self.layers and self._dialog_open():  # Keep takes the results back before it copies the kept one
                 raise RuntimeError(DIALOG_FIRST)
-            return self._keep(which)
+            self._front = self._in_front_of(self.image)  # the card works from another picture too: stay in that one
+            try:
+                return self._keep(which)
+            finally:
+                self._front_again()
 
     def _clear_choices(self, ended: str = "") -> None:
         """The one place a batch of results ends: kept, discarded, or ``ended`` by itself ("undone", "gone",
@@ -3071,9 +3805,12 @@ class Service:
                 "review_len": getattr(self, "_review_len", None), "review": getattr(self, "review", None),
                 "made": (getattr(self, "_made_picture", None), getattr(self, "_made_revision", None)),
                 "expand_frame": getattr(self, "_expand_frame", None),
+                "batch": self._batch_of(), "left": list(getattr(self, "_history_left", None) or []),
                 "parts": list(getattr(self, "_undone_parts", [])),  # + More's results an earlier Undo took off
             }
             self._redo_looks = 0
+        with self.state.lock:
+            self.state.ended = ended
         self._undone_parts, self._part_looks = [], 0
         self.review = None
         self._made_picture = self._made_revision = None
@@ -3081,6 +3818,7 @@ class Service:
         self._expand_frame = None
         self._job_base, self._expected_history, self._collapsed = [], [], False
         self._expected_revision = None
+        self._history_left, self._batch = [], {}
         self._suspect = 0
         with self.state.lock:
             self.state.variations = []
@@ -3097,6 +3835,8 @@ class Service:
         the cards and the page say why once (``JobState.review_note``); Keep says it itself. Not a choice: nothing
         goes to the choice log."""
         text = ENDED[reason]
+        if reason == "undone":  # back where Roodini had chosen the top layer for them: the artist's own again
+            self._choose_again(())
         self._clear_choices(reason)
         if tell:
             with self.state.lock:
@@ -3155,13 +3895,13 @@ class Service:
         if missing == ids:
             self._end_review(self._why_gone(history))
             return "ended"
-        self._drop_results(missing, undone=self._why_gone(history) == "undone")
+        self._drop_results(missing, undone=self._why_gone(history) == "undone", history=history)
         return ""
 
-    def _drop_results(self, missing: set, *, undone: bool = False) -> None:
+    def _drop_results(self, missing: set, *, undone: bool = False, history: list | None = None) -> None:
         """Results the artist deleted by hand leave the card; the others stay in review, the shown one still shown.
         ``undone``: an Undo took them (the History got shorter), as it takes + More's step alone: the card remembers
-        them as they were, so Redo brings them back to it (``_look_for_part_redo``)."""
+        them as they were, so Redo brings them back to it (``_look_for_part_redo``). ``history``: the picture's now."""
         old = list(self.layers)
         with self.state.lock:
             shown = self.state.shown
@@ -3173,7 +3913,10 @@ class Service:
                 "image": self.image, "layers": old, "missing": set(missing), "labels": labels, "figures": figures,
                 "by_hand": list(info["by_hand"]) if isinstance(info, dict) and "by_hand" in info else None,
                 "expected": list(getattr(self, "_expected_history", [])),
-                "revision": getattr(self, "_expected_revision", None)}]
+                "revision": getattr(self, "_expected_revision", None),
+                "left": list(getattr(self, "_history_left", None) or [])}]
+            if history and self._undone_parts[-1]["left"][:len(history)] == history:
+                self._history_left = list(history)  # as it was before + More: it can add to the first results again
         else:
             self._undone_parts = []  # deleted by hand: the card's results are no longer what an Undo left
         self._part_looks = 0
@@ -3205,10 +3948,16 @@ class Service:
             return self._end_review("closed", tell=False)
         if how == "alike":
             raise RuntimeError(TWO_ALIKE)
+        # Read before anything below chooses a layer: one the artist chose while the results waited stays chosen.
+        note_choice = getattr(type(self.bridge), "note_choice", None)
+        theirs = note_choice is not None and self.bridge.note_choice(self.image, self.layers)
         if which == "all":
             self._log_choice(which)
             ids = tuple(layer.id for layer in self.layers)
             batch = (self.image, ids, self.state.shown) if self._choice_kind == generate.KIND else None
+            if batch is None:
+                self._choose_again(() if theirs else self.layers)
+            self._kept_now(self.layers)
             self._clear_choices("kept_all")
             if batch is not None:
                 self._link_recent(*batch)
@@ -3235,11 +3984,13 @@ class Service:
                 except BaseException:
                     self._remember_history()
                     raise
-            else:  # an expand: its canvas stays; the hidden variations go, still one step
-                for i, layer in enumerate(self.layers):
-                    if i != shown and layer.id is not None:
-                        self.client.run("layer.delete", layer=layer.id)
-                self.bridge.collapse(image, len(base), self.state.title or brand.RESULT_STEP)
+            else:  # an expand: its canvas stays; the other results and their folder go, still one step
+                chosen, before = self.layers[shown], self.bridge.history(image)
+                made = self.bridge.tidy(image, self.layers, chosen, re.sub(r" \(\d+\)$", "", chosen.name))
+                fell = history_added(self.bridge.history(image), before, made) or 0  # a full History lost its oldest
+                self.bridge.collapse(image, max(1, len(base) - fell), self.state.title or brand.RESULT_STEP)
+        elif which == "none" and self._choice_kind == "expand" and (began := self._expand_began()) is not None:
+            self.bridge.rewind(self.image, began)  # its canvas too; a selection made on that canvas goes with it
         else:
             # Other document history belongs to the user. Remove only existing
             # result layers by ID, even if they were moved out of their group.
@@ -3259,14 +4010,25 @@ class Service:
                 for i, layer in enumerate(self.layers):
                     if layer.id in live and (which == "none" or i != shown):
                         self.client.run("layer.delete", layer=layer.id)
-            if which == "none" and self._choice_kind == "expand":
+            if which == "none" and self._choice_kind == "expand" and self._batch_of().get("grew", True):
                 note = CANVAS_STAYS
+        if which == "none" or theirs:
+            self._choose_again(())
+        elif self._choice_kind != generate.KIND:  # a layer from Generate stays chosen: it was made to be worked on
+            self._choose_again((self.layers[shown],))
         self._log_choice(which)
         # What this Discard or Keep took out stays in memory until the next run, for Bring back. Never fails a Keep.
         taken = [i for i in range(len(self.layers)) if which == "none" or i != shown]
         self._set_aside(taken, "discarded" if which == "none" else "kept", shown if which == "none" else 0)
+        self._kept_now([] if which == "none" else [self.layers[shown]])
         self._clear_choices("kept" if which == "selected" else "discarded")
         return note
+
+    def _choose_again(self, kept: Any) -> None:
+        """The artist's own layer chosen again (``PhotoCraftBridge.choose_again``) after a Keep that left the results
+        ``kept`` in the picture, or a Discard. A bridge without it leaves the choice as it is."""
+        if getattr(type(self.bridge), "choose_again", None) is not None:
+            self.bridge.choose_again(self.image, kept)
 
     # Generate's pictures on the results card (round 3 #26) ----------------------------------------------------------
 
@@ -3300,6 +4062,7 @@ class Service:
             if unchanged and getattr(type(self.bridge), "close_picture", None) is not None:
                 self.bridge.close_picture(image)
                 note = MADE_CLOSED
+                self._set_aside(list(range(len(self.layers))), "closed", self.state.shown)
             self._clear_choices("discarded")
             if note == MADE_STAYS:  # the line says so until the artist closes it (_look_made_left)
                 self._made_left, self._made_looks = image, 0
@@ -3316,6 +4079,7 @@ class Service:
         if len(self.layers) > 1:
             try:
                 self.bridge.tidy(image, self.layers, chosen, re.sub(r" \(\d+\)$", "", chosen.name))
+                self._set_aside([i for i in range(len(self.layers)) if i != shown], "kept", 0)
             except ControlError as err:
                 self.app.log.info("Generate's other pictures stay hidden: %s", err)
                 self.bridge.show_variation(image, self.layers, shown)
@@ -3346,8 +4110,9 @@ class Service:
                 log.debug("Recent does not switch these pictures: %s", err)
 
     def change_this_one(self) -> tuple[str, bool]:
-        """Change this one: Keep the generated picture the card shows, then select all of its picture, for Edit. Returns
-        what Keep had to say and whether the Select All was made."""
+        """Change this one: Keep the generated picture the card shows, then select all of its picture, for Edit: what its
+        mask shows where it was made inside a selection, so the next Edit does not repaint the photo around it. Returns
+        what Keep had to say and whether it was selected."""
         with self._operation_lock:
             if self.busy():
                 raise RuntimeError("Wait for the job to finish before keeping or discarding results.")
@@ -3355,12 +4120,18 @@ class Service:
                 raise RuntimeError(CHANGE_NONE)
             if self._dialog_open():
                 raise RuntimeError(DIALOG_FIRST)
-            image = self.image
+            image, made = self.image, list(self.layers)
             note = self._keep("selected")
+            self._aside = None  # Edit opens now, without the line that offers Bring back
             if self.layers or getattr(type(self.bridge), "select_all", None) is None:
                 return note, False
             try:
-                self.bridge.select_all(image)
+                left = {row.get("id") for row in self.bridge._flat_layers(image)}
+                inside = next((layer for layer in made if layer.id in left and layer.mask_kind), None)
+                if inside is None:
+                    self.bridge.select_all(image)
+                else:
+                    self.bridge.select_mask(image, inside)
             except Exception as err:  # noqa: BLE001 - kept all the same; the artist selects by hand
                 self.app.log.info("Change this one: no Select All: %s", err)
                 return note, False
@@ -3380,26 +4151,58 @@ class Service:
                 total += len(selection)
         return total
 
-    def _keep_aside(self, image, layers: list, how: str, shown: int, labels: list, figures: list, info, review) -> None:
+    @staticmethod
+    def _picture_bytes(*pictures) -> int:
+        """What PIL ``pictures`` hold in memory (None entries count nothing)."""
+        return sum(p.width * p.height * len(p.getbands()) for p in pictures if p is not None)
+
+    def _keep_aside(self, image, layers: list, how: str, shown: int, labels: list, figures: list, info, review, *,
+                    kind: str = "fill", batch: dict | None = None, frame: dict | None = None) -> None:
         """Remember ``layers`` (copies, so nothing that follows changes them) as the one set Bring back puts back;
-        any earlier set goes. Only Edit and Remove results with their pixels, and only within SET_ASIDE_LIMIT."""
+        any earlier set goes. Only results with their pixels, and only within SET_ASIDE_LIMIT. ``kind``: _choice_kind.
+        ``batch``: what they were made from (_batch); an Expand's needs the canvas it enlarged ("grown"), with the
+        layers of its earlier rounds. ``frame``: _expand_frame, let go first when all of it is over the limit."""
         self._aside = None
-        if image is None or not layers or not all(isinstance(layer, PCLayer) and layer.rgba for layer in layers):
+        batch = dict(batch or {})
+        grown = batch.get("grown")
+        every = [*(grown["under"] if grown else ()), *layers]
+        if image is None or not layers or not all(isinstance(layer, PCLayer) and layer.rgba for layer in every):
             return
-        size = self._held_bytes(layers)
+        if kind == "expand" and not grown:
+            return
+        size = self._held_bytes(every) + self._picture_bytes(batch.get("selection"))
         if size > SET_ASIDE_LIMIT:
             log = getattr(getattr(self, "app", None), "log", None)
             if log is not None:
                 log.info("results not kept for Bring back: %d MB is over the limit", size // (1024 * 1024))
             return
-        from dataclasses import replace
-
-        canvas = self._canvas_now(image)
-        if canvas is None and isinstance(review, spot.Review):
-            canvas = review.canvas
+        if frame is not None and size + self._picture_bytes(
+                frame["full"], frame["chosen"], (frame.get("source") or (None,))[0]) > SET_ASIDE_LIMIT:
+            frame = None  # + More then says that this Expand cannot make more
+        if grown:
+            canvas = grown["to"]
+            batch["grown"] = {**grown, "under": [replace(layer) for layer in grown["under"]]}
+            if grown["from"] == grown["to"]:  # its size will not tell which canvas the picture has: its History will
+                history = self.bridge.history(image)
+                batch["grown"].update(history=history, back=history == getattr(self, "_job_base", None))
+        else:
+            canvas = self._canvas_now(image)
+            if canvas is None and isinstance(review, spot.Review):
+                canvas = review.canvas
         self._aside = {"image": image, "layers": [replace(layer) for layer in layers], "how": how,
                        "shown": shown if 0 <= shown < len(layers) else 0, "labels": list(labels),
-                       "figures": list(figures), "info": info, "review": review, "canvas": canvas}
+                       "figures": list(figures), "info": info, "review": review, "canvas": canvas,
+                       "kind": kind, "batch": batch, "frame": frame}
+
+    def _grown(self, image: PCImage, before: tuple, layers: list) -> dict | None:
+        """How an Expand that found the canvas at the size ``before`` changed it, for Bring back: its size before and
+        now (the same when the frame was only moved), where the old corner lies now, and the layers of this computer's
+        earlier rounds, under ``layers``. None when that is not known."""
+        now = self._canvas_now(image)
+        if now is None:
+            return None
+        under = [layer for layer in getattr(image, "layers", None) or () if layer not in layers]
+        return {"from": before, "to": now, "at": tuple(image.shift), "under": under}
 
     def _canvas_now(self, image) -> tuple[int, int] | None:
         """The size of ``image``'s canvas from its tab (one read), or None when it is not known."""
@@ -3413,9 +4216,10 @@ class Service:
         return (width, height) if type(width) is int and type(height) is int else None
 
     def _set_aside(self, taken: list[int], how: str, shown: int) -> None:
-        """After a Discard (``how`` "discarded") or a Keep ("kept"): the results at positions ``taken``."""
+        """After a Discard (``how`` "discarded", or "closed" with Generate's new picture) or a Keep ("kept"): the
+        results at positions ``taken``."""
         try:
-            if self._choice_kind != "fill" or not taken:
+            if self._choice_kind not in ("fill", "expand", generate.KIND) or not taken:
                 self._aside = None
                 return
             with self.state.lock:
@@ -3430,15 +4234,20 @@ class Service:
             self._keep_aside(self.image, [self.layers[i] for i in taken], how, first,
                              [labels[i] if i < len(labels) else "" for i in taken],
                              [figures[i] if i < len(figures) else "" for i in taken], info,
-                             getattr(self, "review", None))
+                             getattr(self, "review", None), kind=self._choice_kind,
+                             batch=self._batch_of(), frame=getattr(self, "_expand_frame", None))
         except Exception as err:  # noqa: BLE001 - a Keep or Discard that worked never fails here
             self._aside = None
             log = getattr(getattr(self, "app", None), "log", None)
             if log is not None:
                 log.warning("results not kept for Bring back: %s", err)
 
-    def _set_aside_held(self, image: PCImage, layers: list, p: dict[str, Any]) -> None:
-        """Discard on the waiting card (``ResultsDiscarded``): results that never went into the picture."""
+    def _set_aside_held(self, image: PCImage, layers: list, p: dict[str, Any], *, draft: PCImage | None = None,
+                        canvas: tuple | None = None, frame: dict | None = None) -> None:
+        """Discard on the waiting card (``ResultsDiscarded``): results that never went into the picture. An Expand's
+        come with their ``draft`` (canvas_work.render), the size ``canvas`` it was drawn for and its ``frame``."""
+        from . import canvas_work
+
         try:
             if p.get("remove"):
                 info = {"automatic": p.get("removal") == AUTO_REMOVAL and not getattr(self, "_removal_older", ""),
@@ -3447,16 +4256,16 @@ class Service:
                 automatic = str(p.get("model") or "") == AUTO_EDIT
                 info = {"edit": True, "automatic": automatic,
                         "share": getattr(self, "_edit_share", None) if automatic else None}
-            review = None
-            source = getattr(image, "source", None)
-            place = getattr(image, "place", None)
-            if isinstance(source, tuple) and len(source) == 2 and not (place is not None and tuple(
-                    getattr(place, "hide", ()) or ())):
-                picture, at = source
-                shift = tuple(getattr(image, "shift", (0, 0)) or (0, 0))
-                review = spot.Review.build(picture, (shift[0] - at[0], shift[1] - at[1]), layers)
+            batch, shift = self._made_from(image, p), getattr(image, "shift", None)
+            if draft is not None:
+                left, top, right, bottom = canvas_work.get_request(p).margins
+                shift = (left, top)
+                batch = {"grown": {"from": canvas, "to": (canvas[0] + left + right, canvas[1] + top + bottom),
+                                   "at": shift, "under": []}}
+            review = self._review_from(getattr(image, "source", None), shift, getattr(image, "place", None), layers)
             self._keep_aside(image, list(layers), "held", 0, [layer.label for layer in layers],
-                             [sharpness.figure(getattr(layer, "drawn", None)) for layer in layers], info, review)
+                             [sharpness.figure(getattr(layer, "drawn", None)) for layer in layers], info, review,
+                             kind="expand" if draft is not None else "fill", batch=batch, frame=frame)
         except Exception as err:  # noqa: BLE001 - the Discard itself worked
             self._aside = None
             self.app.log.warning("discarded results not kept for Bring back: %s", err)
@@ -3481,7 +4290,9 @@ class Service:
         """Bring back: put the last set Discard or Keep took out (``_aside``) into its picture again, as layers with
         a results card that works as it did: Keep, Keep all, Discard, the thumbnails and + More. Results an Undo of
         the Discard already put back are taken as they are; the others are copied in from memory as one History
-        step, so Discard is again one step. Refused, with the reason, when the picture was closed or changed size."""
+        step, so Discard is again one step. An Expand's Discard also took the larger canvas back, so it is enlarged
+        again with them. A new picture of Generate's that Discard closed is opened again. Refused, with the reason,
+        when the picture was closed or changed size."""
         with self._operation_lock:
             if self.busy():
                 raise RuntimeError(BRING_WAIT)
@@ -3506,53 +4317,69 @@ class Service:
                 raise
 
     def _bring(self, image: PCImage, layers: list, aside: dict) -> None:
-        found = self.bridge.picture_state(image) if getattr(type(self.bridge), "picture_state", None) else None
-        where = found.get("where") if isinstance(found, dict) else self._presence(image)
-        if where == "gone":
-            raise PictureGone("the picture of the results was closed")
-        if where == "alike":
-            raise PicturesAlike("two open pictures look the same")
-        if isinstance(found, dict) and not self._fits(layers, (found.get("width"), found.get("height")),
-                                                      aside.get("canvas")):
-            raise RuntimeError(BRING_RESIZED)
-        if getattr(image, "landed", None) is not None:
-            self.bridge.commit(image)  # copied by a try that failed after the copy: only the ids are left to take
-        seen = self._rows_of(image)
-        present = set(seen[0]) if seen else set()
-        back = [layer for layer in layers if layer.id is not None and layer.id in present]
-        missing = [layer for layer in layers if layer not in back]
-        shown = aside["shown"]
-        base = self.bridge.history(image)
-        if missing:
-            label = re.sub(r" \(\d+\)$", "", missing[0].name)
-            for i, layer in enumerate(layers):
-                if layer in missing:
-                    layer.id, layer.group, layer.parent = None, None, None
-                    layer.visible = not back and i == shown
-                    if not back:
-                        layer.name = label if len(layers) == 1 else f"{label} ({i + 1})"
-            image.steps = 0
-            image.pending, image.pending_group = list(missing), label if len(missing) > 1 else ""
-            image.layers = list(layers)
-            try:
-                self.bridge.commit(image)
-            except BaseException:
-                image.pending, image.pending_group = [], ""
-                raise
+        batch = dict(aside.get("batch") or {})
+        kind, frame, shown = aside.get("kind", "fill"), aside.get("frame"), aside["shown"]
+        stopped = aside.get("stopped")  # an Expand's: the History before a try that a dialog stopped halfway
+        if aside["how"] == "closed":
+            image, layers = self._open_again(layers, shown)
+            back, missing, base = layers, [], None
+        else:
+            if stopped is not None and self._take_back(image, stopped, batch["grown"]["from"]) == "":
+                # A fresh start; else the larger canvas stays, and Discard says so.
+                stopped = aside["stopped"] = image.landed = None
+            found = self.bridge.picture_state(image) if getattr(type(self.bridge), "picture_state", None) else None
+            where = found.get("where") if isinstance(found, dict) else self._presence(image)
+            if where == "gone":
+                raise PictureGone("the picture of the results was closed")
+            if where == "alike":
+                raise PicturesAlike("two open pictures look the same")
+            grown = batch.get("grown")
+            size = (found.get("width"), found.get("height")) if isinstance(found, dict) else self._canvas_now(image)
+            # An Expand's Discard, or an Undo of it, took its canvas back too: it is changed again, as Expand did.
+            enlarge = bool(grown) and size == grown["from"]
+            if enlarge and "history" in grown:
+                if history_steps(grown["history"], self.bridge.history(image)) is None:
+                    raise RuntimeError(BRING_MOVED)
+                enlarge = grown["back"]
+            if isinstance(found, dict) and not enlarge and not self._fits(layers, size, aside.get("canvas")):
+                raise RuntimeError(BRING_RESIZED)
+            if getattr(image, "landed", None) is not None:
+                self.bridge.commit(image)  # copied by a try that failed after the copy: only the ids are left to take
+            seen = self._rows_of(image)
+            present = set(seen[0]) if seen else set()
+            back = [layer for layer in layers if layer.id is not None and layer.id in present]
+            missing = [layer for layer in layers if layer not in back]
+            base = self.bridge.history(image)
+            batch["grew"] = enlarge or stopped is not None
+            # The layers of an Expand's earlier rounds, which its results lie on: only with the larger canvas.
+            under = [layer for layer in grown["under"] if layer.id not in present] if batch["grew"] else []
+            if missing:
+                try:
+                    self._put_back(image, layers, missing, shown, under, grown if enlarge else None)
+                except BaseException:
+                    if enlarge and self._take_back(image, base, grown["from"]) == "":
+                        image.landed = None  # the copy whose ids were still to be taken went with it
+                    elif enlarge:
+                        aside["stopped"] = base
+                    raise
         self._aside, self._last_batch, self._undone_parts = None, None, []
-        self.image, self.layers, self._choice_kind = image, layers, "fill"
+        self.image, self.layers, self._choice_kind, self._batch = image, layers, kind if layers else "", batch
         if isinstance(aside.get("info"), dict):
             self._choice_info = dict(aside["info"])
         self.review = aside.get("review")
+        self._expand_frame = {**frame, "picture": (image.index, image.name)} if frame else None
+        self._made_picture = image if aside["how"] == "closed" else None
+        self._made_revision = self._revision_or_none(image) if self._made_picture is not None else None
         self._job_base, self._expected_history, self._collapsed = [], [], False
         self._expected_revision = None
         self._suspect = 0
         if missing:
             self._hide_outline(image)
-        if missing and not back:
+        if missing and not back and stopped is None:
             self._one_step(image, base)  # the copy is the batch's one step: Discard takes it back, + More adds to it
         else:
-            self._review_len = len(self.bridge.history(image))  # Keep and Discard work by layer
+            self._history_left = self.bridge.history(image)
+            self._review_len = len(self._history_left)  # Keep and Discard work by layer
         labels = aside["labels"] if len(aside["labels"]) == len(layers) else [layer.label for layer in layers]
         figures = aside["figures"] if len(aside["figures"]) == len(layers) else [""] * len(layers)
         with self.state.lock:
@@ -3565,6 +4392,83 @@ class Service:
         log = getattr(getattr(self, "app", None), "log", None)
         if log is not None:
             log.info("results brought back: %d (%d were back already)", len(layers), len(back))
+
+    def _put_back(self, image: PCImage, layers: list, missing: list, shown: int, under: list,
+                  grown: dict | None) -> None:
+        """The ``missing`` ones of ``layers`` into ``image`` from memory (``_bring``). ``grown``: an Expand's canvas is
+        enlarged first, once however many rounds made it; ``under``: its earlier rounds' layers, which go in before."""
+        whole = len(missing) == len(layers)
+        label = re.sub(r" \(\d+\)$", "", missing[0].name)
+        for i, layer in enumerate(layers):
+            if layer in missing:
+                layer.id, layer.group, layer.parent = None, None, None
+                layer.visible = whole and i == shown
+                if whole:
+                    layer.name = label if len(layers) == 1 else f"{label} ({i + 1})"
+        image.steps = 0
+        try:
+            if grown:
+                image.shift, image.layers = (0, 0), []  # the layers here are placed in the larger canvas already
+                self.bridge.resize_canvas(image, *grown["to"], *grown["at"])
+            image.layers = [*under, *layers]
+            for layer in under:
+                layer.id, layer.group, layer.parent = None, None, None
+                image.pending, image.pending_group = [layer], ""
+                self.bridge.commit(image)
+            image.pending, image.pending_group = list(missing), label if len(missing) > 1 else ""
+            self.bridge.commit(image)
+        except BaseException:
+            image.pending, image.pending_group = [], ""
+            raise
+
+    def _open_again(self, layers: list, shown: int) -> tuple[PCImage, list]:
+        """A new picture Generate made and Discard closed, opened again from memory as it was made
+        (``PhotoCraftBridge.new_image_from_pngs``), with the picture the card showed in front: it and its layers."""
+        name = layers[0].name if len(layers) == 1 else re.sub(r" \(\d+\)$", "", layers[0].name)
+        pictures = [png.encode(layer.origin.width, layer.origin.height, layer.rgba, 4) for layer in layers]
+        # before_open is a job's commit (_before_new_picture): none runs now, and Cancel has nothing to stop.
+        gate, self.bridge.before_open = getattr(self.bridge, "before_open", None), None
+        try:
+            image = self.bridge.new_image_from_pngs(pictures, name, None)
+        finally:
+            self.bridge.before_open = gate
+        made = self._generated_layers(image, len(layers))
+        for new, old in zip(made, layers, strict=False):
+            new.label, new.drawn = old.label, old.drawn
+        if made and shown:
+            self.bridge.show_variation(image, made, shown)
+        return image, made
+
+    def _take_back(self, image: PCImage | None, base: list | None, before: tuple | None) -> str:
+        """An Expand that changes the canvas step by step (this computer's own engine) stopped partway: its steps are
+        taken back in one go, as Discard on the results card does, but only where they are the last steps and all of
+        them its own, so nothing the artist did meanwhile is ever touched. ``base``, ``before``: the picture's History
+        and size when it began. What the artist did until its first step (``PCImage.below``) lies under it and stays.
+        Returns "" when nothing of it is in the picture, else what is and how to go back."""
+        steps, base = getattr(image, "steps", 0), getattr(image, "below", None) or base or []
+        if type(steps) is not int or steps < 1:
+            return ""
+        try:
+            rows, now = self._rows_of(image) or ({}, [])
+            mine = {layer.id for layer in image.layers if layer.id is not None}
+            # As many steps as it made, those up to its last read of the picture named as it saw them then, and every
+            # layer it put in: a step the artist took back and one of their own in its place do not pass for them.
+            seen, count = getattr(image, "read", None) or (base, 0)
+            seen = seen if count else base  # read before its first step: what the artist did since lies under it too
+            first, then = history_added(seen, base, count), history_added(now, seen, steps - count)
+            dropped = first + then if first is not None and then is not None and mine <= set(rows) else len(base)
+            if dropped < len(base):  # state 0 cannot be taken back
+                self.bridge.rewind(image, len(base) - dropped)
+                if self.bridge.history(image) == base[dropped:]:
+                    return ""
+            elif (base and now == base) or (not mine & set(rows) and before is not None
+                                            and self._canvas_now(image) == before != getattr(image, "canvas", None)):
+                return ""  # the artist had taken it back already
+        except PictureGone:
+            return EXPAND_LEFT_CLOSED.format(name=image.name)
+        except Exception as err:  # noqa: BLE001 - a dialog is open, say; it never hides why the job stopped
+            self.app.log.info("the Expand's steps could not be taken back: %s", err)
+        return EXPAND_LEFT.format(name=image.name)
 
     # The results card follows its picture (menu.Watcher.on_view) ---------------------------------------------------
 
@@ -3584,10 +4488,16 @@ class Service:
     def _follow_look(self, view: dict) -> None:
         if self.busy() or not isinstance(view, dict):
             return
+        if getattr(self.client, "eyes_owed", False) is True and self._operation_lock.acquire(blocking=False):
+            try:  # PhotoCraft refused to count layers' eyes again after a look at another result (layer_steps.let_in)
+                layer_steps.let_in(self.client)
+            finally:
+                self._operation_lock.release()
         self._look_made_left(view)
         if not self.layers or self.image is None:
             self._suspect = 0
             self._look_for_redo(view)
+            self._look_for_keep_undone(view)
             return
         self._redo_looks = 0
         odd = self._look(view)
@@ -3648,21 +4558,72 @@ class Service:
         return image.name
 
     def _more_blocked(self, image: PCImage, history: list, revision) -> str:
-        """Why + More cannot add to these results now ("" when it can): the picture changed after them. A step a
-        pick of Roodini's menu entry left, which the watcher takes out, does not count."""
+        """Why + More cannot add to these results now ("" when it can): the picture itself changed after them
+        (``_same_picture``)."""
         if (self._choice_kind != "fill" and (self._choice_kind != "expand" or self.expand_more())) \
                 or type(revision) is not int:
             return ""
-        from .menu import LABEL_ACTION
+        return "" if self._same_picture(history) else PICTURE_CHANGED
 
-        watcher = getattr(self, "watcher", None)
-        net = revision - (watcher.own_revisions(image.index, image.name) if watcher is not None else 0)
-        if history and history[-1] in LABEL_ACTION:
-            history, net = history[:-1], net - 1
-        fell = self._dropped_since(history, net)
-        if fell is None or (fell and len(getattr(self, "_job_base", [])) - fell < 1):
-            return PICTURE_CHANGED
-        return ""
+    def _expand_began(self) -> int | None:
+        """Where the waiting Expand's first step stands in its picture's History, when the picture is still as it left it
+        (``_same_picture``): a click on a layer, which only moves the revision, or a new selection is no reason to leave
+        the larger, empty canvas behind at a Discard. None when the picture changed."""
+        base, now = getattr(self, "_job_base", None) or [], self.bridge.history(self.image)
+        if not self._same_picture(now):
+            return None
+        # A full History has dropped some of the oldest states since: as many of them as are still there.
+        return next((there for there in range(len(base), 0, -1) if now[:there] == base[len(base) - there:]), None)
+
+    def _same_picture(self, now: list) -> bool:
+        """Whether the results' picture, whose History is ``now``, is still as Roodini last left it (``_history_left``),
+        judged as during a job (``_what_changed``): steps that change only the selection, and the one a pick of
+        Roodini's menu entry leaves, are no change of the picture; nor is it to take such steps back again, or Roodini's
+        own switch to another result. The revision says nothing here: every click on a layer moves it. Select and Mask
+        has one name whatever it puts out, so it counts only where it left a selection (``selection_only``)."""
+        found = {"hasSelection": now[-1:] == [SELECT_AND_MASK] and self._something_selected()}
+        left = getattr(self, "_history_left", None) or getattr(self, "_expected_history", [])
+        for dropped in range(len(left)):  # a full History loses its oldest states
+            old = left[dropped:]
+            same = next((i for i, (was, step) in enumerate(zip(old, now, strict=False)) if was != step),
+                        min(len(old), len(now)))
+            undone, added = old[same:], now[same:]
+            if same and selection_only(added, found, BENIGN_STEPS) and all(
+                    step == "Layer Visibility" or (step in BENIGN_STEPS and step != SELECT_AND_MASK) for step in undone):
+                return True
+        return False
+
+    def _something_selected(self) -> bool:
+        try:
+            doc = self.client.run("document.inspect", document=self.image.index) or {}
+        except ControlError:
+            return False
+        return bool(doc.get("hasSelection"))
+
+    @staticmethod
+    def _made_from(image, p: dict[str, Any]) -> dict[str, Any]:
+        """The selection a finished Edit or Remove was made with, for ``_batch``: the one its job read
+        (``PCImage.chosen``), or the whole picture with a cloud model picked by hand. {} when it is not known, and for
+        Automatic's edit of the whole picture, which + More never repeats (cloud_jobs.check_whole)."""
+        chosen, whole = getattr(image, "chosen", None), p.get("wholePicture") is True
+        known = str(p.get("model") or "").startswith("cloud:") if whole else chosen is not None
+        return {"selection": chosen, "whole": whole} if known else {}
+
+    def _batch_of(self) -> dict[str, Any]:
+        """What the waiting batch was made from (``_batch``); {} when nothing is known."""
+        return getattr(self, "_batch", None) or {}
+
+    def made_on(self) -> tuple | None:
+        """The selection the waiting results were made with, for + More (canvas_submit.as_made): a tuple of its bounds,
+        [x, y, width, height] as PhotoCraft gives them, or of None for an Edit of the whole picture. None when it is
+        not known; + More then takes what is selected now."""
+        batch = self._batch_of()
+        if not getattr(self, "layers", None) or "selection" not in batch:
+            return None
+        if "bounds" not in batch:  # read once per batch: the bars ask at every refresh
+            box = batch["selection"].getbbox() if batch["selection"] is not None and not batch.get("whole") else None
+            batch["bounds"] = [box[0], box[1], box[2] - box[0], box[3] - box[1]] if box else None
+        return (batch["bounds"],)
 
     def _mark_shown(self, rows: dict[int, dict]) -> None:
         """The result whose eye the artist turned on in PhotoCraft's Layers panel, when one alone shows, becomes the
@@ -3713,6 +4674,7 @@ class Service:
                 own = watcher.own_revisions(image.index, image.name) if watcher is not None else 0
                 self._expected_revision = revision - own if own else revision
             self._review_len, self._suspect = last["review_len"], 0
+            self._history_left, self._batch = list(last.get("left") or []), last.get("batch") or {}
             self.review = last.get("review")
             self._made_picture, self._made_revision = last.get("made", (None, None))
             self._expand_frame = last.get("expand_frame")
@@ -3728,6 +4690,37 @@ class Service:
                     # with a new seq takes it off the toolbars (canvas_bar.Workspace._review_ended).
                     self.state.review_note_seq += 1
                     self.state.review_note = ""
+        finally:
+            self._operation_lock.release()
+
+    def _kept_now(self, kept: list) -> None:
+        """Remember, without their pixels, the results Keep leaves in the picture and its History without them, for
+        ``_look_for_keep_undone``."""
+        image, before = self.image, list(getattr(self, "_job_base", None) or [])
+        self._kept_last = None
+        if before and kept and isinstance(image, PCImage) and image.home is not None:
+            known = PCImage(self.bridge, image.name, image.index, path=image.path, anchors=set(image.anchors),
+                            place=image.place, home=image.home)
+            self._kept_last = known, {layer.id for layer in kept}, before
+
+    def _look_for_keep_undone(self, view: dict) -> None:
+        """An Undo after Keep goes back to the moment before the results went in, when Roodini had chosen the top layer
+        for them: the artist's own is chosen again, so their next stroke does not go onto the wrong one."""
+        from .bridge import layer_ids
+
+        kept = getattr(self, "_kept_last", None)
+        doc = view.get("document")
+        if kept is None or not isinstance(doc, dict) or not isinstance(doc.get("layers"), list):
+            return
+        image, ids, before = kept
+        if ((view.get("session") or {}).get("active") != image.index or doc.get("name") != image.name
+                or ids & layer_ids(doc["layers"]) or not self._operation_lock.acquire(blocking=False)):
+            return
+        try:
+            if not self.busy() and not self.layers and self._kept_last is kept:
+                self._kept_last = None
+                if history_dropped(list(doc.get("history") or []), before) is not None:
+                    self.bridge.choose_again(image, ())
         finally:
             self._operation_lock.release()
 
@@ -3766,6 +4759,7 @@ class Service:
                 if part["by_hand"] is not None:
                     info["by_hand"] = list(part["by_hand"])
             self._expected_history, self._expected_revision = [], None
+            self._history_left = list(part.get("left") or [])
             revision = doc.get("revision")
             if part["expected"] and doc.get("history") == part["expected"] and type(revision) is int:
                 watcher = getattr(self, "watcher", None)
@@ -3872,7 +4866,7 @@ class Service:
         the one kept. It stays in this profile and holds no pixels or prompts; the ratings behind
         Automatic can grow from it."""
         labels = [layer.label for layer in self.layers]
-        if self._choice_kind not in ("fill", "expand") or not any(labels):
+        if self._choice_kind not in ("fill", "expand") or not any(labels) or self._on_the_sample(getattr(self, "image", None)):
             return
         info = getattr(self, "_choice_info", None) or {}
         shown = self.state.shown
@@ -3905,7 +4899,7 @@ class Service:
         """After a Keep that failed: the document's history as it is now, so Keep can be tried
         again when the variations are still (or again) the job's last step."""
         try:
-            self._expected_history = self.bridge.history(self.image)
+            self._expected_history = self._history_left = self.bridge.history(self.image)
             self._expected_revision = self._revision_now(self.image)
         except ControlError:
             self._expected_history = []
@@ -3966,7 +4960,8 @@ def _solid_count(mask) -> int:
 
 
 # Notes the artist should check before keeping a result (amber on the cards); the others say how it got there.
-WARN_NOTES = (LAST_METHOD, "may contain a replacement object", "Every method left part", "Part of the object may remain")
+WARN_NOTES = (LAST_METHOD, "may contain a replacement object", "Every method left part",
+              "Part of the object may remain", "stopped answering after")
 
 
 def _note_level(text: str) -> str:
@@ -4089,50 +5084,3 @@ def _joined(labels: list[str], noun: str = "results") -> str:
         return ""
     count = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}.get(len(names), str(len(names)))
     return f"{count} {noun}: {', '.join(names[:-1])} and {names[-1]}. Keep the {'better' if len(names) == 2 else 'best'} one."
-
-
-SETUP_STEPS = {
-    "verifying": "Checking the download...",
-    "unpacking": "Unpacking ComfyUI (a few minutes)...",
-    "nodes": "Installing the inpaint nodes...",
-    "packages": "Installing packages...",
-}
-
-
-def setup_step_text(state: str, done: int, total: int) -> str:
-    """What the ComfyUI download is doing, for the panel."""
-    from roodini import catalog as cat
-
-    if state == "downloading":
-        return f"Downloading ComfyUI: {cat.human_size(done)} of {cat.human_size(total)}"
-    if state == "unpacking" and total:
-        return f"Unpacking ComfyUI: {cat.human_size(done)} of about {cat.human_size(total)}"
-    return SETUP_STEPS.get(state, "Getting ready...")
-
-
-def gimp_comfy_dirs() -> list[str]:
-    """ComfyUI folders set in the GIMP plug-in's settings (as Roodini, or as OpenFill) (newest GIMP first)."""
-    import json
-    import os
-    import sys
-    from pathlib import Path
-
-    home = Path.home()
-    if sys.platform == "win32":
-        bases = [Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "GIMP"]
-    elif sys.platform == "darwin":
-        bases = [home / "Library" / "Application Support" / "GIMP"]
-    else:
-        config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-        bases = [config / "GIMP", home / ".var" / "app" / "org.gimp.GIMP" / "config" / "GIMP"]
-    found = []
-    for base in bases:
-        for name in brand.GIMP_CONFIG_FOLDERS:  # the plug-in's folder as Roodini, then as OpenFill
-            for cfg in sorted(base.glob(f"*/{name}/config.json"), reverse=True):
-                try:
-                    folder = json.loads(cfg.read_text(encoding="utf-8")).get("comfy_dir")
-                except (OSError, ValueError):
-                    continue
-                if isinstance(folder, str) and folder and folder not in found:
-                    found.append(folder)
-    return found

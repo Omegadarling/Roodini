@@ -7,8 +7,12 @@ from __future__ import annotations
 import tkinter as tk
 
 from . import canvas_widgets as cw
-from . import ui
+from . import howto, ui
 from .scale import px
+
+# Why an arrow under the list is off.
+AT_THE_TOP = "This is the top of the list."
+AT_THE_END = "This is the end of the list."
 
 
 def model_label(parent, text, font, **style):
@@ -56,14 +60,14 @@ class ModelList:
         self.back = cw.button(parent, "‹", lambda: self.page(-1), tone="flat")
         self.counter = cw.label(parent, "", small=True, color=cw.DIM)
         self.more = cw.button(parent, "›", lambda: self.page(1), tone="flat")
-        ui.tip(self.back, "Scroll up one page")
-        ui.tip(self.more, "Scroll down one page")
+        ui.tip(self.back, howto.hint("models.before"))
+        ui.tip(self.more, howto.hint("models.after"))
         self.canvas.configure(yscrollcommand=self._position)
 
     def _position(self, first, last):
         self.scroll.set(first, last)
-        self.back.configure(state="disabled" if float(first) <= 0 else "normal")
-        self.more.configure(state="disabled" if float(last) >= 1 else "normal")
+        cw.enable(self.back, float(first) > 0, AT_THE_TOP)
+        cw.enable(self.more, float(last) < 1, AT_THE_END)
 
     def _region(self, event):
         self.canvas.configure(scrollregion=(0, 0, event.width, event.height))

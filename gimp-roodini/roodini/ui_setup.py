@@ -20,7 +20,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from . import catalog as cat  # noqa: E402
-from . import comfy_setup, legacy, ui_text  # noqa: E402
+from . import comfy_setup, downloads, legacy, ui_text  # noqa: E402
 from .app import App  # noqa: E402
 from .backend import BackendError  # noqa: E402
 
@@ -94,6 +94,9 @@ def progress_text(current: dict[str, Any]) -> tuple[float, str]:
     state = str(current.get("state") or "")
     done, total = int(current.get("done") or 0), int(current.get("total") or 0)
     fraction = float(current.get("fraction") or comfy_setup.overall_fraction(state, done, total))
+    why = (current.get("waiting") or {}).get("why")
+    if why:
+        return fraction, f"{downloads.WAITS_FOR.get(why, 'Waiting')}. It goes on by itself."
     if state == "downloading":
         return fraction, f"Downloading ComfyUI: {cat.human_size(done)} of {cat.human_size(total)}"
     if state == "unpacking" and total:

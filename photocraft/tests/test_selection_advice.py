@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Selection advice reads, invalidation, availability and managed method aliases."""
 
+import random
 import sys
 import threading
 import time
@@ -11,8 +12,9 @@ from unittest.mock import Mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
+from roodini_photocraft.control import ControlError  # noqa: E402
 from roodini_photocraft.removal_advice import TEXTURE_REMOVAL, recommend  # noqa: E402
-from roodini_photocraft.selection_advice import SelectionSampler, inspect_pixels, live_selection_key  # noqa: E402
+from roodini_photocraft.selection_advice import SelectionSampler, inspect_pixels, live_selection_key, points  # noqa: E402
 
 from roodini.remote_models import LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID  # noqa: E402
 
@@ -72,6 +74,53 @@ class AdviceTests(unittest.TestCase):
         )
         self.assertEqual(recommend(cues, [LAMA_ID, QWEN21_LIGHTNING_ID], True)["method"], QWEN21_LIGHTNING_ID)
         self.assertEqual(recommend(cues, [LAMA_ID], True)["method"], LAMA_ID)
+
+    def test_every_pixel_that_may_be_asked_for_is_known_before(self):
+        """Whatever colors there are, see-through ones among them: they are read in one go."""
+        rnd = random.Random(4)
+        for _ in range(80):
+            size = rnd.randint(20, 900), rnd.randint(20, 900)
+            w, h = rnd.randint(1, size[0]), rnd.randint(1, size[1])
+            bounds, asked = (rnd.randint(0, size[0] - w), rnd.randint(0, size[1] - h), w, h), set()
+            inspect_pixels(size, bounds, lambda x, y, a=asked: a.add((x, y)) or (*[rnd.random()] * 3, rnd.choice((0.0, 1.0))))
+            before = points(size, bounds)
+            self.assertLessEqual(asked, set(before))
+            self.assertEqual(len(before), len(set(before)))
+
+    def test_read_in_one_go_and_one_by_one_where_that_is_refused(self):
+        class Client:
+            def __init__(self, refuses):
+                self.refuses, self.single = refuses, 0
+
+            def call(self, _name):
+                return {"session": {"active": 1}, "document": {"name": "a.png", "revision": 1, "width": 90, "height": 60, "activeLayer": 7, "hasSelection": True,
+                                                               "selectionBounds": [20, 15, 30, 20]}}
+
+            @staticmethod
+            def color(x, y, **_more):
+                return x / 90, y / 60, (x * y % 7) / 7, 1.0 if x % 11 else 0.0
+
+            def run(self, name, **pixel):
+                self.single += 1
+                return self.color(**pixel)
+
+            def each(self, name, many):
+                assert name == "document.sampleColor" and all(p["sampleLayer"] == "all" for p in many)
+                if self.refuses:
+                    raise ControlError("no more connections")
+                return [self.color(**p) for p in many]
+
+        said = []
+        for refuses in (False, True):
+            client = Client(refuses)
+            sampler = SelectionSampler(client)
+            snap = {"document": {"width": 90, "height": 60}, "selection": [20, 15, 30, 20], "selectionKey": live_selection_key(client)}
+            end = time.monotonic() + 4
+            while (answer := sampler.request(snap))["status"] == "sampling" and time.monotonic() < end:
+                time.sleep(0.005)
+            self.assertEqual((answer["status"], client.single > 0), ("ready", refuses))
+            said.append(answer["features"])
+        self.assertEqual(*said)
 
     def test_a_late_pixel_reply_cannot_replace_a_new_selection(self):
         entered, release = threading.Event(), threading.Event()

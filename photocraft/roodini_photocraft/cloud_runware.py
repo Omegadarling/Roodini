@@ -86,7 +86,10 @@ class _Spec:
     no size is sent, the result follows the picture. ``least``: the shortest side a picture sent may have (smaller
     references are scaled up). ``longest``: the most elongated reference (long side to short), 0 for any.
     ``mask_sizes``: the set sizes a masked edit takes (Nano Banana 3). ``mask_rgb``: the mask as an RGB PNG (a model
-    that reads its red channel). ``fields``: fixed fields of the task. ``most_bytes``: the largest input file."""
+    that reads its red channel). ``opaque``: ask a whole-picture edit for an opaque background (GPT Image). Never an
+    edit inside a selection: Runware clears everything outside it, transparent with "auto" but black when opaque, and
+    the black reached a few pixels into the selection (live checks, 2026-12-22).
+    ``fields``: fixed fields of the task. ``most_bytes``: the largest input file."""
 
     kind: str
     size: tuple = ("input",)
@@ -96,6 +99,7 @@ class _Spec:
     mask_sizes: tuple = ()
     mask_rgb: bool = False
     seed_image: bool = False
+    opaque: bool = False
     most_bytes: int = 0
     fields: Mapping[str, Any] = field(default_factory=dict)
 
@@ -185,17 +189,17 @@ _MODELS = (
      {"generate": 14, "edit": 13, "instruct": 13},
      _r("references", size=("free", 16, 512, 2048, 0, _INF, 4.0), least=16, mask_sizes=_FIXED["nano-mask"],
         mask_rgb=True),
-     "$0.034 at 1K, $0.05 at 2K", (),
-     "The mask (red channel, at a listed size) and references are from Runware's schema, not checked live."),
+     "$0.034 at 1K, $0.05 at 2K, about $0.005 per picture sent", (), ""),
     ("openai:gpt-image@2.6-sunburst", "GPT Image 2.6 Sunburst", ("generate", "edit", "instruct"),
      {"generate": 16, "edit": 15, "instruct": 15},
-     _r("references", size=("free", 16, 256, 3840, 655_360, 8_294_400, 3.0)),
+     _r("references", size=("free", 16, 256, 3840, 655_360, 8_294_400, 3.0),
+        opaque=True),
      "Priced by tokens: $30 per million image tokens drawn", (),
-     "The mask (white = change, on the first reference) is from Runware's schema, not checked live."),
+     "Whole-picture edits are from Runware's schema, not checked live."),
     ("alibaba:qwen-image@3.0-pro", "Qwen-Image 3.0 Pro", ("generate", "instruct"), {"generate": 3, "instruct": 2},
      _r("references", size=("free", 16, 384, 4096, 262_144, 4_194_304, 8.0), least=384,
         most_bytes=10 * 1024 * 1024),
-     "$0.04 at 1K, $0.075 at 2K", (), _FROM_DOCS),
+     "$0.04 at 1K, $0.075 at 2K, about $0.003 per picture sent", (), ""),
     ("alibaba:qwen-image@2.1-pro", "Qwen-Image 2.1 Pro", ("generate", "instruct"), {"generate": 10, "instruct": 9},
      _r("references", size=("free", 16, 192, 4096, 262_144, 4_194_304, 8.0), least=128,
         most_bytes=10 * 1024 * 1024),
@@ -212,7 +216,7 @@ _MODELS = (
      "About $0.01 at 1 MP", (), _AS_FILL),
     ("bytedance:seedream@5.5", "Seedream 5.5", ("generate", "instruct"), {"generate": 10, "instruct": 9},
      _r("references", size=("free", 16, 256, 4096, 921_600, 8_294_400, 8.0), least=16, longest=16.0),
-     "$0.02 up to 2.6 MP, $0.008 per picture sent", (), _FROM_DOCS),
+     "$0.02 up to 2.6 MP, $0.008 per picture sent", (), ""),
     ("bria:20@1", "Bria FIBO 2.0", ("generate",), {}, _r("references", size=("fixed", _FIXED["bria"])), "$0.04", (),
      _FROM_DOCS),
     ("bria:21@1", "Bria FIBO 2.0 Edit", ("edit", "instruct"), {},
@@ -226,40 +230,43 @@ _MODELS = (
                                  "checked live."),
     ("ideogram:4.6@0", "Ideogram 4.6", ("generate", "instruct"), {"generate": 5, "instruct": 4},
      _r("references", size=("free", 32, 256, 4096, 0, _INF, 6.0)), "$0.06 up to 2K (medium quality)", (),
-     _FROM_DOCS),
+     ""),
     ("ideogram:4.6@precise-edit", "Ideogram 4.6 Precise Edit", ("edit", "instruct"), {"edit": 3, "instruct": 4},
      _r("seed"), "$0.06 up to 2K (medium quality)", (),
-     "The mask (white = change) and a result at the picture's size are from Runware's schema, not checked live."),
+     ""),
     ("ideogram:object-remover@0", "Ideogram Object Remover", ("remove",), {}, _r("erase"), "$0.03", (),
      "Its result size is taken to follow the picture (from Runware's schema), not checked live."),
     ("runware:kandinsky-5.0-image-lite@1", "Kandinsky 5.0 Lite", ("generate", "instruct"), {"generate": 1},
      _r("references", size=("fixed", _FIXED["kandinsky"]), least=128), "About $0.012 at 1 MP", (), _FROM_DOCS),
     ("klingai:kling-image@4.0", "Kling Image 4.0", ("generate", "instruct"), {"generate": 10, "instruct": 9},
-     _r("references", size=("fixed", _FIXED["kling4"]), least=300, longest=2.5), "$0.063 at 2K", (), _FROM_DOCS),
+     _r("references", size=("fixed", _FIXED["kling4"]), least=300, longest=2.5),
+     "$0.063 at 2K, about $0.003 per picture sent", (), ""),
     ("klingai:kling-image@o3", "Kling Image O3", ("generate", "instruct"), {"generate": 10, "instruct": 9},
-     _r("references", size=("fixed", _FIXED["kling-o3"]), least=128), "$0.028 at 1K and 2K", (), _FROM_DOCS),
+     _r("references", size=("fixed", _FIXED["kling-o3"]), least=128), "$0.028 at 1K and 2K", (), ""),
     ("krea:krea@3", "Krea 3", ("generate", "instruct"), {"generate": 8, "instruct": 7},
      _r("references", size=("fixed", _FIXED["krea"])), "$0.025 per megapixel, the same again per reference", (),
-     _FROM_DOCS),
+     ""),
     ("luma:uni@1", "Luma UNI-1", ("generate", "instruct"), {"generate": 9, "instruct": 9},
      _r("references", size=("fixed", _FIXED["luma"]), least=128, seed_image=True), "$0.04 at 2K", (),
      "The picture as seedImage and the set sizes are from Runware's schema, not checked live."),
     ("meta:muse@image-2", "Muse Image 2", ("generate", "instruct"), {"generate": 10, "instruct": 9},
-     _r("references", size=("free", 16, 256, 4096, 262_144, 4_608_000, 4.0)), "$0.01", (), _FROM_DOCS),
+     _r("references", size=("free", 16, 256, 4096, 262_144, 4_608_000, 4.0)), "$0.01", (), ""),
     ("minimax:h3@image", "MiniMax H3 Image", ("generate", "instruct"), {"generate": 16, "instruct": 15},
      _r("references", size=("free", 16, 480, 4096, 655_360, 20_000_000, 3.0), least=128, longest=4.0),
-     "Priced by tokens: $3.80 per million image tokens drawn", (), _FROM_DOCS),
+     "Priced by tokens: $3.80 per million image tokens drawn; an edit cost about $0.03", (),
+     ""),
     ("prunaai:p-image@2", "P-Image-2", ("generate", "edit", "instruct"), {"generate": 10, "edit": 9, "instruct": 9},
      _r("references", size=("free", 32, 256, 3584, 0, 4_403_200, 4.0)), "$0.008 at 1K", (),
      "The mask on the first reference (white = change) is assumed from Runware's schema, not checked live."),
     ("recraft:v4.1@0", "Recraft V4.1", ("generate",), {}, _r("references", size=("fixed", _FIXED["recraft"])),
      "$0.035", (), _FROM_DOCS),
     ("sourceful:riverflow-2.5@pro", "Riverflow 2.5 Pro", ("generate", "instruct"), {"generate": 10, "instruct": 9},
-     _r("references", size=("fixed", _FIXED["riverflow"]), least=128), "$0.086 at 1K", (), _FROM_DOCS),
+     _r("references", size=("fixed", _FIXED["riverflow"]), least=128),
+     "$0.086 at 1K, about $0.002 per picture sent", (), ""),
     ("runway:4@1", "Runway Gen-4 Image", ("generate",), {"generate": 3},
      _r("references", size=("fixed", _FIXED["runway"]), least=128), "$0.08 at 1K", (), _FROM_DOCS),
     ("xai:grok-imagine@image-2.0", "Grok Imagine Image 2.0", ("generate", "instruct"), {"generate": 5, "instruct": 4},
-     _r("references", size=("fixed", _FIXED["grok"]), least=128), "$0.06 at 1K", (), _FROM_DOCS),
+     _r("references", size=("fixed", _FIXED["grok"]), least=128), "$0.06 at 1K, about $0.01 per picture sent", (), ""),
     ("vidu:q1@image", "Vidu Q1", ("generate",), {"generate": 7},
      _r("references", size=("fixed", _FIXED["vidu"]), least=128, needs_references=True), "$0.055", (),
      "Generate from 1 to 7 references only; from Runware's schema, not checked live."),
@@ -655,6 +662,8 @@ def _with_references(client, key, job, spec):
     fields = {"positivePrompt": job.prompt}
     if spec.size[0] != "input":
         fields.update(width=work[0], height=work[1])
+    if spec.opaque and not masked:
+        fields["settings"] = {"background": "opaque"}
     result = _fit(run(client, key, _task(job, spec, **fields, inputs=inputs)), work)
     _noted(client, work, size, spec, "fitted the result to")
     return result if result.size == size else result.resize(size, Image.Resampling.LANCZOS)

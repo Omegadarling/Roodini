@@ -14,8 +14,9 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
+sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft.bridge import PCImage, PCLayer, PhotoCraftBridge  # noqa: E402
 from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
 from roodini_photocraft.service import JobState, Service  # noqa: E402

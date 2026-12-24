@@ -24,8 +24,9 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import bridge as bridge_module  # noqa: E402
 from roodini_photocraft import canvas_batch  # noqa: E402
 from roodini_photocraft.bridge import (  # noqa: E402

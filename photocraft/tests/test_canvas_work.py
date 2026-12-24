@@ -182,14 +182,14 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
         self.bridge.has_image = Mock(return_value=True)
         self.bridge.presence = Mock(return_value="here")
-        self.bridge.keep_one = Mock()
+        self.bridge.keep_one, self.bridge.tidy = Mock(), Mock(return_value=1)
         self.svc._log_choice = Mock()
         self.svc.layers[0].id, self.svc.layers[1].id = 20, 21
-        self.svc.state.shown = 1
+        self.svc.state.shown, layers = 1, list(self.svc.layers)
         self.svc._keep("selected")
         # keep_one rewinds the whole job, which would also undo its resize.
         self.assertFalse(self.bridge.keep_one.called, "Keep would rewind the expanded canvas.")
-        self.svc.client.run.assert_called_with("layer.delete", layer=20)
+        self.assertEqual(self.bridge.tidy.call_args.args[:3], (self.image, layers, layers[1]))
         self.assertEqual(self.image.shift, (48, 16))
         self.assertEqual(self.svc.layers, [])
 
@@ -220,7 +220,7 @@ class ExpansionTests(unittest.TestCase):
         self.bridge.has_image = Mock(return_value=True)
         self.bridge.presence = Mock(return_value="here")
         self.bridge.rewind = Mock()
-        self.bridge.keep_one = Mock()
+        self.bridge.keep_one, self.bridge.tidy = Mock(), Mock(return_value=0)
         self.svc._log_choice = Mock()
         self.svc._keep("selected")
         self.assertFalse(self.bridge.rewind.called or self.bridge.keep_one.called)

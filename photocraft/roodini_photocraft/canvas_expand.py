@@ -14,9 +14,11 @@ from roodini import ui_expand as geometry
 from . import canvas_cloud, canvas_dropdown, canvas_reach, canvas_say, canvas_start, names, sharpness, ui
 from . import canvas_widgets as cw
 from .expand_view import TK_CURSORS
+from .howto import hint
+from .pick_queue import only_picks
 from .scale import px
 from .selection_advice import picture_key
-from .tips import CONTROLS, NO_PICTURE
+from .tips import NO_PICTURE
 
 EDGES = ("Left", "Top", "Right", "Bottom")
 ZERO = (0, 0, 0, 0)
@@ -104,6 +106,8 @@ def build(card):
 
 class _Expand:
     def __init__(self, card):
+        from .canvas_tools import about_model, about_settings, scope_row
+
         self.card, self.ws, self.bar = card, card.ws, card.bar
         self.key, self.size, self.drag = None, None, None
         # The picture the fields are for (picture_key): a layer click, a stroke or a new selection in PhotoCraft keep
@@ -119,9 +123,11 @@ class _Expand:
         row = cw.frame(area)
         cw.label(row, "⠿", color=cw.DIM)
         cw.label(row, "Expand canvas", bold=True)
-        cw.button(row, "", lambda: self.ws.panel("advanced"), icon="canvas-sliders", side="right")
-        cw.button(row, "Edit", lambda: self.ws.open_tool("fill"), icon="back", tone="flat", side="right")
-        cw.button(row, "Reset", lambda: self.set_values(ZERO), tone="flat", side="right")
+        for text, act, look, about in (
+                ("", lambda: self.ws.panel("advanced"), {"icon": "canvas-sliders"}, about_settings("expand")),
+                ("Edit", lambda: self.ws.open_tool("fill"), {"icon": "back", "tone": "flat"}, hint("card.edit")),
+                ("Reset", lambda: self.set_values(ZERO), {"tone": "flat"}, hint("expand.reset"))):
+            ui.tip(cw.button(row, text, act, side="right", **look), about)
         # What the last Expand left to say (canvas_say), under the title row until closed or the next run.
         self.said = canvas_say.Line(area, self.ws, local={"again": self.submit},
                                     pack={"fill": "x", "pady": (2, 4), "after": row})
@@ -137,17 +143,15 @@ class _Expand:
         c.bind("<B1-Motion>", self.move)
         c.bind("<ButtonRelease-1>", self.release)
         c.bind("<Motion>", self.hover)
-        ui.tip(c, "Drag an edge or corner to add space in 8 px steps. Type a value for exact placement.")
+        ui.tip(c, hint("expand.canvas"))
         # Before a run whose new area will be drawn soft, in the cards' amber. Packed only then, so the card keeps its
         # height otherwise.
         self.soft_row = cw.frame(area, pady=(0, 2))
         self.soft = cw.label(self.soft_row, "", color=canvas_cloud.PAID, small=True)
         self.soft.configure(justify="left", wraplength=self.area[0])
-        ui.tip(self.soft, sharpness.ENLARGED)
+        ui.tip(self.soft, hint("card.soft").but(sharpness.ENLARGED))  # not "select a smaller area": nothing is selected
         self.soft_row.pack_forget()
         # Which layers the Expand reads and where the new area goes (canvas_tools.scope_row), under the preview.
-        from .canvas_tools import scope_row
-
         self.scope = scope_row(area, self.bar, self.ws, c)
         row = cw.frame(area, pady=(0, 4))
         prompt_row = row
@@ -156,11 +160,11 @@ class _Expand:
                                        placeholder=("Optional: what should the new area show?",
                                                     "Optional: what goes there?"))
         prompt.bind("<Return>", self.submit)
-        cw.prompt_tip(prompt, "Describe what should continue into the new space.")
+        cw.prompt_tip(prompt, hint("words.expand"))
         self.model_row = cw.frame(area, pady=(0, 4))
         self.model = cw.button(self.model_row, "", lambda: canvas_dropdown.show(self.ws, self.model),
                                expand=True, fill="x", side="top" if compact else "left")
-        ui.tip(self.model, lambda _: self.bar.model_choice.get() or "Choose model")
+        ui.tip(self.model, lambda _event: about_model(self.bar))
         self.model_note = cw.label(self.model_row, "", small=True, color=cw.DIM, side="bottom" if compact else "right")
         # Where this computer has no model for Expand: why, and where to get one, as on the Edit and Generate cards
         # (live, round 4: the card said nothing). Packed only then.
@@ -168,6 +172,8 @@ class _Expand:
         self.none = cw.label(self.none_row, "", small=True, color=cw.DIM)
         self.none.configure(justify="left", wraplength=self.area[0])
         self.none_row.pack_forget()
+        # The same where the setup of this computer can help, with its button (canvas_start.part_line).
+        self.lacks = canvas_start.part_line(card, area, wrap=lambda: self.area[0], pady=(0, 4), after=prompt_row)
         self.prompt_row = prompt_row
         card.numeric_fields = []
         for i, name in enumerate(EDGES):
@@ -183,18 +189,19 @@ class _Expand:
                     field.bind("<Return>", self.submit)
                     field.bind("<Up>", lambda _, i=i: self.step(i, 8))
                     field.bind("<Down>", lambda _, i=i: self.step(i, -8))
+                    ui.tip(field, hint("expand.field"))
                 btn = cw.symbol_button(control, "+" if amount > 0 else "−",
                                        lambda i=i, a=amount: self.step(i, a), padx=0)
-                ui.tip(btn, f"{name} {amount:+d} px")
+                ui.tip(btn, hint("expand.more" if amount > 0 else "expand.less", pixels=abs(amount)))
         if compact:
             row = prompt_row
         self.go = cw.button(row, "Expand", self.submit, icon="canvas-full", tone="go", expand=True, fill="x")
-        ui.tip(self.go, CONTROLS["go.expand"])
+        ui.tip(self.go, hint("go.expand"))
         # A fixed seed or Avoid text that every Expand uses, with Reset (round 4 #30).
         self.chosen = canvas_reach.row(area, self.ws, "expand", self.bar)
         card.settings_line = self.chosen
         for variable in self.values:
-            variable.trace_add("write", self.changed)
+            ui.follow(card.body, variable, self.changed)
         self.refresh()
 
     def close(self):
@@ -305,11 +312,15 @@ class _Expand:
             tone = canvas_cloud.PAID if manual and message.startswith("This") else cw.DIM
             if (message, tone) != (self.model_note.cget("text"), self.model_note.cget("fg")):
                 self.model_note.configure(text=message, fg=tone)
-            if ready and self.bar.go.disabled:
+            # The shared button (bar.go) is off for a pick's own job too: Expand stays on, and waits behind the picks.
+            if ready and self.bar.go.disabled and not (only_picks(self.ws) and choice in choices):
                 ready, why = False, cw.blocked(self.bar.service) or "Choose a model first."
         elif self.model_row.winfo_manager():
             self.model_row.pack_forget()
-        missing = "" if choices else self._no_model()
+        lacking = self.lacks()
+        if lacking and ready:
+            ready, why = False, lacking
+        missing = "" if choices or lacking else self._no_model()
         if missing:
             if self.none.cget("text") != missing:
                 self.none.configure(text=missing)
@@ -506,7 +517,7 @@ class _Expand:
         margins = self.margins()
         if not self.size or self.key != pc.get("documentKey") or pc.get("waiting") or not pc.get("connected"):
             self.ws.notice("Check the current document before expanding.")
-        elif self.bar.service.busy() or self.bar.service.layers:
+        elif (self.bar.service.busy() and not only_picks(self.ws)) or self.bar.service.layers:
             self.ws.notice("Finish the current job or review its results first.")
         elif margins is None:
             names = _words(_incomplete([v.get() for v in self.values]))

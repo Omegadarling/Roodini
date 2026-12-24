@@ -1,6 +1,6 @@
 # Security notes
 
-This page covers Roodini for GIMP. For PhotoCraft, see the [companion guide](../photocraft/README.md#choose-a-cloud-model) for information about optional cloud services.
+This page covers Roodini for GIMP. For PhotoCraft, see [What goes where](photocraft-design.md#what-goes-where) and [Cloud services](../photocraft/README.md#help-cloud).
 
 Roodini for GIMP is a plug-in that starts a local ComfyUI server, downloads
 model weights and installs ComfyUI custom node packs. This page describes what
@@ -40,18 +40,19 @@ machine who can read your home folder.
 | Input | Check | Code |
 | --- | --- | --- |
 | Catalog file URLs | https only | `catalog.parse_catalog` |
-| Catalog `dest` paths | relative, plain names only: no `..`, no drive letter, no absolute or UNC path; must end in a plain file name; checked when the catalog is parsed and again when a task is run, where the joined path must also resolve inside the models folder | `downloads.safe_relative_path`, `downloads.safe_join` |
+| Catalog `dest` paths | relative, plain names only: no `..`, no drive letter, no absolute or UNC path; must end in a plain file name; checked when the catalog is parsed and again when a task is run, where the joined path must also resolve inside the models folder. The setup's own parts are the exception: their names come from the shipped catalog, and a folder in there may be the person's link to another drive. Nothing that lies there is replaced | `downloads.safe_relative_path`, `downloads.safe_join` |
 | Catalog sha256 | 64 lowercase hex characters; every shipped file has one (unit test) | `catalog.parse_catalog`, `tests/test_catalog.py` |
 | Custom node source | `https://github.com/<owner>/<name>`, folder is a plain name, commit is a full 40-character SHA | `downloads.validate_node_spec` |
 | Download task | `model_id` must be a catalog entry; each file's URL and destination must belong to it; size, sha256, `gated` and `optional` are taken from the catalog, never from the task; the models folder must be the one of the configured ComfyUI | `supervisor.TaskWorker.checked_download_files` |
+| Task of the setup (`"plan": true`) | names only a part. Which parts are wanted and where they go says `setup.json`; address, size and SHA-256 come from the shipped lists; a part that is not wanted is thrown out | `supervisor.TaskWorker._wanted`, `supervisor.TaskWorker._files_of_part` |
 | Node install task | the custom_nodes folder and the Python interpreter must be the configured ComfyUI's; repo, folder and commit must match a catalog entry exactly | `supervisor.TaskWorker.checked_node_install` |
 | Remove task | only files of the named catalog entry, inside the configured models folder | `supervisor.TaskWorker._remove` |
 | Live (hub) entries | source is huggingface or civitai; the URL must be an https file URL on those hosts (Hugging Face URLs pinned to a commit); the main file is a .safetensors or .gguf with a known size, in its own folder `checkpoints/<id>/` or `unet/<id>/` so two models never share a file; companions and custom nodes must be copied verbatim from the shipped list; a malformed record is dropped, not fatal | `catalog._live_checks`, `catalog.parse_live_entries` |
-| Existing files | a live download never deletes or overwrites a file that is already at its destination and does not match; it stops and tells you to move it. Removing a model deletes only the files of that catalog entry | `downloads.download_file`, `supervisor.TaskWorker._remove` |
-| Downloaded data | written to `<file>.part`; Content-Length and the catalog size must agree before writing; a body longer than the catalog size is cut off and deleted; a resumed range must start at the expected byte; free disk space checked first; SHA-256 verified before the atomic rename onto the final name; a hash mismatch deletes the `.part` file | `downloads.download_file` |
+| Existing files | a live download, and every download of the setup, never deletes or overwrites a file that is already at its destination and does not match; it stops and tells you to move it. Removing a model deletes only the files of that catalog entry | `downloads.download_file`, `supervisor.TaskWorker._remove` |
+| Downloaded data | an answer that is a web page never touches the file; the rest is written to `<file>.part`; Content-Length and the catalog size must agree before writing; a body longer than the catalog size is cut off and deleted; a resumed range must start at the expected byte; free disk space checked first; SHA-256 verified before the atomic rename onto the final name; a hash mismatch deletes the `.part` file | `downloads.download_file` |
 | Custom node install | new installs use the GitHub zip of the pinned commit: its comment must equal the commit, unsafe member paths and symbolic links are refused. An existing git clone is checked out at the pin and `git rev-parse HEAD` must equal it before pip runs | `downloads.install_node_from_zip`, `downloads.install_custom_node` |
 | ComfyUI setup manifest | the archive URL must be on the official ComfyUI GitHub releases, the name and folder plain names, the SHA-256 64 hex digits, pip packages pinned with `==`, nodes pinned like catalog nodes; the setup task's install folder must be absolute | `comfy_setup.parse_manifest`, `supervisor.TaskWorker._setup_comfy` |
-| Pids in state files | a pid only counts as a live supervisor or task worker when it is alive and its process image name (when it can be read) is a Python interpreter; the watched GIMP pid counts as gone when its image name changes (pid reuse), and other GIMPs registered for the same profile keep the backend alive | `supervisor.pid_is_python`, `supervisor.run_backend` |
+| Pids in state files | the task worker is told by a lock (`tasks.lock`) that the system frees when it ends, not by a pid (only on a drive whose file system knows no locks, its pid stands in that file); a pid only counts as a live supervisor when it is alive and its process image name (when it can be read) is a Python interpreter; the watched GIMP pid counts as gone when its image name changes (pid reuse), and other GIMPs registered for the same profile keep the backend alive | `supervisor.pid_is_python`, `supervisor.run_backend` |
 | WebSocket frames | at most 256 MB per frame; the client id is URL-encoded | `websocket.WebSocket`, `websocket.ws_url` |
 
 The plug-in never kills a process by a pid read from a file. The supervisor
@@ -118,7 +119,9 @@ Linux.
 | `roodini.log` (+ `.1`, `.2`) | plug-in and supervisor log, rotated at 2 MB; prompts and file paths appear here, tokens do not |
 | `comfyui.log` | ComfyUI's output |
 | `server-state.json` | supervisor and ComfyUI pids, URL, status |
-| `tasks/`, `tasks-status.json`, `tasks-worker.json` | download and install queue and progress |
+| `tasks/`, `tasks-status.json`, `tasks-worker.json`, `tasks.lock` | download and install queue, progress, and how each part ended |
+| `setup.json`, `setup-host.lock` | which parts the setup was asked for, and which window shows it |
+| `engine-test.log`, `server-exit.json` | what ComfyUI wrote when it was tested, and how it ended the last time |
 | `models-cache.json` | model file names the server listed last |
 | `hub-cache.json` | answers of the Hugging Face and Civitai searches, kept up to 24 hours (stale answers up to 7 days when offline); no token, no personal data; unreadable or odd records are ignored one by one |
 | `hub-selected.json` | the live hub models you chose to download, re-validated by the live rules on every load; a malformed record is skipped, never fatal |
@@ -136,12 +139,23 @@ The notice that appears when ComfyUI is missing downloads exactly these things, 
 
 | What | From | How it is pinned and checked |
 | --- | --- | --- |
-| ComfyUI Windows portable build (NVIDIA, about 2 GB; the build for older NVIDIA cards or for AMD cards, about 1.6 to 1.9 GB, from the same release) | `https://github.com/Comfy-Org/ComfyUI/releases/download/<version>/...` (the URL must start with that prefix, or the old `comfyanonymous/ComfyUI` one, which GitHub redirects; the manifest is rejected otherwise) | Exact release version, size and SHA-256 (the digest GitHub publishes for the release asset) in the manifest. Size and hash are checked before the file is renamed from `.part`; a mismatch deletes it. |
-| Unpacking | Windows' own `System32\tar.exe` (bsdtar), run with an argument list, never through a shell and never the `tar` on PATH | The archive is verified first. Unpacked into a scratch folder next to the target, then moved into place. No extra extractor is downloaded. |
+| ComfyUI Windows portable build (NVIDIA, about 2 GB; the build for older NVIDIA cards, for AMD cards or, in PhotoCraft, for Intel Arc cards, about 1.5 to 1.9 GB, from the same release) | `https://github.com/Comfy-Org/ComfyUI/releases/download/<version>/...` (the URL must start with that prefix, or the old `comfyanonymous/ComfyUI` one, which GitHub redirects; the manifest is rejected otherwise) | Exact release version, size and SHA-256 (the digest GitHub publishes for the release asset) in the manifest. Size and hash are checked before the file is renamed from `.part`; a mismatch deletes it. |
+| Unpacking | Windows' own `System32\tar.exe` (bsdtar), run with an argument list, never through a shell and never the `tar` on PATH. Only where it was built without LZMA (Windows 10): `7zr.exe` from `https://github.com/ip7z/7zip/releases/download/<version>/` | The archive is verified first; `7zr.exe` is pinned by size and SHA-256. Unpacked straight into its place, which counts as no engine until every file is there and it has started once. |
 | Inpaint nodes | `https://github.com/Acly/comfyui-inpaint-nodes/archive/<commit>.zip` (no git needed) | Full 40-character commit; the zip's comment must equal that commit; entries with absolute paths, `..`, drive letters or symbolic links are refused; a `.roodini-commit` marker records the pin. An existing git clone is reset to the pin with `git rev-parse HEAD` verified. |
-| OpenCV | `opencv-python-headless` from PyPI, installed with ComfyUI's own embedded Python | Exact version (`==`) in the manifest. pip's own TLS and PyPI metadata apply; the plug-in does not hash it. |
+| OpenCV | the wheel of `opencv-python-headless` from `https://files.pythonhosted.org/packages/...`, installed with ComfyUI's own Python and `--no-index --no-deps`. Into a ComfyUI of your own pip installs it from PyPI | Size and SHA-256 in the manifest. It may fail and is then tried again later. For a ComfyUI of your own: the exact version (`==`), and pip's own TLS and PyPI metadata apply. |
 
-The setup task runs in the supervisor, writes only below the install folder you chose (default `%LOCALAPPDATA%\Roodini\ComfyUI`) and the plug-in's `config.json` (the `comfy_dir` setting, plus `--cpu` when you chose the processor-only route), and must be given an absolute folder. Before any of it, a pre-flight check reads the graphics card (`nvidia-smi`, then the adapter list from DXGI or the display driver's registry key, then the Windows adapter list through PowerShell), the free space on the target drive, and whether port 8188 answers; none of that leaves the PC. Existing ComfyUI installs are found by looking in fixed folders and in the config files of ComfyUI Desktop and Stability Matrix; nothing is sent anywhere.
+The setup task runs in the task worker, writes only below the install folder you chose (default `%LOCALAPPDATA%\Roodini\ComfyUI`) and the plug-in's `config.json` (the `comfy_dir` setting, plus `--cpu` when you chose the processor-only route), and must be given an absolute folder. Before any of it, a pre-flight check reads the graphics card (`nvidia-smi`, then the adapter list from DXGI or the display driver's registry key, then the Windows adapter list through PowerShell), the free space on the target drive, and whether port 8188 answers; none of that leaves the PC. Existing ComfyUI installs are found by looking in fixed folders and in the config files of ComfyUI Desktop and Stability Matrix; nothing is sent anywhere.
+Where Windows hides the graphics card from ComfyUI, its test sets `GpuPreference=2;` for ComfyUI's own `python.exe` under `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`.
+
+## What the download for Windows fetches and starts
+
+| What | From | How it is pinned and checked |
+| --- | --- | --- |
+| Roodini's own Python and Pillow | Inside `Roodini-for-PhotoCraft-Windows.zip`. For the small download from `https://www.python.org/ftp/python/...` and `https://files.pythonhosted.org/packages/...`, else from Roodini's own release | SHA-256 in the starter and in `photocraft/pins.json`, checked before anything is unpacked. It lies in `%LOCALAPPDATA%\Roodini for PhotoCraft\runtime`, reads only its own folder (`python313._pth`) and is registered nowhere. |
+| PhotoCraft, when it is missing or older than 0.24.0, and only after **Set it up** | `https://github.com/storytold/photocraft/releases/download/<tag>/...` | The SHA-256 from that release's `SHA256SUMS.txt`. Before anything of it runs, a valid signature of "Learning Machines Inc" is required. Windows Installer then runs without questions, for this user only. An older PhotoCraft that was installed for everyone is updated only after a screen that says so and Windows' own question. |
+| Microsoft's Visual C++ runtime, only where the AI engine's test finds it missing, and only after **Get it, 18 MB** | `https://download.visualstudio.microsoft.com/download/pr/...` (one fixed address) | Its size, and a valid signature of "Microsoft Corporation", before it is started. Windows then asks for permission. The file is deleted afterwards. |
+
+PhotoCraft is looked for with Windows Installer's own list, in the registry and in fixed folders; nothing of that is sent anywhere.
 
 ## Network exposure
 
@@ -153,11 +167,24 @@ logs a warning when the listen address is not a loopback address. The
 plug-in's own HTTP and WebSocket clients connect to the configured URL, plus the
 model hosts listed under "Live model search" and the download hosts.
 
+The ComfyUI that Roodini put in place itself gets one of the next ten ports when
+another program has its usual one. Before Roodini starts it, it asks Windows on
+which ports that ComfyUI's `python.exe` listens already, and uses the one that
+runs instead of starting a second.
+
 ## Telemetry
 
 None. Roodini collects no usage data, sends no analytics or crash reports,
 and has no accounts. The only outbound requests are the ones listed under
 "Live model search" and the model downloads you start yourself.
+
+Two more belong to a download that does not get through. When a web page
+answers in place of the file, or a certificate is refused, Roodini opens
+`http://www.msftconnecttest.com/connecttest.txt`, the page Windows itself uses
+to find out whether a network wants a sign-in first. And when a host cannot be
+reached, Windows is asked (with a hidden PowerShell) which proxy it would use
+for that host, and to open its start page once. Neither says anything about you
+or about the download.
 
 ## Live model search
 

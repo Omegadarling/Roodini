@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Hardware detection parsing and the "fits this PC" verdict, with fake hardware."""
 
+import http.server
+import json
+import os
 import sys
 import tempfile
+import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -68,10 +73,9 @@ def entry(arch="sdxl", min_vram=0.0, sizes=((("checkpoint"), 7 * GB),)):
 
 class ParseTests(unittest.TestCase):
     def test_nvidia_smi_picks_largest_card(self):
-        text = "NVIDIA GeForce RTX 4070 Laptop GPU, 8188\nNVIDIA RTX A6000, 49140\ngarbage line\n"
-        name, size = hwmod.parse_nvidia_smi(text)
-        self.assertEqual(name, "NVIDIA RTX A6000")
-        self.assertEqual(size, 49140 * 1024 * 1024)
+        text = "NVIDIA GeForce RTX 4070 Laptop GPU, 8188, 8.9, 591.44\nNVIDIA RTX A6000, 49140, 8.6, 591.44\ngarbage line\n"
+        card = hwmod.parse_nvidia_smi(text)
+        self.assertEqual(card, hwmod.NvidiaCard("NVIDIA RTX A6000", 49140 * 1024 * 1024, 8.6, "591.44"))
         self.assertIsNone(hwmod.parse_nvidia_smi(""))
         self.assertIsNone(hwmod.parse_nvidia_smi("No devices were found"))
 
@@ -88,7 +92,7 @@ class ParseTests(unittest.TestCase):
         def runner(*_a, **_k):
             raise OSError("not found")
 
-        self.assertIsNone(hwmod.gpu_from_nvidia_smi(runner=runner))
+        self.assertIsNone(hwmod.nvidia_card_from_smi(runner=runner))
 
     def test_comfyui_not_running_is_unknown(self):
         def opener(*_a, **_k):
@@ -161,16 +165,16 @@ class DetectTests(unittest.TestCase):
 
     def test_gpu_from_nvml(self):
         lib = _FakeNvml([("Small", 4 * GB), ("NVIDIA GeForce RTX 2070", 8 * GB)])
-        self.assertEqual(hwmod.gpu_from_nvml(lambda: lib), ("NVIDIA GeForce RTX 2070", 8 * GB))
+        self.assertEqual(hwmod.nvidia_card_from_nvml(lambda: lib), hwmod.NvidiaCard("NVIDIA GeForce RTX 2070", 8 * GB))
         self.assertTrue(lib.shut_down)
-        self.assertIsNone(hwmod.gpu_from_nvml(lambda: None))
-        self.assertIsNone(hwmod.gpu_from_nvml(lambda: _FakeNvml([], init=9)))
-        self.assertIsNone(hwmod.gpu_from_nvml(lambda: _FakeNvml([])))
+        self.assertIsNone(hwmod.nvidia_card_from_nvml(lambda: None))
+        self.assertIsNone(hwmod.nvidia_card_from_nvml(lambda: _FakeNvml([], init=9)))
+        self.assertIsNone(hwmod.nvidia_card_from_nvml(lambda: _FakeNvml([])))
 
         def missing():
             raise OSError("no libnvidia-ml")
 
-        self.assertIsNone(hwmod.gpu_from_nvml(missing))
+        self.assertIsNone(hwmod.nvidia_card_from_nvml(missing))
 
     def test_apple_silicon_after_comfyui(self):
         chip = ("Apple M3", 11 * GB, 5 * GB)
@@ -276,21 +280,116 @@ class BackendDeviceTests(unittest.TestCase):
         self.assertEqual(hwmod.backend_device({}), ("unknown", ""))
 
 
-class ComputeCapabilityTests(unittest.TestCase):
-    def test_parse_takes_the_lowest_card(self):
-        self.assertEqual(hwmod.parse_compute_capability("8.6\n6.1\n"), 6.1)
-        self.assertIsNone(hwmod.parse_compute_capability("[N/A]\n"))
+class _TalkativeNvml(_FakeNvml):
+    """A driver that also tells what the cards can do (major, minor) and its own version."""
 
-    def test_detect_reads_it_for_nvidia_only(self):
-        got = hwmod.detect(None, None, nvidia=lambda: ("GTX 1060", 6 * GB), compute=lambda: 6.1)
-        self.assertEqual(got.compute_capability, 6.1)
-        got = hwmod.detect(None, None, nvidia=lambda: None, nvml=lambda: None, apple=lambda: None, compute=lambda: 6.1)
+    def __init__(self, cards, driver=b"610.88"):
+        super().__init__([card[:2] for card in cards])
+        self.can, self.driver = [card[2] for card in cards], driver
+
+    def nvmlDeviceGetCudaComputeCapability(self, handle, major, minor):
+        major._obj.value, minor._obj.value = self.can[handle.value - 1]
+        return 0
+
+    def nvmlSystemGetDriverVersion(self, buf, _size):
+        buf.value = self.driver
+        return 0
+
+
+class OneCardTests(unittest.TestCase):
+    """The card, what PyTorch can do with it and its driver are all about the same card, the strongest one."""
+
+    def smi(self, *answers):
+        """nvidia-smi: one answer (its text, or None for a refusal) for each question; the questions are kept."""
+        self.questions, answers = [], list(answers)
+
+        def runner(cmd, **_kw):
+            self.questions.append(cmd[1])
+            text = answers.pop(0)
+            return SimpleNamespace(returncode=0 if text is not None else 2, stdout=text or "")
+
+        with mock.patch.object(hwmod.shutil, "which", return_value="/usr/bin/nvidia-smi"):
+            return hwmod.nvidia_card_from_smi(runner)
+
+    def test_an_old_card_beside_a_new_one(self):
+        old, new = "NVIDIA GeForce GTX 1080 Ti, 11264, 6.1, 591.44", "NVIDIA GeForce RTX 5060, 8151, 12.0, 591.44"
+        for text in (f"{old}\n{new}\n", f"{new}\r\n{old}\r\n"):
+            self.assertEqual(self.smi(text), hwmod.NvidiaCard("NVIDIA GeForce RTX 5060", 8151 * 1024**2, 12.0, "591.44"))
+        two_old = "NVIDIA GeForce GTX 1060, 6144, 6.1, 566.14\nNVIDIA GeForce GTX 980, 4096, 5.2, 566.14"
+        self.assertEqual(self.smi(two_old), hwmod.NvidiaCard("NVIDIA GeForce GTX 1060", 6144 * 1024**2, 6.1, "566.14"))
+        lib = _TalkativeNvml([("NVIDIA GeForce GTX 1080 Ti", 11 * GB, (6, 1)), ("NVIDIA GeForce RTX 5060", 8 * GB, (12, 0))])
+        self.assertEqual(hwmod.nvidia_card_from_nvml(lambda: lib), hwmod.NvidiaCard("NVIDIA GeForce RTX 5060", 8 * GB, 12.0, "610.88"))
+
+    def test_an_nvidia_smi_too_old_for_the_question(self):
+        card = self.smi(None, "NVIDIA GeForce GTX 970, 4096, 391.35\n")
+        self.assertEqual(card, hwmod.NvidiaCard("NVIDIA GeForce GTX 970", 4096 * 1024**2, None, "391.35"))
+        self.assertIn("compute_cap", self.questions[0])
+        self.assertNotIn("compute_cap", self.questions[1])
+        # The library beside it knows what the card can do.
+        got = hwmod.detect(None, None, nvidia=lambda: card, nvml=lambda: hwmod.NvidiaCard("NVIDIA GeForce GTX 970", 4 * GB, 5.2, "x"))
+        self.assertEqual((got.compute_capability, got.driver, got.gpu_source), (5.2, "391.35", "nvidia-smi"))
+        got = hwmod.detect(None, None, nvidia=lambda: card, nvml=lambda: hwmod.NvidiaCard("Another card", 4 * GB, 12.0, "x"))
         self.assertIsNone(got.compute_capability)
 
-    def test_from_nvidia_smi(self):
-        with mock.patch.object(hwmod.shutil, "which", return_value="/usr/bin/nvidia-smi"):
-            cap = hwmod.gpu_compute_capability(runner=lambda *a, **k: SimpleNamespace(returncode=0, stdout="6.1\n"))
-        self.assertEqual(cap, 6.1)
+    def test_what_nvidia_smi_does_not_know(self):
+        card = self.smi("NVIDIA GB10, [N/A], 12.1, 580.95.05\n")
+        self.assertEqual(card, hwmod.NvidiaCard("NVIDIA GB10", None, 12.1, ""))
+        got = hwmod.detect(None, None, nvidia=lambda: card, nvml=lambda: None, adapters=lambda: None, apple=lambda: None)
+        self.assertEqual((got.gpu_name, got.vram_bytes, got.gpu_vendor, got.compute_capability), ("NVIDIA GB10", None, "nvidia", 12.1))
+        self.assertIsNone(self.smi("No devices were found\n", "No devices were found\n"))
+        self.assertIsNone(self.smi("", ""))
+
+    def test_a_name_with_a_comma(self):
+        self.assertEqual(self.smi("NVIDIA RTX, Special Edition, 8192, 8.9, 591.44").name, "NVIDIA RTX, Special Edition")
+
+    def test_detect_reads_it_for_nvidia_only(self):
+        got = hwmod.detect(None, None, nvidia=lambda: ("GTX 1060", 6 * GB, 6.1, "566.14"))
+        self.assertEqual((got.compute_capability, got.driver), (6.1, "566.14"))
+        self.assertEqual(got.to_json()["driver"], "566.14")
+        radeon = [hwmod.Adapter("amd", "AMD Radeon RX 7600", 8 * GB, "dxgi")]
+        got = hwmod.detect(None, None, nvidia=lambda: None, nvml=lambda: None, apple=lambda: None, adapters=lambda: radeon)
+        self.assertEqual((got.gpu_vendor, got.compute_capability, got.driver), ("amd", None, ""))
+
+    def test_the_card_for_a_look_at_its_driver(self):
+        card = hwmod.NvidiaCard("NVIDIA GeForce RTX 4060", 8 * GB, 8.9, "591.44")
+        with mock.patch.object(hwmod, "nvidia_card_from_smi", lambda: card), mock.patch.object(hwmod, "nvidia_card_from_nvml", lambda: None):
+            self.assertEqual(hwmod.nvidia_card(), card)
+        with mock.patch.object(hwmod, "nvidia_card_from_smi", mock.Mock(side_effect=RuntimeError)), \
+                mock.patch.object(hwmod, "nvidia_card_from_nvml", lambda: None):
+            self.assertIsNone(hwmod.nvidia_card())
+
+    @unittest.skipUnless(sys.platform == "win32", "where old Windows drivers put it")
+    def test_nvidia_smi_beside_the_path(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hwmod.shutil, "which", return_value=None), \
+                mock.patch.dict(os.environ, {"SYSTEMROOT": tmp, "PROGRAMFILES": tmp}):
+            self.assertIsNone(hwmod.nvidia_smi())
+            place = Path(tmp) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe"
+            place.parent.mkdir(parents=True)
+            place.write_bytes(b"")
+            self.assertEqual(hwmod.nvidia_smi(), str(place))
+
+
+class NoProxyTests(unittest.TestCase):
+    def test_this_computer_is_not_asked_through_a_proxy(self):
+        """Python takes the company's proxy from Windows, and that knows nothing of a ComfyUI on this computer."""
+        class Stats(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps(SYSTEM_STATS).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Stats)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1", "no_proxy": ""}):
+            found = hwmod.gpu_from_comfyui(f"http://127.0.0.1:{server.server_address[1]}")
+        self.assertEqual(found[0], "NVIDIA GeForce RTX 4070 Laptop GPU")
 
 
 # DXGI_ADAPTER_DESC1 rows as dxgi_descs returns them: (description, vendor id, dedicated memory, flags).
@@ -447,7 +546,7 @@ class AmdDetectTests(unittest.TestCase):
 
     def test_nvidia_tools_win(self):
         cards = lambda: [hwmod.Adapter("amd", "AMD Radeon RX 7900 XT", 20 * GB, "dxgi")]  # noqa: E731
-        got = hwmod.detect(None, None, nvidia=lambda: ("NVIDIA RTX 4090", 24 * GB), adapters=cards, compute=lambda: 8.9)
+        got = hwmod.detect(None, None, nvidia=lambda: ("NVIDIA RTX 4090", 24 * GB, 8.9), adapters=cards)
         self.assertEqual((got.gpu_vendor, got.gpu_source), ("nvidia", "nvidia-smi"))
 
     def test_card_without_memory_waits_for_comfyui(self):

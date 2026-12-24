@@ -28,9 +28,9 @@ from . import cloud_advice, cloud_http
 from . import cloud_models as cm
 
 # FLUX 3.1's edit inside a selection sends the selection as a "mask" through OpenRouter's passthrough options for
-# Black Forest Labs. Its shape (a data URL in provider.options) and its colours (white = change, as FLUX Fill) are
-# from OpenRouter's documentation in passing only, so the task is hidden until a live check confirms it.
-OFFER_UNCONFIRMED = False
+# Black Forest Labs: a data URL in provider.options, white where it changes. Checked live 2026-12-22: only the
+# selection changed. False hides the task again, should OpenRouter drop that passthrough.
+OFFER_MASKED = True
 
 # The 0.50 starters: words only then; they all accept text-only prompts and the same 1K aspect ratios.
 STARTERS = {
@@ -82,36 +82,33 @@ def _model(model, name, ratios, tiers, references, *, tasks=("generate", "instru
 
 def catalog():
     ratios = tuple(cloud_advice.IMAGE_RATIOS)
-    # Best-of: Nano Banana 3's Generate only, the request 0.50 sent. Its whole-picture edit and FLUX 3 Klein are kept
-    # out of the menus until a live check passes: the checks of 2026-12-20 could not run, as
-    # OpenRouter refused the saved key (HTTP 401) before reading the request.
+    # Best-of: Nano Banana 3 and FLUX 3 Klein, for Generate and whole-picture edits. Checked live 2026-12-22: the
+    # whole-picture edits of both, FLUX 3.1 inside a selection, Krea K3, Seedream 5.5, Muse Image 2 and GPT Image 2.6
+    # Flare (the last three with a reference picture). Every model uses the same request.
     starters = {
-        "google/gemini-nano-banana-3": dict(price="$30 per 1M output picture tokens", default_on=("generate",)),
+        "google/gemini-nano-banana-3": dict(price="$30 per 1M output picture tokens; about $0.045 each",
+                                             default_on=("generate", "edit"), unconfirmed=""),
         "google/gemini-nano-banana-2.1": dict(price="$30 per 1M output picture tokens"),
         cloud_advice.IMAGE_MODEL: dict(price="$60 per 1M output picture tokens"),
         "google/gemini-3.1-flash-lite-image": dict(price="$30 per 1M output picture tokens"),
     }
     models = [cm.CloudModel("openrouter", model, name, ("generate", "instruct"),
                             references={"generate": 14, "instruct": 13}, size=_size(ratios, "1K"),
-                            unconfirmed=("Reference pictures and whole-picture edits are from " + _FROM_LIST
-                                         + ", not checked live."),
-                            options={"ratios": ratios, "resolution": "1K", "supports_n": True}, **starters[model])
+                            options={"ratios": ratios, "resolution": "1K", "supports_n": True},
+                            **{"unconfirmed": "Reference pictures and whole-picture edits are from " + _FROM_LIST
+                               + ", not checked live.", **starters[model]})
               for model, name in STARTERS.items()]
-    flux_tasks = ("generate", "edit", "instruct") if OFFER_UNCONFIRMED else ("generate", "instruct")
+    flux_tasks = ("generate", "edit", "instruct") if OFFER_MASKED else ("generate", "instruct")
     models += [
         _model("black-forest-labs/flux-3-1-image", "FLUX 3.1 · best quality", _FLUX, _TWO_TIERS, 10,
-               tasks=flux_tasks, quality="high", smallest=_SMALLEST_SIDE, price="$0.0225 at 1K, $0.045 at 2K",
-               unconfirmed=("Reference pictures and whole-picture edits are from " + _FROM_LIST
-                            + (". Edit inside a selection (its mask) is from the docs in passing." if OFFER_UNCONFIRMED
-                               else "."))),
+               tasks=flux_tasks, quality="high", smallest=_SMALLEST_SIDE, price="$0.0225 at 1K, $0.045 at 2K"),
         _model("black-forest-labs/flux-3-image-klein", "FLUX 3 Klein · fast and cheap", _FLUX, _TWO_TIERS, 10,
                seed=True, smallest=_SMALLEST_SIDE, price="$0.009 at 1K, $0.014 at 2K",
-               unconfirmed="Reference pictures and whole-picture edits are from " + _FROM_LIST + "."),
+               default_on=("generate", "edit")),
         _model("bytedance-seed/seedream-5-5", "Seedream 5.5", _SEEDREAM, _TWO_TIERS, 10,
                price="$0.02 (larger up to $0.035), plus $0.008 per picture sent",
-               unconfirmed="Reference pictures, whole-picture edits and the 2K price are from " + _FROM_LIST + "."),
-        _model("meta/muse-image-2", "Muse Image 2 · low cost", _WIDE, _TWO_TIERS, 10, price="$0.01",
-               unconfirmed="Reference pictures and whole-picture edits are from " + _FROM_LIST + "."),
+               unconfirmed="The 2K price is from " + _FROM_LIST + "."),
+        _model("meta/muse-image-2", "Muse Image 2 · low cost", _WIDE, _TWO_TIERS, 10, price="$0.01"),
         _model("minimax/minimax-h3-image", "MiniMax H3", _MINIMAX, _TWO_TIERS, 16,
                price="$3.80 per 1M output picture tokens",
                unconfirmed="Reference pictures and whole-picture edits are from " + _FROM_LIST + "."),
@@ -128,15 +125,13 @@ def catalog():
                price="$10 per 1M output picture tokens",
                unconfirmed="Reference pictures and whole-picture edits are from " + _FROM_LIST + "."),
         _model("openai/gpt-image-2.6-sunburst", "GPT Image 2.6 Sunburst", _GPT, (), 16,
-               price="Tokens: $8 per 1M picture in, $30 per 1M out",
+               opaque=True, price="Tokens: $8 per 1M picture in, $30 per 1M out",
                unconfirmed="Reference pictures and whole-picture edits are from " + _FROM_LIST + "."),
         _model("openai/gpt-image-2.6-flare", "GPT Image 2.6 Flare", _GPT, (), 16,
-               price="Tokens: $8 per 1M picture in, $30 per 1M out",
-               unconfirmed="Reference pictures and whole-picture edits are from " + _FROM_LIST + "."),
+               opaque=True, price="Tokens: $8 per 1M picture in, $30 per 1M out; an edit cost about $0.04"),
         # K3 Edit needs at least one picture, so it only edits (the canvas is always the first one).
         _model("krea/k3-edit", "Krea K3 Edit", _KREA, _TWO_TIERS, 8, tasks=("instruct",), output_format=None,
-               supports_n=False, seed=True, price="$0.03 plus $0.02 per picture sent (2K: $0.06 plus $0.07)",
-               unconfirmed="Whole-picture edits are from " + _FROM_LIST + "."),
+               supports_n=False, seed=True, price="$0.03 plus $0.02 per picture sent (2K: $0.06 plus $0.07)"),
     ]
     return models
 
@@ -203,6 +198,8 @@ def request(client, key, job):
     resolution = model.size.tier(job.size) or None
     smallest = options.get("smallest", 0)
     extra = {"quality": options["quality"]} if options.get("quality") else {}
+    if options.get("opaque") and job.picture is not None:
+        extra["background"] = "opaque"  # GPT Image may otherwise leave parts of an edit transparent
     pictures, size, place = [], job.size, None
     if job.picture is not None:
         # An edit: the canvas first, grown with grey to the ratio the model draws, so the result lines up.

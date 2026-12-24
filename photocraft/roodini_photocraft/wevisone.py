@@ -12,9 +12,10 @@ import math
 import re
 import socket
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -27,7 +28,7 @@ from roodini.sources import get_source
 from . import brand
 from .local_removal import grow_support
 from .pieces import pieces
-from .selection_cache import Answers, fingerprint, png
+from .selection_cache import Answers, Cut, fingerprint, png
 from .selection_description import (
     at_position,
     bounded_subject,
@@ -47,6 +48,17 @@ SELECTION_UPLOADS = f"{brand.UPLOAD_FOLDER}/selection"
 # of the 26 that had failed, and asking what is at the point found 9 more: 72 of 77.
 CLOSE_UPS = (0.4, 0.7)  # the close-up's side, as a share of the picture's longer side; the wider one when the first cuts the object off
 POINT_QUESTION = "What is the object at the point <point><{x}><{y}></point>? Answer with a short noun phrase."
+# People are what the list leaves out most: of four tourists it holds four backpacks and seven shoes (2026-12-24). Asked
+# for all people the model always finds some, also where there are none: a plant, nine knives, fifteen strips of a
+# mountain lake. So it is asked first whether there are any. It answers with a point on each, or with "none", and only a
+# matte that holds one of the points is a person. For the empty boat on that lake it named one point, and then listed
+# fifteen people: where it lists more than twice as many as it counted it is guessing, and none of them counts. On the
+# pictures with people (four tourists, a man in a cafe, a man on a beach) both numbers were the same.
+PEOPLE_QUESTION = "Are there any people in this picture? Answer yes or no."
+PEOPLE = "all people"
+PEOPLE_WAIT = 10.0  # s for that question: behind other people's jobs the click goes on without it
+EDGE = 3  # pixels of a close-up: a matte that runs on past its edge fades out a pixel or two before it
+BOX_FIT = 0.5  # what was found fills less of a drawn box: it can be the bag of the person the box is round
 # A click on a small thing that lies on the picture's main subject: the list holds the subject, not the earring
 # or the printed logo that was clicked. Measured 2026-11-25 (77 clicks): the
 # list's matte under the click was 74% of the picture for the earring and 55% for the logo, 52% for a whole apple
@@ -137,6 +149,17 @@ class EngineBusy(BackendUnavailable):
 # The first ComfyUI release with the WeVisOne-VL Detect node (comfy_extras/nodes_wevisone.py, pull request 17632).
 FIRST_VERSION = "0.45"
 ENGINE, MODEL_FILE = "engine", "model"  # what a computer that cannot run Select lacks (SelectModelMissing.need)
+
+
+def too_old(folder) -> bool:
+    """Whether the ComfyUI in ``folder`` (where its main.py is) says that it is older than FIRST_VERSION, so no model
+    makes it run Select. False where it does not say."""
+    try:
+        text = (Path(folder) / "comfyui_version.py").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    said = re.search(r"__version__\W+(\d+)\.(\d+)", text)
+    return bool(said) and (int(said[1]), int(said[2])) < tuple(map(int, FIRST_VERSION.split(".")))
 
 
 class SelectModelMissing(ValueError):
@@ -303,15 +326,19 @@ def close_up(size, point, share=CLOSE_UPS[0]):
 
 
 def cut_off(matte, cut_edges):
-    """True when a matte from a close-up runs into an edge where the picture goes on (left, top, right, bottom):
-    the close-up shows only part of that object."""
-    peak = matte.getextrema()[1]
-    threshold = max(8, round(peak * 0.5))
-    box = matte.point([0] * threshold + [255] * (256 - threshold)).getbbox()
+    """At how many edges where the picture goes on (left, top, right, bottom) a matte from a close-up is cut off: 0 when
+    the close-up shows all of that object."""
+    box = _solid_box(matte)
     if box is None:
-        return False
-    touches = (box[0] == 0, box[1] == 0, box[2] == matte.width, box[3] == matte.height)
-    return any(cut and touched for cut, touched in zip(cut_edges, touches, strict=True))
+        return 0
+    touches = (box[0] < EDGE, box[1] < EDGE, box[2] > matte.width - EDGE, box[3] > matte.height - EDGE)
+    return sum(cut and touched for cut, touched in zip(cut_edges, touches, strict=True))
+
+
+def _solid_box(matte):
+    """The bounds of what is at least half as strong as the strongest part of a matte, or None."""
+    threshold = max(8, round(matte.getextrema()[1] * 0.5))
+    return matte.point([0] * threshold + [255] * (256 - threshold)).getbbox()
 
 
 def _visible(mask, peak):
@@ -346,16 +373,15 @@ def _stray_pixel(mask, xy, level, occupied):
     )
 
 
-def choose_matte(masks, point):
-    """Prefer the smallest object actually under the click; a description selects all matches. When no
-    matte is exactly under the click, the nearest thin one within ``NEAR_CLICK`` is: a wire one pixel wide
-    is hard to hit. A large object beside the click is not: the click was on something else."""
+def choose(masks, point) -> int | None:
+    """Which of ``masks`` (masks or ``Cut``) a click at ``point`` means, or None: the light under the pointer and the
+    click ask this one function, so what lights up is what a click selects.
+
+    The smallest object actually under the point. When none is exactly under it, the nearest thin one within
+    ``NEAR_CLICK`` is: a wire one pixel wide is hard to hit. A large object beside the click is not: the click was on
+    something else."""
     best, rank = None, None
-    for mask in masks:
-        if point is None:
-            if _visible(mask, mask.getextrema()[1]):
-                best = mask if best is None else ImageChops.lighter(best, mask)
-            continue
+    for number, mask in enumerate(masks):
         xy = tuple(min(n - 1, int(p * n)) for p, n in zip(point, mask.size, strict=True))
         pixel = mask.getpixel(xy)
         if pixel < 8:
@@ -379,10 +405,23 @@ def choose_matte(masks, point):
         # Count millions of pixels only in the candidates still in contention.
         occupied = sum(mask.histogram()[max(8, round(peak * 0.5)) :])
         if (rank is None or (away, occupied) < rank) and not _stray_pixel(mask, xy, level, occupied):
-            best, rank = mask, (away, occupied)
-    if best is None:
-        if point is not None:
+            best, rank = number, (away, occupied)
+    return best
+
+
+def choose_matte(masks, point):
+    """The matte a click at ``point`` means (``choose``), cleaned as a selection; a description (``point`` None)
+    selects all matches."""
+    if point is not None:
+        found = choose(masks, point)
+        if found is None:
             raise NothingFound("No object found at that point. Click inside it or describe what to select.")
+        return clean_matte(masks[found])
+    best = None
+    for mask in masks:
+        if _visible(mask, mask.getextrema()[1]):
+            best = mask if best is None else ImageChops.lighter(best, mask)
+    if best is None:
         raise NothingFound("No matching object found. Try a more specific description.")
     return clean_matte(best)
 
@@ -767,6 +806,16 @@ def choose_box_matte(masks, rect, cut_edges=(False, False, False, False)):
     return clean_matte(best) if best is not None else None
 
 
+def _box_fit(matte, box):
+    """How well a matte fills a drawn box: the share the two rectangles have in common."""
+    found, (left, top, right, bottom) = _solid_box(matte), box_pixels(matte.size, box)
+    if found is None:
+        return 0.0
+    x1, y1, x2, y2 = found
+    common = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
+    return common / ((right - left) * (bottom - top) + (x2 - x1) * (y2 - y1) - common)
+
+
 def _tight_box_matte(masks, rect):
     """A tight, unambiguous enclosure of one solid instance can use the cached full frame.
 
@@ -936,10 +985,13 @@ class WeVisOne:
     """Use the configured edit server, or an optional dedicated loopback GPU for selection."""
 
     _listed = _answers = None
+    _asking = threading.Lock()  # held while the full list of a picture's objects is asked for (_one_list)
+    _said = 0.05, ""  # what the engine says of that list now, for whoever waits for the same one
 
     def __init__(self, profile):
         self.config = Path(profile) / "selection-engine.json"
         self.process = None
+        self._asking = threading.Lock()
         self._answers = Answers(16 * 1024 * 1024, 24)
         self.parts_missed = False
 
@@ -1087,7 +1139,44 @@ class WeVisOne:
             app.log.info("parts: skipped (%s)", err)
             return matte
 
-    def mask(self, app, source, query, point, progress, cancel, *, box=None):
+    def ready(self, app, cancel):
+        """Whether the light can be asked for at once: EngineNotRunning where no engine runs (none is started for it),
+        before anything of the picture is read in PhotoCraft."""
+        self._courtesy_client(app, cancel, PATIENCE)
+
+    def objects(self, app, source, cancel) -> list[Cut]:
+        """Every object of the picture ``source``, for the light and for Make exact. Each is as large as the model saw
+        the picture (``model_frame``), which its ``size`` tells. It never starts an engine (``ready``)."""
+        client, _left = self._courtesy_client(app, cancel, PATIENCE)
+        return self._cuts(client, model_frame(source), lambda *_: None, cancel)
+
+    def listed(self, app, frame, progress, cancel) -> list[Cut]:
+        """The same for ``frame``, a close-up in the picture's own pixels, for Make exact (exact.find): the engine is
+        started where a pick would start it. A close-up never takes the place of a whole picture's list."""
+        return self._cuts(self._client(app, progress, cancel), model_frame(frame), progress, cancel, cache=False)
+
+    def _cuts(self, client, frame, progress, cancel, *, cache=True):
+        """The list of objects of ``frame`` as the cut-outs that are kept of it, asked for where none are."""
+        name = encoder(client)
+        key = (client.base_url, name, fingerprint(frame)[0], "instances", DEFAULT_QUERY)
+
+        def kept():
+            answers = (self._listed, self._answers)
+            return next((cuts for cuts in (a.cuts(key) for a in answers if a is not None) if cuts is not None), None)
+
+        found = kept()
+        if found is None:
+            masks = self._instances(client, name, frame, DEFAULT_QUERY, progress, cancel, cache=cache)
+            found = kept()
+            if found is None:  # nothing to keep, or too much of it
+                found = [Cut(mask) for mask in masks]
+        return found
+
+    def mask(self, app, source, query, point, progress, cancel, *, box=None, lit=None):
+        """The object a click at ``point``, a ``box`` or the words ``query`` mean, as a mask. ``lit``: the object that
+        was lit under the click, one of ``objects``: exactly that one, and no engine is asked."""
+        if lit is not None:
+            return lit.clean()
         client = self._client(app, progress, cancel)
         name = encoder(client)
         if box is None:
@@ -1141,6 +1230,19 @@ class WeVisOne:
                 return listed
             return self._on_it(client, name, frame, point, listed, progress, cancel)
 
+        found = self._in_box(client, name, source, query, box, progress, cancel)
+        if query == DEFAULT_QUERY and (found is None or _box_fit(found, box) < BOX_FIT):
+            frame = model_frame(source)
+            people = self._people(client, name, frame, progress, cancel)
+            person = choose_box_matte(people, box_pixels(frame.size, box))
+            if person is not None and (found is None or _box_fit(person, box) > _box_fit(found, box)):
+                return person
+        if found is None:
+            raise NothingFound("No object found in that box. Draw a box around the whole object or describe it.")
+        return found
+
+    def _in_box(self, client, name, source, query, box, progress, cancel):
+        """What the model's list of objects has in a drawn box, or None."""
         # Keep surrounding context. For a small item this crop uses the original document
         # pixels, before the full image would be reduced to the model's input limit.
         width, height = source.size
@@ -1173,11 +1275,32 @@ class WeVisOne:
             progress(0.1, "Checking the full image for the boxed object…")
 
         frame = model_frame(source)
-        masks = self._instances(client, name, frame, query, progress, cancel)
-        matte = choose_box_matte(masks, box_pixels(frame.size, box))
-        if matte is None:
-            raise NothingFound("No object found in that box. Draw a box around the whole object or describe it.")
-        return matte
+        return choose_box_matte(self._instances(client, name, frame, query, progress, cancel),
+                                box_pixels(frame.size, box))
+
+    def _people(self, client, name, frame, progress, cancel, *, known=False):
+        """The people of the picture ``frame``, for a click or a box that its list of objects does not explain. None
+        where the engine says there are none, does not answer in PEOPLE_WAIT, or cannot answer in words. ``known``: only
+        what an earlier click has brought, without a question."""
+        if known and (self._listed is None or self._listed.get(
+                (client.base_url, name, fingerprint(frame)[0], "instances", PEOPLE)) is None):
+            return []
+        try:
+            ask, _segment = self._questions(client, name, cancel, PEOPLE_WAIT)
+            told = " ".join(re.findall(r"<point>(.*?)</point>", ask(frame, PEOPLE_QUESTION), re.DOTALL))
+            spots = [(min(int(x), 999) / 1000, min(int(y), 999) / 1000) for x, y in re.findall(r"<(\d+)><(\d+)>", told)]
+            if not spots:
+                return []
+            found = self._instances(client, name, frame, PEOPLE, progress, cancel)
+            if len(found) > 2 * len(spots):
+                return []
+            return [one for one in found if any(choose([one], spot) is not None for spot in spots)]
+        except GenerationCancelled:
+            raise
+        except Exception:  # noqa: BLE001 - only the list and the close-ups are left then, as without this question
+            if cancel():
+                raise
+            return []
 
     def _warm_box(self, client, name, source, crop, rect):
         """Look only in the local cache. Never ask for a full image just to try this shortcut."""
@@ -1228,14 +1351,26 @@ class WeVisOne:
                 raise
         return listed
 
+    def _person(self, client, name, frame, point, progress, cancel, **known):
+        """The person at a click, or None."""
+        people = self._people(client, name, frame, progress, cancel, **known)
+        found = choose(people, point)
+        return None if found is None else clean_matte(people[found])
+
     def _under_click(self, client, name, source, point, progress, cancel):
         """The object at a click that none of the picture's listed objects is under, or None.
         First the same question about a close-up around the click, which finds whole objects the
         full picture's list left out, and about a wider one when the first cuts the object off.
-        Then the model is asked what is at the point, and that is selected, unless it is only a
-        piece of what a close-up showed (a shirt, of a man the close-up cut at the knees)."""
+        Then whether a person is there (``_people``). Then the model is asked what is at the point, and
+        that is selected, unless it is only a piece of what a close-up showed (a shirt, of a man the
+        close-up cut at the knees). What a close-up cuts off at two sides or more is a square of
+        something large, a wall or the ground, and no object: that is never selected."""
         width, height = source.size
-        part = None
+        whole_frame = model_frame(source)
+        person = self._person(client, name, whole_frame, point, progress, cancel, known=True)
+        if person is not None:
+            return person
+        part, cuts = None, 0
         for share in CLOSE_UPS:
             x1, y1, x2, y2 = close_up(source.size, point, share)
             if (x2 - x1) * (y2 - y1) >= 0.75 * width * height:
@@ -1251,13 +1386,19 @@ class WeVisOne:
                 continue
             found = Image.new("L", source.size)
             found.paste(matte if matte.size == (x2 - x1, y2 - y1) else matte.resize((x2 - x1, y2 - y1), Image.Resampling.BILINEAR), (x1, y1))
-            if not cut_off(matte, (x1 > 0, y1 > 0, x2 < width, y2 < height)):
+            cuts = cut_off(matte, (x1 > 0, y1 > 0, x2 < width, y2 < height))
+            if not cuts:
                 return found
             part = found
+        if cuts > 1:
+            part = None
+        frame = whole_frame
+        person = self._person(client, name, frame, point, progress, cancel)
+        if person is not None:
+            return person
         progress(0.5, "Asking what is at that point…")
         try:
             ask, segment = self._questions(client, name, cancel, 30.0)
-            frame = model_frame(source)
             label = named(ask(frame, POINT_QUESTION.format(x=round(point[0] * 1000), y=round(point[1] * 1000))))
             if label:
                 asked = choose_matte(segment(frame, f"the {label}"), point)
@@ -1280,12 +1421,47 @@ class WeVisOne:
         key = (client.base_url, name, pixels, "instances", query)
         # Close-ups and attached parts can never evict the often expensive full list.
         if cache and self._listed is None:
-            self._listed = Answers(48 * 1024 * 1024, 1)
+            self._listed = Answers(48 * 1024 * 1024, 6)
         answers = self._listed if cache else self._answers
         if answers is not None:
             saved = answers.get(key)
             if saved is not None:
                 return saved[1]
+        if cache:
+            with self._one_list(cancel, progress):
+                # The light's question and a click's are the same one: whoever comes second finds the answer here.
+                saved = answers.get(key)
+                if saved is not None:
+                    return saved[1]
+
+                def tell(fraction, text):
+                    self._said = fraction, text
+                    progress(fraction, text)
+
+                return self._ask(client, key, source, data, tell, cancel, answers)
+        return self._ask(client, key, source, data, progress, cancel, answers)
+
+    @contextmanager
+    def _one_list(self, cancel, progress=lambda *_: None):
+        """One question for a full list at a time. A click that waits for the light's says meanwhile what the engine
+        says of that one: that others are first, or that the model is being loaded."""
+        lock, told = self._asking, ""
+        while not lock.acquire(timeout=0.05):
+            if cancel():
+                raise GenerationCancelled("Selection cancelled.")
+            fraction, text = self._said
+            if text != told:
+                told = text
+                progress(fraction, text or "Finding the object…")
+        try:
+            yield
+        finally:
+            self._said = 0.05, ""
+            lock.release()
+
+    def _ask(self, client, key, source, data, progress, cancel, answers):
+        """``_instances``, asked of the engine; what it answers is kept in ``answers`` under ``key``."""
+        _url, name, _pixels, _kind, query = key
         data = data or png(source)
         digest = hashlib.sha256(data).hexdigest()
         path = client.upload_image(f"{digest}.png", data, subfolder=SELECTION_UPLOADS)

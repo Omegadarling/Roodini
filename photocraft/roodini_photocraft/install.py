@@ -16,7 +16,7 @@ usual icon (Linux) or from a "PhotoCraft with Roodini" shortcut (Windows).
 
 On Windows: Roodini goes to %LOCALAPPDATA%\\Roodini for PhotoCraft, with "PhotoCraft with
 Roodini" in the Start menu and on the desktop; PhotoCraft's own shortcut and file types stay
-as they are.
+as they are. The window that opens first there (first_window.py) uses the same functions.
 
 Over a copy installed as OpenFill (0.48 and earlier), its shortcuts, menu entries, commands and
 macOS apps are replaced only where they are provably the ones it made (Windows: the shortcut starts
@@ -29,22 +29,24 @@ Nothing outside your home folder is changed, except an old shortcut in the Start
 from __future__ import annotations
 
 import argparse
-import hashlib
+import filecmp
 import json
 import os
 import platform
 import plistlib
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
+import webbrowser
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import places
+from . import own_engine, places, shell_links
 
 DESKTOP_ID = "ai.storyteller.photocraft.desktop"
 SEPARATE_ID = "roodini-photocraft.desktop"
@@ -67,8 +69,8 @@ COMMAND_HEADERS = (
     "# Removes OpenFill for PhotoCraft (written by its installer)",
 )
 ICON_DIR = Path("roodini_photocraft/static")
-RELEASES = "https://api.github.com/repos/storytold/photocraft/releases/latest"
-USER_AGENT = "Roodini"
+SETUP_BOOT = "Roodini setup.pyw"  # opens the window before PhotoCraft (first_window.py), here and in the download
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # beside a program without one, each command would open its own
 
 
 def data_home() -> Path:
@@ -109,14 +111,15 @@ def _read(path: Path) -> str:
 # copying Roodini ----------------------------------------------------------------------------
 
 
-def copy_app(dest: Path) -> None:
-    """Copy the companion, the Roodini core and the model lists to ``dest`` (replacing it).
+def installed_version(app: Path) -> str:
+    """The version of the copy in ``app``, "" when there is none."""
+    match = re.search(r'__version__\s*=\s*"([^"]+)"', _read(app / "roodini_photocraft" / "__init__.py"))
+    return match[1] if match else ""
 
-    Refuses a folder the release scripts manage (it holds ``.versions``): replacing it would lose every kept version."""
-    if (dest / ".versions").exists():
-        raise RuntimeError(f"{dest} holds the versions the release scripts installed; update it with those instead.")
-    src = source_root()
-    core = next(
+
+def _core_source(src: Path) -> Path:
+    """The Roodini core beside the package in a release, in gimp-roodini/ in the repository."""
+    return next(
         (
             folder / "roodini"
             for folder in (src, src.parent / "gimp-roodini", src.parent / "gimp-openfill")
@@ -124,31 +127,106 @@ def copy_app(dest: Path) -> None:
         ),
         src.parent / "gimp-roodini" / "roodini",
     )
+
+
+def _model_lists(src: Path) -> list[Path]:
     models = src / "models" if (src / "models").is_dir() else src.parent / "models"
+    return [models / name for name in ("catalog.json", "comfy_setup.json")]
+
+
+def _beside(src: Path) -> list[Path]:
+    """What lies beside the packages in a copy, as far as this download has it."""
+    names = ("README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "roodini-photocraft.sh", SETUP_BOOT, "pins.json")
+    found = (next((folder / name for folder in (src, src.parent) if (folder / name).is_file()), None) for name in names)
+    return [file for file in found if file is not None]
+
+
+def complete(app: Path) -> bool:
+    """The copy in ``app`` has its icons and every file of this one, with the same contents: it was not cut off, no virus
+    scanner took a file away, and none was lost in a power cut, after which a file can have its name and its size and nothing
+    but zeros in it."""
+    src = source_root()
+    if _read(app / BOOT) != BOOT_TEXT or _read(app / UNINSTALL_BOOT) != UNINSTALL_TEXT:
+        return False
+    if _same(src, app):
+        return True
+    if _read(app / LAID_DOWN) != LAID_DOWN_TEXT:
+        return False
+    pairs = [(file, app / "models" / file.name) for file in _model_lists(src)] + [(file, app / file.name) for file in _beside(src)]
+    for source, folder in ((src / "roodini_photocraft", app / "roodini_photocraft"), (_core_source(src), app / "roodini")):
+        pairs += [(file, folder / file.relative_to(source)) for file in source.rglob("*")
+                  if file.is_file() and file.suffix != ".pyc" and not {"__pycache__", "tests", "e2e"} & set(file.relative_to(source).parts)]
+    try:
+        return all(filecmp.cmp(file, there, shallow=False) for file, there in pairs)  # it reads each pair only once
+    except OSError:
+        return False
+
+
+def copy_app(dest: Path) -> None:
+    """Copy the companion, the Roodini core and the model lists to ``dest`` (replacing it). The task worker that runs from
+    there goes home first.
+
+    Refuses a folder the release scripts manage (it holds ``.versions``): replacing it would lose every kept version."""
+    if (dest / ".versions").exists():
+        raise RuntimeError(f"{dest} holds the versions the release scripts installed; update it with those instead.")
+    src = source_root()
+    if _same(src, dest):
+        return  # started from the installed copy itself: there is nothing to copy
+    core = _core_source(src)
     staging = dest.with_name(dest.name + ".new")
     shutil.rmtree(staging, ignore_errors=True)
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "e2e")
-    shutil.copytree(src / "roodini_photocraft", staging / "roodini_photocraft", ignore=ignore)
-    shutil.copytree(core, staging / "roodini", ignore=ignore)
-    staging.joinpath("models").mkdir()
-    for name in ("catalog.json", "comfy_setup.json"):
-        shutil.copy2(models / name, staging / "models" / name)
-    for name in ("README.md", "CHANGELOG.md", "LICENSE", "roodini-photocraft.sh"):
-        for folder in (src, src.parent):
-            if (folder / name).is_file():
-                shutil.copy2(folder / name, staging / name)
-                break
+    try:
+        shutil.copytree(src / "roodini_photocraft", staging / "roodini_photocraft", ignore=ignore)
+        shutil.copytree(core, staging / "roodini", ignore=ignore)
+        staging.joinpath("models").mkdir()
+        for file in _model_lists(src):
+            shutil.copy2(file, staging / "models" / file.name)
+        for file in _beside(src):
+            shutil.copy2(file, staging / file.name)
+    except OSError:  # a full drive, for example: what is installed stays as it is
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     old = dest.with_name(dest.name + ".old")
     shutil.rmtree(old, ignore_errors=True)
+    own_engine.send_worker_home(dest)
     try:
         if dest.exists():
             dest.rename(old)
         staging.rename(dest)
     except OSError:
         # Windows: a running program keeps the folder busy. Copy the new files over it instead.
-        shutil.copytree(staging, dest, dirs_exist_ok=True)
+        try:
+            _copy_over(staging, dest)
+        except OSError:
+            if old.is_dir():  # the version that was installed is whole: it comes back
+                shutil.rmtree(dest, ignore_errors=True)
+                _rename(old, dest)
+            raise
         shutil.rmtree(staging, ignore_errors=True)
+    finally:
+        own_engine.let_worker_in(dest)
     shutil.rmtree(old, ignore_errors=True)
+
+
+def _rename(path: Path, to: Path) -> bool:
+    try:
+        path.rename(to)
+        return True
+    except OSError:
+        return False
+
+
+def _copy_over(new: Path, dest: Path) -> None:
+    """Every file of ``new`` over the one in ``dest``. The one that names the version comes last, so a copy that was cut
+    off still says the old version and is made again."""
+    names_it = new / "roodini_photocraft" / "__init__.py"
+    last = names_it.with_name("__init__.py.new")
+    if names_it.is_file():
+        names_it.rename(last)
+    shutil.copytree(new, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(last.name))
+    if last.is_file():
+        shutil.copy2(last, dest / names_it.relative_to(new))
 
 
 def _our_command(path: Path) -> bool:
@@ -185,6 +263,29 @@ def commands_taken_message(taken: list[Path]) -> str:
             "then run this installer again.")
 
 
+def own_python_lines(app: Path, python: str) -> str:
+    """For a launcher that runs the Python install.sh brought (beside ``app``): it keeps to its own packages, and on
+    Linux it is told where this system keeps its certificates. "" for any other Python."""
+    if not _inside(python, app.parent / "runtime"):
+        return ""
+    lines = "unset PYTHONHOME\nexport PYTHONNOUSERSITE=1\n"
+    if sys.platform != "darwin":
+        lines += ("for certs in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt; do\n"
+                  '  if [ -z "$SSL_CERT_FILE" ] && [ -r "$certs" ]; then export SSL_CERT_FILE="$certs"; fi\ndone\n')
+    return lines
+
+
+def run_lines(python: str, module: str, args: str) -> str:
+    """The end of a launcher: ``module`` with this Python and these arguments, as the shell reads them.
+
+    ``python -m`` alone looks for every module in the current folder first. KDE and Xfce start a program in the folder of the
+    picture that is opened with it, and a json.py that lies there would run. (-P leaves that folder out, but only from Python
+    3.11 on.) The last line is never reached: other versions' installers know their own files by it (``_our_command``)."""
+    start = ("import sys; sys.path[:] = [p for p in sys.path if p]; import runpy; "
+             f'runpy.run_module("{module}", run_name="__main__", alter_sys=True)')
+    return f"exec {python} -c '{start}' {args}\nexec {python} -m {module} {args}\n"
+
+
 def write_command(app: Path, python: str) -> Path:
     """~/.local/bin/roodini-photocraft: starts the installed copy with this Python. Refuses (FileExistsError) where
     another program's file or link has the name: it is never written over."""
@@ -196,8 +297,9 @@ def write_command(app: Path, python: str) -> Path:
     path.write_text(
         "#!/bin/sh\n"
         f"# Roodini for PhotoCraft (written by its installer; remove with: {UNINSTALL_COMMAND})\n"
+        f"{own_python_lines(app, python)}"
         f'export PYTHONPATH="{app}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-        f'exec "{python}" -m roodini_photocraft "$@"\n',
+        + run_lines(f'"{python}"', "roodini_photocraft", '"$@"'),
         encoding="utf-8",
     )
     path.chmod(0o755)
@@ -205,8 +307,9 @@ def write_command(app: Path, python: str) -> Path:
     uninstall.write_text(
         "#!/bin/sh\n"
         "# Removes Roodini for PhotoCraft (written by its installer)\n"
+        f"{own_python_lines(app, python)}"
         f'export PYTHONPATH="{app}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-        f'exec "{python}" -m roodini_photocraft.install --uninstall "$@"\n',
+        + run_lines(f'"{python}"', "roodini_photocraft.install", '--uninstall "$@"'),
         encoding="utf-8",
     )
     uninstall.chmod(0o755)
@@ -236,62 +339,51 @@ def forward_legacy_commands() -> list[Path]:
 # PhotoCraft ---------------------------------------------------------------------------------
 
 
-def latest_release() -> dict:
-    req = urllib.request.Request(RELEASES, headers={"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read())
+def install_photocraft(release=None) -> Path:
+    """Download and unpack the newest PhotoCraft for Linux into the share folder; its binary."""
+    from . import photocraft_files
 
-
-def linux_asset(release: dict) -> tuple[str, str, str]:
-    """(tarball name, its URL, SHA256SUMS URL) for this machine."""
-    arch = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(
-        platform.machine().lower(), platform.machine().lower()
-    )
-    name = f"photocraft-{release['tag_name'].lstrip('v')}-linux-{arch}.tar.gz"
-    assets = {a["name"]: a["browser_download_url"] for a in release.get("assets") or []}
-    sums = next((url for n, url in assets.items() if n.startswith("SHA256SUMS")), "")
-    if name not in assets or not sums:
-        raise RuntimeError(f"PhotoCraft {release['tag_name']} has no Linux build for {arch}.")
-    return name, assets[name], sums
-
-
-def download(url: str, dest: Path, label: str) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-            done += len(chunk)
-            if total and sys.stdout.isatty():
-                print(f"\r  {label}: {done * 100 // total}%", end="", flush=True)
-    if sys.stdout.isatty():
-        print()
-
-
-def install_photocraft() -> Path:
-    """Download and unpack the latest PhotoCraft for Linux into the share folder; its binary."""
-    release = latest_release()
-    name, url, sums_url = linux_asset(release)
-    target = share_dir() / name.removesuffix(".tar.gz")
+    release = release or photocraft_files.newest()
+    target = share_dir() / release.file.removesuffix(".tar.gz")
     if (target / "bin" / "photocraft").is_file():
         return target / "bin" / "photocraft"
     share_dir().mkdir(parents=True, exist_ok=True)
+    print(f"Downloading PhotoCraft {photocraft_files.words(release.version)} ...")
+    archive = photocraft_files.fetch(release, share_dir(), _show_progress(release.file), waiting=_say_why())
     with tempfile.TemporaryDirectory(dir=share_dir()) as tmp:
-        tarball, sums = Path(tmp) / name, Path(tmp) / "SHA256SUMS"
-        print(f"Downloading PhotoCraft {release['tag_name']} ...")
-        download(sums_url, sums, "checksums")
-        download(url, tarball, name)
-        want = next((line.split()[0] for line in sums.read_text().splitlines() if line.strip().endswith(name)), "")
-        got = hashlib.sha256(tarball.read_bytes()).hexdigest()
-        if not want or want.lower() != got:
-            raise RuntimeError(f"The PhotoCraft download did not match its published SHA-256 ({got}).")
         unpack = Path(tmp) / "unpack"
-        with tarfile.open(tarball) as tf:
-            tf.extractall(unpack, filter="data")
+        with tarfile.open(archive) as tf:
+            # Its SHA-256 is the one its makers list. Python 3.11.2, which Debian 12 has, knows no filters yet.
+            tf.extractall(unpack, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
         top = next(unpack.iterdir())
         top.rename(target)
+    archive.unlink()
     return target / "bin" / "photocraft"
+
+
+def _say_why() -> Callable[..., None]:
+    """The download goes on by itself. In a terminal nobody would know that it waits, and what for: each reason is told once."""
+    from . import photocraft_files
+
+    reasons, told = photocraft_files.downloads.WAITS_FOR, ""
+
+    def waiting(why: str = "", **_more) -> None:
+        nonlocal told
+        if why and why != told:
+            print(f"\n  {reasons.get(why, 'It waits')}. It goes on by itself. Ctrl+C ends it; what is here is kept.", flush=True)
+        told = why
+
+    return waiting
+
+
+def _show_progress(label: str):
+    """A percentage in the terminal, for a download."""
+
+    def say(done: int, total: int) -> None:
+        if total and sys.stdout.isatty():
+            print(f"\r  {label}: {done * 100 // total}%", end="\n" if done >= total else "", flush=True)
+
+    return say
 
 
 # the menu entry -----------------------------------------------------------------------------
@@ -461,10 +553,25 @@ def retire_legacy_entries() -> list[Path]:
 # install / uninstall -------------------------------------------------------------------------
 
 
+def _print_any_name() -> None:
+    """Text that goes into a file or another program may be in an encoding without the letters of somebody's folder
+    ("Łucja"). That must not end an installation half way."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+
 def ask(question: str) -> bool:
     if not sys.stdin.isatty():
         return False
     return input(f"{question} [Y/n] ").strip().lower() in ("", "y", "yes")
+
+
+def _sure(question: str) -> bool:
+    """For something that cannot be undone: only a typed yes counts."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
 
 # Windows ------------------------------------------------------------------------------------
@@ -482,6 +589,27 @@ DESCRIPTION = "PhotoCraft with Roodini (generative fill on your own GPU)"
 # The description (tooltip) OpenFill gave its shortcuts: with the name, the label an old shortcut is known by.
 LEGACY_DESCRIPTIONS = ("PhotoCraft with OpenFill (generative fill on your own GPU)",)
 SHORTCUT_BACKUPS = "shortcuts-before-roodini-"
+LAID_DOWN = "installed.txt"  # the last file lay_down writes: the icons are made too
+LAID_DOWN_TEXT = "Roodini for PhotoCraft is in its place, with its icons.\n"
+# The embedded Python of ComfyUI's portable build ignores PYTHONPATH: the starter adds its own folder to the path. There is
+# no terminal behind it, so when a module cannot be loaded, the setup's window says what Windows refuses or what is damaged.
+BOOT_TEXT = '''import os, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+try:
+    from roodini_photocraft.__main__ import main
+except (ImportError, SyntaxError, ValueError):  # a file is gone, cut off, or full of zeros after a power cut
+    setup = os.path.join(here, "Roodini setup.pyw")
+    if "--from-setup" in sys.argv or not os.path.isfile(setup):
+        raise  # that window started this, and sees how it ended
+    import runpy
+
+    sys.argv = [setup, "--trouble"]
+    runpy.run_path(setup, run_name="__main__")
+    raise SystemExit(1)
+raise SystemExit(main(sys.argv[1:]))
+'''
 UNINSTALL_TEXT = '''import os, re, sys
 from pathlib import Path
 
@@ -490,7 +618,14 @@ app = Path(os.path.dirname(os.path.abspath(__file__)))
 kept = sorted((p for p in (app / ".versions").glob("*") if (p / "roodini_photocraft" / "install.py").is_file()),
               key=lambda p: tuple(int(n) for n in re.findall(r"\\d+", p.name)), reverse=True)
 sys.path.insert(0, str(app if (app / "roodini_photocraft" / "install.py").is_file() or not kept else kept[0]))
-from roodini_photocraft.install import uninstall_windows_dialog
+try:
+    from roodini_photocraft.install import uninstall_windows_dialog
+except (ImportError, SyntaxError, ValueError):  # no terminal is behind it either
+    import ctypes
+
+    ctypes.windll.user32.MessageBoxW(None, "A part of Roodini is damaged. Please download Roodini again and open the new "
+                                     "file. After that it can be removed.", "Could not remove Roodini", 0x10)
+    raise SystemExit(1)
 raise SystemExit(uninstall_windows_dialog())
 '''
 
@@ -504,13 +639,32 @@ def legacy_windows_homes() -> list[Path]:
     return places.legacy_windows_homes(windows_home())
 
 
+def desktop_folder() -> Path:
+    """The desktop this person sees. OneDrive and companies move it; the folder in ``%USERPROFILE%`` is then not shown
+    anywhere. An environment that names another home folder (a test) keeps the desktop in there."""
+    plain = plain_desktop()
+    if _same(shell_links.known_folder(shell_links.PROFILE) or "", plain.parent):
+        return shell_links.known_folder(shell_links.DESKTOP) or plain
+    return plain
+
+
+def plain_desktop() -> Path:
+    """Where Roodini up to 0.52 and OpenFill put their icon, whether it is the desktop or not."""
+    return Path(os.environ.get("USERPROFILE") or Path.home()) / "Desktop"
+
+
 def windows_shortcut_paths() -> list[Path]:
     appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    desktop = Path(os.environ.get("USERPROFILE") or Path.home()) / "Desktop"
     return [
         appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{WINDOWS_NAME}.lnk",
-        desktop / f"{WINDOWS_NAME}.lnk",
+        desktop_folder() / f"{WINDOWS_NAME}.lnk",
     ]
+
+
+def former_shortcut() -> Path | None:
+    """The icon an earlier version put into a folder that is not the desktop, None where it is the desktop."""
+    link = plain_desktop() / f"{WINDOWS_NAME}.lnk"
+    return None if any(_same(link, shown) for shown in windows_shortcut_paths()) else link
 
 
 def common_shortcut_folders() -> list[Path]:
@@ -528,26 +682,52 @@ def windows_uninstall_shortcut() -> Path:
 
 
 def uninstall_windows_dialog() -> int:
+    """What the shortcut "Uninstall Roodini for PhotoCraft" opens."""
     import ctypes
 
+    _print_any_name()
     message = ctypes.windll.user32.MessageBoxW
-    if (
-        message(
-            None,
-            "Close Roodini first. Remove Roodini for PhotoCraft?\n\n"
-            "PhotoCraft, your settings and ComfyUI models stay in place.",
-            "Remove Roodini?",
-            0x24,  # yes/no, question
-        )
-        != 6
-    ):
-        return 0
     try:
-        uninstall_windows()
-    except OSError as err:
-        message(None, str(err), "Could not remove Roodini", 0x10)
+        return _ask_and_uninstall(message)
+    except Exception as err:  # noqa: BLE001 - no terminal is behind it: whatever goes wrong is said here
+        message(None, str(err) or repr(err), "Could not remove Roodini", 0x10)
         return 1
-    message(None, "PhotoCraft, your settings and models are still there.", "Roodini removed", 0x40)
+
+
+def _ask_and_uninstall(message: Callable[..., int]) -> int:
+    if own_engine.photocraft_is_open():
+        message(None, "PhotoCraft is open with Roodini. Please close it first, then open this again.", "Remove Roodini?",
+                0x30)
+        return 1
+    photocraft_goes = _unpacked_photocraft() is not None
+    stays = "PhotoCraft, your settings and your photos stay." if not photocraft_goes else (
+        "The copy of PhotoCraft that Roodini unpacked goes with it.\n\nYour settings and your photos stay.")
+    if message(None, f"Remove Roodini for PhotoCraft?\n\n{stays}", "Remove Roodini?", 0x24) != 6:  # yes/no, question
+        return 0
+    held = own_engine.stop_setup()
+    if held is None:
+        message(None, own_engine.AT_WORK, "Remove Roodini?", 0x30)
+        return 1
+    try:
+        return _uninstall_all(message, photocraft_goes)
+    finally:
+        own_engine.let_setup_in(held)
+
+
+def _uninstall_all(message: Callable[..., int], photocraft_goes: bool) -> int:
+    """The person said yes: ask about the AI engine, remove everything, and say what is still there."""
+    engine, app = own_engine.folder(), windows_home() / "app"
+    # "No" is the button that Enter presses.
+    goes = engine is not None and message(None, own_engine.question(engine, app), "Remove Roodini?", 0x124) == 6
+    kept = own_engine.remove(engine, app) if goes else ""  # first: while it is at work, everything stays
+    uninstall_windows()
+    said = [f"{'Your' if photocraft_goes else 'PhotoCraft, your'} settings and your photos are still there."]
+    if kept:
+        said.append(f"Files of yours that lay in the AI engine's folder are now in {kept}.")
+    elif not goes and (stayed := engine or own_engine.usual_folder()):
+        said.append(f"The AI engine and its parts are still in {stayed}.")
+    message(None, "\n\n".join(said), "Roodini removed", 0x40)
+    remove_own_python()
     return 0
 
 
@@ -556,19 +736,27 @@ def _ps_quote(text: str) -> str:
 
 
 def make_shortcut(link: Path, target: str, arguments: str, workdir: Path, icon: str) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return shell_links.write(link, target, arguments, workdir, icon, DESCRIPTION)
+    except (AttributeError, OSError):
+        pass  # the same by PowerShell; it cannot do it in a folder like "Łukasz"
     script = (
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + _ps_quote(link) + "); "
         f"$s.TargetPath = {_ps_quote(target)}; $s.Arguments = {_ps_quote(arguments)}; "
         f"$s.WorkingDirectory = {_ps_quote(workdir)}; $s.IconLocation = {_ps_quote(icon)}; "
         f"$s.Description = {_ps_quote(DESCRIPTION)}; $s.Save()"
     )
-    link.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True, capture_output=True)
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True, capture_output=True, creationflags=NO_WINDOW)
 
 
 def read_shortcut(link: Path) -> dict | None:
     """A Windows shortcut's target, arguments, working folder, icon and description (its tooltip), or None when it
     cannot be read."""
+    try:
+        return shell_links.read(link)
+    except (AttributeError, OSError):
+        pass
     script = (
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + _ps_quote(link) + "); "
@@ -577,7 +765,8 @@ def read_shortcut(link: Path) -> dict | None:
     )
     try:
         done = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, timeout=60
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, timeout=60,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -650,7 +839,16 @@ def taken_shortcuts(home: Path) -> list[str]:
     """Roodini's shortcuts (Start menu, desktop, uninstall) whose names something else already has: a shortcut made
     for a copy of Roodini in another folder, or anyone's. Those are never replaced or removed for ``home``."""
     return [str(link) for link in (*windows_shortcut_paths(), windows_uninstall_shortcut())
-            if (link.exists() or link.is_symlink()) and shortcut_kind(link, [home]) is None]
+            if (link.exists() or link.is_symlink()) and not _never_finished(link) and shortcut_kind(link, [home]) is None]
+
+
+def _never_finished(link: Path) -> bool:
+    """A shortcut without anything in it, or with nothing but zeros: the program was ended, or the computer went off, while
+    it was written. It opens nothing, so it is nobody's, and a new one may take its place."""
+    try:
+        return not link.is_symlink() and link.is_file() and not link.read_bytes().strip(b"\0")
+    except OSError:
+        return False
 
 
 class ShortcutsTaken(OSError):
@@ -702,7 +900,7 @@ def retire_legacy_shortcuts(homes: list[Path], replacement: dict[str, tuple], ke
     and checked after; a change that does not check out is put back. Anything else is left alone (``others``).
     Returns what was done with each, for the receipt."""
     folders = []
-    for folder in [p.parent for p in windows_shortcut_paths()] + common_shortcut_folders():
+    for folder in [p.parent for p in windows_shortcut_paths()] + [plain_desktop()] + common_shortcut_folders():
         if not any(_same(folder, seen) for seen in folders):
             folders.append(folder)
     done = []
@@ -740,7 +938,25 @@ def retire_legacy_shortcuts(homes: list[Path], replacement: dict[str, tuple], ke
     return done
 
 
-def windows_shortcuts(home: Path, python: str) -> dict:
+def _blocking(home: Path, shared_desktop: bool) -> list[str]:
+    """The taken names that stop an installation (``taken_shortcuts``). ``shared_desktop``: not the one on the desktop.
+    OneDrive shows one desktop on all computers of a person, so an icon there can belong to the Roodini on another one. And
+    Windows' protection against ransomware, or a company, may let nobody write there: the Start menu has the icon too."""
+    desktop = str(windows_shortcut_paths()[-1])
+    return [link for link in taken_shortcuts(home) if not (shared_desktop and link == desktop)]
+
+
+def _to_disk(file: Path) -> None:
+    """Windows keeps what was written in memory for some seconds. The note that all is done must not outlive the rest of it
+    when the power goes."""
+    try:
+        with file.open("r+b") as f:
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
+def windows_shortcuts(home: Path, python: str, *, shared_desktop: bool = False) -> dict:
     """Shortcuts for the copy in ``home``: "PhotoCraft with Roodini" in the Start menu and on the desktop, and
     "Uninstall Roodini for PhotoCraft", made with ``python`` (pythonw.exe beside it when there is one) and checked.
     Then the shortcuts OpenFill made for this copy or the one before the rename are retired (retire_legacy_shortcuts),
@@ -748,8 +964,8 @@ def windows_shortcuts(home: Path, python: str) -> dict:
     scripts (which write the receipt from what this returns).
 
     A shortcut of the same name that is not this copy's (another copy of Roodini, in another folder, or anyone's) is
-    never replaced: ShortcutsTaken is raised before anything is made."""
-    taken = taken_shortcuts(home)
+    never replaced: ShortcutsTaken is raised before anything is made (``shared_desktop``: see ``_blocking``)."""
+    taken = _blocking(home, shared_desktop)
     if taken:
         raise ShortcutsTaken(taken)
     app = home / "app"
@@ -760,20 +976,53 @@ def windows_shortcuts(home: Path, python: str) -> dict:
         write_uninstall_boot(app)
     start = (target, f'"{app / BOOT}"', app, icon)
     remove = (target, f'"{app / UNINSTALL_BOOT}"', app, icon)
-    links = windows_shortcut_paths()
-    for link in links:
-        make_shortcut(link, *start)
+    left, desktop = taken_shortcuts(home), windows_shortcut_paths()[-1]
+    links = [link for link in windows_shortcut_paths() if str(link) not in left]
+    for link in list(links):
+        try:
+            make_shortcut(link, *start)
+        except (OSError, subprocess.SubprocessError) as err:
+            if link != desktop or not shared_desktop:
+                raise
+            print(f"{link}: {err}")
+            links.remove(link)
     make_shortcut(windows_uninstall_shortcut(), *remove)
+    unseen = former_shortcut()
+    if unseen is not None and shortcut_kind(unseen, [home]):
+        try:
+            unseen.unlink(missing_ok=True)
+        except OSError as err:
+            print(f"{unseen}: {err}")
     made = [*links, windows_uninstall_shortcut()]
     missing = [str(link) for link in made if not link.is_file()]
     if missing:
         raise OSError(f"Could not make the shortcuts {missing}")
+    for link in made:
+        _to_disk(link)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     keep = home / "backups" / f"{SHORTCUT_BACKUPS}{stamp}"
     retired = retire_legacy_shortcuts([home, *places.legacy_windows_homes(home)], {"start": start, "uninstall": remove},
                                       keep)
     return {"shortcuts": [str(link) for link in links], "uninstall": str(windows_uninstall_shortcut()),
             "shortcut_icon": icon, "python": target, "retired": retired}
+
+
+def lay_down(python: str, *, shared_desktop: bool = False) -> dict:
+    """Put this version of Roodini for PhotoCraft in its place: the program, what starts and removes it, and its
+    shortcuts, all run by ``python``. Returns what ``windows_shortcuts`` says. OSError when it cannot be done;
+    ShortcutsTaken comes before anything is copied."""
+    taken = _blocking(windows_home(), shared_desktop)
+    if taken:
+        raise ShortcutsTaken(taken)
+    app = windows_home() / "app"
+    app.parent.mkdir(parents=True, exist_ok=True)
+    (app / LAID_DOWN).unlink(missing_ok=True)
+    copy_app(app)
+    (app / BOOT).write_text(BOOT_TEXT, encoding="utf-8")
+    write_uninstall_boot(app)
+    made = windows_shortcuts(windows_home(), python, shared_desktop=shared_desktop)
+    (app / LAID_DOWN).write_text(LAID_DOWN_TEXT, encoding="utf-8")
+    return made
 
 
 def install_windows(python: str) -> int:
@@ -785,23 +1034,12 @@ def install_windows(python: str) -> int:
         print("PhotoCraft is not installed. Get it from https://github.com/storytold/photocraft/releases")
         print("(the .msi), install it, then run this again.")
         return 1
-    taken = taken_shortcuts(windows_home())
-    if taken:
-        print(ShortcutsTaken(taken))
+    try:
+        made = lay_down(python)
+    except ShortcutsTaken as err:
+        print(err)
         return 1
     app = windows_home() / "app"
-    copy_app(app)
-    # The embedded Python of ComfyUI's portable build ignores PYTHONPATH: the starter adds its
-    # own folder to the path.
-    (app / BOOT).write_text(
-        "import os, sys\n"
-        "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
-        "from roodini_photocraft.__main__ import main\n"
-        "raise SystemExit(main(sys.argv[1:]))\n",
-        encoding="utf-8",
-    )
-    write_uninstall_boot(app)
-    made = windows_shortcuts(windows_home(), python)
     for link in made["shortcuts"]:
         print(f"shortcut: {link}")
     for old in made["retired"]:
@@ -812,14 +1050,35 @@ def install_windows(python: str) -> int:
     return 0
 
 
+# Beside app/ in Roodini's program folder: its own Python, the unzipped download, what was half loaded or half copied.
+OWN_FOLDERS = ("runtime", "runtime.new", "runtime.old", "setup", "setup.new", "downloads", "app.new", "app.old")
+OWN_FILES = ("starter.lock", "runtime-error.txt")
+GONE = ".gone-"  # in the name of a folder that a hidden command removes (remove_after)
+
+
 def uninstall_windows() -> int:
+    """Remove this copy with everything it brought, but the AI engine, which is asked for first (own_engine.remove). The
+    Python this runs with goes last (``remove_own_python``)."""
     home = windows_home()
     app = home / "app"
+    if _inside(Path.cwd(), home):
+        os.chdir(home.parent)  # its shortcut starts it in app/, and Windows removes no folder somebody works in
     # Only this copy's shortcuts: one of the same name may start a copy of Roodini in another folder.
-    links = [*windows_shortcut_paths(), windows_uninstall_shortcut()]
-    mine = [link for link in links if shortcut_kind(link, [home])]
+    unseen = former_shortcut()
+    links = [*windows_shortcut_paths(), windows_uninstall_shortcut(), *([unseen] if unseen else [])]
+    mine = [link for link in links if shortcut_kind(link, [home]) or _never_finished(link)]
+    own_engine.send_worker_home(app)
+    own_engine.forget_unfinished_setup(app)
     if app.exists():
-        shutil.rmtree(app)
+        try:
+            own_engine.remove_tree(app)
+        except OSError:
+            if any(app.iterdir()):
+                raise
+            # The empty folder is held by the small program with which a virtual environment starts its Python: the shortcut
+            # started that one in there too. It ends together with this.
+            remove_after([app], home)
+    own_engine.let_worker_in(app)
     for link in links:
         if link in mine:
             link.unlink()
@@ -832,12 +1091,82 @@ def uninstall_windows() -> int:
     for old in retire_legacy_shortcuts([home], {}, home / "backups" / f"{SHORTCUT_BACKUPS}{stamp}",
                                        others="left: it does not start this copy of Roodini"):
         print(f"{old['link']}: {old['action']}")
+    _remove_own_files(home)
     print(f"Roodini for PhotoCraft is removed. Your settings stay in {places.windows_profile()};")
     print("models stay in your ComfyUI folder.")
     for old in legacy_windows_homes():
         if old.is_dir():
             print(f"The copy installed as OpenFill stays in {old}.")
     return 0
+
+
+def _inside(path: str | Path, folder: str | Path) -> bool:
+    try:
+        return Path(os.path.realpath(path)).is_relative_to(os.path.realpath(folder))
+    except (OSError, ValueError):
+        return False
+
+
+def _unpacked_photocraft() -> Path | None:
+    """The PhotoCraft Roodini unpacked where no installer was allowed. Not one that is open, nor one that keeps the
+    person's settings in there."""
+    from . import photocraft_files
+
+    folder = windows_home() / photocraft_files.OWN_FOLDER
+    if not folder.is_dir() or (folder / photocraft_files.DATA_FOLDER).is_dir() or own_engine.runs(
+            folder / photocraft_files.EXE):
+        return None
+    return folder
+
+
+def _remove_own_files(home: Path) -> None:
+    ours = [*(home / name for name in OWN_FOLDERS), *home.glob(f"*{GONE}*")]
+    photocraft = _unpacked_photocraft()
+    if photocraft is not None:
+        ours.append(photocraft)
+    for folder in ours:
+        if folder.is_dir() and not _inside(sys.base_prefix, folder):
+            shutil.rmtree(folder, ignore_errors=True)
+    for name in OWN_FILES:
+        try:
+            (home / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        home.rmdir()  # when nothing is left in it
+    except OSError:
+        pass
+
+
+def remove_own_python() -> None:
+    """The last step of removing Roodini: its own Python, which runs this."""
+    runtime = windows_home() / "runtime"
+    if runtime.is_dir() and _inside(sys.base_prefix, runtime):
+        remove_after([runtime], windows_home())
+
+
+def remove_after(folders: Iterable[Path], empty: Path | None = None) -> None:
+    """Remove ``folders`` once this program has ended, because it runs from them; then ``empty`` when nothing is left in
+    it. A hidden command waits for that. The folders get another name at once, so a new start never meets half of one."""
+    folders = list(folders)
+    # What an earlier command had no time for goes with them: the computer was switched off then.
+    gone = [left for place in dict.fromkeys(folder.parent for folder in folders) for left in place.glob(f"*{GONE}*")]
+    for folder in folders:
+        if folder.exists():
+            name = folder.with_name(f"{folder.name}{GONE}{os.getpid()}")
+            gone.append(name if _rename(folder, name) else folder)
+    # The names go through variables: a folder may be called "100% & more".
+    names = {f"ROODINI_GONE{number}": str(name) for number, name in enumerate(gone)}
+    steps = [f'for /l %i in (1,1,60) do if exist "%{key}%" (rmdir /s /q "%{key}%" 2>nul & if exist "%{key}%" '
+             "ping -n 2 127.0.0.1 >nul)" for key in names]
+    if empty is not None:
+        names["ROODINI_EMPTY"] = str(empty)
+        steps.append('rmdir "%ROODINI_EMPTY%" 2>nul')
+    if steps:
+        system = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+        subprocess.Popen(f'"{system}\\System32\\cmd.exe" /d /v:off /c "{" & ".join(f"({step})" for step in steps)}"',
+                         env={**os.environ, **names}, cwd=system, creationflags=NO_WINDOW, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # macOS --------------------------------------------------------------------------------------
@@ -920,7 +1249,12 @@ def install_mac(python: str) -> int:
     from roodini_photocraft.__main__ import find_photocraft
 
     if not find_photocraft(None):
-        print("Install PhotoCraft in Applications, then run this installer again.")
+        from roodini_photocraft import photocraft_files
+
+        print("Roodini works in PhotoCraft, a free photo editor. It is not on this Mac yet.")
+        print(f"Get it from its own page, {photocraft_files.PAGE}, drag it into Applications, and run this again.")
+        if sys.stdin is not None and sys.stdin.isatty():
+            webbrowser.open(photocraft_files.PAGE)
         return 1
     bundle = mac_app()
     if bundle.exists() and not owns_mac_app(bundle):
@@ -941,8 +1275,9 @@ def install_mac(python: str) -> int:
         executable.parent.mkdir(parents=True, exist_ok=True)
         executable.write_text(
             "#!/bin/sh\n"
+            f"{own_python_lines(app, python)}"
             f"export PYTHONPATH={shlex.quote(str(app))}\n"
-            f'exec {mac_python_command(python)} -m roodini_photocraft "$@"\n',
+            + run_lines(mac_python_command(python), "roodini_photocraft", '"$@"'),
             encoding="utf-8",
         )
         executable.chmod(0o755)
@@ -968,8 +1303,9 @@ def install_mac(python: str) -> int:
     uninstall_executable.parent.mkdir(parents=True, exist_ok=True)
     uninstall_executable.write_text(
         "#!/bin/sh\n"
+        f"{own_python_lines(app, python)}"
         f"export PYTHONPATH={shlex.quote(str(app))}\n"
-        f"exec {mac_python_command(python)} -m roodini_photocraft.install --uninstall-dialog\n",
+        + run_lines(mac_python_command(python), "roodini_photocraft.install", "--uninstall-dialog"),
         encoding="utf-8",
     )
     uninstall_executable.chmod(0o755)
@@ -989,8 +1325,11 @@ def install_mac(python: str) -> int:
 
 def uninstall_mac() -> int:
     app = mac_home() / "app"
+    own_engine.send_worker_home(app)
+    own_engine.forget_unfinished_setup(app)
     if app.exists():
         shutil.rmtree(app)
+    own_engine.let_worker_in(app)
     for bundle in (mac_app(), mac_uninstall_app(), *legacy_mac_apps()):
         if not owns_mac_app(bundle):
             continue
@@ -1000,6 +1339,7 @@ def uninstall_mac() -> int:
             continue
         shutil.rmtree(bundle)
     print("Roodini is removed. PhotoCraft, settings and ComfyUI models stay in place.")
+    _remove_unix_python(mac_home())
     return 0
 
 
@@ -1021,14 +1361,23 @@ def install(get_photocraft: bool, separate: bool, python: str) -> int:
     found = find_photocraft(None)
     photocraft = found[0] if found and found[0] != "flatpak" else None
     if not found:
+        from roodini_photocraft import photocraft_files
+
         print("PhotoCraft is not installed.")
-        if get_photocraft or ask("Download PhotoCraft (about 85 MB) and install it for you, no admin rights needed?"):
-            photocraft = str(install_photocraft())
-            plain_entry(Path(photocraft))  # PhotoCraft's own entry: put back if Roodini is removed
-            print(f"PhotoCraft installed: {photocraft}")
-        else:
+        try:
+            release = photocraft_files.newest()
+            size = f", {own_engine.gigabytes(release.size)}," if release.size else ""
+            wanted = get_photocraft or ask(f"Download PhotoCraft {photocraft_files.words(release.version)}{size} and "
+                                           "install it for you, no admin rights needed?")
+            photocraft = str(install_photocraft(release)) if wanted else None
+        except (OSError, photocraft_files.DownloadError) as err:
+            print(f"PhotoCraft could not be downloaded: {err}")
+            photocraft = None
+        if photocraft is None:
             print("Install PhotoCraft (https://github.com/storytold/photocraft/releases), then run this again.")
             return 1
+        plain_entry(Path(photocraft))  # PhotoCraft's own entry: put back if Roodini is removed
+        print(f"PhotoCraft installed: {photocraft}")
     app = share_dir() / "app"
     copy_app(app)
     command = write_command(app, python)
@@ -1121,10 +1470,19 @@ def uninstall_dialog() -> int:
         root.destroy()
 
 
+def _remove_unix_python(home: Path) -> None:
+    """The Python install.sh brought, as the last step: this may run with it, and could load nothing more from it."""
+    for name in ("runtime", "runtime.new", "downloads"):
+        shutil.rmtree(home / name, ignore_errors=True)
+
+
 def uninstall(with_photocraft: bool = False) -> int:
     app = share_dir() / "app"
+    own_engine.send_worker_home(app)
+    own_engine.forget_unfinished_setup(app)
     if app.exists():
         shutil.rmtree(app)
+    own_engine.let_worker_in(app)
     folder = data_home() / "applications"
     legacy = (*LEGACY_SEPARATE_IDS, *LEGACY_UNINSTALL_IDS)
     for name in (DESKTOP_ID, SEPARATE_ID, UNINSTALL_ID, *legacy):
@@ -1155,16 +1513,17 @@ def uninstall(with_photocraft: bool = False) -> int:
             entry.unlink()
     elif downloaded:
         print(f"PhotoCraft stays installed ({downloaded[-1]}); remove it too with --uninstall --with-photocraft.")
-    try:
-        share_dir().rmdir()
-    except OSError:
-        pass
     for old in legacy_share_dirs():
         if (old / "app").is_dir():
             print(f"The copy installed as OpenFill stays in {old / 'app'}.")
     refresh_menus(folder)
     print(f"Roodini for PhotoCraft is removed. Your settings stay in ~/.config/{places.XDG};")
     print("models stay in your ComfyUI folder.")
+    _remove_unix_python(share_dir())
+    try:
+        share_dir().rmdir()
+    except OSError:
+        pass
     return 0
 
 
@@ -1178,12 +1537,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--uninstall-dialog", action="store_true", help="confirm removal in a window")
     args = parser.parse_args(argv)
+    _print_any_name()
     if args.uninstall_dialog:
         return uninstall_dialog()
+    if own_engine.photocraft_is_open():  # it loads some of its parts only when they are needed, and must find its own
+        print("PhotoCraft is open with Roodini. Please close it first, then run this again.")
+        return 1
     if args.uninstall:
         if sys.platform == "darwin":
             return uninstall_mac()
-        return uninstall_windows() if sys.platform == "win32" else uninstall(args.with_photocraft)
+        if sys.platform == "win32":
+            held = own_engine.stop_setup()
+            if held is None:
+                print(own_engine.AT_WORK)
+                return 1
+            try:
+                engine, app = own_engine.folder(), windows_home() / "app"
+                if engine is not None and _sure(own_engine.question(engine, app)):
+                    kept = own_engine.remove(engine, app)
+                    print("The AI engine is deleted." + (f" Files of yours that lay in it are in {kept}." if kept else ""))
+                code = uninstall_windows()
+                remove_own_python()
+                return code
+            finally:
+                own_engine.let_setup_in(held)
+        return uninstall(args.with_photocraft)
     return install(args.get_photocraft, args.separate_icon, sys.executable)
 
 

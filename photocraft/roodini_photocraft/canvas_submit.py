@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Submit Canvas choices through the guarded job service."""
 
-from . import canvas_reach, layer_scope, outcome, selection_advice
+from . import canvas_reach, layer_scope, outcome, quick_mask, selection_advice
 from .canvas_cloud import manual as cloud_model
 from .canvas_work import CanvasRequest
 from .edit_plan import AUTO_EDIT
+from .pick_queue import only_picks
 from .removal_advice import TEXTURE_REMOVAL
 from .tips import NOT_ANSWERING
 
@@ -13,6 +14,7 @@ from .tips import NOT_ANSWERING
 AGAIN = {"expand": "Expand", "fill": "Run edit", "generate": "Generate"}
 # Edit's references and a model that cannot use them: only a press of "Run without references" runs without them.
 SKIP_ENTER = "{who} can't use your references. Press Run without references, or choose a model that can."
+NO_PROMPT = "Describe the picture you want to generate."
 
 
 def selection_id(pc):
@@ -31,17 +33,36 @@ def whole_picture(ws, pc):
     return key is not None and getattr(ws, "whole_for", None) == key
 
 
+def as_made(service, pc):
+    """``pc`` as + More takes it: with the selection the waiting results were made with (Service.made_on), whatever is
+    selected now, or nothing. ``pc`` itself when no results wait, or when that selection is not known."""
+    made_on = getattr(service, "made_on", None) if getattr(service, "layers", None) else None
+    found = made_on() if callable(made_on) else None
+    return {**pc, "selection": found[0]} if isinstance(found, tuple) else pc
+
+
 def skip_text(bar):
     """Who cannot use the Edit references: "Automatic" or "This model"."""
     return "Automatic" if bar._model() == AUTO_EDIT else "This model"
 
 
-def submit(ws, margins=None, *, skip_references=False):
+def submit(ws, margins=None, *, skip_references=False, words=None):
     """``skip_references``: the artist pressed "Run without references", so an Edit whose model cannot use the
-    attached references runs without them. Enter in the prompt never does: it says what to do instead."""
+    attached references runs without them. Enter in the prompt never does: it says what to do instead. ``words``: the
+    prompt as it was when a run was pressed that had to wait for the picks; None: as it is now."""
     bar, mode = ws.bar, ws.mode
     service = bar.service
-    if not ws.active or ws.pending or service.busy():
+    if not ws.active or ws.pending:
+        return
+    if only_picks(ws):  # its selection is on the way: it waits behind them, and looks at everything again then
+        if words is None:  # what the artist writes meanwhile is for the next run
+            words = ws.drafts[mode].get() if mode in ws.drafts else ""
+        if mode == "generate" and not words.strip():
+            ws.notice(NO_PROMPT)
+        else:
+            ws._after_picks(mode, lambda: submit(ws, margins, skip_references=skip_references, words=words))
+        return
+    if service.busy():
         return
     # + More after an Expand on a shared computer draws the same frame again (Service.expand_more).
     more_expand = mode == "expand" and bool(service.layers) and service._choice_kind == "expand"
@@ -79,7 +100,8 @@ def submit(ws, margins=None, *, skip_references=False):
                             or pc.get("selectionKey") != ws.selection_key):
         ws.notice("The document changed. Check the current image and try again.")
         return
-    prompt = ws.drafts[mode].get().strip()
+    pc = as_made(service, pc)
+    prompt = (ws.drafts[mode].get() if words is None else words).strip()
     batch_prompt = getattr(ws, "batch_prompt", None)
     if mode == "fill" and service.layers and isinstance(batch_prompt, str) and batch_prompt:
         # + More makes more of the same: the batch's own words, not a Next prompt written while it ran (round 3 #23).
@@ -97,7 +119,7 @@ def submit(ws, margins=None, *, skip_references=False):
     skipping = False
     if mode == "generate":
         if not prompt:
-            ws.notice("Describe the picture you want to generate.")
+            ws.notice(NO_PROMPT)
             return
         request.new_image = ws.target == "image" or not pc.get("document")
         if request.new_image:
@@ -120,7 +142,7 @@ def submit(ws, margins=None, *, skip_references=False):
             ws.notice(canvas_cloud.SELECTION_ONLY)
             return
         if not pc.get("selection") and not whole:
-            ws.notice("Make a selection or Select All to edit the whole image.")
+            ws.notice(quick_mask.reason(pc) or "Make a selection or Select All to edit the whole image.")
             return
         if whole:
             params["wholePicture"] = True
@@ -201,7 +223,7 @@ def add_repair(ws, method):
     if cloud_model(method) or method not in bar._model_ids.values():
         ws.notice("The method list changed. Choose a method again.")
         return
-    pc = bar.watcher.snapshot()
+    pc = as_made(service, bar.watcher.snapshot())
     if (not pc.get("connected") or pc.get("waiting") or (pc.get("documentKey") or "") != ws.document_key
             or not pc.get("selection")):
         ws.notice("The document changed. Check the current image and try again.")

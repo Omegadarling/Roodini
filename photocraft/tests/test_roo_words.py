@@ -30,6 +30,7 @@ from roodini_photocraft import (  # noqa: E402
     outcome,
     selection,
     service,
+    setup_words,
     starting,
     tips,
     versions,
@@ -106,8 +107,7 @@ class WordsTests(unittest.TestCase):
         self.assertIn(("Remove", "Select something and click Remove. Roodini paints in the background where it was."),
                       canvas_help.TOOLS)
         self.assertIn((tips.TOGGLE_KEYS, "Hide Roodini or show it again."), canvas_help.SHORTCUTS)
-        self.assertEqual(canvas_start.TITLE, "Set up Roodini")
-        self.assertEqual(canvas_start.HEADLINE, "Roodini needs an AI engine. It is free and runs on this computer.")
+        self.assertEqual((canvas_start.MENU, setup_words.HOME), ("Set up Roodini…", "Set up Roodini"))
         self.assertEqual((starting.TITLE, starting.TEXT, starting.DETAIL),
                          ("Roodini", "Starting PhotoCraft with Roodini…",
                           "The Roodini toolbars appear in PhotoCraft in a few seconds."))
@@ -121,7 +121,7 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(engine_link.OWN_LOOKING, "Roodini is starting. It is looking for the AI engine on this "
                                                   "computer.")
         self.assertEqual(layer_scope.PICTURE_TIP,
-                         "Roodini works on everything you see. The result goes on top of all layers.")
+                         "Roodini looks at everything you see. The result goes on top of all layers.")
         self.assertEqual(bridge.LEFT_OPEN.format(name="x.png"),
                          "A tab Roodini opened is still open: x.png. Close it without saving.")
         self.assertIn("Roodini changed neither", service.TWO_ALIKE)

@@ -412,41 +412,27 @@ class NewsCard(Rig):
 
 
 class Readme(unittest.TestCase):
+    """What the guide says about starting, Settings and versions. Its links, pictures and names: test_guide.py."""
+
     PATH = ROOT / "photocraft" / "README.md"
 
     def setUp(self):
-        self.raw = self.PATH.read_bytes()
-        self.text = self.raw.decode("utf-8")
-
-    def test_newcomers_first_and_the_technical_part_below(self):
-        top, _, rest = self.text.partition("# Technical details")
-        self.assertTrue(rest)
-        for heading in ("## Your first removal", "## Your first edit", "## Your first picture"):
-            self.assertIn(heading, top)
-        for tool in ("Remove", "Select", "Edit", "Expand", "Generate"):
-            self.assertIn(f"**{tool}**", top)
-        self.assertIn("Help and shortcuts", top)
-        self.assertIn("Ctrl+Alt+O", top)
-        self.assertLess(len(top.split()), 900)  # about a page
+        self.text = self.PATH.read_text("utf-8")
 
     def test_it_matches_the_app_as_it_is_now(self):
-        # Live round 4: the first start opens the setup card by itself; the page says so and names its buttons.
-        self.assertIn("**Set up Roodini** card opens by itself", self.text)
-        self.assertIn("**Download the AI engine**", self.text)
+        for button in ("**Set it up**", "**Other ways**", "**Show me**"):  # of the setup and its first removal
+            self.assertIn(button, self.text)
         for stale in ("0.29.4", "does not offer Expand", "Engine** section", "Engine section", "Image Edit** panel"):
             self.assertNotIn(stale, self.text)
-        for entry in ("Computer", "Cloud services", "Generation", "Toolbar placement", "Interface size",
-                      canvas_help.HELP_TITLE):
+        for entry in ("Computer", "Cloud services", "Manage models", "Generation", "Toolbar placement",
+                      "Interface size", canvas_help.HELP_TITLE):
             self.assertIn(f"Settings › {entry}", self.text)
-
-    def test_its_line_endings_stay_lf(self):
-        self.assertNotIn(b"\r\n", self.raw)
+        self.assertIn("Ctrl+Alt+O", self.text)
 
     def test_it_says_this_installer_keeps_no_earlier_version(self):
-        top = self.text.partition("# Technical details")[0]
-        self.assertIn("keeps no earlier version", top)
-        self.assertIn("Install Roodini for PhotoCraft.cmd", top)
-        self.assertIn("sh install.sh", top)
+        self.assertIn("keeps no earlier version", self.text)
+        self.assertIn("**Install Roodini for PhotoCraft**", self.text)
+        self.assertIn("sh install.sh", (ROOT / "docs" / "install.md").read_text("utf-8"))  # Linux and macOS
 
 
 if __name__ == "__main__":

@@ -47,7 +47,10 @@ class ManagerCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.paths = Paths(Path(self._tmp.name) / "openfill").ensure()
-        self.settings = Settings(url="http://127.0.0.1:8199", startup_timeout=240)
+        # A ComfyUI of the person's own: Roodini's own engine is started in another way (test_own_engine.py).
+        self.settings = Settings(
+            url="http://127.0.0.1:8199", startup_timeout=240, comfy_dir=str(Path(self._tmp.name) / "her ComfyUI")
+        )
         self.manager = ServerManager(self.settings, self.paths)
 
 

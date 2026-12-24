@@ -289,9 +289,9 @@ class GimpProfileTests(unittest.TestCase):
         self.assertEqual(paths.config.read_bytes(), (self.old / "config.json").read_bytes())
 
     def test_a_failed_copy_stops_before_writing_settings_and_retries_on_next_start(self):
-        with mock.patch.object(legacy, "_copy_verified", side_effect=OSError(28, "No space left")):
-            with self.assertRaises(OSError) as error:
-                Paths.for_profile(self.profile)
+        with (mock.patch.object(legacy, "_copy_verified", side_effect=OSError(28, "No space left")),
+              self.assertRaises(OSError) as error):
+            Paths.for_profile(self.profile)
         self.assertNotIn(TOKEN, str(error.exception))
         self.assertEqual(tree(self.old), self.before)
         self.assertFalse((self.profile / "roodini").exists())

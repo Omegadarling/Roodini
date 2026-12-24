@@ -6,10 +6,10 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-from . import ui
+from . import engine_link, ui
 from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT, WARN, moved  # noqa: F401
 from .scale import px
-from .tips import KEEP_FIRST, NO_PICTURE, NOT_ANSWERING, NOT_CONNECTED, WAIT_EDITOR, WAIT_JOB
+from .tips import KEEP_FIRST, NO_PICTURE, NOT_ANSWERING, NOT_CONNECTED, WAIT_CONNECTION, WAIT_EDITOR, WAIT_JOB
 
 FIELD = "#0e171c"
 ACTIVE = "#244a44"
@@ -20,7 +20,8 @@ PERSISTENT_PANELS = ("engine", "models", "layout", "cloud")
 def blocked(service, pc=None, pending=False):
     """Why the tools cannot act now, in the artist's words, or "" when nothing stands in the way."""
     if service.busy():
-        return WAIT_JOB
+        name = engine_link.connecting(service)
+        return WAIT_CONNECTION.format(name=name) if name else WAIT_JOB
     if service.layers:
         return KEEP_FIRST
     if pending:
@@ -245,7 +246,8 @@ def symbol_button(parent, text, command, **options):
 
 
 def enable(widget, on, reason="", explain=None):
-    """Switch a card control on or off. Off, it says why: as its tooltip and, with ``explain``, when clicked.
+    """Switch a card control on or off. Off, it says why: in its tooltip, after what it is for, and, with ``explain``,
+    when clicked.
 
     Call it after ``ui.tip``. The control's usual tooltip returns once it is on again.
     """
@@ -264,9 +266,8 @@ def _reasons(widget, explain):
         return bool(widget.why) and str(widget.cget("state")) == "disabled"
 
     def tip(event):
-        if off():
-            return widget.why
-        return usual(event) if callable(usual) else usual
+        about = usual(event) if callable(usual) else usual
+        return ui.tip_off(about, widget.why) if off() else about
 
     def press(event):
         widget.why_press = (event.x_root, event.y_root) if event.num == 1 else None
@@ -310,6 +311,7 @@ def popup(button, menu, *, offset=None):
 def entry(parent, variable, *, width=16, placeholder="", **pack):
     e = tk.Entry(parent, textvariable=variable, width=width, fg=TEXT, bg=FIELD,
                  insertbackground=MINT, selectbackground=ACTIVE, selectforeground=TEXT,
+                 disabledbackground=FIELD, disabledforeground=DISABLED,  # Tk's own are white
                  highlightthickness=1, highlightbackground=LINE, highlightcolor=MINT,
                  relief="flat", bd=px(5), font=ui.fonts(parent).body)
     if placeholder:
@@ -330,7 +332,13 @@ def _number_press(event):
     except (KeyError, tk.TclError):  # The focus is in a window tkinter does not track.
         focused = False
     arrived = getattr(field, "number_arrived", False)
-    field.number_click = str(field["state"]) != "disabled" and (arrived or not focused)
+    field.number_click = str(field["state"]) != "disabled" and (arrived or not focused) and _selects_now(field)
+
+
+def _selects_now(field):
+    """Whether the field's text is selected when the keyboard comes to it: a number's always (``select_on_click``)."""
+    when = getattr(field, "select_when", None)
+    return when is None or bool(when())
 
 
 def _number_paste(event):
@@ -356,6 +364,8 @@ def _number_focus(event):
     field = event.widget
     field.number_arrived = True
     field._root().after_idle(_number_settled, field)
+    if getattr(field, "select_when", None) is not None and _selects_now(field):
+        field.selection_range(0, "end")  # the keyboard came without a click: the toolbar's Select
 
 
 def _number_settled(field):
@@ -396,6 +406,14 @@ def number(parent, variable, *, width=6, **pack):
     field = entry(parent, variable, width=width, **pack)
     size = len(field.get())
     field.number_trace = variable, trace
+    select_on_click(field)
+    return field
+
+
+def select_on_click(field, when=None):
+    """A click into ``field`` without focus selects its text, so typing replaces it (``number``). With ``when``, only
+    while it answers yes, and then also when the keyboard comes to the field without a click."""
+    field.select_when = when
     field.number_click = field.number_arrived = False
     tags = field.bindtags()
     at = tags.index(field.winfo_class())
@@ -407,7 +425,6 @@ def number(parent, variable, *, width=6, **pack):
         root.bind_class(NUMBER_TAGS[0], "<Destroy>", _number_closed)
         root.bind_class(NUMBER_TAGS[1], "<ButtonPress-1>", _number_select)
         root.bind_class(NUMBER_TAGS[0], "<<Paste>>", _number_paste)
-    return field
 
 
 # The prompt box's height in lines: three, growing with the text to eight. Longer text scrolls inside the box.

@@ -26,6 +26,10 @@ class Source:
 SOURCES = (Source("local", "Local ComfyUI", "http://127.0.0.1:8188"),)
 
 
+# The entry in one tool's list of computers that follows the choice for every tool.
+FOR_ALL = "As for every tool"
+
+
 def this_computer() -> str:
     """This computer's host name as a source id would spell it (lowercase, without a domain), or "" where it cannot
     be told."""
@@ -45,6 +49,7 @@ def server_address(value: str) -> str:
     host, port = parts.hostname, parts.port
     if (
         not host
+        or (implicit and parts.path.startswith("//"))  # "http//studio": a slip, not a computer called "http"
         or parts.scheme not in ("http", "https", "ssh")
         or parts.username is not None
         or parts.password is not None
@@ -128,13 +133,13 @@ def new_source(name: str, address: str, existing: tuple[Source, ...]) -> Source:
         raise ValueError("Enter a server name.")
     label = name.strip() or parsed.netloc
     if len(label) > 100 or any(ord(c) < 32 for c in label):
-        raise ValueError("Use a server name up to 100 characters.")
+        raise ValueError("Use a name up to 100 characters.")
     if label.casefold() in {"managed comfyui", "local wevisone", "other comfyui url…"} or label.casefold().startswith(
-        "shared ·"
+        ("shared ·", FOR_ALL.casefold())
     ):
-        raise ValueError("That name belongs to an engine menu option. Choose a different name.")
+        raise ValueError("That name is taken. Choose another one.")
     if any(source.label.casefold() == label.casefold() for source in existing):
-        raise ValueError("That name already belongs to another server. Choose a different name.")
+        raise ValueError("That name is taken. Choose another one.")
     key = "server-" + hashlib.sha256(address.encode()).hexdigest()[:20]
     if parsed.scheme != "ssh":
         return Source(key, label, address)

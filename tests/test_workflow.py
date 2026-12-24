@@ -434,6 +434,17 @@ STRAWBERRY = g.plan_fill(g.Rect(730, 1267, 557, 490), g.Rect(0, 0, 1920, 2880), 
 FOOOCUS = ModelSpec("jugg.safetensors", arch="sdxl", fooocus_head="h.pth", fooocus_patch="p.patch")
 
 
+def _many(graph: dict, link: list) -> int:
+    """How many pictures or masks come out of a node: one out of a file, else as many as go in."""
+    node = graph[link[0]]
+    if node["class_type"] in ("LoadImage", "SolidMask"):
+        return 1
+    if node["class_type"] == "RepeatImageBatch":
+        return node["inputs"]["amount"] * _many(graph, node["inputs"]["image"])
+    links = _links(graph, link[0])
+    return _many(graph, next(links[k] for k in ("image", "images", "destination", "mask", "target", "pixels") if k in links))
+
+
 class TiledGraphTests(unittest.TestCase):
     def test_tiles_chain_through_the_canvas(self):
         graph = w.build_inpaint(_planned(ROOF), "i", "m", 9, w.Capabilities(True))
@@ -484,6 +495,23 @@ class TiledGraphTests(unittest.TestCase):
         graph = w.build_inpaint(_planned(ROOF, batch=3), "i", "m", 9, w.Capabilities(True))
         self.assertEqual(graph["dest_batch"]["inputs"]["amount"], 3)
         self.assertNotIn("batch", graph)
+
+    def test_as_many_masks_as_pictures_where_the_hole_is_filled(self):
+        # INPAINT_MaskedFill stops with "Image and mask batch size does not match"; the other nodes repeat one mask by themselves.
+        # Two results of RORem near the edge of a photo, or in a large one, always ended that way.
+        person = g.plan_fill(
+            g.Rect(2000, 1500, 700, 1600), g.Rect(0, 0, 6000, 4000), g.SDXL, "sdxl", True, g.fill_padding(True), min_scale=1.0
+        )
+        eraser = ModelSpec(arch="sdxl", unet="RORem-unet.safetensors", template="sdxl_eraser")
+        wide = g.plan_fill(g.Rect(160, 51, 1620, 89), g.Rect(0, 0, 2000, 1273), g.SDXL, "sdxl", False, 0.5)
+        for name, plan, model in (("fill", ROOF, None), ("fooocus", wide, FOOOCUS), ("eraser", person, eraser)):
+            self.assertTrue(plan.tiles, name)
+            for batch in (1, 2, 4):
+                graph = w.build_inpaint(_planned(plan, model=model, batch=batch), "i", "m", 9, w.Capabilities(True))
+                filled = [n["inputs"] for n in graph.values() if n["class_type"] == "INPAINT_MaskedFill"]
+                self.assertEqual(len(filled), len(plan.tiles), name)
+                for one in filled:
+                    self.assertEqual((_many(graph, one["image"]), _many(graph, one["mask"])), (batch, batch), name)
 
     def test_fooocus_tiles_patch_from_the_first_variation(self):
         plan = g.plan_fill(g.Rect(160, 51, 1620, 89), g.Rect(0, 0, 2000, 1273), g.SDXL, "sdxl", False, 0.5, refine=True)

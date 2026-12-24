@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests"), str(ROOT.parent / "gimp-roodini")]
 try:
     import cloud_wire
+    import key_ring  # noqa: F401  (no test asks for real keys)
     from roodini_photocraft import (
         canvas_submit,
         cloud_catalog,
@@ -153,9 +154,15 @@ class SameRequests(unittest.TestCase):
         now = json.loads(json.dumps(cloud_wire.record()))  # as the saved record: tuples are lists
         self.assertEqual(sorted(set(saved) - set(now)), [])
         self.assertEqual(len(saved), 77)
+        shown = json.loads((ROOT / "tests" / "cloud_pictures_050.json").read_text("utf-8"))
+        if sys.platform != "win32":  # not packed by the zlib that packed 0.50's: what the pictures show is compared
+            now = cloud_wire.unpacked(now, {name: cloud_wire.shows(data) for name, data in cloud_wire.SENT.items()})
+            saved = cloud_wire.unpacked(saved, shown)
         for case, expected in saved.items():
             with self.subTest(case=case):
                 self.assertEqual(now[case], expected)
+        if sys.platform == "win32":  # the very same files, so the list the other systems go by is right
+            self.assertEqual({name: cloud_wire.shows(cloud_wire.SENT[name]) for name in shown}, shown)
 
 
 class References(unittest.TestCase):
@@ -252,6 +259,7 @@ class Instruct(unittest.TestCase):
         client = Fake(cm.FREE.frame(SIZE))
         picture = Image.new("RGBA", SIZE, "#b4b49c")
         result = cm.render(cm.find(GPT), KEY, "instruct", "Make it night", SIZE, picture, None, client)
+        self.assertEqual(client.multipart.call_args.kwargs["fields"]["background"], "opaque")
         self.assertEqual(result.size, SIZE)
         files = client.multipart.call_args.kwargs["files"]
         self.assertEqual(list(files), ["image[]"])

@@ -25,7 +25,7 @@ from roodini.backend import BackendError
 from roodini.config import normalize_model_modes, normalize_panel_layout, row_visible, validate_fibo_settings
 from roodini.supervisor import read_json, write_json
 
-from . import __version__, brand, generate, layer_scope, tips
+from . import __version__, brand, generate, guide, layer_scope, tips
 from .references import MAX_UPLOAD
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
@@ -94,6 +94,7 @@ class Api:
         self.service = service
         self.key = secrets.token_urlsafe(24)
         self.on_show = None  # brings the Roodini bar up (set by the launcher)
+        self.closing = None  # whether PhotoCraft was closed (set by the launcher): this Roodini is about to go too
         self._pick = {"seq": 0, "action": ""}  # the last Filter menu pick, for the page
         self._preferences_lock = threading.Lock()
         self._options_path = _options_path(service)
@@ -142,7 +143,10 @@ class Api:
     def state(self, mode="edit") -> dict[str, Any]:
         app = self.service.app_for(mode) if hasattr(self.service, "routes") else self.service.app
         selecting = mode == "select"
-        ready = selecting or _comfy_set(app)
+        # For Select an engine that answers is enough, also without a folder of it. On another computer nothing is
+        # asked: a pick says what is missing there.
+        there = (app.settings.remote_fibo or app.comfy_ready()) if selecting else _comfy_set(app)
+        ready = selecting or there
         pc = self.service.photocraft()
         area = area_label(getattr(self.service, "bridge", None), pc)
         on_layer = self.option(layer_scope.OPTION)
@@ -152,9 +156,9 @@ class Api:
         from .engine_routes import mode_for
 
         try:
-            computer = tool_state(self.service, mode_for(mode), {"comfy_ok": ready})
+            computer = tool_state(self.service, mode_for(mode), {"comfy_ok": there})
             told = {"state": computer.state, "words": computer.words, "sentence": computer.sentence,
-                    "name": computer.name}
+                    "name": computer.name, "tone": computer.tone or computer.state}
         except (ValueError, AttributeError, TypeError):  # an unknown mode or an older service
             told = None
         return {
@@ -180,7 +184,7 @@ class Api:
             "activeModel": "" if selecting else app.active_model_id(),
             "comfyReady": ready,
             "comfyProblem": "" if ready else _comfy_problem(app),
-            "setup": None if ready else self.service.setup_progress(),
+            "setup": self.service.setup_progress() if app is self.service.app else None,
             "pick": self._pick,
         }
 
@@ -464,7 +468,7 @@ class Api:
             note = svc.keep(str(body.get("which", "selected")))
             return {"ok": True, "note": note if isinstance(note, str) else ""}
         if path == "/api/models/download":
-            return {"tasks": app.queue_download(str(body["id"]))}
+            return {"tasks": self.service.download(str(body["id"]))}
         if path == "/api/models/activate":
             target = svc.app_for(body.get("mode", "edit")) if hasattr(svc, "routes") else app
             if "source" in body and body["source"] != (
@@ -565,7 +569,8 @@ class Api:
                 app.reload_settings()
             return self.settings()
         if path == "/api/comfy/setup":
-            return {"task": svc.setup_comfy()}
+            svc.setup_comfy(str(body.get("action") or "start"), str(body.get("part") or ""))
+            return {"ok": True}
         if path == "/api/backend/check":
             health = svc.check_backend(body["mode"]) if "mode" in body else svc.check_backend()
             return {"ok": health.ok, "detail": health.detail, "device": getattr(health, "device", "")}
@@ -578,7 +583,7 @@ class Api:
         if path == "/api/backend/routing":
             return svc.configure_engines(body.get("enabled"), body.get("routes"))
         if path == "/api/backend/stop":
-            return {"message": app.stop_backend()}
+            return {"message": svc.stop_engine()}
         if path == "/api/logs":
             app.open_log_folder()
             return {"ok": True}
@@ -646,9 +651,13 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     # Inline both icons so the browser never needs a second authenticated URL.
                     page = (STATIC / "index.html").read_bytes()
                     icon = base64.b64encode((STATIC / "joey.png").read_bytes())
+                    page = page.replace(b"__INSTALL_GUIDE__", brand.install_guide().encode("ascii"))
                     self._send(200, page.replace(b"__JOEY_PNG__", icon), "text/html; charset=utf-8")
+                elif path == "/help":  # the guide of this version (bar.Bar.open_guide)
+                    self._send(200, guide.page(), "text/html; charset=utf-8")
                 elif path == "/api/ping":
-                    self._json(200, {"ok": True, "version": __version__})
+                    closing = getattr(api, "closing", None)
+                    self._json(200, {"ok": True, "version": __version__, "closing": bool(closing and closing())})
                 elif path == "/api/state":
                     modes = parse_qs(urlparse(self.path).query).get("mode")
                     self._json(200, api.state(modes[0]) if modes else api.state())
@@ -676,7 +685,7 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                 elif path == "/api/references":
                     modes = parse_qs(urlparse(self.path).query).get("mode")
                     self._json(200, api.service.reference_rows(modes[0]) if modes else api.service.reference_rows())
-                elif path == "/api/comfy/preflight":  # what Download ComfyUI would fetch (read-only)
+                elif path == "/api/comfy/preflight":  # what "Set it up" would load (read-only)
                     self._json(200, api.service.comfy_preflight())
                 elif path == "/api/thumb":
                     data = api.thumbnail(int((parse_qs(urlparse(self.path).query).get("i") or ["0"])[0]))

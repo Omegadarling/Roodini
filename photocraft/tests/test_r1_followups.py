@@ -20,13 +20,13 @@ class MoreHint(unittest.TestCase):
     def test_a_cloud_model_picked_by_hand_says_more_is_another_paid_request(self):
         # In the words of the card's paid line before the first run (round 1 review: one wording for the cost).
         text = canvas_results._Results._more_tip(results_with(CLOUD))
-        self.assertEqual(text, "Make more results with the same settings. "
+        self.assertEqual(text, "Makes more to compare, with the same settings. "
                                "This uses OpenAI (paid) again and sends the whole picture.")
 
     def test_local_models_and_automatic_keep_the_plain_hint(self):
         for model in ("auto", "flux3-klein", "", None):
             self.assertEqual(canvas_results._Results._more_tip(results_with(model)),
-                             "Make more results with the same settings.")
+                             "Makes more to compare, with the same settings.")
 
 
 class ExpandLine(unittest.TestCase):

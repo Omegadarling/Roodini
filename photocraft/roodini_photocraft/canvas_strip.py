@@ -11,9 +11,11 @@ from dataclasses import dataclass
 from tkinter import font as tkfont
 from types import SimpleNamespace
 
-from . import scale, ui
+from . import layer_scope, scale, ui
+from .howto import Hint, hint
 from .scale import px, unpx
-from .tips import CONTROLS, NO_SELECTION, TOGGLE_KEYS
+from .setup_words import BAR as SETUP_WORDS
+from .tips import MAKE_SELECTION, NO_SELECTION, TOGGLE_KEYS
 
 # An unsteady hand: a press on a control still clicks it when the pointer is released
 # this many pixels outside it, and a control that just took another's place under the
@@ -22,7 +24,7 @@ SLACK = 8
 SETTLE = 0.5
 # The one bar (round 3 #20): the tools and the computer side by side, the chosen tool's work (its card, or the Remove
 # bar) under them. PhotoCraft has its own file name and Undo, so the file-name and Undo bars are gone.
-SIZES = {"operations": (666, 54), "engine": (234, 48), "remove": (622, 116)}
+SIZES = {"operations": (666, 54), "engine": (234, 48), "remove": (666, 116)}
 # In Edit and Expand the tools' row also says how much of the picture is selected, as the Remove bar does: this much
 # wider, and on the compact row a second line.
 WORDS = 234
@@ -63,10 +65,7 @@ for _name, _path in {
 }.items():
     ui.ICONS.setdefault("canvas-" + _name, [("path", _path)])
 # What a button does. One icon can stand for different things, so the words tell them apart.
-LAYOUT_TIP = "Toolbar placement: dock the toolbar, switch the compact layout or restore the default positions."
 SCREEN_TIP = "Switch PhotoCraft to its next screen mode, such as full screen."
-BRUSH_TIPS = {"add": "Selection Brush: paint in PhotoCraft to add to the selection.",
-              "subtract": "Selection Brush: paint in PhotoCraft to take away from the selection."}
 
 
 @dataclass(frozen=True)
@@ -100,10 +99,29 @@ class Display:
     selection_short: str = ""  # ``selection`` where the bar has less room ("Selected: 4.6%")
     selection_tip: str = ""  # its tooltip: the bounds, and what a click does
     paid_row: bool = False  # a removal that may be paid: the compact bar's third row also holds ``count``
+    method_tip: str = ""  # the method button's hint; ``explanation`` is the count's
+    go_tip: str = ""  # Remove's
+    can_exact: bool = False  # the wand that makes a rough selection exact (exact.py)
+    exact_reason: str = ""  # why it is off, or ""
+    exacting: bool = False  # it looks for the object now: drawn lit
+    ring: str = ""  # the button the first removal points to, "add" or "go" (first_lesson)
+    shines: bool = False  # and "Show me" is about to press it
+    setup_line: str = ""  # how far the setup of this computer is: it stands in place of ``status``, and leads to its card
 
 
+# The Computer bar's second line while the AI is being set up on this computer.
+SETUP_TIP = Hint("Click to see how far it is, and what comes next.", "Set up Roodini", topic="install")
+# The ring around the button that the first removal points to: this wide, and so far from the button.
+RING, RING_GAP = 3, 2
+SHINES = "#f0fffb"
 # The eye's tip while Roodini hides the selection outline for the results.
 EDGES_HIDDEN_TIP = "Show the selection outline again. Roodini hides it while you choose a result."
+
+
+def about_layers(words):
+    """The hint of the layer choice, on the Remove bar and the cards, in the words of the choice made
+    (``layer_scope.View.tip``). Its picture shows the chosen layer with what lies under it, so not for Whole picture."""
+    return hint("layers.all" if words == layer_scope.PICTURE_TIP else "layers").but(words)
 
 
 def moved(start, current):
@@ -170,6 +188,7 @@ class Strip:
                                 width=self.width, height=self.height)
         c.pack()
         self.hits = []
+        self.about = {}  # what the switched-off controls are for, by their bounds: their hits hold why they are off
         self.hover = self.press = self.state = None
         self.dragged = False
         self.images = []
@@ -185,8 +204,9 @@ class Strip:
         c.bind("<B1-Motion>", self._drag)
         c.bind("<ButtonRelease-1>", self._up)
         c.bind("<<ContextMenu>>", lambda e: None if self.settling() else owner.context_menu(name, c, e))
-        c.bind("<Escape>", lambda _: owner.escape())
+        w.bind("<Escape>", lambda _: owner.escape())  # after a click the window has the keyboard, not the canvas in it
         ui.tip(c, self._tip)
+        c.tip_area = self._tip_area
 
     def settling(self):
         return time.monotonic() < self.settle_until
@@ -240,7 +260,14 @@ class Strip:
         return None, ""
 
     def _tip(self, event):
-        return self._hit(self._design(event))[1] or "Drag to position. Right-click to reset positions."
+        at = self._design(event)
+        about = self.about.get(self._target(at)[1], "")
+        return ui.tip_off(about, self._hit(at)[1]) or hint("bar.move")
+
+    def _tip_area(self, x, y):
+        """The control at ``x``, ``y`` of the bar for its tip (ui.Tips), all in screen pixels; None between them."""
+        bounds = self._target(SimpleNamespace(x=unpx(x), y=unpx(y)))[1]
+        return px(bounds) if bounds else None
 
     def _hover(self, action):
         if self.hover != action:
@@ -306,11 +333,12 @@ class Strip:
         return _measure(self.normal, text)
 
     def _spot(self, bounds, action, tip, enabled=True, reason=""):
-        """A hit area. Switched off, it says why: on hover and as a notice when clicked."""
+        """A hit area. Switched off, it says why: on hover, after what it is for, and as a notice when clicked."""
         if enabled:
             self.hits.append((*bounds, action, tip))
         else:
             self.hits.append((*bounds, "explain" if reason else None, reason or tip))
+            self.about[tuple(bounds)] = tip
 
     def _button(self, bounds, action, tip, *, icon="", text="", tone="", arrow=False, enabled=True, reason=""):
         x, y, w, h = bounds
@@ -336,6 +364,15 @@ class Strip:
         if arrow:
             self._image(x + w - 23, y + h // 2 - 7, _icon("chevron", ink, 14, fill))
 
+    def _ring(self, bounds, state, action):
+        """Around the button that the first removal points to, drawn before the button itself."""
+        if state.ring == action:
+            x, y, w, h = bounds
+            color, far = SHINES if state.shines else MINT, RING + RING_GAP
+            self._image(x - far, y - far, _rrect(w + 2 * far, h + 2 * far, 8 + far, color, BG))
+            if not state.shines:  # it fills up for the moment before the button is pressed
+                self._image(x - RING_GAP, y - RING_GAP, _rrect(w + 2 * RING_GAP, h + 2 * RING_GAP, 8 + RING_GAP, BG, color))
+
     def draw(self, state, *, force=False):
         if self.state == state and not force:
             return
@@ -343,26 +380,30 @@ class Strip:
         self.cv.delete("all")
         self.images.clear()
         self.hits.clear()
+        self.about.clear()
         self._image(0, 0, _rrect(self.dw, self.dh, 12, BG, self.outside, LINE))
         getattr(self, "_paint_" + self.name)(state)
 
     def _paint_operations(self, state):
+        from .canvas_live import possible  # not at the top: it may draw with this module's colours
+
         compact = self.dw < SIZES["operations"][0]
-        self.hits.append((6, 6, 42, 42, "visibility", f"Hide Roodini controls ({TOGGLE_KEYS})"))
+        select = "mode.select" if possible(self.owner.bar) else "mode.select.card"  # the card with its small preview
+        self.hits.append((6, 6, 42, 42, "visibility", hint("bar.hide", keys=TOGGLE_KEYS)))
         self._image(14, 13, ui.app_icon(px(28), BG))
         if not compact:
-            self.hits.append((48, 6, 74, 42, "visibility", f"Hide Roodini controls ({TOGGLE_KEYS})"))
+            self.hits.append((48, 6, 74, 42, "visibility", hint("bar.hide", keys=TOGGLE_KEYS)))
             self._label(48, 27, "Roodini", TEXT, self.brand)
             self._line(123, 13, 123, 41)
         # The five tools. Expand has a button of its own, right after Edit (round 4 #28: it was reached through Edit).
         for i, (action, text, icon, x, width) in enumerate(TOOLBAR):
             if compact:
                 x, width = 49 + i * 41, 39
-            self._button((x, 8, width, 38), action, CONTROLS.get("mode." + action) or CONTROLS["tool." + action],
+            self._button((x, 8, width, 38), action, hint(select if action == "select" else "mode." + action),
                          icon=icon, text="" if compact else text, tone="active" if action == state.mode else "",
                          enabled=not state.locked, reason=state.reason)
         if compact:
-            self._button((260, 8, 37, 38), "layout", LAYOUT_TIP, icon="canvas-full")
+            self._button((260, 8, 37, 38), "layout", hint("bar.layout"), icon="canvas-full")
         if state.mode in WORDS_MODES:
             # Edit and Expand: how much of the picture is selected, and a click refines it, as on the Remove bar.
             if compact and self.dh >= COMPACT_WORDS[1]:
@@ -376,25 +417,31 @@ class Strip:
         # The tool's computer on two lines: its name, and what it is doing now in words, so the dot's colour is never
         # the only sign. A ring while it connects or starts, mint when it answers, orange when it does not.
         kind = state.engine_state
-        waiting = kind in ("connecting", "starting")
+        waiting = kind in ("connecting", "starting") or state.setup_line not in ("", SETUP_WORDS["needs"])
         color = MINT if kind in ("ready", "cloud") else DIM if waiting else WARN
         if waiting:
             self._image(12, 20, _rrect(9, 9, 4.5, BG, BG, DIM))
         else:
             self._image(13, 20, _dot(color, BG, 8))
         x, y, w, h = 23, 6, 130, 36
+        status, inked = state.status, color if not waiting else DIM
+        if state.setup_line:
+            # The setup of the AI here: its line leads to its card, all of the words where it needs the person. The name
+            # and the arrow stay what they are, the way to another computer.
+            needs = state.setup_line == SETUP_WORDS["needs"]
+            top = y if needs else y + 19
+            self._spot((x, top, w - 24, y + h - top), "setup", SETUP_TIP)
+            status, inked = state.setup_line, WARN if needs else MINT if self.hover == "setup" else DIM
         self._spot((x, y, w, h), "engine", state.engine_tip or state.source)
-        if self.hover == "engine":
+        if self.hover in ("engine", "setup"):
             self._image(x, y, _rrect(w, h, 8, HOVER, BG))
-        fill = HOVER if self.hover == "engine" else BG
+        fill = HOVER if self.hover in ("engine", "setup") else BG
         self._label(x + 10, y + 11, _fit(state.source, self.normal, w - 42), TEXT)
-        self._label(x + 10, y + 26, _fit(state.status, self.tiny, w - 42), color if not waiting else DIM,
-                    self.tiny)
+        self._label(x + 10, y + 26, _fit(status, self.tiny, w - 42), inked, self.tiny)
         self._image(x + w - 23, y + h // 2 - 7, _icon("chevron", DIM, 14, fill))
         self._line(156, 10, 156, 38)
-        self._button((160, 6, 34, 36), "settings", "Settings: computer, toolbar layout and models",
-                     icon="canvas-sliders")
-        self._button((194, 6, 34, 36), "fold", f"Hide Roodini controls ({TOGGLE_KEYS})", icon="close")
+        self._button((160, 6, 34, 36), "settings", hint("bar.settings"), icon="canvas-sliders")
+        self._button((194, 6, 34, 36), "fold", hint("bar.hide", keys=TOGGLE_KEYS), icon="close")
 
     def _share_and_count(self, state, middle, top, left, right, count=""):
         """A row of the Remove bar from ``left`` to ``right``: how much of the picture is selected at the left, and
@@ -402,7 +449,8 @@ class Strip:
         the selection's words take the room left over, in their short form where the long one does not fit.
 
         The words open Refine selection, as the size label on the picture did. Like any live control a press on them
-        never moves the bar (its dots and background do); switched off they only say why, and drag like background."""
+        never moves the bar (its dots and background do); switched off they only say why, and drag like background. The
+        count opens the method menu, but "Make a selection" opens Select."""
         font = self.normal
         text = _fit(count, font, right - left) if count else ""
         room = right - left - (_measure(font, text) + 18 if text else 0)
@@ -414,14 +462,16 @@ class Strip:
                        state.can_grow and not state.busy, state.reason)
             self._label(left, middle, words, MINT if self.hover == "refine" else DIM)
         if text:
+            action, tip = "method", state.explanation
+            if count == MAKE_SELECTION:
+                action, tip = "select", hint("remove.make")
             x = right - _measure(font, text)
-            self._label(x, middle, text, PAID if state.paid else DIM)
+            self._label(x, middle, text, PAID if state.paid else MINT if self.hover == "select" else DIM)
             start = max(x - 6, left + (_measure(font, words) + 12 if words else 0))
-            self._spot((start, top, right + 4 - start, 2 * (middle - top)), "method", state.explanation,
-                       not state.busy, state.reason)
+            self._spot((start, top, right + 4 - start, 2 * (middle - top)), action, tip, not state.busy, state.reason)
 
     def _paint_remove(self, state):
-        if self.dw < 622:
+        if self.dw < SIZES["remove"][0]:
             self._small_remove(state)
             return
         for dx in (13, 18):
@@ -429,38 +479,42 @@ class Strip:
                 self._image(dx, dy, _dot("#8498a2", BG, 3))
         button = self._button
         why, unselected = state.reason, state.reason or NO_SELECTION
-        button((33, 13, 190, 40), "method", state.explanation, text=state.method, arrow=True, tone="field",
-               icon="canvas-wand" if state.method == "Automatic" else "", enabled=not state.busy, reason=why)
-        button((231, 13, 39, 40), "add", BRUSH_TIPS["add"], icon="canvas-brush", tone="field",
-               enabled=state.editable, reason=why)
-        button((278, 13, 39, 40), "subtract", BRUSH_TIPS["subtract"], icon="canvas-erase",
+        button((33, 13, 190, 40), "method", state.method_tip, text=state.method, arrow=True, tone="field",
+               enabled=not state.busy, reason=why)
+        for bounds, action in (((231, 13, 39, 40), "add"), ((522, 13, 130, 40), "go")):
+            self._ring(bounds, state, action)
+        button((231, 13, 39, 40), "add", hint("remove.brush"), icon="canvas-brush",
+               tone="active" if state.ring == "add" else "field", enabled=state.editable, reason=why)
+        button((278, 13, 39, 40), "subtract", hint("remove.less"), icon="canvas-erase",
                tone="field", enabled=state.can_grow, reason=unselected)
-        self._line(329, 18, 329, 48)
-        button((335, 13, 49, 40), "grow", f"Grow the selection by {state.grow} px now", text="Grow",
+        button((325, 13, 39, 40), "exact", hint("remove.exact"), icon="canvas-wand",
+               tone="active" if state.exacting else "field", enabled=state.can_exact, reason=state.exact_reason)
+        self._line(375, 18, 375, 48)
+        button((380, 13, 49, 40), "grow", hint("remove.grow", pixels=state.grow), text="Grow",
                enabled=state.can_grow, reason=unselected)
-        button((385, 13, 80, 40), "pixels", "Set the amount, then click Grow", text=f"{state.grow} px",
+        button((430, 13, 80, 40), "pixels", hint("remove.pixels"), text=f"{state.grow} px",
                tone="field", arrow=True, enabled=not state.busy, reason=why)
-        button((478, 13, 130, 40), "go", state.explanation, icon="canvas-wand", text="Remove", tone="go",
+        button((522, 13, 130, 40), "go", state.go_tip, icon="canvas-wand", text="Remove", tone="go",
                enabled=state.can_remove, reason=state.remove_reason)
-        self._line(17, 65, 605, 65)
+        self._line(17, 65, 649, 65)
         shadows = "Include shadows and reflections"
         end = 46 + self._measure_normal(shadows) + 8  # the switch ends with its words
-        self._spot((15, 72, end - 15, 36), "cast", CONTROLS["remove.cast"], not state.busy, why)
+        self._spot((15, 72, end - 15, 36), "cast", hint("remove.cast"), not state.busy, why)
         self._image(19, 81, _rrect(18, 18, 5, MINT if state.cast else FACE, BG, MINT if state.cast else LINE))
         if state.cast:
             self._image(21, 83, _icon("check", DARK, 14, MINT))
         self._label(46, 90, shadows, TEXT if self.hover != "cast" else MINT)
-        self._share_and_count(state, 90, 72, end + 10, 601, state.count)
+        self._share_and_count(state, 90, 72, end + 10, 645, state.count)
         if state.scope:
-            self._scope_row(state, 112, 17, 605)
+            self._scope_row(state, 112, 17, 649)
 
     def _scope_row(self, state, top, left, right):
         """The layer choice under the Remove bar's rows (``Display.scope``): its menu button and its line, the whole
         line as the tip where it is cut."""
         self._line(left, top, right, top)
         width = min(190, max(120, self._measure_normal(state.scope) + 44))
-        self._button((left - 2, top + 5, width, 30), "scope", state.scope_tip, text=state.scope, arrow=True,
-                     tone="field", enabled=not state.busy, reason=state.reason or state.scope_tip)
+        self._button((left - 2, top + 5, width, 30), "scope", about_layers(state.scope_tip), text=state.scope,
+                     arrow=True, tone="field", enabled=not state.busy, reason=state.reason or state.scope_tip)
         x = left + width + 8
         text = _fit(state.scope_line, self.normal, right - x)
         self._label(x, top + 20, text, PAID if state.scope_warn else DIM)
@@ -469,21 +523,26 @@ class Strip:
 
     def _small_remove(self, state):
         why, unselected = state.reason, state.reason or NO_SELECTION
-        self._button((10, 10, 151, 37), "method", state.explanation, text=state.method,
+        for bounds, action in (((166, 10, 36, 37), "add"), ((286, 55, 105, 37), "go")):
+            self._ring(bounds, state, action)
+        self._button((10, 10, 151, 37), "method", state.method_tip, text=state.method,
                      arrow=True, tone="field", enabled=not state.busy, reason=why)
-        for x, action, icon in ((166, "add", "canvas-brush"), (207, "subtract", "canvas-erase")):
-            self._button((x, 10, 36, 37), action, BRUSH_TIPS[action], icon=icon, tone="field",
+        for x, action, icon, about in ((166, "add", "canvas-brush", "remove.brush"),
+                                       (207, "subtract", "canvas-erase", "remove.less")):
+            self._button((x, 10, 36, 37), action, hint(about), icon=icon, tone="active" if state.ring == action else "field",
                          enabled=state.editable if action == "add" else state.can_grow,
                          reason=why if action == "add" else unselected)
-        self._button((249, 10, 54, 37), "grow", "Grow selection now", text="Grow", enabled=state.can_grow,
-                     reason=unselected)
-        self._button((308, 10, 83, 37), "pixels", "Set grow amount", text=f"{state.grow} px", arrow=True,
+        self._button((249, 10, 54, 37), "grow", hint("remove.grow", pixels=state.grow), text="Grow",
+                     enabled=state.can_grow, reason=unselected)
+        self._button((308, 10, 83, 37), "pixels", hint("remove.pixels"), text=f"{state.grow} px", arrow=True,
                      tone="field", enabled=not state.busy, reason=why)
-        self._button((10, 55, 226, 37), "cast", CONTROLS["remove.cast"],
+        self._button((10, 55, 226, 37), "cast", hint("remove.cast"),
                      text=("✓  " if state.cast else "□  ") + "Shadows and reflections",
                      tone="active" if state.cast else "", enabled=not state.busy, reason=why)
-        self._button((245, 55, 146, 37), "go", state.explanation, icon="canvas-wand",
-                     text="Remove", tone="go", enabled=state.can_remove, reason=state.remove_reason)
+        self._button((245, 55, 36, 37), "exact", hint("remove.exact"), icon="canvas-wand",
+                     tone="active" if state.exacting else "field", enabled=state.can_exact, reason=state.exact_reason)
+        self._button((286, 55, 105, 37), "go", state.go_tip, icon="canvas-wand", text="Remove", tone="go",
+                     enabled=state.can_remove, reason=state.remove_reason)
         base = self.dh - (SCOPE_ROW[1] if state.scope else 0)
         if state.scope:
             self._scope_row(state, base, 12, 389)

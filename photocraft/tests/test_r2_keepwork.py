@@ -10,6 +10,7 @@ refusal of commands while one is open."""
 import gc
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT /
 import test_first_edit_revision as fer  # noqa: E402
 import test_r1_results as results  # noqa: E402
 from roodini_photocraft import canvas_results  # noqa: E402
+from roodini_photocraft import service as service_module  # noqa: E402
 from roodini_photocraft.bridge import (  # noqa: E402
     LEFT_OPEN,
     PCImage,
@@ -222,6 +224,126 @@ class DialogTests(Rig):
         pc.dialogs.clear()
         thread.join(10)
         self.assertEqual(len(opened), 1)
+
+
+class ElsewhereTests(Rig):
+    """The artist has gone on in another picture when the results are finished. Adding them pulled the job's picture to
+    the front for good, and with helper tabs in front for seconds the strokes made meanwhile were lost."""
+
+    def setUp(self):
+        super().setUp()
+        self.svc, self.pc = self.service()
+        self.during(self.svc, self.go_on_in_the_kitchen)
+        self.thread = held(self.svc, "fill", EDIT)
+
+    def go_on_in_the_kitchen(self):
+        layers = results.artist_layers()
+        for row, _depth, _parent in results.Editor.rows(layers):
+            row["id"] += 500  # PhotoCraft gives each layer an id that no other open picture has
+        self.kitchen = self.pc._new_doc("kitchen.png", SIZE, layers, path="C:/art/kitchen.png")
+        self.pc._step(self.kitchen, "Open")
+
+    def test_the_results_wait_and_go_in_when_they_are_back(self):
+        st = self.svc.state.snapshot()
+        self.assertEqual((st["held"], st["heldChoices"], st["heldName"], st["text"]),
+                         ("elsewhere", ["add", "discard"], "photo.pcraft",
+                          "Your results are ready. They go in as soon as you are back in the picture."))
+        mark = len(self.pc.log)
+        self.pc._step(self.kitchen, "Brush Tool")
+        WAIT.wait(0.5)
+        self.assertEqual({c for c, _ in self.pc.log[mark:]} - {"ui.inspect", "document.inspect"}, set())
+        self.assertIs(self.pc.docs[self.pc.active], self.kitchen)
+        self.pc.active = 0
+        self.thread.join(10)
+        self.assertEqual(self.svc.state.state, "done", self.svc.state.message)
+        self.assertEqual((self.svc.state.held, len(self.svc.layers)), ("", 2))
+        self.assertTrue({layer.id for layer in self.svc.layers} <= self.ids(self.pc.artist))
+        self.assertEqual(self.kitchen["history"], ["Open", "Brush Tool"])
+        self.assertEqual([d["name"] for d in self.pc.docs], ["photo.pcraft", "kitchen.png"])
+
+    def test_add_brings_them_in_at_once_and_discard_drops_them(self):
+        answer(self.svc, self.thread, "add")
+        self.assertEqual((self.svc.state.state, len(self.svc.layers), self.pc.active), ("done", 2, 0))
+        self.assertEqual(self.kitchen["history"], ["Open"])
+        svc, pc = self.svc, self.pc = self.service()
+        self.during(svc, self.go_on_in_the_kitchen)
+        before = list(pc.artist["history"])
+        answer(svc, held(svc, "fill", EDIT), "discard")
+        self.assertEqual((svc.state.state, svc.state.message, svc.layers), ("cancelled", DISCARDED, []))
+        self.assertEqual((pc.artist["history"], pc.docs[pc.active]["name"]), (before, "kitchen.png"))
+
+    def test_a_picture_closed_meanwhile_is_asked_about(self):
+        self.pc.close(self.pc.artist)
+        self.pc.active = 0
+        self.assertTrue(until(lambda: self.svc.state.held == "closed"), self.svc.state.message)
+        answer(self.svc, self.thread, "discard")
+        self.assertEqual(self.svc.state.message, DISCARDED)
+
+
+class TheHandTests(Rig):
+    """The artist draws the next selection in the same picture while the results arrive."""
+
+    def go(self, svc, kind="fill", params=EDIT):
+        thread = threading.Thread(target=lambda: svc._job(kind, dict(params)), daemon=True)
+        svc._thread = thread
+        thread.start()
+        return thread
+
+    def test_nothing_goes_in_while_a_button_is_down_nor_between_two_strokes(self):
+        svc, pc = self.service()
+        down, made = threading.Event(), threading.Event()
+        down.set()
+        svc.hand_down = down.is_set
+        self.during(svc, made.set)
+        with patch.object(service_module, "SHORT_RUN", 0.0):
+            thread = self.go(svc)
+            self.assertTrue(made.wait(5))
+            for _stroke in range(3):
+                WAIT.wait(0.3)
+                st = svc.state.snapshot()
+                self.assertEqual((st["held"], st["heldChoices"], st["heldName"], st["text"]),
+                                 ("drawing", ["add", "discard"], "photo.pcraft",
+                                  "Your results are ready. They go in as soon as your hand rests."))
+                down.clear()
+                WAIT.wait(0.6)
+                self.assertEqual(pc.commands("app.open"), [])
+                down.set()
+            down.clear()
+            thread.join(10)
+        self.assertEqual((svc.state.state, svc.state.held, len(svc.layers)), ("done", "", 2))
+
+    def test_whoever_draws_on_can_have_them_at_once_or_drop_them(self):
+        for choice, state, results_ in (("add", "done", 2), ("discard", "cancelled", 0)):
+            with self.subTest(choice), patch.object(service_module, "SHORT_RUN", 0.0):
+                svc, _pc = self.service()
+                svc.hand_down = lambda: True
+                answer(svc, held(svc, "fill", EDIT), choice)
+                self.assertEqual((svc.state.state, len(svc.layers)), (state, results_))
+
+    def test_a_hand_that_does_not_draw_waits_half_a_second_at_most_and_after_a_short_run_not_at_all(self):
+        """Remove is ready half a second after a selection: the hand has just let go of its button."""
+        svc, _pc = self.service()
+        svc.hand_down = lambda: False
+        with patch.object(service_module.time, "sleep") as sleep:
+            svc.state.started = time.time()
+            svc._wait_while_drawing(1)
+            sleep.assert_not_called()
+        svc.state.started, began = 0.0, time.monotonic()
+        svc._wait_while_drawing(1)
+        self.assertTrue(0.45 <= time.monotonic() - began < 1.0)
+        self.assertEqual(svc.state.held, "")
+
+    def test_a_pick_waits_for_the_lasso_but_not_for_the_next_pick(self):
+        for use, hand, left, slept in (("pick", [True, True, False], 3, False), ("", [True, True, False], 0, True),
+                                       ("", [False], 0, False)):
+            with self.subTest(use, hand=hand), patch.object(service_module.time, "sleep") as sleep:
+                svc, _pc = self.service()
+                svc.lent, answers = SimpleNamespace(use=use, transforming=""), list(hand)
+                svc.hand_down = lambda answers=answers: answers.pop(0)
+                svc._before_select_commit()
+                self.assertEqual((len(answers), svc.state.committing), (left, True))
+                # PhotoCraft gets a moment to close the lasso that has just been let go.
+                self.assertIs(sleep.call_args is not None and sleep.call_args.args == (service_module.LASSO_ENDS,), slept)
 
 
 class NewPictureTests(Rig):
@@ -520,6 +642,8 @@ class CardTests(unittest.TestCase):
                 ("blocked", 1, ("add", "new", "discard"), {"Discard", "Try again", "New picture"}),
                 ("closed", 1, ("new", "discard"), {"Discard", "Open as new picture"}),
                 ("dialog", 2, ("discard",), {"Discard"}),
+                ("elsewhere", 2, ("add", "discard"), {"Discard", "Add results"}),
+                ("drawing", 1, ("add", "discard"), {"Discard", "Add result"}),
                 ("changed", 1, ("add", "discard"), {"Discard", "Add result"})):
             st.held, st.held_count, st.held_choices = held_reason, count, choices
             refresh()

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import legacy
+from .shared_files import move, read_json
 
 if TYPE_CHECKING:
     from .backend import ModelSpec
@@ -368,8 +369,12 @@ class Settings:
         if "--cpu" not in args:
             return False
         origin = self.cpu_comfy_dir or (str(setup_dir) if setup_dir and Path(setup_dir).is_dir() else "")
-        if not origin or _same_dir(origin, self.comfy_dir):
+        if not origin:
             return False
+        if _same_dir(origin, self.comfy_dir):
+            said = engine_state(Path(self.comfy_dir).parent) if self.cpu_comfy_dir else {}
+            if not said.get("tested") or said.get("cpu"):  # its own test has not seen it work on the card
+                return False
         self.extra_server_args = " ".join(a for a in args if a != "--cpu")
         self.cpu_comfy_dir = ""
         return True
@@ -378,6 +383,16 @@ class Settings:
         with _SAVE_LOCK:
             old = self.comfy_servers
             self.comfy_servers = [*old, source]
+            try:
+                self.save(path)
+            except OSError:
+                self.comfy_servers = old
+                raise
+
+    def drop_server(self, path: Path, source_id: str) -> None:
+        with _SAVE_LOCK:
+            old = self.comfy_servers
+            self.comfy_servers = [row for row in old if not (isinstance(row, dict) and row.get("id") == source_id)]
             try:
                 self.save(path)
             except OSError:
@@ -399,7 +414,9 @@ class Settings:
                 ) as file:
                     temporary = Path(file.name)
                     file.write(json.dumps(data, indent=2) + "\n")
-                os.replace(temporary, path)
+                    file.flush()
+                    os.fsync(file.fileno())  # a power cut right after the replace must not leave an empty file
+                move(temporary, path)  # the worker reads it five times a second while a model loads
             finally:
                 if temporary is not None:
                     temporary.unlink(missing_ok=True)
@@ -524,7 +541,34 @@ def _same_dir(a: str | Path, b: str | Path) -> bool:
         return False
 
 
+ENGINE_STATE_FILE = "roodini-engine.json"  # beside the engine's folder: how far Roodini is with putting it in place
+ENGINE_FOLDER = "ComfyUI_windows_portable"
+# Left by a setup of 0.52 or older (and of OpenFill) that was cut off while it unpacked.
+UNPACK_MARKERS = (".roodini-unpacking", ".openfill-unpacking")
+
+
+def engine_state(install_dir: str | Path) -> dict[str, Any]:
+    """What ``roodini-engine.json`` says about the engine Roodini puts into ``install_dir``: ``folder``, ``step`` (loading,
+    unpacking, parts, trying, done), ``version``, ``cpu``, ``why`` and so on. ``{}`` without that file: an engine from before it,
+    or none. A file that is there and says nothing is never "done"."""
+    path = Path(install_dir) / ENGINE_STATE_FILE
+    said = read_json(path, tries=4)
+    return said if said or not path.exists() else {"folder": ENGINE_FOLDER, "step": "unreadable"}
+
+
 def comfy_layout(comfy_dir: str | Path) -> dict[str, Path] | None:
+    """:func:`raw_layout` with one more rule, the only judge of "there is an engine": one that Roodini is still putting in
+    place is none yet."""
+    root = Path(comfy_dir)
+    said = engine_state(root.parent)
+    if said and said.get("folder") == root.name and said.get("step") != "done":
+        return None
+    if root.name == ENGINE_FOLDER and any((root.parent / name).exists() for name in UNPACK_MARKERS):
+        return None  # cut off while an older version unpacked it
+    return raw_layout(root)
+
+
+def raw_layout(comfy_dir: str | Path) -> dict[str, Path] | None:
     """Locate python + main.py for a ComfyUI install; None if not found.
 
     Supports the official Windows portable (``python_embeded/python.exe`` +
@@ -591,6 +635,8 @@ def comfy_problem(comfy_dir: str | Path) -> str:
     if comfy_layout(comfy_dir) is not None:
         return ""
     root = Path(comfy_dir)
+    if raw_layout(root) is not None or engine_state(root.parent).get("folder") == root.name:
+        return f"The AI engine in '{root}' is still being put in place."
     if not root.is_dir():
         return f"ComfyUI was not found at '{root}': the folder does not exist."
     if (root / "main.py").is_file():

@@ -65,13 +65,15 @@ def _request_view(request, view):
     )
 
 
-def render_views(request, count, inpaint, progress, preview, cancelled):
-    """Run the same model on aligned image/mask views. Stage nothing until all are complete."""
+def render_views(request, count, inpaint, progress, preview, cancelled, first=0):
+    """Run the same model on aligned image/mask views, from the view ``first`` on (+ More: the results it has already).
+    Stage nothing until all are complete."""
     if not 1 <= count <= len(VIEWS):
         raise ValueError("Choose between one and five removal variations.")
-    first = None
+    result = None
     images = []
-    for index, view in enumerate(VIEWS[:count]):
+    for index in range(count):
+        view = VIEWS[(first + index) % len(VIEWS)]
         if cancelled():
             raise GenerationCancelled("Object removal cancelled.")
 
@@ -79,13 +81,12 @@ def render_views(request, count, inpaint, progress, preview, cancelled):
             progress((i + fraction) / count, f"Repair {i + 1}/{count}: {message}")
 
         report(0, "Removing object...")
-        result = inpaint(_request_view(request, view), report, preview if index == 0 else None, cancelled)
-        if len(result.images) != 1:
+        made = inpaint(_request_view(request, view), report, preview if view is None else None, cancelled)
+        if len(made.images) != 1:
             raise BackendError("The removal model did not return one repair for this view.")
-        if first is None:
-            first = result
-        images.append(transform_png(result.images[0], view))
-    return replace(first, images=images)
+        result = result or made
+        images.append(transform_png(made.images[0], view))
+    return replace(result, images=images)
 
 
 def distinct_repairs(images, source, mask):

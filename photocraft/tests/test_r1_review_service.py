@@ -185,38 +185,42 @@ class CancelledPaidRequest(hand.Fixture if hand else unittest.TestCase):
 @unittest.skipIf(hand is None, "Tk not installed")
 class CancelledExpandOfAnotherPicture(hand.Fixture if hand else unittest.TestCase):
     """A local Expand grows its picture round by round, and the artist may look at another picture meanwhile: a job
-    does not hold the tab. The notice judges only the picture the Expand worked on (Lake.pcraft, 2000 x 1500). With
-    a remote engine, Expand runs through Edit on a canvas in memory, so its Cancel leaves the picture as it was."""
+    does not hold the tab. The service takes a stopped Expand back and says what it could not (0.52.0,
+    test_v52_results); the notice repeats that, and never guesses from the size of the picture in front."""
 
-    GROWN = "Cancelled. The canvas of Lake.pcraft may already have grown."
+    LEFT = ("The canvas of Lake.pcraft has already changed. "
+            "To go back, use Undo in PhotoCraft until the old canvas returns.")
 
     def front(self, name, width, height, **more):
         self.pc["document"] = {"name": name, "width": width, "height": height, **more}
         self.pc["documentKey"] = f"{name} {width} {more}"
 
-    def end(self):
+    def end(self, left=""):
         self.service.busy.return_value = False
-        self.service.state.snapshot.return_value["state"] = "cancelled"
+        self.service.state.snapshot.return_value.update(
+            state="cancelled", left=left,
+            message=f"Cancelled. {left}" if left else "Cancelled - the image was left unchanged.")
         self.ws.sync()
 
     def test_another_picture_in_front_is_not_said_to_have_grown(self):
         self.run_job("expand")
-        self.front("Portrait.pcraft", 1200, 1600)  # Lake never grew
+        self.front("Portrait.pcraft", 1200, 1600)  # Lake is as it was
         self.end()
-        self.assertEqual(self.toast(), self.GROWN)
+        self.assertEqual(self.toast(), hand.canvas_bar.CANCELLED)
 
     def test_another_picture_of_the_old_size_is_not_said_to_be_unchanged(self):
         self.run_job("expand")
-        self.front("Lake copy.pcraft", 2000, 1500)  # Lake's first round grew it; this one has Lake's old size
-        self.end()
-        self.assertEqual(self.toast(), self.GROWN)
+        self.front("Lake copy.pcraft", 2000, 1500)  # Lake's first round stayed; this one has Lake's old size
+        self.end(self.LEFT)
+        self.assertEqual(self.ws.told_here()["text"], f"Cancelled. {self.LEFT}")
+        self.assertIsNone(self.toast())
 
     def test_a_picture_of_the_same_name_in_another_tab(self):
         self.front("Lake.pcraft", 2000, 1500, index=0)  # the watcher's snapshot says the tab where it knows it
         self.run_job("expand")
-        self.front("Lake.pcraft", 2000, 1500, index=1)
+        self.front("Lake.pcraft", 2400, 1500, index=1)
         self.end()
-        self.assertEqual(self.toast(), self.GROWN)
+        self.assertEqual(self.toast(), hand.canvas_bar.CANCELLED)
 
     def test_back_on_its_own_picture_the_size_decides_again(self):
         self.run_job("expand")

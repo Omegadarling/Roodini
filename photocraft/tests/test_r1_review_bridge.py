@@ -27,6 +27,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 import test_r1_bridgeio as bridgeio  # noqa: E402
 import test_r1_results as results  # noqa: E402
 from roodini_photocraft import cloud_http, generate  # noqa: E402

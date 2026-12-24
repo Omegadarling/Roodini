@@ -36,10 +36,12 @@ from roodini_photocraft.bar import Bar  # noqa: E402
 from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
 from roodini_photocraft.menu import DocInfo  # noqa: E402
 from roodini_photocraft.selection import (  # noqa: E402
+    NEWER,
     OPERATIONS,
     PICK_STALE,
     PICTURE_CHANGED,
     STALE,
+    Refused,
     Selection,
     key_for,
     pick_key,
@@ -586,19 +588,30 @@ class PickTests(unittest.TestCase):
                 bridge._open.assert_not_called()
                 bridge.client.run.assert_not_called()
 
-    def test_a_new_selection_or_a_deselect_while_the_model_looks_keeps_the_pick(self):
-        for change, operation in (({"revision": 4, "history": ["Open", "Lasso"], "hasSelection": True,
-                                    "selectionBounds": [1, 1, 4, 4]}, "new"),
-                                  ({"revision": 4, "history": ["Open", "Deselect"], "hasSelection": False}, "new")):
-            with self.subTest(change=change):
+    def test_a_deselect_while_the_model_looks_keeps_the_pick(self):
+        doc = {"name": "Photo.png", "revision": 3, "width": 20, "height": 10, "activeLayer": 1,
+               "hasSelection": True, "selectionBounds": [2, 2, 5, 5], "history": ["Open"]}
+        selector, bridge = self.selector(doc)
+        change = {"revision": 4, "history": ["Open", "Deselect"], "hasSelection": False}
+        message, commit = self.run_pick(selector, lambda: doc.update(change))
+        self.assertEqual(message, "Object selected.")
+        commit.assert_called_once()
+        bridge.client.run.assert_any_call("select.loadSelection", channel="transparency", document=1, layer=90,
+                                          operation=OPERATIONS["replace"])
+
+    def test_a_new_selection_while_the_model_looks_is_never_replaced(self):
+        """The click came first, the lasso after it: the lasso stands. It vanished seconds later, without a word."""
+        for before in (True, False):
+            with self.subTest(selected_before=before):
                 doc = {"name": "Photo.png", "revision": 3, "width": 20, "height": 10, "activeLayer": 1,
-                       "hasSelection": True, "selectionBounds": [2, 2, 5, 5], "history": ["Open"]}
+                       "hasSelection": before, "selectionBounds": [2, 2, 5, 5], "history": ["Open"]}
                 selector, bridge = self.selector(doc)
-                message, commit = self.run_pick(selector, lambda change=change, doc=doc: doc.update(change))
-                self.assertEqual(message, "Object selected." if operation == "new" else message)
-                commit.assert_called_once()
-                bridge.client.run.assert_any_call("select.loadSelection", channel="transparency", document=1,
-                                                  layer=90, operation=OPERATIONS["replace"])
+                change = {"revision": 4, "history": ["Open", "Lasso"], "hasSelection": True,
+                          "selectionBounds": [1, 1, 4, 4]}
+                with self.assertRaisesRegex(Refused, "^" + re.escape(NEWER) + "$"):
+                    self.run_pick(selector, lambda change=change, doc=doc: doc.update(change))
+                bridge._open.assert_not_called()
+                bridge.client.run.assert_not_called()
 
     def test_the_pick_key_leaves_out_only_the_active_layer(self):
         doc = {"name": "Photo.png", "revision": 3, "width": 20, "height": 10, "activeLayer": 1,

@@ -23,6 +23,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import __main__ as start  # noqa: E402
 from roodini_photocraft import brand, keep_order, menu, profiles, selection  # noqa: E402
 from roodini_photocraft.bridge import helper_name, helper_tab  # noqa: E402
@@ -228,9 +229,8 @@ class TheCopy(Folders):
 
     def test_merge_failure_does_not_fall_back_to_more_permissive_cloud_settings(self):
         write_tree(self.new, {"cloud-services.json": '{"enabled": false}'})
-        with patch.object(profiles, "_copy_checked", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                profiles.prepare(self.new, self.old)
+        with patch.object(profiles, "_copy_checked", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            profiles.prepare(self.new, self.old)
         self.assertFalse((self.new / profiles.MARKER).exists())
         used, _moved = profiles.prepare(self.new, self.old)
         self.assertEqual(used, self.new)
@@ -357,7 +357,7 @@ class Handover(Folders):
         old_session = {"pid": 4321, "base": "http://127.0.0.1:1", "key": "k"}
         seen = []
 
-        def running(profile):
+        def running(profile, *_patience):
             seen.append(profile)
             return old_session if profile == self.old else None
 
@@ -565,14 +565,14 @@ class PhotoCraftNames(unittest.TestCase):
         self.assertEqual(wevisone.SELECTION_UPLOADS, "roodini/selection")
 
     def test_gimps_settings_are_found_under_either_name(self):
-        from roodini_photocraft.service import gimp_comfy_dirs
+        from roodini_photocraft.gimp_side import gimp_comfy_dirs
 
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
             if sys.platform == "win32":
                 gimp, env = base / "GIMP", {"APPDATA": str(base)}
             elif sys.platform == "darwin":
-                self.skipTest("macOS reads the real home")
+                gimp, env = base / "Library" / "Application Support" / "GIMP", {"HOME": str(base)}
             else:
                 gimp, env = base / "GIMP", {"XDG_CONFIG_HOME": str(base)}
             write_tree(gimp, {"3.0/openfill/config.json": json.dumps({"comfy_dir": "C:/Old"}),

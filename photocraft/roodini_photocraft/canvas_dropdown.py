@@ -4,8 +4,9 @@
 
 import tkinter as tk
 
-from . import canvas_cloud, canvas_engine, engine_link, layer_scope, names, removal_plan
+from . import canvas_cloud, canvas_engine, canvas_start, layer_scope, names, removal_plan
 from . import canvas_widgets as cw
+from .pick_queue import only_picks
 from .removal_advice import AUTO
 
 GROW_AMOUNTS = (1, 2, 4, 6, 8, 12)
@@ -55,6 +56,8 @@ def _models(ws, menu, choose):
     else:
         menu.add_command(label="No models available", state="disabled")
         menu.add_separator()
+        if canvas_start.lacks(ws):
+            menu.add_command(label=canvas_start.MENU, command=choose(lambda: canvas_start.open_setup(ws)))
     menu.add_command(label="Manage models…", command=choose(lambda: ws.panel("models")))
 
 
@@ -189,10 +192,8 @@ def show(ws, button, action="method", offset=None):
             return False
         # The Fit menu only changes the view: it works while results wait.
         waiting = bool(bar.service.layers) and action != "view"
-        if ws.pending or bar.service.busy() or waiting:
-            name = "" if ws.pending or waiting else engine_link.connecting(bar.service)
-            ws.notice(f"Connecting to {name}. One moment." if name
-                      else "Finish the current operation or review its results first.")
+        if ws.pending or (bar.service.busy() and not only_picks(ws)) or waiting:  # a run waits behind picks
+            ws.notice(cw.blocked(bar.service, pending=ws.pending))
             return False
         return ws._mask_ready()
 

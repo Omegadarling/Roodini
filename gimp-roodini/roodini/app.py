@@ -22,7 +22,21 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import caption, comfy_setup, geometry, hardware, key_store, legacy, local_models, png, quality, ui_text, workflow
+from . import (
+    caption,
+    comfy_setup,
+    downloads,
+    geometry,
+    hardware,
+    key_store,
+    legacy,
+    local_models,
+    png,
+    quality,
+    setup_state,
+    ui_text,
+    workflow,
+)
 from . import catalog as cat
 from .backend import (
     FLUX3_KLEIN_EDIT_TEMPLATE,
@@ -47,7 +61,7 @@ from .backend import (
 from .backends.a1111 import A1111Backend
 from .backends.comfy import ComfyBackend
 from .comfy_api import ComfyApiError, ComfyClient, unsupported_gpu_line
-from .config import Paths, Settings, comfy_layout, comfy_problem, model_visible, supported_modes
+from .config import ENGINE_FOLDER, Paths, Settings, comfy_layout, comfy_problem, model_visible, supported_modes
 from .geometry import Rect
 from .log import get_logger
 from .progress import OverallProgress
@@ -293,9 +307,10 @@ class App:
         """Model files the running server lists (None when it is not up)."""
         if self.settings.backend != "comfyui":
             return None
-        client = ComfyClient(self.server.url(), timeout=5)
-        if not client.is_alive(timeout=2.0):
+        url = self.server.url()
+        if not self.server.answers(url, timeout=2.0):
             return None
+        client = ComfyClient(url, timeout=5)
         names: list[str] = []
         for node, inp in MODEL_LIST_NODES:
             try:
@@ -378,8 +393,6 @@ class App:
         try:
             if self.server.is_healthy():
                 return False
-            from . import downloads
-
             for node in bundled:
                 downloads.install_bundled_node(node.folder, node.commit, self.custom_nodes_dir, self.log.info)
         except (OSError, RuntimeError, ValueError) as err:
@@ -512,11 +525,13 @@ class App:
             return
         if self.settings.backend != "comfyui" or comfy_layout(self.settings.comfy_dir) is not None:
             return
-        if ComfyClient(self.server.url(), timeout=3).is_alive(timeout=2.0):
+        if self.server.answers(timeout=2.0):
             return
+        problem = comfy_problem(self.settings.comfy_dir)
+        if setup_state.under_construction(self.settings.comfy_dir):  # nothing to choose or to install: it comes by itself
+            raise BackendUnavailable(problem)
         raise BackendUnavailable(
-            f"{comfy_problem(self.settings.comfy_dir)} Set the ComfyUI folder in {SETTINGS_MENU}, "
-            "or install ComfyUI there (see the README, Install)."
+            f"{problem} Set the ComfyUI folder in {SETTINGS_MENU}, or install ComfyUI there (see the README, Install)."
         )
 
     def model_rows(self, server_files: list[str] | None = None) -> list[dict]:
@@ -705,7 +720,11 @@ class App:
             )
         self.models_root.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(self.models_root).free
-        need = sum(f.size or 0 for f in entry.files if not cat.file_installed(self.models_root, f))
+        # What an earlier try has loaded lies on the drive already and is not needed again.
+        need = sum(
+            max(0, (f.size or 0) - setup_state.size_of(downloads.part_path(self.models_root / f.dest)))
+            for f in entry.files if not cat.file_installed(self.models_root, f)
+        )
         if need and free < need + 512 * 1024 * 1024:
             raise ModelMissing(
                 f"not enough disk space for '{model_display_name(entry.name)}': needs {cat.human_size(need)}, {cat.human_size(free)} free"
@@ -715,7 +734,12 @@ class App:
             for dep in entry.requires_models:
                 if cat.installed_stand_in(entry, dep, self.catalog, self.models_root) is None:
                     ids += self.queue_download(dep, include_dependencies=False)
-        task = {
+        ids.append(self.server.queue_task(self.download_task(entry)))
+        return ids
+
+    def download_task(self, entry: cat.ModelEntry) -> dict[str, Any]:
+        """The worker's task that loads every file of ``entry``."""
+        return {
             "type": "download",
             "model_id": entry.id,
             "models_root": str(self.models_root),
@@ -733,10 +757,10 @@ class App:
                 for f in entry.files
             ],
         }
-        ids.append(self.server.queue_task(task))
-        return ids
 
-    def queue_node_install(self, model_id: str) -> str | None:
+    def queue_node_install(self, model_id: str, opencv: bool = True) -> str | None:
+        """Queue the add-ons ``model_id`` needs, None when they are there. ``opencv`` False: no Python package is put into this
+        ComfyUI, which is the person's own; the add-ons work without it."""
         self._require_local_management()
         entry = cat.by_id(self.catalog, model_id)
         layout = comfy_layout(self.settings.comfy_dir)
@@ -751,6 +775,7 @@ class App:
             "custom_nodes_dir": str(self.custom_nodes_dir),
             "python": str(layout["python"]),
             "restart_backend": True,
+            "opencv": opencv,
             "nodes": [{"repo": n.repo, "folder": n.folder, "commit": n.commit} for n in nodes],
         }
         return self.server.queue_task(task)
@@ -807,6 +832,11 @@ class App:
         _open_folder(self.paths.base)
 
     def task_status(self) -> dict:
+        """What the task worker does. Whoever shows it makes sure that somebody is at the tasks that wait."""
+        try:
+            self.server.resume_tasks()
+        except Exception as err:  # noqa: BLE001 - the status is shown either way
+            self.log.warning("could not go on with the tasks that wait: %s", err)
         return self.server.task_status()
 
     # ComfyUI setup -------------------------------------------------------
@@ -818,7 +848,7 @@ class App:
             return bool(self.catalog)
         if self.settings.backend != "comfyui" or comfy_layout(self.settings.comfy_dir) is not None:
             return True
-        return ComfyClient(self.server.url(), timeout=3).is_alive(timeout=2.0)
+        return self.server.answers(timeout=2.0)
 
     def reload_settings(self) -> None:
         """Re-read config.json (the setup task changes comfy_dir in another process)."""
@@ -848,6 +878,13 @@ class App:
                 "and a venv (or .venv) folder."
             )
         self.settings.comfy_dir = str(path)
+        self._save_settings()
+
+    def expect_engine(self, engine_dir: Path) -> None:
+        """Name the folder of an engine that is still to come, so that its models can be queued together with it.
+        :meth:`use_comfy_dir` refuses a folder that holds no ComfyUI yet."""
+        self._require_local_management()
+        self.settings.comfy_dir = str(Path(engine_dir) / ENGINE_FOLDER)
         self._save_settings()
 
     def found_comfy(self) -> list[comfy_setup.Candidate]:
@@ -1326,16 +1363,19 @@ class App:
                     request = replace(request, reference_images=(clean_plate,))
                 else:
                     request = replace(request, image_png=clean_plate)
+            # A method without chance (LaMa) would give + More the picture it has: the job says how many it has already.
+            seen = int((getattr(self, "job_options", None) or {}).get("views_seen", 0))
             render_views = (
                 getattr(self.io, "render_removal_views", None)
-                if remove and model.prompt_free and variations > 1
+                if remove and model.prompt_free and (variations > 1 or seen)
                 else None
             )
 
             def inpaint(progress, preview, cancel):
                 render = self.backend(progress, cancel).inpaint
                 if render_views:
-                    return render_views(request, variations, render, progress, preview, cancel)
+                    return render_views(request, variations, render, progress, preview, cancel,
+                                        **({"first": seen} if seen else {}))
                 return render(request, progress, preview, cancel)
 
             result = runner.run(inpaint)

@@ -408,7 +408,13 @@ def _tile_pass(
         style = "border" if req.prefill_style == "border" else "blur"
         if style == "border":
             mode = req.prefill_mode if req.prefill_mode in ("navier-stokes", "telea", "neutral") else "navier-stokes"
-            g.add(f"{p}_prefill", "INPAINT_MaskedFill", image=image, mask=mask, fill=mode, falloff=0)
+            hole = mask
+            if batch > 1:  # this node, unlike the others, refuses one mask for several images
+                g.add(f"{p}_hole_img", "MaskToImage", mask=mask)
+                g.add(f"{p}_hole_batch", "RepeatImageBatch", image=g.out(f"{p}_hole_img"), amount=batch)
+                g.add(f"{p}_hole", "ImageToMask", image=g.out(f"{p}_hole_batch"), channel="red")
+                hole = g.out(f"{p}_hole")
+            g.add(f"{p}_prefill", "INPAINT_MaskedFill", image=image, mask=hole, fill=mode, falloff=0)
             g.add(f"{p}_preblur", "INPAINT_MaskedBlur", image=g.out(f"{p}_prefill"), mask=mask, blur=65, falloff=0)
         else:
             g.add(f"{p}_preblur", "INPAINT_MaskedBlur", image=image, mask=mask, blur=65, falloff=9)

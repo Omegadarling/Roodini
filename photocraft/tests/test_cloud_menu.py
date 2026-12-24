@@ -12,8 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests"), str(ROOT.parent / "gimp-roodini")]
 try:
+    import key_ring  # noqa: F401  (no test asks for real keys)
     from roodini_photocraft import (
         cloud_catalog,
         cloud_menu,
@@ -24,7 +25,7 @@ try:
         web,
     )
 finally:
-    del sys.path[:3]
+    del sys.path[:4]
 
 MODEL = "cloud:openai:gpt-image-2.5-flare"
 REMOTE = {

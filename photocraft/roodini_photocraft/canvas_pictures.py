@@ -13,8 +13,8 @@ from . import canvas_widgets as cw
 from . import engine_pictures as ep
 from . import ui
 from .canvas_strip import SETTLE
+from .howto import hint
 from .scale import px
-from .tips import CONTROLS
 
 WARNING = "#ffbd86"
 TONES = {"text": cw.TEXT, "dim": cw.DIM, "warn": WARNING, "ok": cw.MINT}
@@ -142,14 +142,16 @@ class Pictures:
         else:
             lines.append((ep.DELETING, "dim"))
         for index, (text, tone) in enumerate(lines):
-            self._line(str(text), tone, CONTROLS["engine.pictures"] if index == 0 else "")
+            self._line(str(text), tone, hint("stored.what") if index == 0 else "")
         if self.phase == "shown" and self.report.get("deletable"):
             self.delete_button = cw.button(self.row, "Delete them", self.ask)
-            ui.tip(self.delete_button, CONTROLS["engine.deletePictures"])
+            ui.tip(self.delete_button, hint("stored.delete"))
             self.refresh(self.key)
         elif self.phase in ("confirm", "deleting"):
             self.keep_button = cw.button(self.row, "Keep them", self.keep)
             self.confirm_button = cw.button(self.row, "Delete for good", self.delete, side="right")
+            ui.tip(self.keep_button, hint("stored.keep"))
+            ui.tip(self.confirm_button, hint("stored.confirm"))
             try:
                 self.confirm_button.configure(fg=WARNING, activeforeground=WARNING)
             except tk.TclError:  # Aqua's themed button has no active colour of its own
@@ -158,4 +160,4 @@ class Pictures:
                 button.bind("<Return>", self.keep)
                 button.bind("<KP_Enter>", self.keep)
                 if self.phase == "deleting":
-                    button.configure(state="disabled")
+                    cw.enable(button, False, ep.DELETING)

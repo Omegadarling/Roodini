@@ -13,13 +13,14 @@ from __future__ import annotations
 import tkinter as tk
 
 from . import canvas_widgets as cw
-from . import outcome, ui
+from . import outcome, quick_mask, ui
+from .howto import HINTS, hint
 from .scale import px
+from .setup_words import BETTER
 
 LEVELS = ("fail", "warn", "done", "info")
-CLOSE_TIP = "Close this message. It also goes when you run again."
-DETAILS_TIP = "The technical text, for a bug report."
-COPY_TIP = "Copy the technical text."
+SMALL_BAR = 314  # the text of a line over the small Remove bar, in design pixels: the line is no wider than the bar
+ABOUT = {"undo": "select.undo", "parts": "select.parts"}  # an action's hint. The others have one called "do." + key
 # Actions that open a panel: the results card cannot open one while its results wait (Workspace.panel).
 PANELS = {"computer": "engine", "setup": "local_engine", "models": "models", "cloud": "cloud"}
 DETAIL_LINES = 6
@@ -76,6 +77,11 @@ def after(st, tool=""):
     return None
 
 
+def answers(text):
+    """The buttons of a note under the results: Get it, where one more part of the AI does better (Service._better_part)."""
+    return ("better",) if text.startswith(BETTER[0].partition("{")[0]) else ()
+
+
 def here(ws):
     """``ws.told_here()``, or None for a workspace without lines (test doubles)."""
     found = getattr(ws, "told_here", None)
@@ -122,7 +128,7 @@ class Line:
         """Show ``item`` (``told``), or hide the line for None. Rebuilt only when what it says changes."""
         key = None if item is None else (item.get("text"), item.get("level"), item.get("detail"),
                                          tuple(item.get("actions", ())), tuple(item.get("more", ())),
-                                         item.get("document"), self._front())
+                                         item.get("document"), self._front(), self.wrap)
         if key == self.key:
             return
         self.key, self.told = key, item
@@ -150,18 +156,22 @@ class Line:
         self.text = cw.label(top, self._words(item), color=color, small=True)
         self.text.configure(wraplength=self._width(), justify="left")
         close = cw.button(top, "", self.close, icon="close", tone="flat", side="right")
-        ui.tip(close, CLOSE_TIP)
+        ui.tip(close, hint("line.close"))
         self.buttons["close"] = close
         row = cw.frame(self.frame, pady=(2, 0))
         actions = [key for key in item.get("actions", ()) if self._can(key)]
         for key in sorted(actions, key=lambda k: list(outcome.ACTIONS).index(k) if k in outcome.ACTIONS else 99):
             self.buttons[key] = cw.button(row, outcome.ACTIONS.get(key, key), lambda key=key: self.act(key),
                                           tone="flat")
+            about = ABOUT.get(key, "do." + key)
+            if about in HINTS:
+                ui.tip(self.buttons[key], hint(about))
         if item.get("more"):
             self.buttons["more"] = cw.button(row, f"{len(item['more'])} more", self.toggle_more, tone="flat")
+            ui.tip(self.buttons["more"], lambda _event: "" if self.listed else hint("line.more"))  # then it says Less
         if item.get("detail"):
             self.buttons["details"] = cw.button(row, "Details", self.toggle_details, tone="flat")
-            ui.tip(self.buttons["details"], DETAILS_TIP)
+            ui.tip(self.buttons["details"], hint("line.details"))
         if len(self.buttons) == 1:
             row.pack_forget()
 
@@ -175,10 +185,29 @@ class Line:
                                     None))
         if key == "bring":
             return callable(getattr(getattr(self.ws.bar, "service", None), "bring_back", None))
+        if key == "better":
+            return True
+        if key == "outline":
+            return callable(getattr(self.ws, "invoke", None))
+        if key == "unmask":
+            return callable(getattr(getattr(getattr(self.ws.bar, "service", None), "client", None), "run", None))
         return False
 
+    def _away(self):
+        """Whether the tool's computer does not answer now: a run would only be refused."""
+        from . import canvas_engine  # its cards show this line too: imported here, not at the top
+
+        try:
+            return canvas_engine.unavailable(self.ws.bar)
+        except Exception:  # noqa: BLE001 - a double without a computer
+            return False
+
     def act(self, key):
-        if key in self.local:
+        if key == "again" and self._away():
+            from . import canvas_engine
+
+            canvas_engine.connect_again(self.ws)
+        elif key in self.local:
             self.local[key]()
         elif key in PANELS:
             self.ws.panel(PANELS[key])
@@ -188,6 +217,15 @@ class Line:
             from . import canvas_results  # it shows this line too: imported here, not at the top
 
             canvas_results.bring_back(self.ws)
+        elif key == "better":
+            from . import canvas_start  # it stands on the cards, which show this line
+
+            canvas_start.get_better(self.ws)
+            self.close()
+        elif key == "outline":
+            self.ws.invoke("outline", None, None)
+        elif key == "unmask":
+            quick_mask.leave(self.ws)
 
     def close(self):
         if self.on_close is not None:
@@ -208,7 +246,7 @@ class Line:
             box.configure(state="disabled")  # read-only, still selectable
             box.pack(side="left", fill="x", expand=True)
             copy = cw.button(area, "Copy", self.copy, tone="flat", side="right")
-            ui.tip(copy, COPY_TIP)
+            ui.tip(copy, hint("line.copy"))
             self.details = area
             if button is not None:
                 button.configure(text="Hide details")
@@ -256,12 +294,16 @@ class Line:
 
 def dock(card):
     """``panel:said``: the Remove bar's line, in a small panel just above the bar (Workspace._surfaces)."""
+    from . import canvas_select_bar  # its bar shows this line too: imported here, not at the top
+
     ws = card.ws
     pad = cw.frame(card.body, padx=8, pady=6)
-    line = Line(pad, ws, local={"again": lambda: ws.invoke("go", None, None)}, pack={"fill": "x"})
+    line = Line(pad, ws, local={"again": lambda: canvas_select_bar.try_again(ws) or ws.invoke("go", None, None),
+                                canvas_select_bar.CANCEL: ws.escape}, pack={"fill": "x"})
     card.line = line
 
     def refresh():
+        line.wrap = px(SMALL_BAR) if getattr(ws, "compact", False) else None
         line.show(here(ws))
 
     refresh()

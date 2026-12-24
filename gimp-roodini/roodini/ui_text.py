@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import re
 
+from .downloads import WAITS_FOR
+
 HISTORY_LIMIT = 20
 SUGGESTED_SHORTCUT = "Shift+Ctrl+G"
 
@@ -200,7 +202,7 @@ def initial_prompt(config_prompt: str | None, history: list[str]) -> str:
 # ------------------------------------------------------------ status -----
 
 _STEP = re.compile(r"step\s+(\d+)\s*/\s*(\d+)", re.I)
-_START = re.compile(r"Starting the AI backend\.\.\.\s*(\d+)\s*s", re.I)
+_START = re.compile(r"Starting the AI backend(\.\.\.|\. The first time takes some minutes\.)\s*(\d+)\s*s", re.I)
 
 
 _PART = re.compile(r"\s*\(part \d+ of \d+\)$")
@@ -224,7 +226,7 @@ def _plain_step_text(raw: str) -> str:
         return f"Generating, step {m.group(1)} of {m.group(2)}"
     m = _START.search(raw)
     if m:
-        return f"Starting the AI backend, {m.group(1)} s"
+        return f"Starting the AI backend{m.group(1).rstrip('.')}, {m.group(2)} s"
     lowered = raw.lower()
     if lowered.startswith("starting the ai backend") or lowered.startswith("starting comfyui"):
         return "Starting the AI backend"
@@ -511,7 +513,8 @@ def primary_action(
         if kind == "download":
             total = current.get("total") or 0
             pct = 100.0 * (current.get("done") or 0) / total if total else 0.0
-            return f"Downloading {pct:.0f}% - Cancel", "cancel", True
+            why = (current.get("waiting") or {}).get("why")
+            return f"{WAITS_FOR.get(why, 'Waiting') + ',' if why else 'Downloading'} {pct:.0f}% - Cancel", "cancel", True
         if kind == "install_nodes":
             return "Installing nodes...", None, False
         if kind == "remove":

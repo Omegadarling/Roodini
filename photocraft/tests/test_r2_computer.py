@@ -305,7 +305,7 @@ class LinkTests(Clean):
         comfy_connection._OUTCOMES[URL] = {"started": self.clock.now, "ended": self.clock.now + 1, "ok": False, "cause": ""}
         link = self.link()
         for cause, words in (("port-taken", "Another program is using the connection Roodini needs for Studio."),
-                             ("unreachable", "(a VPN can block it), then press Try again."),
+                             ("unreachable", "(a VPN can block it). Roodini keeps trying."),
                              ("slow", "Studio does not answer."),
                              ("comfyui-off", "Start it there, and Roodini connects by itself.")):
             with self.subTest(cause=cause):
@@ -315,8 +315,9 @@ class LinkTests(Clean):
         tunnel = engine_link.link_for(TUNNEL.url, "Studio", tunnelled=True)
         comfy_connection._OUTCOMES[TUNNEL.url] = {"started": self.clock.now, "ended": self.clock.now, "ok": False,
                                         "cause": "comfyui-off"}
-        # Its tunnel is gone, so it connects only after Try again.
-        self.assertEqual(tunnel.sentence(), "ComfyUI is not running on Studio. Start it there, then press Try again.")
+        # Its tunnel is gone: that is opened again by itself (bar.Refresher._reopen).
+        self.assertEqual(tunnel.sentence(), "ComfyUI is not running on Studio. Start it there, and Roodini connects by "
+                                            "itself.")
 
     def test_one_link_per_address_registers_its_watcher(self):
         link = engine_link.link_for(URL + "/", "Studio")
@@ -376,7 +377,8 @@ class TunnelTests(Clean):
             return launch, None
 
     def test_attempting_marks_the_address_while_waiting_for_the_lock(self):
-        comfy_connection._connection_lock.acquire()
+        lock = comfy_connection._connection_locks[DIRECT.url] = threading.Lock()
+        lock.acquire()
         try:
             worker = threading.Thread(target=self.connect, args=(DIRECT,), kwargs={"answers": True})
             worker.start()
@@ -385,7 +387,7 @@ class TunnelTests(Clean):
                 time.sleep(0.01)
             self.assertTrue(comfy_connection.attempting(DIRECT.url))  # queued behind another attempt: connecting
         finally:
-            comfy_connection._connection_lock.release()
+            lock.release()
         worker.join(3)
         self.assertFalse(comfy_connection.attempting(DIRECT.url))
         self.assertTrue(comfy_connection.outcome(DIRECT.url)["ok"])
@@ -420,7 +422,7 @@ class TunnelTests(Clean):
         launch.assert_called_once()
         self.assertIs(comfy_connection._owned[18502][1], fresh)
         comfy_connection._reset()
-        launch, err = self.connect(TUNNEL, "timeout", fresh, occupied=0)  # someone else's program holds the port
+        launch, err = self.connect(TUNNEL, "other", fresh, occupied=0)  # someone else's program holds the port
         launch.assert_not_called()
         self.assertEqual(comfy_connection.outcome(TUNNEL.url)["cause"], "port-taken")
         self.assertIn("already in use", str(err))

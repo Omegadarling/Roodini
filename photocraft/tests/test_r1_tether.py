@@ -26,6 +26,7 @@ else:
 
 from roodini_photocraft import tether as tether_module  # noqa: E402
 from roodini_photocraft import tips, ui  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 from roodini_photocraft.tether import MIN_SIZE, RELOOK_S, Tether  # noqa: E402
 
 TOOL, APPWINDOW = 0x80, 0x40000
@@ -230,7 +231,8 @@ class JoeyTests(unittest.TestCase):
 
     def test_hint_waits_for_the_window_and_asks_to_enlarge_only_a_small_one(self):
         bar = self.bar
-        self.assertEqual(self.tip(), tips.CONTROLS["pill"])
+        joey = hint("bar.joey", keys=tips.TOGGLE_KEYS)
+        self.assertEqual(self.tip(), joey)
         bar.canvas_bars.close()
         self.tether.attach.return_value = False  # PhotoCraft's main window is not on screen yet
         bar._place()
@@ -240,7 +242,7 @@ class JoeyTests(unittest.TestCase):
         bar._follow()
         self.assertTrue(bar.tied)
         self.assertFalse(bar.canvas_waiting)
-        self.assertEqual(self.tip(), tips.CONTROLS["pill"])
+        self.assertEqual(self.tip(), joey)
         self.tether.rect.return_value = (10, 20, 460, 300)
         bar._follow()
         bar.canvas_bars.sync()

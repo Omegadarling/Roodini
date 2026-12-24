@@ -216,7 +216,7 @@ class GeneratePanelTests(unittest.TestCase):
         self.assertIs(routes.app_for("fill"), self.service.app)  # Edit stays on the shared engine
         assignments.refresh()
         self.assertEqual(assignments.pickers["generate"].get(), "localhost:19903")
-        self.assertTrue(assignments.pickers["edit"].get().startswith("Shared"))
+        self.assertTrue(assignments.pickers["edit"].get().startswith("As for every tool"))
         self.bar.select_tab("generate")
         self.assertEqual(self.bar.refresher.mode, "generate")  # the panel lists that engine's models
         self.bar.select_tab("fill")

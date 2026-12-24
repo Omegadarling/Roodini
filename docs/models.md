@@ -1,20 +1,27 @@
 # Models and backend setup
 
 This guide covers local models in ComfyUI. For paid image services in
-PhotoCraft, see [Choose a cloud model](../photocraft/README.md#choose-a-cloud-model).
+PhotoCraft, see [Cloud services](../photocraft/README.md#help-cloud). For the files of
+FLUX 3, Qwen Image 2.1, FIBO 2.0, MiniMax H3 and Ideogram 4.6 on a ComfyUI of your
+own, see [Model files for your own ComfyUI](photocraft-models.md).
 
 ## Models and their licenses
 
 Roodini doesn't ship a model. These are the models in its verified list. Each
-has its own license, and the model manager links to it. **Check the license
+has its own license. In GIMP the model manager links to it. **Check the license
 before you use a result commercially: MAT and everything that runs on FLUX.1
 Fill are non-commercial.**
 
+In the *For* column, **Fill** is called Edit in PhotoCraft, and **Create** is part of
+Generate.
+
 | Model | Download | Graphics memory | For | License |
 |---|---|---|---|---|
+| WeVisOne-VL 2B, INT8 | 2.7 GB | 4 GB | Select, and finding shadows (PhotoCraft) | Apache-2.0 |
+| WeVisOne-VL 2B, BF16 | 4.6 GB | 8 GB | The same, more exact | Apache-2.0 |
 | LaMa | 0.2 GB | 2 GB | Remove (default) | Apache-2.0 |
 | MAT Places512 | 0.1 GB | 2 GB | Remove | **CC BY-NC 4.0, non-commercial** |
-| RORem (SDXL eraser) | 6.5 GB | 8 GB | Remove | Apache-2.0 |
+| RORem (SDXL eraser) | 6.5 GB | 8 GB | Remove | Apache-2.0, as its authors say; made from SDXL Inpainting, which is CreativeML OpenRAIL++-M |
 | FLUX.1 Fill object removal LoRA | 0.3 GB, runs on FLUX.1 Fill | 8 GB | Remove | MIT for the LoRA, but FLUX.1 Fill is **non-commercial** |
 | DreamShaper 8 Inpainting | 2.0 GB | 4 GB | Fill, Expand, Create | CreativeML OpenRAIL-M |
 | SD 1.5 Inpainting | 4.0 GB | 4 GB | Fill, Expand, Create | CreativeML OpenRAIL-M |
@@ -56,8 +63,8 @@ there.
 |---|---|
 | Version | ComfyUI 0.45.0 (release 2026-11-10), the first with the WeVisOne-VL Detect node Select uses |
 | Source | https://github.com/Comfy-Org/ComfyUI/releases/download/v0.45.0/ComfyUI_windows_portable_nvidia.7z (2,071,479,423 bytes; about 4.7 GB unpacked) |
-| Installed at | `C:\AI\ComfyUI\ComfyUI_windows_portable\` |
-| Interpreter | `C:\AI\ComfyUI\ComfyUI_windows_portable\python_embeded\python.exe` (Python 3.13, the release's CUDA 13 PyTorch) |
+| Installed at | `%LOCALAPPDATA%\Roodini\ComfyUI\ComfyUI_windows_portable\` |
+| Interpreter | `python_embeded\python.exe` in that folder (Python 3.13, the release's CUDA 13 PyTorch) |
 | Start command (what the plug-in runs) | `python_embeded\python.exe -s ComfyUI\main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch --dont-print-server` |
 | Port | 8188 (ComfyUI address in Settings > General > Connection and troubleshooting) |
 | Logs | `%APPDATA%\GIMP\3.2\roodini\comfyui.log` (server), `roodini.log` (plug-in and supervisor) |
@@ -72,9 +79,9 @@ opens a browser tab. The plug-in deliberately omits it and adds
 |---|---|---|
 | [Acly/comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) | `5b7681746fe19e563113d27366ba85236bc1ba5b` (v1.4.4, 2026-10-04), GPL-3.0 | `INPAINT_ExpandMask`, `INPAINT_MaskedFill`, `INPAINT_MaskedBlur`, `INPAINT_StabilizeMask`, Fooocus SDXL inpaint patch nodes |
 
-Installed with `git clone` into `ComfyUI\custom_nodes\`. It needs only
-`kornia`, which the portable build already ships (0.8.3), so no extra pip
-install was required. ComfyUI-Manager was not needed and is not installed.
+Downloaded at that commit into `ComfyUI\custom_nodes\`; no Git needed. It uses
+`kornia`, which the portable build already ships (0.8.3), and OpenCV, which
+Roodini installs with it. ComfyUI-Manager was not needed and is not installed.
 
 ## Models
 
@@ -104,7 +111,9 @@ from the verified entry of the same family (`flux1-fill-dev-gguf-q4`,
 `qwen-image-edit-2511-gguf-q4`), and an SDXL candidate always uses the
 verified Fooocus inpaint patch.
 
-### The Models tab
+### The Models tab (GIMP)
+
+In PhotoCraft the same models are under **Settings › Manage models**.
 
 A flat list in four sections; each row shows the name and its state on one
 line, then size, license and whether it fits this PC in small grey text, and
@@ -131,7 +140,7 @@ plus 1 point for the verified list and minus 1 when no checksum is
 published. Verified entries get the download numbers the search saw for
 their Hugging Face repository, so both kinds are ranked on the same scale.
 
-### Live search (`roodini/hub.py`)
+### Live search (GIMP only, `roodini/hub.py`)
 
 When the Models tab opens, a worker thread asks the two public APIs (standard
 library only, no account, no token sent):
@@ -208,10 +217,14 @@ Hovering the grey line shows the numbers behind the verdict.
 ### Models that need a Hugging Face login
 
 Some files, including the FLUX VAE, require you to accept a license on
-Hugging Face. Use a read token from the account that has access.
+Hugging Face. Use a read token from the account that has access. For FLUX.1
+Fill, accept it on
+[FLUX.1-Fill-dev](https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev);
+for its Q4 and Q6 versions, on
+[FLUX.1-schnell](https://huggingface.co/black-forest-labs/FLUX.1-schnell).
 
 **In PhotoCraft**, choose **This computer** for the tool and wait for any
-running job to finish. Open **Settings > Manage models**. In **Hugging Face
+running job to finish. Open **Settings > Manage models** and choose **Available**. In **Hugging Face
 key**, paste the token and press **Save**. To remove it, press **Forget**.
 Manage another computer's downloads on that computer.
 
@@ -264,6 +277,8 @@ of the companion files that live candidates reuse.
 
 | Catalog id | Family | Download size | Graphics memory | License | Login | Page |
 |---|---|---|---|---|---|---|
+| `wevisone-vl-2b-int8` | Select | 2.7 GB | 4 GB | Apache-2.0 | no | https://huggingface.co/Comfy-Org/WeVisOne-VL |
+| `wevisone-vl-2b-bf16` | Select | 4.6 GB | 8 GB | Apache-2.0 | no | https://huggingface.co/Comfy-Org/WeVisOne-VL |
 | `sd15-inpainting` | SD 1.5 inpainting | 4.0 GB | 4 GB | CreativeML OpenRAIL-M | no | https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting |
 | `realistic-vision-v6-inpainting` | SD 1.5 inpainting | 2.0 GB | 4 GB | CreativeML OpenRAIL-M | no | https://huggingface.co/SG161222/Realistic_Vision_V6.0_B1_noVAE |
 | `dreamshaper-8-inpainting` | SD 1.5 inpainting | 2.0 GB | 4 GB | CreativeML OpenRAIL-M | no | https://huggingface.co/Lykon/dreamshaper-8-inpainting |
@@ -305,7 +320,7 @@ Custom node packs referenced by the catalog:
 
 ### Files of the original setup
 
-All paths are relative to `C:\AI\ComfyUI\ComfyUI_windows_portable\ComfyUI\models\`.
+A record of the first installation, kept for its checksums. All paths are relative to `C:\AI\ComfyUI\ComfyUI_windows_portable\ComfyUI\models\`.
 
 | File | Location | Size (bytes) | SHA-256 | License | Source |
 |---|---|---|---|---|---|
@@ -334,10 +349,10 @@ cannot rebuild structured backgrounds.
 - **SDXL + Fooocus inpaint patch**: the patch turns any regular
   (non-Turbo/Lightning) SDXL checkpoint into an inpainting model, as used by
   Fooocus and Krita AI Diffusion. At 1024 px it uses most of 8 GB; ComfyUI's
-  model management offloads to system memory automatically. Expect 30 to
-  60 s per fill versus 5 to 10 s for SD 1.5.
+  model management offloads to system memory automatically. Expect 20 to
+  45 s per fill versus 8 to 11 s for SD 1.5.
 - **LaMa and MAT** are prompt-free removal models used by Remove object when
-  installed. They run at a working size of at most 512 px.
+  installed. LaMa works at the picture's own pixels. MAT works on tiles of 512 px.
 
 ### Default model per operation
 

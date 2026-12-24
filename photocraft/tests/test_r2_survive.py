@@ -416,7 +416,7 @@ class DiscardIsOneStepTests(Rig):
         svc.keep("none")
         self.assertEqual(pc.artist["history"], [*before, "Delete Layers"])
         self.assertFalse(({layer.id for layer in layers} | {group}) & ids_in(pc.artist))
-        self.assertEqual(sorted(pc.artist.get("selected") or []), [])
+        self.assertEqual(pc.artist["selected"], [3])  # the layer the artist had chosen, no result (test_v53_layers)
         selects = [params["layers"] for command, params in pc.log if command == "layer.select" and "layers" in params]
         self.assertEqual(set(selects[-1]), {layer.id for layer in layers} | {group})
 
@@ -442,7 +442,7 @@ class DiscardIsOneStepTests(Rig):
     def test_expand_discard_after_a_change_keeps_the_canvas_and_says_so(self):
         svc, pc = self.service()
         self.job(svc, "expand", {"prompt": "", "left": 8, "variations": 1})
-        pc._step(pc.artist, "Deselect")
+        pc._step(pc.artist, "Brush Tool")  # a Deselect is no change of the picture (test_v52_results)
         self.assertEqual(svc.keep("none"), CANVAS_STAYS)
         self.assertEqual(pc.artist["width"], SIZE[0] + 8)
 

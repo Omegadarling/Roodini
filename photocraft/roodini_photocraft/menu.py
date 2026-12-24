@@ -21,6 +21,7 @@ import math
 import struct
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -248,12 +249,26 @@ class DocInfo:
     # PhotoCraft's window around the picture (``chrome_of``): its canvas area, its floating task bar, an open dialog,
     # panels hidden with Tab. Read on every look, with or without a picture; None before the first.
     chrome: dict | None = None
+    # What the new Select reads from every look (``facts_of``), with or without a picture. None: not reported.
+    tool: str | None = None
+    pick_mode: str | None = None  # the selection mode of that tool; ``mode`` above is the picture's colour mode
+    quick_mask: bool = False
+    menu_open: bool = False
+    stamp: int = 0
+    flat: bool | None = None
+    rulers: bool | None = None  # whether PhotoCraft shows its rulers: a preference, which ``ui.inspect`` does not tell
+    tabs: tuple = ()  # every open picture (``tabs_of``): the first removal looks for its sample among them
+
+    def facts(self) -> dict[str, Any]:
+        """The same under the names of ``facts_of``, with the rulers and the picture's revision."""
+        return {"tool": self.tool, "pickMode": self.pick_mode, "quickMask": self.quick_mask, "menuOpen": self.menu_open,
+                "stamp": self.stamp, "flat": self.flat, "rulers": self.rulers, "revision": self.revision, "tabs": self.tabs}
 
     def snapshot(self) -> dict[str, Any]:
         if not self.connected:
             return {"connected": False, "error": self.error}
         if not self.name:
-            return {"connected": True, "document": None, "waiting": self.waiting, "chrome": self.chrome}
+            return {"connected": True, "document": None, "waiting": self.waiting, "chrome": self.chrome, **self.facts()}
         return {
             "connected": True,
             "waiting": self.waiting,
@@ -269,6 +284,7 @@ class DocInfo:
             "layers": self.layers,
             "view": self.view,
             "chrome": self.chrome,
+            **self.facts(),
         }
 
 
@@ -276,23 +292,30 @@ def _number(value) -> float | None:
     return float(value) if type(value) in (int, float) and math.isfinite(value) else None
 
 
+def canvas_of(rects, index):
+    """The canvas of the open picture at ``index`` in a ``ui.inspect`` reply's ``rects``: PhotoCraft names each by its
+    picture's place among the open ones ("canvas.0", "canvas.1") and leaves out those not in its main window: another
+    tab's, or a picture in a window of its own. Never another picture's canvas: clicks would land on the wrong one."""
+    return rects.get(f"canvas.{index}") if isinstance(rects, dict) else None
+
+
 def view_of(ui: dict, active: dict | None, docs: list) -> dict | None:
     """Where the picture in front sits in PhotoCraft's window, from a ``ui.inspect`` reply: its zoom and centre
-    (``views``, the entry of the picture's size, or the one at its tab's place when sizes collide), the canvas
-    rectangle (``rects['canvas.0']``, window points) and the window (points, pixels per point). None when any of it is
+    (``views``, the entry of the picture's size, or the one at its tab's place when sizes collide), its canvas
+    rectangle (``canvas_of``, window points) and the window (points, pixels per point). None when any of it is
     missing, while a fit or fill is pending, for a rotated or mirrored view, or when pictures are not shown as tabs:
     the results card then keeps its usual place. These names come from an older PhotoCraft and are read defensively."""
     try:
         if not isinstance(ui, dict) or not isinstance(active, dict):
             return None
         view, views = ui.get("view") or {}, ui.get("views")
-        rect = (ui.get("rects") or {}).get("canvas.0") if isinstance(ui.get("rects"), dict) else None
+        rect = canvas_of(ui.get("rects"), active.get("index"))
         window = ui.get("window") or {}
         if not isinstance(views, list) or not views or not isinstance(rect, (list, tuple)) or len(rect) != 4:
             return None
         # The current PhotoCraft (live, round 3) reports no "arrange"; a picture floating in its own window
-        # leaves ``rects`` without "canvas.0" there, which the check above refuses. An older "arrange" other than tabs
-        # still refuses.
+        # has no canvas in ``rects`` there, which the check above refuses. An older "arrange" other than tabs still
+        # refuses.
         if view.get("arrange", "tabs") != "tabs" or view.get("flip_horizontal") is not False:
             return None
         size = [int(active.get("width") or 0), int(active.get("height") or 0)]
@@ -344,9 +367,20 @@ TAB_PANELS = ("dock", "toolbar", "options_bar")
 TAB_FLAGS = ("panelsHidden", "panels_hidden", "hidePanels", "hide_panels")
 
 
+def _canvas_area(rects: dict, index) -> list[float] | None:
+    """The part of PhotoCraft's main window that the toolbars belong on: the canvas of the picture in front, at
+    ``index``, or the first one there where that picture has a window of its own."""
+    places = [int(name[7:]) for name in rects if str(name).startswith("canvas.") and str(name)[7:].isdecimal()]
+    for place in (index, *sorted(places)):
+        box = _rect_of(canvas_of(rects, place))
+        if box is not None:
+            return box
+    return None
+
+
 def chrome_of(ui: dict) -> dict | None:
     """What of PhotoCraft's window Roodini's toolbars must keep clear of, from a ``ui.inspect`` reply, in window
-    points: ``canvas`` (``rects['canvas.0']``, the area the picture is shown in) and ``window`` (its width and height);
+    points: ``canvas`` (``_canvas_area``, the area the picture is shown in) and ``window`` (its width and height);
     ``holes`` (PhotoCraft's floating task bar while it shows); ``dialog``, True while a dialog is open (``dialogs``,
     confirmed live, or the start-up shortcuts question ``kysOffer`` or the updates window ``updatesOpen``); and
     ``tab``, True while Tab has hidden PhotoCraft's panels: a flag of TAB_FLAGS, or ``panels`` reporting each of
@@ -375,11 +409,65 @@ def chrome_of(ui: dict) -> dict | None:
             tab = all(panels[k] is False for k in TAB_PANELS)
         if any(ui.get(k) is True or view.get(k) is True for k in TAB_FLAGS):
             tab = True
-        return {"canvas": _rect_of(rects.get("canvas.0")),
+        session = ui.get("session") if isinstance(ui.get("session"), dict) else {}
+        return {"canvas": _canvas_area(rects, session.get("active")),
                 "window": size if None not in size and min(size) > 0 else None,
                 "holes": holes, "dialog": dialog, "tab": tab}
     except (AttributeError, TypeError, ValueError):
         return None
+
+
+MODES = ("replace", "add", "subtract", "intersect")
+# PhotoCraft keeps a selection mode for these tools alone; for every other one it reports 0 (its state/tool_options.rs).
+MODE_TOOLS = frozenset({"RectMarquee", "EllipseMarquee", "SingleRowMarquee", "SingleColumnMarquee", "Lasso",
+                        "PolygonLasso", "MagneticLasso", "MagicWand", "ObjectSelection", "Patch", "ContentAwareMove"})
+# Something is open or unfinished over the picture while one of these holds anything (its control/inspect.rs).
+OPEN = ("canvasToolMenu", "layerMenu", "brushModeMenu", "brushPicker", "layerPicker", "textEdit", "camTransform",
+        "typeTransform", "perspectiveCrop")
+# What a menu, a panel or the options bar can change. Not the zoom and place of the picture ("views").
+CHANGES = ("tool", "selectionMode", "toolOptions", "artboardTool", "brush", "selectionBrush", "panels", "dockTabs",
+           "docking", "optionsBar", "view", "session", "document", "dialogs", "distort", "windows")
+
+
+def facts_of(ui: dict) -> dict:
+    """What the new Select reads from every look at PhotoCraft, a ``ui.inspect`` reply. ``tool``: its tool.
+    ``pickMode``: that tool's selection mode (MODES), None for a tool without one. ``quickMask``: whether it is on.
+    ``menuOpen``: something is open or unfinished over the picture that PhotoCraft reports. ``stamp``: a number that
+    changes with everything a menu, a panel or the options bar can change, and not with the zoom. ``flat``: the picture
+    is one layer. What an older PhotoCraft does not report is None or False."""
+
+    def part(name):
+        return ui.get(name) if isinstance(ui.get(name), dict) else {}
+
+    tool, doc, mode = ui.get("tool"), part("document"), ui.get("selectionMode")
+    tool = tool if isinstance(tool, str) else None
+    magnetic = part("magnetic")
+    opened = (any(ui.get(name) for name in OPEN) or ui.get("strokeOptionsOpen") is True
+              or part("toolPresetPicker").get("open") is True  # always filled: with the presets it would list
+              or bool(magnetic.get("path") or magnetic.get("anchors"))  # always filled: with empty lists
+              or any(part("distort").values()))  # Puppet Warp, Perspective Warp, Select and Mask and their like
+    layers = doc.get("layers")
+    return {
+        "tool": tool,
+        "pickMode": MODES[mode] if tool in MODE_TOOLS and type(mode) is int and 0 <= mode < 4 else None,
+        "quickMask": doc.get("quickMask") is True,
+        "menuOpen": opened,
+        "stamp": hash(json.dumps([ui.get(name) for name in CHANGES], sort_keys=True, default=str)),
+        "flat": len(layers) == 1 and not layers[0].get("children") if isinstance(layers, list) and layers else None,
+    }
+
+
+def tabs_of(ui: dict) -> tuple:
+    """Every open picture in a ``ui.inspect`` reply, in the order of its tabs, under the names of ``pc["document"]``."""
+    session = ui.get("session") if isinstance(ui.get("session"), dict) else {}
+    return tuple({"index": d.get("index"), "name": str(d.get("name") or ""), "path": d.get("path") or "",
+                  "width": d.get("width") or 0, "height": d.get("height") or 0}
+                 for d in session.get("documents") or () if isinstance(d, dict))
+
+
+LOOK_GAP = 0.05  # s from the beginning of a look to that of one asked for (Watcher.look_soon)
+LOOKS_KEPT = 8
+RULERS = "unitsAndRulers.showRulers"
 
 
 @dataclass
@@ -395,19 +483,27 @@ class Watcher:
     # How far the steps Roodini's entries leave, and their deletion, moved each document's revision (own_revisions).
     _own: dict[tuple[int, str], int] = field(default_factory=dict)
     _stop: threading.Event = field(default_factory=threading.Event)
-    # Told every look's ui.inspect reply (Service.follow_results): the results card follows Undo, Save As and closing.
+    # Told every regular look's ui.inspect reply (Service.follow_results): the results card follows Undo, Save As and
+    # closing. Not the looks asked for in between (``look_soon``): it takes two looks in a row for 0.4 s.
     on_view: Callable[[dict], None] | None = None
     # The folders Roodini made for results in a picture, by its name (PhotoCraftBridge.result_groups): a layer chosen
     # inside one counts as that folder (layer_scope.resolve).
     result_groups: Callable[[str], frozenset] = lambda _name: frozenset()
-    # Told every look's reply but those of Roodini's own short-lived tabs (uncover.Uncover.watch).
+    # Told the same but those of Roodini's own short-lived tabs (uncover.Uncover.watch, lent_tool.LentTool.watch).
     on_ui: Callable[[dict], None] | None = None
+    # Whether PhotoCraft is asked if it shows its rulers, which lie over the canvas it reports: while the picture itself
+    # takes picks (canvas_pick, canvas_live).
+    rulers_wanted: bool = False
+    _wake: threading.Event = field(default_factory=threading.Event)
+    _asked: float = float("-inf")
+    _looks: deque = field(default_factory=lambda: deque(maxlen=LOOKS_KEPT))
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="roodini-watch", daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     @property
     def stopping(self) -> threading.Event:
@@ -417,6 +513,47 @@ class Watcher:
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return self.info.snapshot()
+
+    def look_soon(self) -> None:
+        """Look at PhotoCraft again at once instead of at the end of ``interval``, though never sooner than LOOK_GAP
+        after the look before. A look that is under way does not count: it began before this was asked."""
+        self._asked = time.monotonic()
+        self._wake.set()
+
+    def looks_since(self, began: float) -> list[tuple[float, dict]]:
+        """The looks begun after ``began`` (time.monotonic()), oldest first, each as (the moment before the call,
+        snapshot): the last LOOKS_KEPT at most, and none of Roodini's own tabs."""
+        with self.lock:
+            return [look for look in self._looks if look[0] > began]
+
+    def _keep(self, began: float) -> None:
+        with self.lock:
+            self._looks.append((began, self.info.snapshot()))
+
+    def _rulers(self) -> bool | None:
+        """Whether PhotoCraft shows its rulers. Where it does not say (one of its dialogs is open), what was heard
+        last stays."""
+        try:
+            said = self.client.run("prefs.get", path=RULERS)
+        except ControlError:
+            return self.info.rulers
+        said = said.get("value") if isinstance(said, dict) else said
+        return said if isinstance(said, bool) else self.info.rulers
+
+    def _facts(self, ui: dict) -> dict[str, Any]:
+        """``facts_of`` under DocInfo's names. An odd reply leaves them unknown and never stops the watch. The rulers
+        are no part of it: what was heard of them last stays."""
+        try:
+            found = facts_of(ui)
+        except (AttributeError, TypeError, ValueError):
+            found = {}
+        try:
+            tabs = tabs_of(ui)
+        except (AttributeError, TypeError, ValueError):
+            tabs = ()
+        return {"tool": found.get("tool"), "pick_mode": found.get("pickMode"),
+                "quick_mask": found.get("quickMask", False), "menu_open": found.get("menuOpen", False),
+                "stamp": found.get("stamp", 0), "flat": found.get("flat"), "rulers": self.info.rulers, "tabs": tabs}
 
     def own_revisions(self, index: int, name: str) -> int:
         """How far picks of Roodini's entries have moved this document's revision so far: each pick leaves a step and
@@ -449,22 +586,34 @@ class Watcher:
                         self._seen[moved[0]] = self._seen.pop(key)
 
     def _loop(self) -> None:
+        due = float("-inf")  # when the next regular look begins
         while not self._stop.is_set():
+            self._wake.clear()
+            asked = self._asked  # one asked for meanwhile wakes the next round
+            while time.monotonic() <= asked and not self._stop.is_set():
+                self._stop.wait(0.002)  # its clock can stand still for 16 ms: a look asked for begins after the asking
+            began = time.monotonic()
+            regular = began >= due
             try:
-                self.poll()
+                self.poll(extra=not regular)
             except Exception as err:  # noqa: BLE001 - keep watching
                 with self.lock:
                     self.info.connected, self.info.error = False, str(err)
-            self._stop.wait(self.interval)
+            if regular:
+                due = time.monotonic() + self.interval
+            if self._wake.wait(max(0.0, due - time.monotonic())):
+                self._stop.wait(max(0.0, began + LOOK_GAP - time.monotonic()))
 
-    def poll(self) -> str | None:
-        """One look at PhotoCraft; the action picked from the menu since the last look, if any."""
+    def poll(self, extra: bool = False) -> str | None:
+        """One look at PhotoCraft; the action picked from the menu since the last look, if any. ``extra``: one asked for
+        between the regular ones."""
+        began = time.monotonic()
         ui = self.client.call("ui.inspect")
-        chrome = chrome_of(ui)
+        chrome, facts = chrome_of(ui), self._facts(ui)
         session = ui.get("session") or {}
         docs = session.get("documents") or []
         self._follow(docs)
-        if self.on_view is not None:
+        if self.on_view is not None and not extra:
             try:
                 self.on_view(ui)
             except Exception:  # noqa: BLE001 - never stop watching
@@ -473,11 +622,12 @@ class Watcher:
         if active is None:
             with self.lock:
                 self.info = DocInfo(connected=True, documents=len(docs), updated=time.time(), waiting=self.info.waiting,
-                                    chrome=chrome)
+                                    chrome=chrome, **facts)
+            self._keep(began)
             return None
         if SCRATCH_NAME.fullmatch(str(active.get("name") or "")):
             return None  # Roodini's own short-lived document: keep showing the user's
-        if self.on_ui is not None:
+        if self.on_ui is not None and not extra:
             try:
                 self.on_ui(ui)
             except Exception:  # noqa: BLE001 - never stop watching
@@ -487,6 +637,10 @@ class Watcher:
         doc = ui.get("document") or {}
         path = tab_file(ui)  # another file of the same name in this tab is another picture
         view = view_of(ui, active, docs)
+        if self.rulers_wanted and (not extra or facts["rulers"] is None):
+            facts["rulers"] = self._rulers()
+        if view is not None:
+            view["rulers"] = facts["rulers"]
         if (
             self.info.connected
             and self._seen.get(key) == revision
@@ -499,9 +653,11 @@ class Watcher:
                 )
             )
         ):
-            if view != self.info.view or chrome != self.info.chrome:
-                with self.lock:  # a zoom or pan alone: the view follows, nothing else is read again
-                    self.info.view, self.info.chrome = view, chrome
+            with self.lock:  # a zoom or pan alone, another tool or panel: they follow, nothing else is read again
+                self.info.view, self.info.chrome = view, chrome
+                for name, value in facts.items():
+                    setattr(self.info, name, value)
+            self._keep(began)
             return None
         d = ui.get("document") or self.client.run("document.inspect") or {}
         history = list(d.get("history") or [])
@@ -540,7 +696,9 @@ class Watcher:
                 layers=self._layers(d, key[1]),
                 view=view,
                 chrome=chrome,
+                **facts,
             )
+        self._keep(began)
         self._seen[key] = int(d.get("revision") or revision) if picked else revision
         if picked:
             self.on_pick(picked)

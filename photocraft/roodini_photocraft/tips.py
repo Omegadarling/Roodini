@@ -1,7 +1,7 @@
 # Roodini for PhotoCraft
 # SPDX-License-Identifier: Apache-2.0
-"""Tooltips for both panels (no Tk here): what each control does, and what each model and removal
-method is good and bad at.
+"""Tooltips (no Tk here): what each control of the browser page does, and for every view what each model and
+removal method is good and bad at. The controls of the toolbars and cards have their hints in howto.py.
 
 A tip is a short description; a model's or method's tip follows it with a ``Pros:`` and a ``Cons:``
 line. Star figures for the removal methods are the means of the finished ratings behind
@@ -65,7 +65,8 @@ _LAMA = _tip(
 )
 _LOCAL = _tip(
     "Patch without AI: fills from nearby pixels on this computer, without ComfyUI (1.9 stars).",
-    "instant; needs no graphics card or engine; good on smooth backdrops and gradual lighting.",
+    "fast (about 2 s, and some more while it looks for a shadow); needs no graphics card or engine; good on smooth "
+    "backdrops and gradual lighting.",
     "repeats or smears texture; breaks edges that cross the selection; rarely the best result.",
 )
 _FIBO_REMOVE = (
@@ -359,8 +360,8 @@ def scene_tip(label: str, scene: dict | None = None, method: str = "") -> str:
 # grows the selection until that soft band lies outside the object (edit_plan.roomy). Both panels say so under
 # the slider too, in these words.
 FEATHER_GROWTH = (
-    "With a model picked by hand the selection does not grow. "
-    "Automatic grows it first, so the soft edge lies outside the object."
+    "A selection that follows an object is grown first, so the soft edge lies outside it. "
+    "A box you drew stays as it is with a model you picked."
 )
 
 TOGGLE_KEYS = "Control+Option+O" if sys.platform == "darwin" else "Ctrl+Alt+O"
@@ -368,15 +369,12 @@ TOGGLE_KEYS = "Control+Option+O" if sys.platform == "darwin" else "Ctrl+Alt+O"
 CONTROLS = {
     # header and sections
     "status": "The computer that runs this tool: ready, connecting or not answering. Click it for the other computers.",
-    "collapse": f"Hide the Canvas controls. Click Joey or press {TOGGLE_KEYS} to restore them.",
-    "pill": f"Click Joey or press {TOGGLE_KEYS} to show Roodini. Drag to move Joey.",
     "section": "Show or hide this section.",
     "grip": "Drag to reorder the sections, or focus it and use the Up and Down arrows.",
     "scope": "Whole picture: Roodini works on everything you see and puts the result on top. This layer and what is "
              "below it: Roodini works on the layer you chose in PhotoCraft and the layers under it, and puts the "
              "result directly above that layer.",
     # the setup card
-    "setup.download": "Download ComfyUI into the folder shown and set it up. You can keep using PhotoCraft meanwhile.",
     "setup.folder": "Point Roodini at a ComfyUI you already have: the folder with main.py.",
     "setup.help": "Open the install guide in your browser.",
     "setup.models": "Open Manage Models to download a model, or to see the ones another computer has.",
@@ -402,7 +400,7 @@ CONTROLS = {
     "select.whole": "Also select what is attached to the object or held by it: a bin's wheel, a skier's skis, a "
                     "kite's string. Untick to pick one part on its own.",
     "select.query": "Describe the object in a few words, such as 'the cup on the left', then press Enter. "
-                    "Use it when a click picks the wrong thing.",
+                    "Use it when a click picks the wrong thing. A click or a box does not use the words.",
     "select.grow": "How many pixels Grow widens the selection by. A wider selection clears outlines and shadows, "
                    "and Qwen removes better with one.",
     "select.grow_button": "Widen the current selection by this many pixels.",
@@ -488,7 +486,6 @@ CONTROLS = {
     "engine.pictures": "Copies of your pictures, masks and results that earlier runs left in ComfyUI's input, output "
                        "and temp folders on this computer. Your PhotoCraft files are not touched.",
     "engine.deletePictures": "Delete these copies for good. Pictures a running job still needs stay.",
-    "history.clear": "Forget the prompts saved on this computer. Undo brings them back until you close this card.",
     # generation
     "gen.steps": "Steps: more add detail and take longer. 20 to 30 is typical.",
     "gen.cfg": "Prompt strictness: how closely the result follows the prompt. 5 to 8 is typical; higher can look harsh.",
@@ -500,7 +497,7 @@ CONTROLS = {
                         + FEATHER_GROWTH,
     "gen.auto_feather_percent": "How much of the selected area the soft edge covers. Higher blends more and keeps "
                                 "less of the edit near the edge.",
-    "gen.fibo_edit_mode": "How FIBO treats the selection.",
+    "gen.fibo_edit_mode": "How FIBO treats the selection. For a new or different object it always replaces.",
     "gen.fibo_edit_mode.preserve": _tip(
         "Preserve structure: starts from the original pixels.",
         "keeps the layout, pose and shapes; best for restyling and recolouring.",
@@ -532,11 +529,14 @@ CONTROLS = {
 # Why a switched-off Canvas control cannot be used now: its tooltip, and the notice a click on it shows.
 KEEP_FIRST = "Keep or discard the results first."
 WAIT_JOB = "Wait for the current job to finish."
+WAIT_CONNECTION = "Connecting to {name}. One moment."  # only a look at a computer keeps Roodini busy
 WAIT_EDITOR = "PhotoCraft is busy. Try again in a moment."
 NOT_CONNECTED = "Waiting for PhotoCraft…"
 NOT_ANSWERING = "PhotoCraft is not answering. If its window is minimized or covered, bring it into view."
 NO_PICTURE = "Open a picture in PhotoCraft first."
 NO_SELECTION = "Select something first."
+# The words that open Select where a tool needs a selection: on the Remove bar, and beside Edit's line.
+MAKE_SELECTION = "Make a selection"
 
 
 def page(rows: Any = ()) -> dict[str, Any]:

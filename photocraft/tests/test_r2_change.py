@@ -51,7 +51,7 @@ class MadeBridge(rig.FakeBridge):
 
     def __init__(self):
         super().__init__()
-        self.closed, self.selected_all = [], []
+        self.closed, self.selected_all, self.selected_mask = [], [], []
         self.refuse_delete = False
 
     def new_image_from_pngs(self, images, base_name, temp_dir, size=None):
@@ -81,6 +81,9 @@ class MadeBridge(rig.FakeBridge):
 
     def select_all(self, image):
         self.selected_all.append(self.document(image).name)
+
+    def select_mask(self, image, layer):
+        self.selected_mask.append((self.document(image).name, layer.id))
 
     def tidy(self, image, layers, keep=None, name=""):
         if self.refuse_delete:
@@ -220,8 +223,20 @@ class ChangeThisOneTests(unittest.TestCase):
         svc = service()
         with patch.object(canvas_recents, "record", return_value=True):
             svc._job("generate", dict(TWO))
+        for layer in svc.layers:
+            layer.mask_kind = ""   # made over the whole picture
         self.assertEqual(svc.change_this_one(), ("", True))
-        self.assertEqual(svc.bridge.selected_all, ["photo.png"])
+        self.assertEqual((svc.bridge.selected_all, svc.bridge.selected_mask), (["photo.png"], []))
+
+    def test_a_picture_made_inside_a_selection_selects_that_and_not_the_photo(self):
+        # Select All until 0.54.0: the next Edit repainted the whole photo, and softer (live, 2026-12-24).
+        svc = service()
+        with patch.object(canvas_recents, "record", return_value=True):
+            svc._job("generate", dict(TWO))
+        svc.state.shown = 1
+        kept = svc.layers[1]
+        self.assertEqual(svc.change_this_one(), ("", True))
+        self.assertEqual((svc.bridge.selected_all, svc.bridge.selected_mask), ([], [("photo.png", kept.id)]))
 
     def test_without_select_all_it_still_keeps(self):
         svc = new_picture(service())
@@ -276,6 +291,8 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(bridge.client.run.call_args_list[0].kwargs, {"document": 3})
         self.assertEqual(bridge.client.run.call_args_list[1].args, ("select.all",))
         bridge.activate.assert_called_once_with(image)
+        bridge.select_mask(image, PCLayer(7, "Kite", Rect(3, 4, 5, 6), b"", mask_kind="selection"))
+        bridge.client.run.assert_called_with("select.loadSelection", channel="mask", layer=7)
 
 
 class SubmitTests(unittest.TestCase):

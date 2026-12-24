@@ -531,7 +531,7 @@ class SelectTests(unittest.TestCase):
         selection.model = SimpleNamespace(mask=mask, whole=complete)
         loaded = {}
         bridge = Mock()
-        bridge._open.side_effect = lambda guide, stem: (loaded.update(alpha=guide.getchannel("A")), (7, 70))[1]
+        bridge._open.side_effect = lambda guide, stem, back=None: (loaded.update(alpha=guide.getchannel("A")), (7, 70))[1]
         bridge.session.return_value = {"active": 7}
         bridge.client.call.return_value = {"document": doc, "session": {"active": 0}}
         bridge.client.run.return_value = doc

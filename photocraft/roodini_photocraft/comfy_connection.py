@@ -20,15 +20,21 @@ from roodini.sources import get_source
 
 from .server_discovery import probe as comfy_version
 
-_connection_lock = threading.Lock()
+_connection_locks: dict[str, threading.Lock] = {}  # one for each address: a computer that is away holds up no other
 _owned = {}  # local port -> ((ssh alias, remote port), the ssh tunnel this process started there)
 _state_lock = threading.Lock()
-_ATTEMPTS: dict[str, int] = {}  # address -> attempts running or waiting for _connection_lock
+_ATTEMPTS: dict[str, int] = {}  # address -> attempts running or waiting for its lock
 _OUTCOMES: dict[str, dict] = {}  # address -> {"started", "ended", "ok", "cause"} of the last attempt that ended
 _LISTENERS: list = []  # called with the address whenever an attempt ends (the toolbars look again at once)
+# A tunnel that hears nothing for three times ServerAliveInterval ends: after a sleep or a lost network it is opened again
+# (bar.Refresher._reopen) well before a waiting job gives up (comfy_api: 90 s).
 TUNNEL_WAIT = 15.0  # how long a new tunnel gets before ComfyUI behind it must answer
+# What ssh writes when the computer is there and does not let this one in.
+NO_LOGIN = (b"Host key verification failed", b"Permission denied")
 # What an address that did not answer says about its computer (comfy_api.failure_kind).
 _DIRECT_CAUSES = {"refused": "comfyui-off", "closed": "comfyui-off", "unreachable": "unreachable"}
+# The same for a port that something listens on, as the tunnel of a second Roodini on this computer.
+_SECOND_TUNNEL = {"closed": "comfyui-off", "timeout": "slow"}
 
 
 def _key(url: str) -> str:
@@ -43,7 +49,7 @@ def attempting(url: str) -> bool:
 
 def outcome(url: str) -> dict | None:
     """The last attempt to ``url`` that ended: {"started", "ended" (monotonic), "ok", "cause"}, or None. ``cause``
-    is "comfyui-off", "unreachable", "port-taken", "slow" or "" (no cause known, or it connected)."""
+    is "comfyui-off", "unreachable", "no-login", "port-taken", "slow" or "" (no cause known, or it connected)."""
     with _state_lock:
         found = _OUTCOMES.get(_key(url))
         return dict(found) if found else None
@@ -73,6 +79,7 @@ def _reset() -> None:
         _OUTCOMES.clear()
         _owned.clear()
         _LISTENERS.clear()
+        _connection_locks.clear()
 
 
 def _failure(url: str) -> str:
@@ -92,6 +99,45 @@ def _stop(child) -> None:
             child.kill()
 
 
+def _begin(key: str) -> threading.Lock:
+    """Note an attempt at this address, and give its lock."""
+    with _state_lock:
+        _ATTEMPTS[key] = _ATTEMPTS.get(key, 0) + 1
+        return _connection_locks.setdefault(key, threading.Lock())
+
+
+def _end(key: str) -> None:
+    with _state_lock:
+        left = _ATTEMPTS.get(key, 1) - 1
+        if left > 0:
+            _ATTEMPTS[key] = left
+        else:
+            _ATTEMPTS.pop(key, None)
+        listeners = list(_LISTENERS)
+    for listener in listeners:
+        try:
+            listener(key)
+        except Exception:  # noqa: BLE001 - a listener never changes what the attempt did
+            pass
+
+
+def beside(url: str, attempt) -> None:
+    """Make ``attempt``, which calls ``ensure_connection`` for ``url``, in a thread of its own: it may take 15 s.
+    ``attempting(url)`` is true from now on, and what it found is kept for the toolbars (``outcome``)."""
+    key = _key(url)
+    _begin(key)
+
+    def run():
+        try:
+            attempt()
+        except Exception:  # noqa: BLE001 - its outcome is kept
+            pass
+        finally:
+            _end(key)
+
+    threading.Thread(target=run, name="roodini-connection", daemon=True).start()
+
+
 def ensure_connection(url: str, profile: Path, *, port: int = 8188, source_id: str | None = None):
     """Use a direct URL or a loopback forward owned by this companion for this exact SSH target.
 
@@ -99,33 +145,22 @@ def ensure_connection(url: str, profile: Path, *, port: int = 8188, source_id: s
     kept (``outcome``)."""
     key = _key(url)
     found: dict = {"cause": ""}
-    with _state_lock:
-        _ATTEMPTS[key] = _ATTEMPTS.get(key, 0) + 1
+    lock = _begin(key)
     started, ok = time.monotonic(), False
     try:
-        with _connection_lock:
+        with lock:
             child = _ensure_connection(url, profile, port=port, source_id=source_id, found=found)
         ok = True
         return child
     finally:
         with _state_lock:
-            left = _ATTEMPTS.get(key, 1) - 1
-            if left > 0:
-                _ATTEMPTS[key] = left
-            else:
-                _ATTEMPTS.pop(key, None)
             _OUTCOMES[key] = {
                 "started": started,
                 "ended": time.monotonic(),
                 "ok": ok,
                 "cause": "" if ok else found.get("cause", ""),
             }
-            listeners = list(_LISTENERS)
-        for listener in listeners:
-            try:
-                listener(key)
-            except Exception:  # noqa: BLE001 - a listener never changes what the attempt did
-                pass
+        _end(key)
 
 
 def _ensure_connection(url: str, profile: Path, *, port: int, source_id: str | None, found: dict | None = None):
@@ -162,13 +197,19 @@ def _ensure_connection(url: str, profile: Path, *, port: int, source_id: str | N
         probe.settimeout(0.5)
         occupied = probe.connect_ex(("127.0.0.1", port)) == 0
     if occupied:
-        found["cause"] = "port-taken"  # another program's, never touched here
+        # Never touched here. Every saved computer has a port of its own, so a ComfyUI that answers there is this one,
+        # through the tunnel of another Roodini on this computer. One that closes each call, or takes it and says nothing,
+        # does what that tunnel does while ComfyUI is off behind it, or busy. Anything else there is another program.
+        if comfy_version(url, timeout=3) is not None:
+            return None
+        found["cause"] = _SECOND_TUNNEL.get(_failure(url), "port-taken")
         raise RuntimeError(
             f"Port {port} is already in use. Close the conflicting forward or add its local HTTP address explicitly."
         )
     profile.mkdir(parents=True, exist_ok=True)
     log_name = f"{source.id}-ssh.log"
     with (profile / log_name).open("ab") as log:
+        said = log.tell()  # what ssh writes now comes after this
         child = subprocess.Popen(
             [
                 "ssh",
@@ -182,7 +223,7 @@ def _ensure_connection(url: str, profile: Path, *, port: int, source_id: str | N
                 "-o",
                 "ExitOnForwardFailure=yes",
                 "-o",
-                "ServerAliveInterval=30",
+                "ServerAliveInterval=10",
                 "-o",
                 "ServerAliveCountMax=3",
                 "-L",
@@ -211,7 +252,22 @@ def _ensure_connection(url: str, profile: Path, *, port: int, source_id: str | N
         found["cause"] = "comfyui-off"
     else:
         _owned.pop(port, None)
-        found["cause"] = "unreachable"  # ssh gave up: the computer, or the way to it, is not there
+        atexit.unregister(stop_owned_tunnel)
+        if comfy_version(url, timeout=2) is not None:
+            return None  # another Roodini here, which lost the same tunnel, was quicker: its own serves both
+        # ssh gave up: the computer, or the way to it, is not there, or it is and does not let this one in
+        found["cause"] = "no-login" if _refused_login(profile / log_name, said) else "unreachable"
     raise RuntimeError(
         f"Cannot connect to {source.label}. Check that {source.label} and its ComfyUI service are running; see {log_name}."
     )
+
+
+def _refused_login(log: Path, start: int) -> bool:
+    """Whether ssh, by what it wrote to ``log`` from ``start`` on, reached the computer and was not let in."""
+    try:
+        with open(log, "rb") as file:
+            file.seek(start)
+            text = file.read(4000)
+    except OSError:
+        return False
+    return any(words in text for words in NO_LOGIN)

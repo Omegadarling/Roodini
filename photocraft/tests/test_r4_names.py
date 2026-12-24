@@ -67,7 +67,7 @@ class ModelNames(unittest.TestCase):
         shown = names.menu(REMOTE, "remove", (HERE,))
         self.assertEqual(shown[f"FLUX 3 Image Klein NVFP4 · {HERE}"], "FLUX 3 · medium and large objects")
         self.assertEqual(shown[f"LaMa (Big-LaMa) · {HERE}"], "LaMa · wires and patterns, fast")
-        self.assertEqual(shown[TEXTURE_LABEL], "Patch without AI · plain backgrounds, instant")
+        self.assertEqual(shown[TEXTURE_LABEL], "Patch without AI · plain backgrounds, fast")
         self.assertEqual(names.model(f"FIBO 2.0 Edit Turbo NVFP4 · Original · {HERE}", TURBO_ID, "fill", (HERE,)),
                          "FIBO Turbo · a new or different object, fast")
 
@@ -129,7 +129,7 @@ class ModelLists(unittest.TestCase):
             canvas_dropdown._models(ws, menu, lambda action: action)
         radios = {c.kwargs["label"]: c.kwargs for c in menu.add_radiobutton.call_args_list}
         self.assertIn("FLUX 3 · medium and large objects", radios)
-        self.assertIn("Patch without AI · plain backgrounds, instant", radios)
+        self.assertIn("Patch without AI · plain backgrounds, fast", radios)
         for label in radios:
             self.assertNotIn(HERE, label)
             self.assertNotRegex(label, CODES)
@@ -151,7 +151,7 @@ class ModelLists(unittest.TestCase):
         offers = [(f"FLUX 3 Image Klein NVFP4 · {HERE}", FLUX3_KLEIN_ID, False), (TEXTURE_LABEL, TEXTURE_REMOVAL, True)]
         shown = names.menu({label: method for label, method, _again in offers}, "remove", (HERE,))
         self.assertEqual(list(shown.values()), ["FLUX 3 · medium and large objects",
-                                                "Patch without AI · plain backgrounds, instant"])
+                                                "Patch without AI · plain backgrounds, fast"])
         self.assertEqual(canvas_dropdown.NO_OTHER_METHOD,
                          "No other method can add a result here. Keep or discard these results.")
 

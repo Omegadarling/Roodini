@@ -940,9 +940,12 @@ class KeepButtonTests(unittest.TestCase):
                     self.append(1)
                     card, review = self.review()
                     self.assertEqual(review.keep_button["text"], "Keep" if width < 560 else single)
+                    row = review.keep_button.master
+                    self.assertEqual(row.pack_slaves(), [review.more, review.keep_button], "Keep all would be a second Keep")
                     self.append(4)
                     review.refresh()
                     self.root.update_idletasks()
+                    self.assertEqual(row.pack_slaves(), [review.more, review.all, review.keep_button])
                     self.assertEqual(review.keep_button["text"], "Keep only 1")
                     self.assertLessEqual(card.body.winfo_reqwidth(), width - 14)
                     review.act(3)

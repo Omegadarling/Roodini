@@ -1,19 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
-"""ComfyUI setup logic: manifest, detection, pre-flight, install sequence (network and tar mocked)."""
+"""ComfyUI setup logic: manifest, detection, pre-flight, and the setup as GIMP's Roodini runs it (network and programs played;
+the five steps themselves are in test_engine_setup.py)."""
 
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from roodini import catalog, comfy_setup, downloads
-from roodini.comfy_setup import SetupError
+from roodini import catalog, comfy_setup, downloads, engine_folder, hardware
+from roodini.comfy_setup import SetupError, StepError
+from roodini.config import ENGINE_FOLDER, engine_state
 from roodini.hardware import Hardware
+from tests import engine_logs
+from tests.engine_stage import INPAINT, NEW, WHEEL, Stage, files_below, says, write
 
 GB = 1024**3
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +30,12 @@ def make_portable(path: Path) -> Path:
     (path / "python_embeded" / "python.exe").write_bytes(b"")
     (path / "ComfyUI" / "custom_nodes").mkdir(parents=True)
     (path / "ComfyUI" / "main.py").write_text("")
+    return path
+
+
+def make_checkout(path: Path) -> Path:
+    write(path / ".venv" / "Scripts" / "python.exe")
+    write(path / "main.py")
     return path
 
 
@@ -72,6 +83,49 @@ class ManifestTests(unittest.TestCase):
     def test_missing_keys_are_reported(self):
         with self.assertRaises(SetupError):
             comfy_setup.parse_manifest({"comfyui": {}})
+
+    def test_every_build_has_its_own_archive(self):
+        m = comfy_setup.parse_manifest(RAW)
+        chosen = {build: m.for_build(build) for build in comfy_setup.BUILDS}
+        self.assertEqual({build: one.build for build, one in chosen.items()}, {build: build for build in comfy_setup.BUILDS})
+        self.assertEqual(chosen["cpu"].archive_sha256, chosen["nvidia"].archive_sha256)
+        self.assertEqual(len({one.archive_sha256 for one in chosen.values()}), 4)
+        self.assertEqual({one.folder for one in chosen.values()}, {ENGINE_FOLDER})
+
+    def test_the_number_of_files_and_their_size_belong_to_the_archive(self):
+        raw = self._with(**{"comfyui.files": 60000, "comfyui.amd.files": 40000, "comfyui.intel.unpacked_bytes": 5})
+        m = comfy_setup.parse_manifest(raw)
+        self.assertEqual([m.for_build(b).files for b in comfy_setup.BUILDS], [60000, 60000, 40000, 60000, 60000])
+        usual = RAW["comfyui"]["unpacked_bytes"]
+        self.assertEqual([m.for_build(b).unpacked_bytes for b in comfy_setup.BUILDS],
+                         [usual, usual, RAW["comfyui"]["amd"]["unpacked_bytes"], 5, usual])
+
+    def test_the_unpacker_and_the_wheel_are_pinned_files_of_their_makers(self):
+        m = comfy_setup.parse_manifest(RAW)
+        self.assertEqual((m.unpacker.name, m.unpacker.size), ("7zr.exe", 600064))
+        (wheel,) = m.wheels
+        package, _, version = m.pip[0].partition("==")
+        self.assertTrue(wheel.name.startswith(f"{package.replace('-', '_')}-{version}-"))  # the same version as for other ComfyUIs
+        for build in comfy_setup.BUILDS:
+            self.assertEqual((m.for_build(build).unpacker, m.for_build(build).wheels), (m.unpacker, m.wheels))
+        for part, change in (("unpacker", {"url": "https://example.com/7zr.exe"}), ("unpacker", {"sha256": "abc"}),
+                             ("unpacker", {"size": 0}), ("unpacker", {"name": "../7zr.exe"}), ("unpacker", {"name": "other.exe"})):
+            with self.subTest(change), self.assertRaises(SetupError):
+                comfy_setup.parse_manifest(self._with(**{part: {**RAW[part], **change}}))
+        for change in ({"url": "https://example.com/" + wheel.name}, {"sha256": ""}):
+            with self.subTest(change), self.assertRaises(SetupError):
+                comfy_setup.parse_manifest(self._with(wheels=[{**RAW["wheels"][0], **change}]))
+        without = {name: part for name, part in RAW.items() if name not in ("unpacker", "wheels")}
+        self.assertEqual((comfy_setup.parse_manifest(without).unpacker, comfy_setup.parse_manifest(without).wheels), (None, ()))
+
+    def test_the_sum_over_an_add_ons_contents_may_be_open(self):
+        self.assertEqual(comfy_setup.parse_manifest(RAW).nodes[0].files_sha256, RAW["nodes"][0].get("files_sha256", ""))
+        raw = self._with()
+        raw["nodes"][0]["files_sha256"] = "A" * 64
+        self.assertEqual(comfy_setup.parse_manifest(raw).nodes[0].files_sha256, "a" * 64)
+        raw["nodes"][0]["files_sha256"] = "abc"
+        with self.assertRaises(SetupError):
+            comfy_setup.parse_manifest(raw)
 
     def test_notice_size(self):
         m = comfy_setup.parse_manifest(RAW)
@@ -205,6 +259,86 @@ class DetectTests(unittest.TestCase):
                 cfg.parent.mkdir(parents=True)
                 cfg.write_text(json.dumps({"basePath": str(base)}), encoding="utf-8")
                 self.assertIn((base, "ComfyUI Desktop"), [(c.path, c.source) for c in self.found()])
+
+    def test_comfy_desktops_list(self):
+        """Comfy Desktop, the app of ComfyUI's makers, notes where it has put each ComfyUI."""
+        mine = self.home / "my drive" / "ComfyUI 1"
+        make_checkout(mine / "ComfyUI")
+        cloud = {"id": "2", "installPath": ""}
+        for settings in (Path(self.env["APPDATA"]) / "Comfy Desktop", self.home / "Library/Application Support/Comfy Desktop",
+                         self.home / ".local/share/comfyui-desktop-2"):
+            with self.subTest(settings):
+                write(settings / "installations.json", json.dumps([cloud, {"id": "1", "installPath": str(mine)}, "?", None]))
+                self.assertEqual([(c.path, c.source) for c in self.found()], [(mine / "ComfyUI", "Comfy Desktop")])
+                for broken in ("{not json", '{"installPath": "x"}', "[]", "null", '[{"installPath": 5}]'):
+                    write(settings / "installations.json", broken)
+                    self.assertEqual(self.found(), [])
+
+    def test_comfy_desktops_usual_places(self):
+        for folder in (Path(self.env["LOCALAPPDATA"]) / "Comfy-Desktop" / "ComfyUI-Installs", self.home / "ComfyUI-Installs"):
+            make_checkout(folder / "one" / "ComfyUI")
+            write(folder / "a file.txt")
+        self.assertEqual([c.source for c in self.found()], ["Comfy Desktop"] * 2)
+
+    def test_portable_folders_with_other_names_and_in_the_cloud(self):
+        """Explorer unpacks an archive into a folder named after it, and OneDrive takes over the desktop of new computers."""
+        inside = ("ComfyUI_windows_portable_nvidia", ENGINE_FOLDER)
+        there = [make_portable(self.home / "Downloads" / Path(*inside)), make_portable(self.home / "OneDrive/Desktop/my comfy"),
+                 make_portable(self.home / "OneDrive/Documents/ComfyUI_windows_portable")]
+        make_portable(self.home / "Downloads/something else")
+        self.env["OneDrive"] = str(self.home / "OneDrive")
+        self.assertEqual({c.path for c in self.found()}, set(there))
+
+    def test_portable_folders_on_the_drives_of_this_computer(self):
+        drives = [self.home / "drive D", self.home / "drive E", self.home / "not there"]
+        there = [make_portable(drives[0] / ENGINE_FOLDER), make_portable(drives[1] / "AI" / "ComfyUI_new"),
+                 make_portable(drives[1] / "Roodini" / "ComfyUI" / ENGINE_FOLDER)]
+        make_portable(drives[0] / "deeper" / "down" / ENGINE_FOLDER)
+        with mock.patch.object(comfy_setup, "fixed_drives", lambda: drives), mock.patch.object(comfy_setup, "FIXED_ROOTS", ()):
+            found = comfy_setup.detect_comfy(self.env, self.home, pinokio_roots=())
+            self.assertEqual({c.path for c in found}, set(there))
+            self.assertEqual(next(c.source for c in found if c.path == there[2]), "installed by Roodini")
+            self.assertEqual(self.found(), [])  # a test that names its places sees no drive
+            hidden = {**self.env, "ROODINI_NO_FIXED_ROOTS": "1"}
+            self.assertEqual(comfy_setup.detect_comfy(hidden, self.home), [])
+
+    def test_a_drive_that_sleeps_is_not_waited_for(self):
+        real, wake = comfy_setup._portables_in, threading.Event()
+        self.addCleanup(wake.set)
+        awake, sleeping = self.home / "awake", self.home / "sleeping"
+        there = make_portable(awake / ENGINE_FOLDER)
+        make_portable(sleeping / ENGINE_FOLDER)
+
+        def look(folder):
+            if folder.is_relative_to(sleeping):
+                wake.wait(60)
+            return real(folder)
+
+        with mock.patch.object(comfy_setup, "_portables_in", look):
+            self.assertEqual(comfy_setup._portables_on([sleeping, awake], wait=0.5), {awake: [there]})
+
+    def test_only_drives_in_this_computer_are_asked(self):
+        for drive in comfy_setup.fixed_drives():
+            self.assertTrue(drive.exists())
+        if sys.platform != "win32":
+            self.assertEqual(comfy_setup.fixed_drives(), [])
+            return
+        kinds = {"C:\\": 3, "D:\\": 4, "E:\\": 2, "F:\\": 3}  # fixed, network, removable, fixed
+        kernel = SimpleNamespace(GetLogicalDrives=lambda: 0b111100, GetDriveTypeW=kinds.get)
+        with mock.patch.object(comfy_setup.ctypes, "windll", SimpleNamespace(kernel32=kernel)):
+            self.assertEqual(comfy_setup.fixed_drives(), [Path("C:/"), Path("F:/")])
+
+    def test_one_without_a_python_of_its_own(self):
+        """Roodini's Python has no PyTorch. Only on Linux can the system's Python be the one that belongs to it."""
+        write(self.home / "ComfyUI/main.py")
+        self.assertEqual([c.path for c in self.found()], [self.home / "ComfyUI"] if sys.platform.startswith("linux") else [])
+
+    def test_an_engine_that_is_still_being_put_in_place_is_not_offered(self):
+        place = Path(self.env["LOCALAPPDATA"]) / "Roodini" / "ComfyUI"
+        make_portable(place / ENGINE_FOLDER)
+        self.assertEqual(len(self.found()), 1)
+        comfy_setup.set_engine(place, folder=ENGINE_FOLDER, step="trying")
+        self.assertEqual(self.found(), [])
 
     def test_broken_config_json_does_not_raise(self):
         cfg = Path(self.env["APPDATA"]) / "ComfyUI" / "config.json"
@@ -375,153 +509,233 @@ class PreflightTests(unittest.TestCase):
             )
 
 
-class FakeProc:
-    def __init__(self, on_run, returncode=0, hang=False):
-        self.on_run, self.returncode, self.hang = on_run, returncode, hang
-        self.killed = False
-
-    def communicate(self, timeout=None):
-        import subprocess
-
-        if self.hang and not self.killed:
-            raise subprocess.TimeoutExpired("tar", timeout)
-        if not self.killed:
-            self.on_run()
-        return "", "boom" if self.returncode else ""
-
-    def kill(self):
-        self.killed = True
-
-
 class RunSetupTests(unittest.TestCase):
-    m = comfy_setup.parse_manifest(RAW)
+    """``run_setup``: the five steps for a task of GIMP's Roodini. Its windows know the words of STATES, count bytes and show
+    whole sentences. The unpackers, pip and the engine are played by the Python that runs the tests."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.install = Path(self.tmp.name) / "ComfyUI"
-        self.calls = []
-        self.downloaded = []
-        self.states = []
-        self._orig = downloads.download_file
-        downloads.download_file = self.fake_download
-        self._orig_node = downloads.install_custom_node
-        downloads.install_custom_node = self.fake_node
+        self.stage = Stage(self)
+        self.m, self.install = self.stage.manifest, self.stage.place
+        self.asked, self.told, self.log = [], [], []
+        card = hardware.NvidiaCard("NVIDIA GeForce RTX 4060", 8188 * 1024**2, 8.9, "591.44")
+        for patch in (mock.patch.object(downloads, "patient", self.patient), mock.patch.object(comfy_setup, "TEST_AGAIN", 0.01),
+                      mock.patch.object(comfy_setup, "system_tar", lambda: "tar.exe"),
+                      mock.patch.object(hardware, "nvidia_card", lambda: card),
+                      mock.patch.multiple(comfy_setup._Waits, QUIET=0.05, PAUSE=0.01),
+                      mock.patch.multiple(comfy_setup.engine_doctor, refused_files=lambda *_a, **_k: [], missing_runtime=lambda: [],
+                                          smart_app_control=lambda: 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
-    def tearDown(self):
-        downloads.download_file = self._orig
-        downloads.install_custom_node = self._orig_node
-        self.tmp.cleanup()
-
-    def fake_download(self, url, dest, expected_size=None, expected_sha256=None, progress=None, **kw):
-        self.downloaded.append((url, expected_size, expected_sha256, kw.get("min_free_bytes")))
-        Path(dest).parent.mkdir(parents=True, exist_ok=True)
-        Path(dest).write_bytes(b"7z")
+    def patient(self, url, dest, size, sha256, *, progress=None, **_more):
+        self.asked.append((url, size, sha256))
+        self.stage.fetch(url, dest, size, sha256)
         if progress:
-            progress(2, 4, 1.0)
-
-    def fake_node(self, repo, folder, commit, nodes_dir, python, log, runner, cancel, opener):
-        self.calls.append(("node", folder, commit, Path(nodes_dir), Path(python)))
-
-    def popen(self, unpack_into=None, rc=0, hang=False):
-        def make(cmd, **kw):
-            self.calls.append(("tar", cmd))
-            dest = Path(cmd[cmd.index("-C") + 1])
-            return FakeProc(lambda: make_portable(dest / self.m.folder) if unpack_into is None else None, rc, hang)
-
-        return make
-
-    def runner(self, rc=0):
-        def run(cmd, **kw):
-            self.calls.append(("run", cmd))
-            return SimpleNamespace(returncode=rc, stdout="", stderr="pip said no")
-
-        return run
+            progress(size or 5, size, 1.0)
 
     def go(self, **kw):
-        return comfy_setup.run_setup(
-            self.m,
-            self.install,
-            lambda s, d, t: self.states.append(s),
-            kw.pop("cancel", None),
-            None,
-            kw.pop("runner", self.runner()),
-            tar_exe="tar.exe",
-            popen=kw.pop("popen", self.popen()),
-        )
+        return comfy_setup.run_setup(self.m, self.install, lambda *step: self.told.append(step), kw.pop("cancel", None),
+                                     self.log.append, popen=kw.pop("popen", self.stage.popen), **kw)
+
+    def fails(self, **kw):
+        with self.assertRaises(SetupError) as cm:
+            self.go(**kw)
+        return cm.exception
 
     def test_full_sequence(self):
         comfy = self.go()
         self.assertEqual(comfy, self.install / "ComfyUI_windows_portable")
-        url, size, sha, _free = self.downloaded[0]
-        self.assertEqual((url, size, sha), (self.m.archive_url, self.m.archive_size, self.m.archive_sha256))
-        self.assertEqual(self.states[0], "downloading")
-        self.assertEqual(
-            [s for i, s in enumerate(self.states) if s not in self.states[:i]],
-            ["downloading", "verifying", "unpacking", "nodes", "packages"],
-        )
-        tar = next(c for c in self.calls if c[0] == "tar")[1]
-        self.assertEqual(tar[:2], ["tar.exe", "-xf"])
-        node = next(c for c in self.calls if c[0] == "node")
-        self.assertEqual(node[1], "comfyui-inpaint-nodes")
-        self.assertEqual(node[3], comfy / "ComfyUI" / "custom_nodes")
-        self.assertEqual(node[4], comfy / "python_embeded" / "python.exe")
-        pip = next(c for c in self.calls if c[0] == "run")[1]
-        self.assertEqual(pip[1:6], ["-s", "-m", "pip", "install", "--no-warn-script-location"])
-        self.assertIn("opencv-python-headless==5.0.0.93", pip)
-        self.assertFalse((self.install / ".download").exists())
-        self.assertFalse((self.install / ".unpack").exists())
+        self.assertEqual(self.asked[0], (self.m.archive_url, self.m.archive_size, self.m.archive_sha256))
+        states = [state for state, _done, _total in self.told]
+        self.assertEqual(states[0], "downloading")
+        self.assertEqual([s for i, s in enumerate(states) if s not in states[:i]], list(comfy_setup.STATES))
+        tar = next(cmd for cmd in self.stage.started if "-xvf" in cmd)
+        self.assertEqual(tar[0], "tar.exe")
+        self.assertEqual(downloads.node_marker_commit(comfy / "ComfyUI" / "custom_nodes" / INPAINT), self.m.nodes[0].commit)
+        pip = next(cmd for cmd in self.stage.started if "pip" in cmd)
+        self.assertEqual(pip[:5], [str(comfy / "python_embeded" / "python.exe"), "-s", "-m", "pip", "install"])
+        self.assertTrue(pip[-1].endswith(WHEEL))
+        self.assertEqual(sorted(p.name for p in self.install.iterdir()), [ENGINE_FOLDER, "roodini-engine.json"])
+        said = engine_state(self.install)
+        self.assertEqual((said["step"], said["driver"], said["cpu"]), ("done", "591.44", False))
+
+    def test_its_windows_count_bytes(self):
+        self.go()
+        for state, done, total in self.told:
+            if state in ("downloading", "unpacking"):
+                self.assertEqual(total, {"downloading": self.m.archive_size, "unpacking": self.m.unpacked_bytes}[state])
+                self.assertLessEqual(done, total)
+        fractions = [comfy_setup.overall_fraction(*step) for step in self.told]
+        self.assertEqual(fractions, sorted(fractions))
+        self.assertEqual(comfy_setup.bytes_of_files(self.m, "unpacking", self.m.files // 5, self.m.files), (1000, 5000))
 
     def test_second_run_skips_download_and_unpack(self):
         self.go()
-        self.downloaded.clear()
-        self.calls.clear()
+        self.asked.clear()
+        self.stage.started.clear()
         self.go()
-        self.assertEqual(self.downloaded, [])
-        self.assertFalse(any(c[0] == "tar" for c in self.calls))
+        self.assertEqual(self.asked, [])
+        self.assertFalse(any("-xvf" in cmd or "pip" in cmd for cmd in self.stage.started))
 
-    def test_tar_failure_is_reported(self):
-        with self.assertRaises(SetupError) as cm:
-            self.go(popen=self.popen(rc=1))
-        self.assertIn("Unpacking", str(cm.exception))
-        # the cut-short unpack is flagged, so the next run removes the partial folder and unpacks again
-        self.assertTrue((self.install / comfy_setup.UNPACK_MARKER).exists())
-        self.calls.clear()
-        comfy = self.go()
-        self.assertFalse((self.install / comfy_setup.UNPACK_MARKER).exists())
-        self.assertTrue(any(c[0] == "tar" for c in self.calls))
-        self.assertEqual(comfy, self.install / "ComfyUI_windows_portable")
+    def test_an_unpacker_that_fails_is_reported_and_costs_no_second_download(self):
+        def popen(cmd, **kw):
+            if "-xvf" in cmd:
+                write(self.stage.comfy / "python_embeded" / "half.dll", "half")
+                cmd = ["python", "-c", "import sys; sys.exit('tar.exe: Truncated 7-Zip file body')"]
+            return self.stage.popen(cmd, **kw)
+
+        err = self.fails(popen=popen)
+        self.assertEqual((err.code, str(err)), ("damaged", comfy_setup.SENTENCE + " What was downloaded is kept."))
+        self.assertTrue(any("Truncated 7-Zip file body" in line for line in self.log))
+        self.assertIsNone(comfy_setup.comfy_layout(self.stage.comfy))
+        self.go()
+        self.assertEqual(sum(url == self.m.archive_url for url, _size, _sha in self.asked), 2)  # asked for, but
+        self.assertEqual([name for name, _have in self.stage.loads].count(self.m.archive_name), 1)  # loaded only once
 
     def test_cancel_during_unpack_kills_tar(self):
+        tar = []
+
+        def popen(cmd, **kw):
+            if "-xvf" in cmd:
+                tar.append(self.stage.popen(["python", "-c", "import time; time.sleep(60)"], **kw))
+                return tar[0]
+            return self.stage.popen(cmd, **kw)
+
         with self.assertRaises(downloads.DownloadError) as cm:
-            self.go(popen=self.popen(hang=True), cancel=lambda: True)
+            self.go(popen=popen, cancel=lambda: bool(tar))
         self.assertEqual(cm.exception.code, "cancelled")
+        self.assertIsNotNone(tar[0].poll())
 
     def test_archive_without_expected_folder(self):
-        def make(cmd, **kw):
-            return FakeProc(lambda: Path(cmd[cmd.index("-C") + 1]).joinpath("other").mkdir(parents=True))
+        self.stage.new = {name: text for name, text in NEW.items() if not name.startswith("python_embeded")}
+        self.stage.publish()
+        self.m = self.stage.manifest
+        self.assertEqual(self.fails().code, "damaged")
 
-        with self.assertRaises(SetupError):
-            self.go(popen=make)
+    def test_a_package_that_does_not_install_does_not_end_the_setup(self):
+        self.stage.pip_works = False
+        self.go()
+        self.assertEqual((engine_state(self.install)["step"], engine_state(self.install)["later"]), ("done", ["opencv"]))
+        self.assertTrue(any("no room for a wheel" in line for line in self.log))
 
-    def test_pip_failure_is_reported(self):
-        with self.assertRaises(SetupError) as cm:
-            self.go(runner=self.runner(rc=1))
-        self.assertIn("pip said no", str(cm.exception))
+    def test_without_windows_tar_the_small_unpacker_is_fetched(self):
+        with mock.patch.object(comfy_setup, "system_tar", lambda: None):
+            self.go()
+        self.assertIn((self.m.unpacker.url, self.m.unpacker.size, self.m.unpacker.sha256), self.asked)
+        self.assertEqual({name: files_below(self.stage.comfy)[name] for name in NEW if "says" not in name},
+                         {name: text for name, text in NEW.items() if "says" not in name})
 
-    def test_missing_tar_is_explained(self):
-        import os
+    def test_a_computer_without_a_card_for_it(self):
+        self.go(cpu=True)
+        self.assertEqual([start["argv"][-1] for start in self.stage.starts()], ["--cpu"])
+        self.assertEqual((engine_state(self.install)["cpu"], engine_state(self.install)["why"]), (True, ""))
 
-        old = os.environ.get("SYSTEMROOT")
-        os.environ["SYSTEMROOT"] = self.tmp.name  # no System32\tar.exe there
-        try:
-            with self.assertRaises(SetupError) as cm:
-                comfy_setup.extract_archive(Path("a.7z"), Path(self.tmp.name) / "x")
-        finally:
-            if old is None:
-                os.environ.pop("SYSTEMROOT", None)
-            else:
-                os.environ["SYSTEMROOT"] = old
-        self.assertIn("7-Zip", str(cm.exception))
+    def test_an_old_driver_is_told_and_costs_only_another_test(self):
+        """Its window would say "ready", and the engine would stay on the processor also with the new driver."""
+        self.stage.new["ComfyUI/says.json"] = says(card=engine_logs.OLD_DRIVER, card_code=1)
+        self.stage.publish()
+        self.m = self.stage.manifest
+        for _press in range(2):
+            err = self.fails()
+            self.assertEqual((err.code, str(err)), ("driver", comfy_setup.SENTENCES["driver"]))
+        write(self.stage.comfy / "ComfyUI" / "says.json", says())  # a new driver is there
+        self.go()
+        self.assertEqual((engine_state(self.install)["cpu"], engine_state(self.install)["why"]), (False, ""))
+        self.assertEqual(sum("-xvf" in cmd for cmd in self.stage.started), 1)
+        self.assertEqual([name for name, _have in self.stage.loads].count(self.m.archive_name), 1)
+
+    def test_a_card_that_is_not_seen_is_told_once_and_then_the_processor_does_it(self):
+        self.stage.new["ComfyUI/says.json"] = says(card=engine_logs.NO_CARD, card_code=1)
+        self.stage.publish()
+        self.m = self.stage.manifest
+        with mock.patch.object(hardware, "detect", lambda: Hardware("NVIDIA GeForce RTX 4060", 8 * GB, None, gpu_vendor="nvidia")):
+            err = self.fails()
+            self.assertEqual((err.code, str(err)), ("nocard", comfy_setup.SENTENCES["nocard"]))
+            self.go()
+        self.assertEqual((engine_state(self.install)["cpu"], engine_state(self.install)["why"]), (True, "nocard"))
+
+    def test_nobody_is_told_to_look_for_a_card_that_is_not_there(self):
+        """The window said so before the download, and its task may forget to say it again."""
+        self.stage.new["ComfyUI/says.json"] = says(card=engine_logs.NO_CARD, card_code=1)
+        self.stage.publish()
+        self.m = self.stage.manifest
+        for vendor in ("intel", "none", ""):
+            with mock.patch.object(hardware, "detect", lambda v=vendor: Hardware(None, None, None, gpu_vendor=v)):
+                self.go()
+            self.assertEqual(engine_state(self.install)["cpu"], True)
+
+    def test_whole_sentences_and_the_next_press_puts_it_in_place_again(self):
+        self.stage.new["ComfyUI/says.json"] = says(card=engine_logs.BLOCKED, card_code=1)
+        self.stage.publish()
+        self.m = self.stage.manifest
+        err = self.fails()
+        self.assertEqual((err.code, str(err)), ("sac", comfy_setup.SENTENCES["sac"]))
+        self.assertTrue(any("WinError 4551" in line for line in self.log))
+        self.assertIn("WinError 4551", (self.install / ".download" / "engine-test.log").read_text(encoding="utf-8"))
+        for reason, unpacked in (("sac", 0), ("scanner", 1), ("sac", 0)):  # a new copy helps against the second only
+            self.stage.started.clear()
+            comfy_setup.set_engine(self.install, failed=reason)
+            write(self.stage.comfy / "ComfyUI" / "says.json", says(card=engine_logs.BLOCKED, card_code=1))
+            self.fails()
+            self.assertEqual(sum("-xvf" in cmd for cmd in self.stage.started), unpacked, reason)
+
+    def test_an_engine_that_worked_and_does_not_any_more_is_put_in_place_again_by_the_second_press(self):
+        self.go()
+        for name in ("says.json", "folder_paths.py"):  # something took parts of it away
+            (self.stage.comfy / "ComfyUI" / name).unlink()
+        self.assertEqual(self.fails().code, "scanner")
+        self.assertEqual((engine_state(self.install)["step"], engine_state(self.install)["failed"]), ("done", "scanner"))
+        self.go()
+        self.assertEqual((engine_state(self.install)["step"], engine_state(self.install)["failed"]), ("done", ""))
+        write(self.stage.comfy / "ComfyUI" / "says.json", says(card=engine_logs.CRASH, card_code=1))
+        err = self.fails()  # its archive went when it had started once, so nobody says that it is still there
+        self.assertEqual((err.code, str(err)), ("crash", comfy_setup.SENTENCE))
+
+    def test_every_reason_has_a_sentence(self):
+        for text in (*comfy_setup.SENTENCES.values(), comfy_setup.SENTENCE):
+            self.assertRegex(text, r"^[A-Z].*\.$")
+            self.assertNotRegex(text, r"WinError|\b0x|\{")
+        self.assertEqual(comfy_setup.in_plain_words(StepError("crash", "0xc0000005")), comfy_setup.SENTENCE)
+        self.assertEqual(comfy_setup.in_plain_words(SetupError("its own words")), "its own words")
+
+    def test_a_trouble_that_passes_by_itself_ends_the_task_with_its_sentence(self):
+        """The window cannot say what is waited for, so it says it at the end."""
+        with mock.patch.object(comfy_setup.shutil, "disk_usage", lambda _p: SimpleNamespace(free=0)):
+            err = self.fails()
+        self.assertEqual((err.code, str(err)), ("disk", comfy_setup.SENTENCES["disk"]))
+        self.go()
+        self.assertEqual([name for name, _have in self.stage.loads].count(self.m.archive_name), 1)
+
+    def test_a_network_that_wants_something_is_told_and_a_break_in_the_line_is_waited_out(self):
+        for why, code in (("network", ""), ("busy", ""), ("signin", "signin"), ("blocked", "blocked"), ("disk", "disk")):
+            with self.subTest(why):
+                def patient(url, dest, size, sha256, *, waiting=lambda **_k: None, why=why, **more):
+                    waiting(why=why, until=0.0, have=5, host="github.com", detail="words", need=0)
+                    waiting(why="")
+                    self.patient(url, dest, size, sha256, **more)
+
+                with mock.patch.object(downloads, "patient", patient):
+                    if code:
+                        err = self.fails()
+                        self.assertEqual((err.code, str(err)), (code, comfy_setup.SENTENCES[code]))
+                    else:
+                        self.go()
+                engine_folder.delete(self.install, comfy_setup._Waits(lambda: False, None))
+
+    def test_the_way_out_of_a_company_is_left_to_the_download(self):
+        """Only a caller that brings its own way to open an address passes one on."""
+        with mock.patch.object(downloads, "patient", side_effect=downloads.DownloadError("cancelled", "x")) as patient:
+            for opener in (None, "mine"):
+                with self.assertRaises(downloads.DownloadError):
+                    self.go(opener=opener)
+        self.assertEqual([call.kwargs.get("opener") for call in patient.call_args_list], [None, "mine"])
+        self.assertNotIn("opener", patient.call_args_list[0].kwargs)
+
+    def test_somebody_elses_comfyui_in_the_chosen_folder(self):
+        make_portable(self.stage.comfy)
+        err = self.fails()
+        self.assertEqual((err.code, self.asked), ("exists", []))
+        self.assertIn("I already have ComfyUI", str(err))
 
 
 if __name__ == "__main__":
@@ -554,7 +768,7 @@ class SupervisorSetupTaskTests(unittest.TestCase):
 
         target = Path(self.tmp.name) / "ComfyUI" / "ComfyUI_windows_portable"
 
-        def fake(manifest, install_dir, progress, cancel, log, popen=None):
+        def fake(manifest, install_dir, progress, cancel, log, **_more):
             progress("downloading", 5, 10)
             return target
 
@@ -573,7 +787,7 @@ class SupervisorSetupTaskTests(unittest.TestCase):
     def test_progress_status_fields(self):
         seen = []
 
-        def fake(manifest, install_dir, progress, cancel, log, popen=None):
+        def fake(manifest, install_dir, progress, cancel, log, **_more):
             progress("downloading", 5, 10)
             seen.append(dict(self.worker.status["current"]))
             return Path(self.tmp.name)
@@ -656,25 +870,15 @@ class UnpackProgressTests(unittest.TestCase):
         self.assertAlmostEqual(comfy_setup.overall_fraction("unpacking", 50, 100), (lo + hi) / 2)
         self.assertEqual(comfy_setup.overall_fraction("unpacking", 500, 100), hi)  # never past the span
 
-    def test_extract_calls_tick_while_waiting(self):
-        ticks = []
-        proc = FakeProc(lambda: None, hang=True)
-        calls = {"n": 0}
-
-        def cancel():
-            calls["n"] += 1
-            return calls["n"] >= 3
-
-        with self.assertRaises(downloads.DownloadError):
-            comfy_setup.extract_archive(
-                Path("a.7z"),
-                Path(tempfile.gettempdir()) / "openfill-test-x",
-                "tar.exe",
-                cancel,
-                lambda *a, **k: proc,
-                lambda: ticks.append(1),
-            )
-        self.assertEqual(len(ticks), 3)
+    def test_the_files_are_told_twice_a_second(self):
+        told, clock = [], [0.0]
+        with mock.patch.object(comfy_setup.time, "monotonic", lambda: clock[0]):
+            tick = comfy_setup._twice_a_second(told.append)
+            for count in range(1, 60001):  # what an unpacker names in a minute
+                clock[0] += 0.001
+                tick(count)
+        self.assertIn(len(told), (119, 120))
+        self.assertEqual(told, sorted(told))
 
 
 class AmdBuildTests(unittest.TestCase):
@@ -722,7 +926,7 @@ class AmdBuildTests(unittest.TestCase):
             worker = supervisor.TaskWorker(profile, cfg, supervisor.Logger(profile / "t.log", "t"))
             used = []
 
-            def fake(manifest, install_dir, progress, cancel, log, popen=None):
+            def fake(manifest, install_dir, progress, cancel, log, **_more):
                 used.append(manifest.archive_name)
                 return Path(tmp) / "ComfyUI" / "ComfyUI_windows_portable"
 

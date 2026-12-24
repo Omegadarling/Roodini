@@ -28,6 +28,7 @@ ALPHA = 0.01  # the catching window: invisible, yet Windows still sends it the c
 KEY = "#010101"  # see-through and click-through, as at the toolbars' corners (canvas_strip)
 SHADE = "#1d2a30"  # the catching window's colour, at ALPHA
 DRAG = 4  # a press that moves this many design pixels draws a box (canvas_strip.moved)
+RULER = 18  # points: PhotoCraft's rulers, over the canvas it reports, along its left and its top edge
 OUTSIDE = "That was outside the picture. Click on the picture itself."
 MINT, WARN, DARK = "#8af1dd", ui.WARN, "#102b2b"
 
@@ -41,11 +42,19 @@ def _rect(value):
     return None
 
 
+def inner(view):
+    """The canvas of the watcher's ``view`` less the strips of PhotoCraft's rulers while they show: the picture is
+    centred in what they leave, and a press on them is not on the picture."""
+    left, top, right, bottom = view["canvas"]
+    strip = RULER if view.get("rulers") is True else 0
+    return [left + strip, top + strip, right, bottom]
+
+
 def _frame(view):
     """(canvas rectangle in window points, window width and height in points, zoom, centre x, centre y, pixels per
     point) from the watcher's ``view``, or None when any of it is missing or not usable."""
     try:
-        canvas = _rect(view["canvas"])
+        canvas = _rect(inner(view))
         width, height = (float(n) for n in view["window"])
         zoom, ppp = float(view["zoom"]), float(view["ppp"])
         cx, cy = (float(n) for n in view["center"])

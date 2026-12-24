@@ -698,6 +698,9 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(
             (two.visible.getpixel((150, 400)), two.visible.getpixel((150, 1200))), (colours[1], colours[0])
         )
+        # Its own area is the draft where it overlaps the first (y 794 to 832) too, near the first one's tone there.
+        self.assertEqual(two.visible.getpixel((150, 793)), colours[1])
+        self.assertTrue(all(10 < two.visible.getpixel((150, y))[0] < 40 for y in (800, 831, 832)))
         self.assertIs(three.visible, canvas[0])  # the close result starts from the document again
         self.assertEqual((four.visible.getpixel((150, 400)), four.visible.getpixel((150, 1200))), (colours[3], WHITE))
         self.assertEqual(two.selection.getbbox(), (0, 794, 338, 1664))

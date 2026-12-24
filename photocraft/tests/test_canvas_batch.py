@@ -30,6 +30,8 @@ class Editor:
         return dict(session=self.session, document=self.doc)
 
     def run(self, command, **p):
+        if command == "history.options":
+            return {}   # a PhotoCraft that does not say
         if command == "layer.list":
             assert p == {"document": 1, "flat": True}
             return dict(layers=list(self.rows.values()))
@@ -64,7 +66,8 @@ class InlineEditor(Editor):
         return super().call(command)
 
     def run(self, command, **params):
-        self.calls.append(command)
+        if command != "history.options":
+            self.calls.append(command)
         return super().run(command, **params)
 
 

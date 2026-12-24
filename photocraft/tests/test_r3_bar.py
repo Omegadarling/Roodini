@@ -210,7 +210,7 @@ class InterfaceSizeSetting(Scaled):
         self.ws.panel("settings")
         button = self.ws.side.interface_size
         self.assertTrue(button.cget("text").startswith("Automatic"))
-        self.assertIn("next time Roodini starts", ui.tip_of(button))
+        self.assertIn("from the next start", ui.tip_of(button))
         menu, labels = self.menu(button)
         self.assertEqual(labels, ["Automatic", "100%", "125%", "150%", "175%"])
         with patch.object(self.ws, "notice") as notice, patch.object(self.bar, "_save_prefs") as save:
@@ -263,9 +263,9 @@ class Coordinates(unittest.TestCase):
 # ---- #20, first step: by PhotoCraft's canvas, out of the way of its dialogs and of Tab ----------------------------
 
 def chrome(**changes):
-    """A ui.inspect reply as the current PhotoCraft gives it (facts r3): canvas.0, window, taskBar, dialogs."""
+    """A ui.inspect reply as the current PhotoCraft gives it (facts r3): canvas.1, window, taskBar, dialogs."""
     reply = spot_rig.inspect_reply()
-    reply.update(rects={"canvas.0": [64, 100, 1270, 820]},
+    reply.update(rects={"canvas.1": [64, 100, 1270, 820]},
                  window={"width": 1536, "height": 864, "pixelsPerPoint": 1.25},
                  taskBar={"at": None, "enabled": True, "offset": 0, "pinned": False, "rect": [416, 766, 718.75, 802],
                           "visible": True},
@@ -398,7 +398,7 @@ class StandAside(Rig):
     def test_bars_sit_inside_photocraft_s_canvas_and_off_its_task_bar(self):
         ws = self.canvas
         ws.sync()
-        left, top, right, bottom = 80, 125, 1588, 1025      # canvas.0 on a 1920 x 1080 client: points x 1.25
+        left, top, right, bottom = 80, 125, 1588, 1025      # the canvas on a 1920 x 1080 client: points x 1.25
         hole = (520, 958, 898, 1002)
         for name, strip in ws.strips.items():
             if strip.point is None:
@@ -407,6 +407,30 @@ class StandAside(Rig):
                 box = canvas_layout._box(strip.point, (strip.width, strip.height))
                 self.assertTrue(left <= box[0] and top <= box[1] and box[2] <= right and box[3] <= bottom, box)
                 self.assertTrue(canvas_layout._clear(box, [hole], 0), box)
+
+    def test_the_bars_stay_while_the_picture_is_moved(self):
+        """PhotoCraft's task bar hangs under the picture. Pushed up with the space bar it passes behind the bars, which
+        jumped over it again and again, up and down the picture (seen at 792, 649, 599 and 792 px within a second)."""
+        ws, now = self.canvas, [100.0]
+
+        def look(lower, at, centre):
+            """The task bar this far down its window, the picture moved so far; where the tools stand then."""
+            now[0] = at
+            self.pc["chrome"] = dict(self.pc["chrome"], holes=[(416.0, float(lower), 719.0, float(lower + 36))])
+            self.pc["view"] = {"zoom": 0.5, "center": [500.0, float(centre)]}
+            with patch.object(canvas_bar.time, "monotonic", lambda: now[0]):
+                ws.sync()
+            return ws.strips["operations"].point
+
+        home = look(20, 100, 0)  # far from the bars
+        path = 790, 770, 740, 700, 650, 690
+        self.assertEqual([look(lower, 101 + n / 20, 10 * n + 10) for n, lower in enumerate(path)], [home] * 6)
+        self.assertEqual(look(690, 101.5, 60), home)
+        up = look(690, 102.0, 60)  # it has come to rest there: now they make room for it
+        self.assertLess(up[1], home[1])
+        self.assertEqual(look(20, 103, 70), up)
+        self.assertEqual(look(20, 103.7, 70), home)
+        self.assertEqual(look(690, 104, 70), up)  # taken there by a new selection, not by a hand that moves the picture
 
     def test_without_the_canvas_the_usual_margins(self):
         self.pc.pop("chrome")
@@ -490,7 +514,7 @@ class OneBar(Rig):
                 self.assertEqual(strip.dw, canvas_strip.SIZES["operations"][0] + canvas_strip.WORDS)
                 self.assertIn("Selected: 4.6% of the picture", texts(strip))
                 x, y, w, h, _action, tip = next(hit for hit in strip.hits if hit[4] == "refine")
-                self.assertIn("refine the mask", tip)
+                self.assertIn("Click to correct the edge", tip)
                 with patch.object(self.ws, "panel") as panel:
                     strip._down(event(x + w // 2, y + h // 2))
                     strip._up(event(x + w // 2, y + h // 2))

@@ -23,6 +23,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 import test_outpaint as op  # noqa: E402  (its outpaint stand-ins, and through it the removal plan's job harness)
 from PIL import Image, ImageDraw  # noqa: E402
 from roodini_photocraft import generate_size, outpaint, sharpness  # noqa: E402
@@ -79,6 +80,7 @@ ARTIST_BOX = (1578, 1689, 940, 718)   # the artist's 940 x 718 marquee on a 4096
 EDIT_58 = "This area will be drawn at 58%. Select a smaller area for more detail."
 WHOLE_50 = "The whole picture will be drawn at 50%. A smaller area comes out sharper."
 ENLARGED = "A result drawn below 100% is enlarged to fit and looks soft at 100% zoom."
+SMALLER = " Select a smaller area for more detail."  # the cards' hint (howto, "card.soft") goes on so
 
 
 def snapshot(selection, document=PICTURE):
@@ -702,8 +704,9 @@ class ResultsCardTests(unittest.TestCase):
         self.assertLess(order.index(image), order.index(backing))   # over the picture...
         self.assertLess(order.index(backing), order.index(text))    # ...and under its figure
         self.assertEqual(thumbs[0].itemcget(backing, "fill"), "#152127")
-        self.assertEqual(ui.tip_of(thumbs[0]), "Method 1 · drawn at 58% of the picture's resolution")
-        self.assertEqual(ui.tip_of(thumbs[1]), "Method 2")
+        shows = "\nPuts it into your picture. The others stay hidden."
+        self.assertEqual(ui.tip_of(thumbs[0]), "Method 1 · drawn at 58% of the picture's resolution" + shows)
+        self.assertEqual(ui.tip_of(thumbs[1]), "Method 2" + shows)
         review.rate(4)
         self.assertEqual(review.book.items[1]["method"], "Method 1")
         self.fixture.pick(1)
@@ -798,7 +801,8 @@ class EditCardTests(CardRig):
         self.open("fill", "Make the shirt green.", AUTO_EDIT)
         line = self.amber()
         self.assertEqual(self.text(line), EDIT_58)
-        self.assertEqual(ui.tip_of(line, None), f"Qwen 58% · FIBO Preserve 25% · FIBO Replace 36%. {ENLARGED}")
+        self.assertEqual(ui.tip_of(line, None),
+                         f"Qwen 58% · FIBO Preserve 25% · FIBO Replace 36%. {ENLARGED}{SMALLER}")
         self.assertEqual(str(self.run_button("Run edit")["state"]), "normal")   # a warning, never an issue
         self.service.start.assert_not_called()
         self.pc["selection"] = [300, 300, 300, 200]   # Qwen draws this at its own pixels
@@ -881,7 +885,8 @@ class PaidEditCardTests(CardRig):
         self.sync()
         line = self.amber()
         self.assertEqual(self.text(line), EDIT_58)
-        self.assertEqual(ui.tip_of(line, None), f"FIBO Replace 36% · Qwen 58% · FIBO Preserve 25%. {ENLARGED}")
+        self.assertEqual(ui.tip_of(line, None),
+                         f"FIBO Replace 36% · Qwen 58% · FIBO Preserve 25%. {ENLARGED}{SMALLER}")
 
     def test_a_layer_that_may_go_to_a_paid_service_shows_no_figure(self):
         from roodini_photocraft import generate

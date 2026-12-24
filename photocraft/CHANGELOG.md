@@ -7,6 +7,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-24
+
+This release also brings the changes of 0.51.3, 0.52.0, 0.52.1 and 0.53.0, which were not published on their own.
+
+### 0.54.0
+
+- **Settings > Set up Roodini…** shows every part of the AI: get one, take one off, **Check everything**, repair the AI engine, or take the AI off this computer.
+- Select is new since 0.51.2. On Windows what the pointer rests on lights up in the picture, and one click selects it.
+- **Show me a removal**, on the same card, opens a sample picture and leads you through a removal, step by step.
+- **Remove** is ready about half a second after you have selected something. It took about three.
+- Removing a person near the edge of a picture, or in a large photo, no longer fails when Roodini's own engine makes two results.
+- Closing PhotoCraft and opening Roodini again at once no longer opens PhotoCraft without Roodini.
+- Roodini's bars can no longer stand still for good, and PhotoCraft with them once it was minimized or closed. That was rare, but only the Task Manager helped.
+- Results that are finished while you draw, or work in another picture, wait. They used to pull you out of it, and a stroke or lasso under way was lost. The card says that they wait, and **Add results** brings them in at once.
+- A picture you work in stays in front when you press **Keep** on the card of another one.
+- A pick no longer takes the place of something you have selected yourself in the meantime, and it waits for a lasso you are drawing.
+- Select finds people: a click on somebody in a crowd selects the person, not the backpack. A click on a wall or the ground no longer selects a square of it.
+- What a click has found lights up from then on. Where nothing lights up, the line under **Pick** says that a click looks closer.
+- A loop drawn round something counts as a box round it.
+- After one of PhotoCraft's menus, one click on the picture brings **Pick** back.
+- Looking through the results no longer uses up PhotoCraft's Undo steps.
+- **Change this one** selects only what you have generated, no longer the whole photo.
+- FIBO, picked by hand, puts something new in place when you ask for another object. An edit that changed nothing says so.
+- With an edit model you pick yourself, no thin line of the old color or shape stays around the object. Where the selection follows an object, the edit now reaches past it by about 2% of its width on each side, as with Automatic. A box you drew stays exact.
+- **+ More** with LaMa gives another picture, no longer the same one again.
+- A wide Expand no longer has a line across a plain wall, and after **Keep** one clean layer is left of it.
+- A changed word gets the room it needs, also when you do not write "the word".
+- When the connection to another computer breaks, Roodini opens it again by itself. Results that were finished are kept, and **Try again** asks it at once.
+- A computer that is off no longer holds up the others.
+- A computer you added can be taken off the list again. A mistyped address is refused.
+- If the settings file is ever damaged, Roodini uses the settings of your last start and says so.
+- One download for Windows, two steps: open it, then the folder in it, and double-click **Install Roodini for PhotoCraft**. A window says what your computer can do and how much there is to load, and asks one question. After **Set it up** Roodini gets everything: PhotoCraft if it is missing or too old, the AI engine and the models that suit your computer. It brings its own Python.
+- You can begin while it still loads. PhotoCraft opens after a few minutes with a sample picture, and a small card leads you through your first removal, which needs no AI. Later the card shows you how to take a person with a shadow out of the picture, and then asks for a photo of yours. **Show me** does a step for you, **Skip** leaves it out.
+- The setup goes on by itself, at the same place, after a lost connection or a network that wants you to sign in. After a restart or a power cut it goes on as soon as you open **PhotoCraft with Roodini**. **Pause** stops it. If you close PhotoCraft too early, a small window goes on with the rest.
+- The AI engine has to prove itself before the large models are loaded. When something is in the way, the card says what it is and has one button for it, such as a graphics driver that is too old. Until then small things are removed without the graphics card.
+- Radeon and Arc cards get ComfyUI's own builds for them. Roodini is new there: it tries yours early and tells you if it does not work.
+- A tool whose model is still on its way says how large it is and when it will be here. **Get it first** changes the order.
+- As soon as its model is here, each tool is tried once on a small test picture, while you do nothing in PhotoCraft. "Ready" is said only for what has worked.
+- With a ComfyUI of your own, another computer or a paid service, choose **Other ways** in the setup. Nothing that Roodini finds is used without asking you.
+- The uninstaller asks once whether the AI engine and its models should go too.
+- On Linux and macOS nothing that lies in the folder of a picture can run when you open the picture with Roodini. With KDE or Xfce, a Python file with a certain name could.
+- Manage models no longer replaces a file of your own that has the name of a model it downloads: it says so and leaves the file alone. Before it deletes a model file of your own, it says that it cannot get it back.
+- On Debian 12 the installer can unpack PhotoCraft.
+- On macOS and Linux `install.sh` brings its own Python after a question when the system's lacks a part Roodini needs, or has a Pillow that is too old for Remove, as on Ubuntu 24.04. The setup's card is there too, for a ComfyUI you install yourself.
+- On macOS and Linux the setup asks the disk your ComfyUI is on how much room there is, also when that is not the one with your own folder. It no longer offers a place for the AI engine that is made for Windows.
+- `install.sh` installs the version it belongs to, whatever folder you start it in.
+- On a Mac, two fingers on a trackpad scroll every card, the list of models and the setup.
+- On Linux without the Noto Sans font, the toolbar no longer cuts off "This computer" and how far the setup is.
+- The cards behind **Settings** have the new hints too: what each control does, why it is switched off, and **F1** for the guide.
+- The guide has new pictures, and the setup takes two steps in it.
+
+## [0.53.0] - 2026-12-23
+
+### 0.53.0
+
+- Select is new on Windows. What the pointer rests on lights up, and one click selects it. Drag a box around small things, or type what to select. Up to three picks wait while Roodini looks for one. While **Pick** is lit, PhotoCraft's own tool rests; Esc, **Pick** or any tool in PhotoCraft gives the picture back.
+- Shift adds, Alt takes away and both together keep the overlap, as in PhotoCraft's own tools.
+- "Make exact" turns a rough lasso or box into the exact object in it, also several at once. The wand on the Remove bar does the same.
+- "Paint" switches on PhotoCraft's Selection Brush, also with nothing selected yet, and "Edges…" opens its Select and Mask. Your own tool comes back afterwards.
+- A pick no longer waits for attached parts such as a leash. Roodini looks for them afterwards and offers "Add it".
+- Remove, Edit, Expand and Generate can be pressed while Roodini still looks for an object. The run starts by itself once it is selected.
+- After Keep and Discard the layer you worked on is chosen again, so PhotoCraft's Object Selection, Quick Selection and Magic Wand work on your photo. The results you kept on it count as part of it for the next job.
+- Roodini says when new text or a colour layer lies under a kept result, where it does not show, and what to do.
+- A hint is a small card now, often with a picture that shows how. F1 opens the guide at the right place. **Settings > Hints** has them with words only, or switches them off.
+- The guide opens from this computer, also without internet: from F1, from the "?" in Settings and from Help and shortcuts.
+- After a click on Roodini the keyboard goes back to PhotoCraft, so its shortcuts work at once (Windows).
+- Esc stops a job right after you have started it. As soon as the pointer is on the picture again, the keyboard is PhotoCraft's (Windows).
+- While PhotoCraft's Quick Mask is on, Roodini says so and offers "Leave Quick Mask".
+- "Bring back" stays when you select something or press Grow. Only the next run ends it.
+- On macOS and Linux Select keeps its card with the preview. "Select what is inside my selection" is more exact there, too.
+
+## [0.52.1] - 2026-12-23
+
+### 0.52.1
+
+- Roodini finds PhotoCraft where its installer puts it for one person ("Only for me", its own suggestion) and in a folder of your choice. Before, whoever accepted the suggestion was told that PhotoCraft was missing.
+- A model that needs a Hugging Face login downloads again after an update from a version that kept the key in the settings file. The download stopped with an error.
+
+## [0.52.0] - 2026-12-23
+
+### 0.52.0
+
+- Words and clicks no longer mix in Select. The words in the box are for Enter and the green Select; a click, a box and "Select what is inside my selection" do not use them. After a click that found nothing you can type what to select and press Enter; before, the failed click was sent again.
+- Subtract takes the whole object away. It left a faint rim, which a removal or an edit then worked on.
+- Select says when the AI engine or its own model is missing, and offers the download with its size. Before, the light said "ready" and a click failed.
+- "Make a selection" on the Remove bar opens Select, and Edit has the same button.
+- With more than one picture open, Select's arrow and the toolbars use the picture in front.
+- After a brush or a loose lasso, Remove finds the object's shadow and reflection much more often. This takes 2 to 4 seconds longer.
+- The Selection Brush, Select Inverse, Quick Mask and other steps that only change the selection no longer count as a change of the picture while a job runs.
+- The outline around selections comes back when PhotoCraft was closed while results were waiting. It stayed switched off for good. Where it is off for that or another reason, Roodini says so and offers "Show it".
+- A hint goes away when you click, stays away until the pointer has left, and no longer covers the bar or card it is about. A control that is switched off says what it is for and why it is off.
+- Discard after Expand can be undone: "Bring back" enlarges the canvas again and returns the results. It also opens a new picture from Generate again.
+- Discard after Expand brings the old canvas back also when you clicked a layer or selected something in between. Before, the larger, empty canvas stayed.
+- "+ More" keeps working after you have selected something else, and uses the first selection.
+- "Compare" and "Hold for original" work when other layers lie above the one you edit. They show the picture without those layers and say so.
+- Cancel during a large Expand on Roodini's own engine takes the canvas back to its old size.
+- The Remove bar says how many results will come.
+- The installers find every Python from 3.10 on, also 3.14 and later, one installed for all users and one from Python's install manager, and add Pillow by themselves. No more Command Prompt.
+- "How to install" on the setup card opens Roodini's own guide instead of the one of the older OpenFill.
+- "Check" in Settings > Computer turns the light green again when the engine answers.
+- RORem is listed as "people and objects", which it removes best.
+- The guide is new. It starts with how Roodini works, in four pictures, then setup, a first removal, a first edit and a first picture, and explains every tool with numbered screenshots. The model files for a ComfyUI of your own and the inner workings have pages of their own.
+
+## [0.51.3] - 2026-12-22
+
+### 0.51.3
+
+- Magnific's Nano Banana 3, Seedream 5.5 and Mystic 2.5 can deliver their pictures. Magnific keeps them at an address Roodini did not allow, so a run was paid for and ended with no picture.
+- Seedream 5.5 on Magnific squeezes a picture into a set shape when it changes the whole picture. Roodini stretches the result back, so it lines up with your picture. Before, it cut off the edges.
+- GPT Image is asked for an opaque result when it changes the whole picture, and in every edit on fal.ai. It could leave parts transparent, so the old picture showed through.
+- OpenRouter: FLUX 3.1 can edit inside a selection. Nano Banana 3 and FLUX 3 Klein are now switched on for Generate and Edit, unless you already chose your own list.
+- The newest models on fal.ai, Runware, OpenAI, OpenRouter and Magnific were checked with real requests. Most no longer say "Not checked live yet", and several prices are more exact.
+
 ## [0.51.2] - 2026-12-21
 
 ### 0.51.2

@@ -893,6 +893,7 @@ class PipTaskTests(WorkerFixture):
 
     def test_node_install_also_brings_opencv(self):
         with (
+            mock.patch.object(self.worker, "_load"),  # no test reaches the internet
             mock.patch.object(downloads, "install_custom_node"),
             mock.patch.object(downloads, "has_module", return_value=False),
             mock.patch.object(downloads, "install_pip_packages") as pip,

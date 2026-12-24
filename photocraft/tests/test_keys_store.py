@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import json
-import logging
 import os
 import subprocess
 import sys
@@ -448,13 +447,15 @@ class HuggingFaceMove(Folder):
         self.assertNotIn(HF, self.config.read_text("utf-8"))
 
     def test_the_supervisor_finds_it_in_the_store(self):
-        from roodini.supervisor import TaskWorker
+        from roodini.supervisor import Logger, TaskWorker
 
         with patch.object(ks, "default_backend", return_value=self.backend):
             ks._shared.clear()
             self.addCleanup(ks._shared.clear)
-            worker = TaskWorker(self.core, self.config, logging.getLogger("test-keys"))
+            log = self.core / "supervisor.log"  # its own Logger, which has no info(): 0.52.0 stopped here
+            worker = TaskWorker(self.core, self.config, Logger(log, "tasks"))
             self.assertEqual(worker._token(), HF)  # moved by the supervisor itself on its first read
+            self.assertNotIn(HF, log.read_text("utf-8"))
             self.assertNotIn(HF, self.config.read_text("utf-8-sig"))
             self.assertEqual(worker._token(), HF)
 

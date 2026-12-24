@@ -165,6 +165,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 </header>
 
 <div id="workspace">
+<div class="content" id="setup-area" style="padding-bottom:0" hidden></div>
 <main id="panel-sections" class="content">
   <section class="panel-section" data-panel="edit">
     <div class="section-head">
@@ -393,7 +394,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div class="small" data-legacy-generation>Steps: more is slower and finer. Strictness: how closely the prompt is followed. Margin: how far past the selection the fill may repaint, as a share of its size.</div>
       <label class="check" data-tip="gen.auto_feather"><input type="checkbox" id="s-auto_feather" checked><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span>Auto-feather selection</span></label>
       <div class="field" data-tip="gen.auto_feather_percent"><label class="label" for="s-auto_feather_percent">Feather area <output id="auto-feather-value" for="s-auto_feather_percent">10%</output></label><input id="s-auto_feather_percent" type="range" min="0" max="100" step="1" value="10" aria-describedby="auto-feather-help"></div>
-      <div class="small" id="auto-feather-help">Soften edges over roughly the outer 10% of the selected area. Larger selections get a wider feather. With a model picked by hand the selection does not grow. Automatic grows it first, so the soft edge lies outside the object.</div>
+      <div class="small" id="auto-feather-help">Soften edges over roughly the outer 10% of the selected area. Larger selections get a wider feather. A selection that follows an object is grown first, so the soft edge lies outside it. A box you drew stays as it is with a model you picked.</div>
       <div class="stack" id="fibo-edit-settings" style="gap:12px" hidden>
         <div class="divider"></div>
         <div class="field" data-tip="gen.fibo_edit_mode"><label class="label" for="s-fibo_edit_mode">FIBO editing</label><select id="s-fibo_edit_mode" aria-describedby="fibo-mode-help"><option value="preserve" data-tip="gen.fibo_edit_mode.preserve">Preserve structure</option><option value="replace" data-tip="gen.fibo_edit_mode.replace">Replace selected content</option></select></div>
@@ -673,7 +674,7 @@ function scopeRow(s){scopeView=s.layerScope||null;const shown=scopeShown();$("sc
   $("scope").title=scopeView.tip||"";$("scope").disabled=busy;
   $("scope-line").textContent=scopeView.line||"";$("scope-line").style.color=scopeView.warn?C.warn:C.dim;
   if(scopeView.blocked)$("go").disabled=true}
-function scopeParams(kind){if(!["fill","expand","generate"].includes(kind)||!scopeShown())return {};
+function scopeParams(kind){if(!["fill","expand","generate"].includes(kind)||!scopeView||pendingVariations)return {};
   if(scopeView.blocked)throw new Error(scopeView.blocked);return scopeView.params||{}}
 $("scope").onchange=async()=>{optionSaves++;
   try{await post("/api/options",{layerAndBelow:$("scope").value==="layer"});lastSeq=-1}catch(e){say(e.message,"bad")}
@@ -1221,7 +1222,7 @@ async function start(kind,body){
 $("go").onclick=()=>{if(mode==="select"){submitSelection("describe");return}if(busy||!$("model").value||$("model").value==="__manage")return;const prompt=$("prompt").value.trim(),model=$("model").value;
   if(model.startsWith("cloud:")&&variations!==1){say("Choose one variation for a manual cloud request.","bad");return}
   if(referenceBlocked()){openSection("references");return}
-  if(mode==="fill"||mode==="remove"){if(!sel){say(mode==="remove"?REMOVE_SELECTION:NO_SEL,"bad");return}
+  if(mode==="fill"||mode==="remove"){if(!sel&&!pendingVariations){say(mode==="remove"?REMOVE_SELECTION:NO_SEL,"bad");return}
     const b={prompt:mode==="remove"?"":prompt,negative:mode==="fill"?$("neg").value:"",variations,strength:remoteFibo?undefined:(mode==="fill"?+$("strength").value:1),seed:mode==="fill"?seedOf():-1,remove:mode==="remove",engineSource:backendSource};
     if(mode==="remove"){if(selectedScene==="auto"&&autoWaiting())return;
       b.removal=selectedScene==="auto"?advice.method:model;b.model="active";b.cast=$("remove-cast").checked;
@@ -1273,6 +1274,9 @@ function context(){let[t,k,i]=baseContext();if(note){if(note.base!==t)note=null;
   // The neutral icons looked like a checkbox beside the name: only status icons are drawn, and without one the text starts at the edge.
   const plain=i==="selection"||i==="image";$("ctx-icon").innerHTML=plain?"":svg(i,C[k],14);$("ctx-icon").hidden=plain;$("ctx-text").textContent=t;$("context").style.color=C[k]}
 
+// A download's words (catalog.row_status): "Downloading 43%", "Waiting", or "Waiting at 43%: no connection".
+function share(st){const at=/(\d+)%/.exec(st||"");return at?+at[1]:null}
+function waitsFor(st){return /^Waiting.*?: (.+)/.exec(st||"")?.[1]||""}
 // LaMa and MAT give the same result for the same input; the first one installed is Remove's default (full resolution).
 const PROMPT_FREE=["lama-big","mat-places512"];
 function usable(){
@@ -1317,19 +1321,34 @@ function fillSelect(){const s=$("model");let opts;
   if(waiting&&!h3Default){const pending=new Option("Choose a method…","");pending.disabled=true;s.prepend(pending)}
   s.value=waiting?(h3Default?H3_IMAGE_ID:""):want||"";drawReferences()}
 
-function setupCard(s){const c=$("setup");let html="";const dl=models.find(r=>(r.statusText||"").startsWith("Downloading"))||models.find(r=>r.statusText==="Waiting");
-  if(($("model").value||"").startsWith("cloud:")||mode==="select"||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL))html="";
+// The setup of the AI on this computer (Service.setup_progress): the question, how far it is, or what is in its way, and the one button that helps.
+function setupBlock(u){
+  const tint={strong:"color:var(--text);font-weight:600",amber:"color:"+C.warn};
+  const lines=u.lines.map(([text,tone])=>`<div class="small" style="white-space:pre-line;${tint[tone]||""}">${esc(text)}</div>`).join("");
+  const at=u.percent===null?"":`<div class="bar"><i style="width:${u.percent}%"></i></div>`;
+  const press=u.button?`<button class="btn ${u.button[0]==="pause"?"":"accent "}flex" id="setup-do">${esc(u.button[1])}</button>`:"";
+  const own=u.asks?`<button class="btn flex" id="setup-folder" data-tip="setup.folder">Choose folder</button>`:"";
+  const guide=u.guide?`<button class="btn flex" id="setup-help" data-tip="setup.help">How to install</button>`:"";
+  return `<div class="head">${svg(u.amber?"warn":"download",u.amber?C.warn:C.accent)}<span class="t">${esc(u.title)}</span>${u.percent===null?"":`<span class="r">${u.percent}%</span>`}</div>${lines}${at}<div style="display:flex;flex-wrap:wrap;gap:8px">${press}${own}${guide}</div>`;
+}
+function setupCard(s){const c=$("setup");let html="";const loads=word=>models.find(r=>(r.statusText||"").startsWith(word)),dl=loads("Downloading")||loads("Waiting");
+  if(!($("model").value||"").startsWith("cloud:")&&!(mode==="remove"&&$("model").value===TEXTURE_REMOVAL)&&s.setup)html=setupBlock(s.setup);
+  else if(($("model").value||"").startsWith("cloud:")||mode==="select"||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL))html="";
   else if(!s.comfyReady&&s.remoteFibo&&s.computer&&s.computer.state==="not answering")html=`<div class="head">${svg("warn",C.warn)}<span class="t">${esc(s.computer.name)} is not answering</span></div><div class="small">${esc(s.computer.sentence)}</div>`;
   else if(!s.comfyReady&&s.remoteFibo)html=`<div class="head">${svg("warn",C.warn)}<span class="t">${esc(s.backendName)} is unavailable</span></div><div class="small">${esc(s.comfyProblem||"Start ComfyUI on the selected computer, then press Check.")}</div>`;
   else if(!s.comfyReady)html=`<div class="head">${svg("warn",C.warn)}<span class="t">AI engine not found</span></div><div class="small">Roodini runs on ComfyUI. Choose its folder (the one with main.py), or install it.</div><div style="display:flex;gap:8px"><button class="btn accent flex" id="setup-folder" data-tip="setup.folder">Choose folder</button><button class="btn flex" id="setup-help" data-tip="setup.help">How to install</button></div>`;
-  else if(dl){const pct=dl.statusText.startsWith("Downloading")?parseInt(dl.statusText.split(" ").pop()):0;html=`<div class="head">${svg("download",C.accent)}<span class="t">Downloading ${esc(short(dl.name))}</span><span class="r">${pct}%</span></div><div class="bar"><i style="width:${pct}%"></i></div><div class="small">You can keep working.</div>`}
+  else if(dl){const pct=share(dl.statusText)||0;html=`<div class="head">${svg("download",C.accent)}<span class="t">Downloading ${esc(short(dl.name))}</span><span class="r">${pct}%</span></div><div class="bar"><i style="width:${pct}%"></i></div><div class="small">${waitsFor(dl.statusText)?esc(dl.statusText)+".":"You can keep working."}</div>`}
   else if(models.length&&!models.some(r=>r.installed&&r.runnable&&(mode==="generate"?canGenerate(r):(r.capabilities||[]).includes("fill")))){
     // In Generate the card is about models that can start from a description. Its words come from generate.py,
     // with the model list, so the card never waits for the tips.
     const [title,text]=mode==="generate"?(generateNone||TIPS.generateNone||["No model for Generate",""]):["No models installed","Install at least one model to start. LaMa and DreamShaper 8 (2.2 GB) cover every tool."];
     html=`<div class="head">${svg("warn",C.warn)}<span class="t">${esc(title)}</span></div><div class="small">${esc(text)}</div><div style="display:flex"><button class="btn accent flex" id="setup-models" data-tip="setup.models">Open model manager</button></div>`}
   if(c.dataset.html!==html){c.dataset.html=html;c.innerHTML=html;c.hidden=!html;applyTips(c);
-    if($("setup-folder"))$("setup-folder").onclick=()=>{openSection("engine");$("s-comfy_dir").focus()};if($("setup-help"))$("setup-help").onclick=()=>window.open("https://github.com/beckettharriman/openfill/blob/main/docs/install.md#openfill-for-photocraft");if($("setup-models"))$("setup-models").onclick=()=>openSection("models")}}
+    // The setup comes first on the page: without it nothing else there works. The other cards stand where the results do.
+    const above=!!html&&!!s.setup,area=$("setup-area"),comes=above&&area.hidden;area.hidden=!above;$(above?"setup-area":"result-area").prepend(c);
+    if(comes)c.scrollIntoView({block:"nearest"});  // what is added above the visible part of a page stays out of sight
+    if($("setup-do"))$("setup-do").onclick=async()=>{try{await post("/api/comfy/setup",{action:s.setup.button[0],part:s.setup.part})}catch(e){say(e.message,"bad")}};
+    if($("setup-folder"))$("setup-folder").onclick=()=>{openSection("engine");$("s-comfy_dir").focus()};if($("setup-help"))$("setup-help").onclick=()=>window.open("__INSTALL_GUIDE__");if($("setup-models"))$("setup-models").onclick=()=>openSection("models")}}
 
 function fmt(s){s=Math.round(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function showVariations(job) {
@@ -1524,7 +1543,7 @@ async function tick(){
   const ready=($('model').value||'').startsWith('cloud:')||comfy||(mode==="remove"&&$("model").value===TEXTURE_REMOVAL);
   // The tool's computer in the same words as the toolbars; Local repair no longer makes it "Ready".
   const cmp=s.computer,cloudPick=($('model').value||'').startsWith('cloud:');
-  const st=cloudPick?["Cloud service","ok"]:cmp?[`${cmp.name} · ${cmp.words}`,cmp.state==="ready"?"ok":(cmp.state==="connecting"||cmp.state==="starting")?"dim":"warn"]:mode==="select"?["Select","dim"]:ready?["Ready","ok"]:["Not set up","warn"];$("status").textContent=st[0];$("status").title=cmp&&!cloudPick?cmp.sentence:"";$("dot").style.background=C[st[1]];
+  const st=cloudPick?["Cloud service","ok"]:cmp?[`${cmp.name} · ${cmp.words}`,cmp.tone==="ready"?"ok":(cmp.tone==="connecting"||cmp.tone==="starting")?"dim":"warn"]:mode==="select"?["Select","dim"]:ready?["Ready","ok"]:["Not set up","warn"];$("status").textContent=st[0];$("status").title=cmp&&!cloudPick?cmp.sentence:"";$("dot").style.background=C[st[1]];
   context();if(mode==="expand"){presets();expSize()}setupCard(s);
   const j=s.job, running=j.state==="running";busy=s.busy||running;
   $("cancel").disabled=!!j.committing||!!j.ready;$("cancel").textContent=j.committing?"Adding result...":"Cancel";
@@ -1661,7 +1680,7 @@ async function loadModels(){
   const avail=models.filter(r=>!r.installed&&r.runnable).sort((a,b)=>a.name.localeCompare(b.name));
   const row=(r)=>{const st=r.statusText||"";let right="",extra="";const busyRow=/^(Downloading|Waiting)/.test(st);
     if(r.installed){if((r.missing_models||[]).length)right=`<button class="btn" data-get="${r.id}" data-tip="models.download">Download</button>`;else if(/^(Removing|Installing|Working)/.test(st))right=`<span class="pct">${esc(st)}</span>`;else if(r.runnable&&!r.remote)right=`<button class="icon-btn" data-remove="${r.id}" data-tip="models.uninstall" aria-label="Uninstall ${esc(r.name)}">${svg("trash","currentColor")}</button>`}
-    else if(busyRow){const pct=st.startsWith("Downloading")?st.split(" ").pop():"Waiting";right=`<span class="pct">${pct}</span><button class="icon-btn" data-stop="${r.id}" data-tip="models.stop" aria-label="Stop downloading">${svg("close","currentColor")}</button>`;if(st.startsWith("Downloading"))extra=`<div class="bar"><i style="width:${parseInt(pct)||0}%"></i></div>`}
+    else if(busyRow){const pct=share(st),why=waitsFor(st);right=`<span class="pct">${st.startsWith("Downloading")?(pct||0)+"%":"Waiting"}</span><button class="icon-btn" data-stop="${r.id}" data-tip="models.stop" aria-label="Stop downloading">${svg("close","currentColor")}</button>`;if(pct!==null)extra=`<div class="bar"><i style="width:${pct}%"></i></div>`;if(why)extra+=`<div class="small">${esc(st)}.</div>`}
     else right=`<button class="btn" data-get="${r.id}" data-tip="models.download">${r.partial?"Resume":"Download"}</button>`;
     if(r.installed&&r.runnable)extra+=visibilityControls(r);
     const det=r.installed&&!r.runnable?[r.neededBy||"Needed by other models",r.size].join(" · "):detail(r)+((r.missing_models||[]).length?" · Needs one more download":"");
@@ -1673,14 +1692,14 @@ async function loadModels(){
   $("inst-box").hidden=!inst.length;$("available").innerHTML=avail.map(row).join("");$("avail-box").hidden=!avail.length;applyTips($("sec-models"));
   document.querySelectorAll("[data-get]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/download",{id:b.dataset.get})));
   document.querySelectorAll("[data-stop]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/stop",{id:b.dataset.stop})));
-  document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>{const r=models.find(x=>x.id===b.dataset.remove);if(confirm(`Uninstall ${short(r.name)}? Its files (${r.size}) are deleted. Files other models use are kept.`))act(()=>post("/api/models/remove",{id:r.id}))})}
+  document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>{const r=models.find(x=>x.id===b.dataset.remove);if(confirm(`Uninstall ${short(r.name)}? Its files (${r.size}) are deleted. Files other models use are kept.${r.origin==="local"?" This is your own file: Roodini cannot get it back.":""}`))act(()=>post("/api/models/remove",{id:r.id}))})}
 // The Hugging Face key: the page only ever learns "saved" or "not saved" and at most its last four characters.
 function tokenState(s){if(!s)return;$("token-state").textContent=s.can_save===false?s.problem:s.saved?(s.hint?"Saved · ends "+s.hint:"Saved"):"Not saved";$("forget-token").disabled=!s.saved;$("save-token").disabled=$("token").disabled=s.can_save===false}
 $("save-token").onclick=async()=>{const value=$("token").value;$("token").value="";try{tokenState(await post("/api/models/token",{token:value}));mnote("Hugging Face key saved.","ok")}catch(e){mnote(e.message,"bad")}};
 $("forget-token").onclick=async()=>{if(!confirm("Forget the saved Hugging Face key?"))return;try{tokenState(await post("/api/models/token",{forget:true}));mnote("Hugging Face key forgotten.","ok")}catch(e){mnote(e.message,"bad")}};
 get("/api/models/token").then(tokenState).catch(()=>{});
 
-function syncAutoFeather(){const amount=+$("s-auto_feather_percent").value;$("auto-feather-value").textContent=amount+"%";$("s-auto_feather_percent").disabled=!$("s-auto_feather").checked;$("auto-feather-help").textContent=`Soften edges over roughly the outer ${amount}% of the selected area. Larger selections get a wider feather. With a model picked by hand the selection does not grow. Automatic grows it first, so the soft edge lies outside the object.`}
+function syncAutoFeather(){const amount=+$("s-auto_feather_percent").value;$("auto-feather-value").textContent=amount+"%";$("s-auto_feather_percent").disabled=!$("s-auto_feather").checked;$("auto-feather-help").textContent=`Soften edges over roughly the outer ${amount}% of the selected area. Larger selections get a wider feather. A selection that follows an object is grown first, so the soft edge lies outside it. A box you drew stays as it is with a model you picked.`}
 $("s-auto_feather").onchange=syncAutoFeather;$("s-auto_feather_percent").oninput=syncAutoFeather;
 function syncFiboOptions(){const full=$("s-fibo_context_mode").value==="full",amount=+$("s-fibo_context_percent").value;$("fibo-mode-help").textContent=$("s-fibo_edit_mode").value==="preserve"?"Starts from the original pixels and limits regeneration to the selection, retaining more of the existing structure. Some details may still change.":"Rebuild the selected content using its surroundings. Original details inside may be replaced.";$("s-fibo_context_percent").disabled=full;$("fibo-context-value").textContent=amount+"%";$("fibo-context-help").textContent=full?"Use the full image as context. Small selections may lose fine detail at the model's working resolution.":`Include a margin on each side equal to ${amount}% of the selection's larger dimension. The editable area stays the same.`;$("s-fibo_boundary_strength").disabled=!$("s-fibo_boundary_match").checked;$("fibo-boundary-value").textContent=$("s-fibo_boundary_strength").value+"%"}
 $("s-fibo_edit_mode").onchange=syncFiboOptions;$("s-fibo_context_mode").onchange=syncFiboOptions;$("s-fibo_context_percent").oninput=syncFiboOptions;$("s-fibo_boundary_match").onchange=syncFiboOptions;$("s-fibo_boundary_strength").oninput=syncFiboOptions;

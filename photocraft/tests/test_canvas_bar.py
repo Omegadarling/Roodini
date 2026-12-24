@@ -253,8 +253,8 @@ class CanvasTests(unittest.TestCase):
             return event(x + w // 2, y + h // 2)
 
         self.assertEqual(bar.state.selection, "Selected: 0.9% of the picture")
-        self.assertIn("opacity", bar._tip(words()))
-        self.assertIn("300 × 180 px", bar._tip(words()))
+        self.assertIn("Soft edges count in part", bar._tip(words()))
+        self.assertIn("300 × 180 pixels", bar._tip(words()))
         self.pc["documentKey"] = "another"
         self.canvas.sync()
         self.assertEqual(bar.state.selection, "Selected: up to 1.8% of the picture")

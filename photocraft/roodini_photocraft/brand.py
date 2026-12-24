@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from typing import Any
 
 NAME = "Roodini"
@@ -60,6 +61,19 @@ SCRATCH_TAB = re.compile(_OWN + r" (?:export|mask|(?:layer|mask)(?: \d+| \d+-\d+
 def helper_file(stem: str) -> str:
     """The base name of a helper picture Roodini opens: "Roodini mask"."""
     return f"{NAME} {stem}"
+
+
+# Roodini's own guide to installing, which every "How to install" opens (docs/install.md in the public repository).
+INSTALL_GUIDE = "https://github.com/Omegadarling/Roodini/blob/main/docs/install.md"
+
+
+def install_guide(amd: bool = False, platform: str = sys.platform) -> str:
+    """The address of the guide's section on getting the AI engine on this system, with an AMD graphics card or not."""
+    if platform == "win32":
+        section = "amd-on-windows" if amd else "what-download-comfyui-does-windows"
+    else:
+        section = "amd-on-linux" if amd and platform != "darwin" else "set-up-comfyui-yourself-linux-macos"
+    return f"{INSTALL_GUIDE}#{section}"
 
 
 # The companion's page and its launcher: the key travels in this header (the old one is still accepted).

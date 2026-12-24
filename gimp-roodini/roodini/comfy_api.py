@@ -13,9 +13,11 @@ import time
 import uuid
 from collections.abc import Callable
 from http.client import IncompleteRead, RemoteDisconnected
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import urlopen as open_as_set
 
 from . import engine_files
 from .websocket import OP_BINARY, OP_TEXT, WebSocket, WebSocketError, ws_url
@@ -27,6 +29,7 @@ ProgressCallback = Callable[[float, str], None]
 # about 2 s of SYN retries, so the health check first probes the port with this short timeout.
 LOOPBACK_PROBE_TIMEOUT = 0.5
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+_straight: Any = None  # made at its first use: it reads Windows' certificates, which takes longer than the rest of this file
 # A /history poll while a job runs gets this long. One that gets no answer counts as "no entry yet" until the
 # server has been unreachable for ComfyClient.HISTORY_GRACE_S, so a short limit only makes a silence show sooner.
 POLL_TIMEOUT_S = 5.0
@@ -44,6 +47,17 @@ _WATCHERS: dict[str, object] = {}
 _VERSIONS: dict[str, str] = {}  # base URL -> the ComfyUI version /system_stats reported
 _CANCELLED: dict[str, list[str]] = {}  # base URL -> the prompts this process cancelled there, newest last
 _REGISTRY_LOCK = threading.Lock()
+
+
+def urlopen(request: Request | str, timeout: float | None = 60.0) -> Any:
+    """urllib's ``urlopen``, but straight to an engine on this computer: with a fixed proxy in Windows' settings urllib
+    sends even 127.0.0.1 there. Other computers are reached as the settings say."""
+    global _straight
+    if urlsplit(request if isinstance(request, str) else request.full_url).hostname not in _LOOPBACK_HOSTS:
+        return open_as_set(request, timeout=timeout)
+    if _straight is None:
+        _straight = build_opener(ProxyHandler({}))
+    return _straight.open(request, timeout=timeout)
 
 
 def watch(base_url: str, watcher: object | None) -> None:
@@ -309,6 +323,18 @@ class ComfyClient:
             self.last_failure = "refused"  # nothing listens there (Windows reports a refusal only after ~2 s)
             _seen(self.base_url, False, "refused", started)
             return False
+
+    def runs_from(self, timeout: float = 3.0) -> str | None:
+        """The main.py the ComfyUI that answers was started with, as its command line names it ("" when it does not say),
+        None when none answers."""
+        if not self._loopback_port_open():
+            return None
+        try:
+            system = self._json("GET", "/system_stats", timeout=timeout).get("system")
+        except (ComfyApiError, AttributeError):
+            return None
+        argv = system.get("argv") if isinstance(system, dict) else None
+        return str(argv[0]) if isinstance(argv, list) and argv else ""
 
     def system_stats(self) -> dict:
         """GET /system_stats (versions, devices, VRAM)."""

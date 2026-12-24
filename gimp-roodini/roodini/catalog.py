@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from .backend import ModelSpec
-from .downloads import safe_relative_path, validate_node_spec
+from .config import ENGINE_FOLDER
+from .downloads import WAITS_FOR, safe_relative_path, validate_node_spec
 
 TIERS = ("fast", "quality", "edit", "removal", "select")
 # "select": the model ComfyUI's WeVisOne-VL Detect node loads for the PhotoCraft companion's Select tool. Such an
@@ -168,6 +169,7 @@ class NodeSpec:
     folder: str
     commit: str
     license: str = ""
+    files_sha256: str = ""  # one sum over its contents (comfy_setup.contents_sha256), "" while nobody has pinned it
 
     @property
     def bundled(self) -> bool:
@@ -908,10 +910,15 @@ def human_size(num: float | None) -> str:
     return f"{value:.1f} TB"
 
 
+def _portable(root: Path) -> bool:
+    """The Windows portable's kind of folder, also while it is still empty: then its models can be queued with it."""
+    return (root.name == ENGINE_FOLDER and not (root / "main.py").is_file()) or (root / "python_embeded").is_dir()
+
+
 def default_models_root(comfy_dir: str | Path) -> Path:
     """``<ComfyUI>/models`` for the portable layout or a plain checkout."""
     root = Path(comfy_dir)
-    if (root / "ComfyUI" / "models").is_dir():
+    if _portable(root) or (root / "ComfyUI" / "models").is_dir():
         return root / "ComfyUI" / "models"
     return root / "models"
 
@@ -919,7 +926,7 @@ def default_models_root(comfy_dir: str | Path) -> Path:
 def default_custom_nodes_dir(comfy_dir: str | Path) -> Path:
     """``<ComfyUI>/custom_nodes`` for the portable layout or a plain checkout."""
     root = Path(comfy_dir)
-    if (root / "ComfyUI" / "custom_nodes").is_dir():
+    if _portable(root) or (root / "ComfyUI" / "custom_nodes").is_dir():
         return root / "ComfyUI" / "custom_nodes"
     return root / "custom_nodes"
 
@@ -1061,6 +1068,10 @@ def row_status(row: dict[str, Any], current: dict[str, Any] | None = None, pendi
         if kind == "download":
             total = current.get("total") or 0
             pct = 100.0 * (current.get("done") or 0) / total if total else 0.0
+            why = (current.get("waiting") or {}).get("why")
+            if why:  # it begins with "Waiting": whoever shows a list knows by this word that the row can be stopped
+                words = WAITS_FOR.get(why, "")
+                return f"Waiting at {pct:.0f}%" + (f": {words[0].lower()}{words[1:]}" if words else "")
             return f"Downloading {pct:.0f}%"
         if kind == "install_nodes":
             return "Installing extra parts"
@@ -1144,6 +1155,13 @@ def row_details(row: dict[str, Any]) -> str:
     if not row.get("runnable", True):
         parts.append("helper file for another model")
     return "  ·  ".join(parts)
+
+
+def after_removal(row: dict[str, Any]) -> str:
+    """What the question before a model is deleted says about getting it back: a file of the person's own has no address."""
+    if row.get("origin") == "local":
+        return "This is your own file: Roodini cannot get it back."
+    return "You can download it again later."
 
 
 def _months_since(iso_date: str, now: float | None = None) -> float | None:

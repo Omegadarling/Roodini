@@ -11,11 +11,14 @@ From the repository root:
 
 ```sh
 python -m unittest discover -t . -s tests -v
+python -m unittest discover -s photocraft/tests -v
 uv tool run ruff@0.14.0 check .
 uv tool run ruff@0.14.0 format --check .
 ```
 
-The unit tests use only the standard library; nothing has to be installed.
+The tests of the shared core and the GIMP plug-in, in `tests/`, use only the
+standard library. The much larger part for PhotoCraft, in `photocraft/tests/`,
+needs [Pillow](https://pypi.org/project/pillow/) and a Python with Tk.
 Ruff runs through [uv](https://docs.astral.sh/uv/) (`uv tool run` fetches a
 pinned ruff into uv's cache, so no virtual environment or pip install is
 needed). The configuration lives in `pyproject.toml`; each ignored rule has a
@@ -198,7 +201,7 @@ list of the touched areas, and where the evidence is. Wrap the body at about
 
 ## Pull requests
 
-- Keep the unit tests, `ruff check` and `ruff format --check` green.
+- Keep the unit tests green, and `ruff check` and `ruff format --check` for the files you touch.
 - Add or update unit tests for every behaviour you change or fix.
 - For changes that affect what happens inside GIMP, include evidence from a
   batch run (see above) or describe how you tested it by hand.

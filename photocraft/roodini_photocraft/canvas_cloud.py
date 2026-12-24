@@ -8,7 +8,7 @@ import threading
 import tkinter as tk
 
 from . import canvas_widgets as cw
-from . import ui
+from . import howto, ui
 from .canvas_model_list import ModelList, model_label
 from .canvas_strip import PAID as PAID  # the colour of the line before a run that may be paid, also on the toolbars
 from .cloud_images import SENDS_PICTURES
@@ -23,15 +23,20 @@ SELECTION_ONLY = ("This model changes only a selection. Choose Only the selectio
                   "picture.")
 REFERENCES_OFF = "Allow sending the image and mask in Cloud services to send your references to this model."
 UNCHECKED = "Not checked live yet: "
+LOADING = "Loading…"
 
 
 def manual(model):
     return isinstance(model, str) and model.startswith("cloud:")
 
 
+def _in_words(names, last="and"):
+    """Edit; Generate and Edit; Generate, Edit and Remove."""
+    return f" {last} ".join(filter(None, (", ".join(names[:-1]), *names[-1:])))
+
+
 def _names(ids):
-    names = [PROVIDERS[i][0] for i in ids]
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+    return _in_words([PROVIDERS[i][0] for i in ids], "or")
 
 
 def _allowed(bar, images):
@@ -188,13 +193,17 @@ def whole_edit(bar, pc, *, prompt=""):
 
 def reference_limit(bar, model=None, mode_task=None, *, consent=True):
     """How many reference pictures a cloud model takes for the tool in use (0 for a local model: its row says).
-    ``consent``: 0 while sending pictures is off."""
+    ``consent``: 0 while sending pictures is off. While results wait it is for + More, which works on the selection
+    they were made with."""
     facts = describe(bar, model)
     if facts is None:
         return 0
     if mode_task is None:
+        from .canvas_submit import as_made
+
         mode_task = task(bar)
-        if mode_task == "edit" and (wants_whole(bar, bar.watcher.snapshot()) or "edit" not in facts["tasks"]):
+        if mode_task == "edit" and (wants_whole(bar, as_made(bar.service, bar.watcher.snapshot()))
+                                    or "edit" not in facts["tasks"]):
             mode_task = "instruct"
     if not consent:
         return 1 if facts.get("takes_references") else 0
@@ -292,7 +301,9 @@ def manage(card, body, local, pick, hint):
             refresh_page = _catalog(card, page, provider, pick, hint)
 
     selector = pick(strip, "", [(v, k) for k, v in providers.items()], choose, expand=True, fill="x")
-    cw.button(strip, "Cloud services", lambda: card.ws.panel("cloud"), tone="flat", side="right")
+    ui.tip(selector, howto.hint("models.source"))
+    ui.tip(cw.button(strip, "Cloud services", lambda: card.ws.panel("cloud"), tone="flat", side="right"),
+           howto.hint("cloud.open"))
     model = bar._cloud_picks.get(task(bar))
     choose(model.split(":", 2)[1] if manual(model) else "local")
 
@@ -333,7 +344,7 @@ def _catalog(card, body, provider, pick, hint):
     buttons = cw.frame(body, pady=(0, 7))
     search = cw.frame(body, pady=(0, 6))
     cw.label(search, "Find", color=cw.DIM)
-    cw.entry(search, query, placeholder="Model name", expand=True, fill="x")
+    ui.tip(cw.entry(search, query, placeholder="Model name", expand=True, fill="x"), howto.hint("models.find"))
     info = hint(body, "")
     hint(body, NOTE, cw.MINT)
     cw.line(body)
@@ -358,16 +369,17 @@ def _catalog(card, body, provider, pick, hint):
         modes = row["modes"]
         tasks = [t for t in TOOLS if t in row["tasks"]]
         if row["added"]:
-            cw.button(line, "Remove", lambda: save(row, []), side="right", tone="flat")
+            ui.tip(cw.button(line, "Remove", lambda: save(row, []), side="right", tone="flat"),
+                   howto.hint("cloud.model.remove"))
         elif row["available"]:
-            button = cw.button(line, "Add", lambda: save(row, [tool] if tool else tasks), side="right", tone="active")
-            destination = TOOLS.get(tool, "all supported tools")
-            ui.tip(button, "Add to " + destination + ". This does not enable cloud services.")
+            wanted = [tool] if tool else tasks
+            button = cw.button(line, "Add", lambda: save(row, wanted), side="right", tone="active")
+            ui.tip(button, howto.hint("cloud.model.add", tools=_in_words([TOOLS[t] for t in wanted])))
         title = model_label(line, name, bar.fonts.bold, bold=True, expand=True)
         facts = [row["id"].split(":", 2)[-1], row.get("price") or ""]
         if row.get("unconfirmed"):
             facts.append(UNCHECKED + row["unconfirmed"])
-        ui.tip(title, "\n".join([name] + [f for f in facts if f]))
+        ui.tip(title, howto.hint("cloud.model.details", detail="\n".join([name] + [f for f in facts if f])))
         if not row["available"]:
             hint(listing, "No longer listed. Remove it or try refreshing.")
         elif not row["added"]:
@@ -380,7 +392,7 @@ def _catalog(card, body, provider, pick, hint):
                 def toggle(key=t, flag=enabled):
                     save(row, [k for k in tasks if (flag.get() if k == key else k in modes)])
 
-                cw.check(checks, TOOLS[t], enabled, toggle, padx=1)
+                ui.tip(cw.check(checks, TOOLS[t], enabled, toggle, padx=1), howto.hint("cloud.model.tool"))
         cw.line(listing)
 
     def draw(*, reset=False):
@@ -414,7 +426,8 @@ def _catalog(card, body, provider, pick, hint):
     def finish(ok):
         if not body.winfo_exists():
             return
-        reload_button.configure(state="normal", text="Refresh")
+        reload_button.configure(text="Refresh")
+        cw.enable(reload_button, True)
         if ok:
             refresh()
             bar._fill_models()
@@ -430,18 +443,22 @@ def _catalog(card, body, provider, pick, hint):
             else:
                 bar.call_soon(finish, True)
 
-        reload_button.configure(state="disabled", text="Loading…")
+        reload_button.configure(text=LOADING)
+        cw.enable(reload_button, False, LOADING)
         threading.Thread(target=fetch, name="roodini-cloud-catalog", daemon=True).start()
 
     tabs = {v: cw.button(buttons, "", lambda value=v: change(value, tool), fill="x", expand=True)
             for v in (False, True)}
+    for view, tab in tabs.items():
+        ui.tip(tab, howto.hint("cloud.added" if view else "cloud.catalog"))
     picker = pick(search, "", [("All tools", "")] + [(v, k) for k, v in TOOLS.items()],
                   lambda selected: change(added, selected), side="right")
+    ui.tip(picker, howto.hint("models.tool"))
     if provider in data["refreshable"]:
         reload_button = cw.button(footer, "Refresh", discover, tone="flat")
-        ui.tip(reload_button, "Fetch the public list of image models. No image or API key is sent.")
+        ui.tip(reload_button, howto.hint("cloud.refresh"))
     inventory.navigation(footer)
     cw.button(footer, "Done", card.close, tone="go", icon="check", side="right", fill="x", expand=True)
-    query.trace_add("write", lambda *_: change(added, tool))
+    ui.follow(body, query, lambda *_: change(added, tool))
     draw()
     return refresh

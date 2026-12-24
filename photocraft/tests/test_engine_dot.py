@@ -19,7 +19,8 @@ finally:
 class EngineDotTests(unittest.TestCase):
     def paint(self, state, words):
         strip = Mock(hover=None)
-        display = SimpleNamespace(status=words, source="Studio", engine_state=state, engine_tip="Studio tip.")
+        display = SimpleNamespace(status=words, source="Studio", engine_state=state, engine_tip="Studio tip.",
+                                  setup_line="")
         with patch.object(canvas_strip.ui, "dot") as dot, patch.object(canvas_strip.ui, "rrect") as ring, \
                 patch.object(canvas_strip.ui, "icon"), \
                 patch.object(canvas_strip.ui, "ellipsize", side_effect=lambda text, *_: text):

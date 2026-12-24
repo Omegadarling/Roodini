@@ -58,6 +58,7 @@ from roodini_photocraft import canvas_select as select  # noqa: E402
 from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 from roodini_photocraft.control import ControlError  # noqa: E402
 from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 from roodini_photocraft.removal_advice import AUTO, TEXTURE_REMOVAL  # noqa: E402
 from roodini_photocraft.selection import STALE  # noqa: E402
 from roodini_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
@@ -225,7 +226,7 @@ class EditReferences(CanvasFixture):
         """Run's text, and whether it shares the row of the counts and Advanced settings."""
         run = self.run_button()
         settings = next(b for b in widgets(self.ws.main.body, tk.Button)
-                        if getattr(b, "tip_text", "") == "Advanced settings")
+                        if getattr(b, "tip_text", "") == hint("card.settings"))
         return run.cget("text").strip(), str(run.pack_info()["in"]) == str(settings.master)
 
     def test_on_a_narrow_card_run_has_a_line_of_its_own_while_it_says_so(self):
@@ -501,7 +502,9 @@ class PickInTheCard(drafts.TkCase):
         self.assertEqual((self.panel.hint["text"], self.panel.hint["fg"]), (MISSED, ui.WARN))
         self.assertEqual(self.panel.target, target)  # the dot stays where it was, in orange
         self.assertEqual(self.dot(), ui.WARN)
-        self.assertEqual((self.panel.apply["text"], str(self.panel.apply["state"])), ("Select object", "normal"))
+        # The same dot would only miss again (0.52): the button waits for the next click, and says why.
+        self.assertEqual((self.panel.apply["text"], str(self.panel.apply["state"])), ("Select object", "disabled"))
+        self.assertEqual(self.panel.apply.why, MISSED)
         self.ws.panel.assert_not_called()
         self.card.close.assert_not_called()
         self.panel.press(SimpleNamespace(x=120, y=60))
@@ -648,7 +651,7 @@ class MoreAfterAutomaticRemoval(drafts.TkCase):
         review = self.review()
         self.assertEqual(review.more["text"], "+ More ▾")
         self.assertEqual(str(review.more["state"]), "normal")
-        self.assertEqual(ui.tip_of(review.more), "Add one result with a method you choose.")
+        self.assertEqual(ui.tip_of(review.more), hint("results.method"))
         with patch.object(canvas_dropdown, "more_methods") as methods:
             review.act("more")
         methods.assert_called_once_with(self.ws, review.more)
@@ -659,7 +662,8 @@ class MoreAfterAutomaticRemoval(drafts.TkCase):
         review = self.review()
         self.assertEqual(str(review.more["state"]), "disabled")
         self.assertEqual(review.more.why, canvas_dropdown.NO_OTHER_METHOD)
-        self.assertEqual(ui.tip_of(review.more), canvas_dropdown.NO_OTHER_METHOD)
+        self.assertEqual((ui.tip_of(review.more), ui.tip_of(review.more).reason),
+                         (hint("results.method"), canvas_dropdown.NO_OTHER_METHOD))
 
     def test_the_menu_adds_one_repair_with_the_method_picked(self):
         button = tk.Button(self.root)
@@ -671,8 +675,8 @@ class MoreAfterAutomaticRemoval(drafts.TkCase):
         self.assertEqual(entries(menu_widget), [
             ("command", "Add one result with", "disabled"), ("command", "FLUX 3 · medium and large objects", "normal"),
             ("command", "Ideogram 4.6 · railings, grass and lines", "normal"), ("separator", "", ""),
-            ("command", "Patch without AI · plain backgrounds, instant  (again)", "normal"),
-            ("command", "RORem · small objects  (again)", "normal")])
+            ("command", "Patch without AI · plain backgrounds, fast  (again)", "normal"),
+            ("command", "RORem · people and objects  (again)", "normal")])
         menu_widget.invoke(1)
         self.ws.add_repair.assert_called_once_with(FLUX3_KLEIN_ID)
         self.bar._model_ids["Ideogram 4.6"] = "another"  # a refresh of the method list in between

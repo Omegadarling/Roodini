@@ -16,8 +16,10 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 if __package__:
+    from . import key_ring  # noqa: F401  (no test asks for real keys)
     from . import test_canvas_bar as canvas
 else:
+    import key_ring  # noqa: F401
     import test_canvas_bar as canvas
 
 tk = canvas.tk
@@ -226,9 +228,9 @@ class SelectionBadgeHandle(Fixture):
         x, y, w, h = next(hit[:4] for hit in bar.hits if hit[4] == "refine")
         handle, size = event(15, 30), event(x + w // 2, y + h // 2)
         self.assertIsNone(bar._hit(handle)[0])  # a press here drags; a click does nothing
-        self.assertNotIn("Click to refine", bar._tip(handle))
+        self.assertNotIn("Click to correct", bar._tip(handle))
         self.assertEqual(bar._hit(size)[0], "refine")
-        self.assertIn("Click to refine the mask.", bar._tip(size))
+        self.assertIn("Click to correct the edge.", bar._tip(size))
         bar._down(handle)
         bar._drag(event(15, 30, 20, 9))
         bar._up(event(15, 30, 20, 9))

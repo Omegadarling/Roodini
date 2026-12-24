@@ -9,14 +9,15 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from . import canvas_say, outcome, ui
+from . import canvas_say, canvas_start, outcome, quick_mask, ui
 from . import canvas_widgets as cw
 from .bridge import helper_tab
+from .howto import hint
 from .local_removal import _dilate
 from .scale import px
-from .selection import STALE, active, key_for
+from .selection import PICK_STALE, PICTURE_CHANGED, STALE, active, key_for
 from .selection_advice import picture_key
-from .tips import CONTROLS, NO_PICTURE
+from .tips import NO_PICTURE
 
 VIEWS = ("Overlay", "Matte", "Split")
 ui.ICONS.setdefault("canvas-point", [("path", "M3 3L21 11L13 13L11 21Z")])
@@ -28,19 +29,18 @@ FINDING_WAIT = "Wait until the object is found."
 # The selection a mask tool showed went away in PhotoCraft (Deselect), with nothing changed in the card.
 GONE = "Nothing is selected any more. Select something in PhotoCraft, or pick an object in this preview."
 PICK_OBJECT = "Pick an object"
+# What a pick made in the Refine card says when the picture or its selection changed meanwhile: its dot or box is as
+# good as before, so the card's button takes it again.
+PICK_AGAIN = (STALE, PICK_STALE, PICTURE_CHANGED)
 NO_SELECTION_YET = "Make a selection first. Click an object in the preview to select it."
 MASK_TOOLS = ("paint", "erase", "add", "subtract", "mask", "overlay")
-# A rough marquee or lasso made in PhotoCraft becomes the exact object inside it: a box pick on its bounds (_inside).
+# A rough marquee or lasso made in PhotoCraft becomes the exact object in it, as Make exact does (_inside, exact.py).
 INSIDE = "Select what is inside my selection"
-INSIDE_TIP = ("Turn a rough marquee or lasso into the exact object inside it. Roodini looks for the object within "
-              "the selection's edges and replaces the selection with it.")
 NO_ROUGH = "Draw a rough selection around the object in PhotoCraft first, with the marquee or the lasso."
 # PhotoCraft's own Selection Brush, which shows the selection in colour on the picture (_brush).
 BRUSH = "Brush on the picture"
 PREVIEW = (282, 172)  # the Refine card's preview, design pixels
-BRUSH_TIP = "Refine the selection on the picture with PhotoCraft's Selection Brush. Paint to add to it."
 BRUSH_ON = "PhotoCraft's Selection Brush is on. Paint on the picture to add to the selection."
-BRUSH_FIRST = "Select something first, then refine it with the brush."
 # The Refine card's hint while the picture itself takes the dot or the box too (canvas_pick).
 ON_PICTURE = {"click": "Click the object on the picture or in this preview.",
               "box": "Drag a box around the object on the picture or in this preview."}
@@ -85,8 +85,8 @@ def _request(bar, action, key, target=None, operation=None):
         raise ValueError(STALE)
     if operation == "subtract" and not pc.get("selection"):
         raise ValueError("Make a selection before subtracting from it.")
-    query = view.query.get().strip()
-    if len(query) > 500 or (action == "describe" and not query):
+    query = view.query.get().strip() if action == "describe" else ""
+    if action == "describe" and not 1 <= len(query) <= 500:
         raise ValueError("Describe the object in 1–500 characters or use the point or box tool.")
     params = {"key": key, "action": action, "operation": operation, "query": query, "whole": view.whole.get()}
     if action in ("box", "click"):
@@ -118,6 +118,8 @@ def _submit(card, action, key, target=None, operation=None):
         if panel and not panel.can_leave():
             return
         bar.service.start("select", params)
+        if action == "describe":
+            ws._searched = params["query"], bar.service.state.snapshot().get("serial")
         if panel is not None and panel.card is card and action in ("click", "box"):
             panel.begin_pick()  # the card stays, and says under its preview what went wrong
         else:
@@ -127,6 +129,30 @@ def _submit(card, action, key, target=None, operation=None):
     ws._selecting = params
     card.selection_request = params
     _run(card, lambda: bar.service.selection_preview(key), ready)
+
+
+def _found(ws, words):
+    """Whether ``words`` are those of the last search by words, and that search found something: they stay in the box,
+    selected as soon as the keyboard comes there, so that typing replaces them. After a miss they are left to edit."""
+    text, serial = getattr(ws, "_searched", ("", None))
+    st = ws.bar.service.state.snapshot()
+    if st.get("serial") == serial and st.get("state") not in ("running", "done"):
+        ws._searched = "", None
+        return False
+    return bool(text) and words == text
+
+
+def _say(line, lacks, item, on=True):
+    """Show what the last pick or search left to say (``item``, canvas_say.told, or None) on ``line``, beside the
+    card's own line about Select's engine and model (``lacks``, canvas_start.select_offer). Where a pick failed for
+    want of one of them, that line alone says so from then on, with the button that gets it. True once nothing is
+    missing any more (it came, or Select runs on another computer since): the same pick can go again."""
+    item = item or {}
+    stands = lacks(told=item.get("text") == outcome.SELECT_NO_MODEL, on=on)
+    if stands and stands in item.get("actions", ()):
+        item["lacked"] = True
+    line.show(item if item and not item.get("lacked") else None)
+    return bool(item.get("lacked")) and not stands
 
 
 def _open(card, tool):
@@ -139,45 +165,34 @@ def _open(card, tool):
         ws.panel("refine")
 
 
-def inside_box(pc):
-    """The selection's bounds (x, y, width, height in PhotoCraft) as the box a pick takes: fractions of the picture,
-    cut to it. None without a selection, or for one with nothing of the picture inside."""
-    try:
-        x, y, w, h = (float(v) for v in pc.get("selection") or ())
-        width, height = (float((pc.get("document") or {})[k]) for k in ("width", "height"))
-    except (KeyError, TypeError, ValueError):
-        return None
-    if width <= 0 or height <= 0:
-        return None
-    box = (max(0.0, x / width), max(0.0, y / height), min(1.0, (x + w) / width), min(1.0, (y + h) / height))
-    return box if box[2] > box[0] and box[3] > box[1] else None
-
-
 def _inside(card):
-    """Select what is inside my selection: the object within the selection's bounds replaces the selection."""
-    pc = card.bar.watcher.snapshot()
-    box = inside_box(pc)
-    if box is None:
-        card.ws.notice(NO_ROUGH)
-        return
-    _submit(card, "box", pc.get("documentKey"), box, operation="replace")
+    """Select what is inside my selection: the exact object in it replaces it, as Make exact does on the slim bar and on
+    the Remove bar. It runs in line with the picks, and this card's line says what became of it."""
+    card.ws.invoke("exact", None, None)
 
 
-def _brush(card):
-    """PhotoCraft's Selection Brush, adding to the selection, as the Remove bar's brush button switches it on. The
-    Refine card goes first (it asks to keep a draft), so the picture takes PhotoCraft's brush, not Roodini's arrow."""
-    ws, pc = card.ws, card.bar.watcher.snapshot()
-    key = pc.get("documentKey")
-    if not pc.get("selection") or not key:
-        ws.notice(BRUSH_FIRST if key else NO_PICTURE)
+def _brush(card, action="add"):
+    """PhotoCraft's Selection Brush, as the Remove bar's brush and eraser switch it on: adding, also while nothing is
+    selected yet, or taking away ("subtract"). The Refine card goes first (it asks to keep a draft), so the picture
+    takes PhotoCraft's brush, not Roodini's arrow."""
+    ws, key = card.ws, card.bar.watcher.snapshot().get("documentKey")
+    if not key:
+        ws.notice(NO_PICTURE)
         return
     if getattr(ws, "_refiner", None) is not None:
         if not ws._refiner.can_leave():
             return
         ws.panel(None)
-    ws._editor("add", key)
-    good = getattr(ws, "_good_news", None)
-    (good if callable(good) else ws.notice)(BRUSH_ON)
+    ws.invoke(action, None, None)
+    if not _slim(ws):  # the slim bar's line says what to do with it
+        good = getattr(ws, "_good_news", None)
+        (good if callable(good) else ws.notice)(BRUSH_ON)
+
+
+def _slim(ws):
+    """Whether Select shows as the slim bar of the new Select (Workspace.slim); stand-ins of the workspace lack it."""
+    slim = getattr(ws, "slim", None)
+    return callable(slim) and slim() is True
 
 
 def _highlight(btn, selected):
@@ -185,7 +200,12 @@ def _highlight(btn, selected):
 
 
 def build(card):
+    """Select's card, with its preview, wherever the slim bar of the new Select cannot show (canvas_select_bar)."""
+    from . import canvas_select_bar
+
     bar, ws = card.bar, card.ws
+    if _slim(ws):
+        return canvas_select_bar.build(card)
     view = bar.select_view_panel
     small = ws.width < px(800)
     area = cw.frame(card.body, padx=10, pady=13)
@@ -195,11 +215,11 @@ def build(card):
     entry = cw.entry(row, view.query, width=23 if small else 30, expand=True, fill="x",
                      placeholder=("What to select? For example: the red cup", "What to select? For example: a cup",
                                   "For example: the red cup"))
-    cw.prompt_tip(entry, "Describe the object to select. Press Enter to run.")
-    for mode, icon, tip in (("click", "canvas-point", "Pick an object in the preview"),
-                            ("box", "selection", "Draw a box in the preview")):
+    cw.prompt_tip(entry, hint("select.words"))
+    cw.select_on_click(entry, lambda: _found(ws, view.query.get().strip()))
+    for mode, icon, about in (("click", "canvas-point", "select.point"), ("box", "selection", "select.box")):
         btn = cw.button(row, "", lambda mode=mode: _open(card, mode), icon=icon)
-        ui.tip(btn, tip)
+        ui.tip(btn, hint(about))
 
     if small:
         row = cw.frame(area, pady=(6, 0))
@@ -210,59 +230,71 @@ def build(card):
             refresh()
 
         choices[op] = cw.button(row, op.title(), pick, expand=True, fill="x", padx=1)
-        ui.tip(choices[op], CONTROLS["select." + op])
+        about = hint("select." + op)
+        ui.tip(choices[op], about.but(about.split(" Quicker:")[0]))  # the preview knows no Shift and no Alt
     cw.line(area).configure(width=px(270 if small else 630))
     row = cw.frame(area)
     whole = cw.check(row, "Include attached parts", view.whole.var)
-    ui.tip(whole, "Include connected parts of the object. Subtract only trims the selected object.")
+    ui.tip(whole, hint("select.whole"))
     overlay = cw.button(row, "Overlay", lambda: _open(card, "overlay"), icon="canvas-eye", fill="x", expand=True)
+    ui.tip(overlay, hint("select.overlay"))
     if small:
         row = cw.frame(area, pady=(6, 0))
-    cw.button(row, "Refine mask", lambda: _open(card, "mask"), icon="canvas-brush", fill="x", expand=True)
+    ui.tip(cw.button(row, "Refine mask", lambda: _open(card, "mask"), icon="canvas-brush", fill="x", expand=True),
+           hint("select.refine"))
 
     def select(_event=None):
-        panel = getattr(ws, "_refiner", None)
-        if panel and panel.tool in ("box", "click") and panel.target:
+        """Enter and Select. With words, always a search of the whole picture for them, whatever dot or box the Refine
+        card holds. Without, the dot or box made there, or the arrow to make one with (also after a miss)."""
+        panel, words = getattr(ws, "_refiner", None), view.query.get().strip()
+        if panel and not words and panel.tool in ("box", "click") and panel.fresh:
             panel.submit()
         elif panel and not panel.can_leave():
             return "break"
-        elif not view.query.get().strip():
+        elif not words:
             _open(card, "click")
         else:
+            if panel:
+                panel.forget()
             _submit(card, "describe", state["key"])
         return "break"
 
     go = cw.button(row, "Select", select, tone="go", icon="selection", fill="x", expand=True)
-    ui.tip(go, "Select what you described. With nothing typed, click the object in a preview instead.")
+    ui.tip(go, hint("select.go"))
     # A rough selection made in PhotoCraft: the exact object inside it, or PhotoCraft's brush to refine it. One row;
     # on a small card the brush shows its icon alone (its words are in the tip).
     row = cw.frame(area, pady=(6, 0))
     inside = cw.button(row, INSIDE, lambda: _inside(card), icon="selection", fill="x", expand=True)
-    ui.tip(inside, INSIDE_TIP)
+    ui.tip(inside, hint("select.exact"))
     brush = cw.button(row, "" if small else BRUSH, lambda: _brush(card), icon="canvas-brush")
-    ui.tip(brush, (BRUSH + ". " + BRUSH_TIP) if small else BRUSH_TIP)
+    ui.tip(brush, hint("select.brush"))
     entry.bind("<Return>", select)
     entry.bind("<KP_Enter>", select)
     state = {"key": "", "op": ""}
-    # What the last Select said (canvas_say): a miss with Draw a box, or closing words worth keeping.
-    said = canvas_say.Line(area, ws, local={"again": select, "box": lambda: _open(card, "box")},
+    lacks = canvas_start.select_offer(card, area, small=small, pady=(8, 0))
+    # What the last Select said (canvas_say): a miss with Draw a box, or closing words worth keeping; and how the
+    # search for what is inside the selection goes, which is a pick and so has no card with a Cancel of its own.
+    said = canvas_say.Line(area, ws, local={"again": lambda: canvas_select_bar.try_again(ws) or select(),
+                                            "box": lambda: _open(card, "box"),
+                                            canvas_select_bar.CANCEL: lambda: ws.escape()},
                            pack={"fill": "x", "pady": (8, 0)})
 
     def refresh():
-        said.show(canvas_say.here(ws))
+        if _say(said, lacks, canvas_say.here(ws)):
+            ws.told = None  # over, also where the toolbars cannot tell later on
+        _found(ws, "")  # notes a search that missed, before another job's outcome takes its place
         pc = bar.watcher.snapshot()
         state["key"] = pc.get("documentKey")
         if state["op"] != view.operation:
             state["op"] = view.operation
             for op, button in choices.items():
                 _highlight(button, view.operation == op)
-        why = cw.blocked(bar.service, pc) or (
+        why = cw.blocked(bar.service, pc) or quick_mask.reason(pc) or (
             "Wait for the current selection to finish." if getattr(ws, "_selecting", None) else "")
-        for button in (go, overlay):
+        for button in (go, overlay, brush):
             cw.enable(button, not why, why, ws.notice)
-        rough = bool(pc.get("selection"))
-        cw.enable(inside, not why and rough, why or NO_ROUGH, ws.notice)
-        cw.enable(brush, not why and rough, why or BRUSH_FIRST, ws.notice)
+        why = why or ("" if pc.get("selection") else NO_ROUGH)
+        cw.enable(inside, not why, why, ws.notice)
 
     def cleanup():
         # A layout change rebuilds the fields in the same card. Its preview
@@ -390,7 +422,7 @@ def _slider(parent, name, limit, step, panel):
         track.focus_set()
         move((e.x - px(10)) * limit / max(1, track.winfo_width() - 2 * px(10)))
 
-    var.trace_add("write", paint)
+    ui.follow(row, var, paint)
     track.bind("<Configure>", paint)
     track.bind("<Button-1>", drag)
     track.bind("<B1-Motion>", drag)
@@ -442,9 +474,10 @@ class _Refiner:
         self.picture = self.bounds = self.checked = self.waiting = None
         self.outdated = self.following = False
         # ``picking``: the select job of a pick made here runs (begin_pick); the card waits for it, and ``note`` keeps
-        # its error under the preview until the next click. ``leaving``: the pick worked and the card closes.
+        # its error under the preview until the next click, ``told`` the same with its buttons (canvas_say) where some
+        # help. ``leaving``: the pick worked and the card closes.
         self.picking = self.leaving = False
-        self.note = ""
+        self.note, self.told = "", None
         # ``on_canvas``: the picture itself takes the dot or the box too (canvas_pick.PicturePicker sets it).
         self.on_canvas = False
         self.strokes = []
@@ -453,6 +486,8 @@ class _Refiner:
         row = cw.frame(area, pady=(0, 7))
         self.views = {name: cw.button(row, name, lambda m=name: self.view(m), fill="x", expand=True, padx=1)
                       for name in VIEWS}
+        for name, btn in self.views.items():
+            ui.tip(btn, hint("refine." + name.lower()))
         self.preview = tk.Canvas(area, width=px(PREVIEW[0]), height=px(PREVIEW[1]), bg="#0c151a", bd=0,
                                  highlightthickness=0, cursor="crosshair")
         self.preview.pack()
@@ -466,23 +501,43 @@ class _Refiner:
         self.adjust = cw.frame(area)
         row = cw.frame(self.adjust, pady=(0, 4))
         self.tools = {}
-        for tool, icon, tip in (("paint", "canvas-brush", "Brush into the selection"),
-                                ("erase", "canvas-erase", "Erase from the selection")):
-            btn = cw.button(row, "", lambda t=tool: self.choose(t), icon=icon, padx=1)
-            self.tools[tool] = btn
-            ui.tip(btn, tip)
+        for tool, icon in (("paint", "canvas-brush"), ("erase", "canvas-erase")):
+            self.tools[tool] = cw.button(row, "", lambda t=tool: self.choose(t), icon=icon, padx=1)
         for name, tool in (("+ Point", "add"), ("− Point", "subtract")):
             self.tools[tool] = cw.button(row, name, lambda t=tool: self.choose(t), fill="x", expand=True, padx=1)
-        ui.tip(cw.button(row, "", self.undo, icon="canvas-undo", padx=1), "Undo the last correction")
+        for tool, btn in self.tools.items():
+            ui.tip(btn, hint("refine." + tool))
+        ui.tip(cw.button(row, "", self.undo, icon="canvas-undo", padx=1), hint("refine.undo"))
         self.grow = _slider(self.adjust, "Grow", 32, 1, self)
         self.feather = _slider(self.adjust, "Feather", 16, 0.5, self)
+        for row, name in zip(self.adjust.winfo_children()[-2:], ("grow", "feather"), strict=True):
+            ui.tip(row, hint("refine." + name))
         self.footer = cw.frame(area, pady=(6, 0))
-        cw.button(self.footer, "Reset", self.reset, expand=True, fill="x")
+        ui.tip(cw.button(self.footer, "Reset", self.reset, expand=True, fill="x"), hint("refine.reset"))
         self.apply = cw.button(self.footer, "Apply mask", self.submit, tone="go", fill="x", expand=True)
+        from .howto import Hint
+
+        # The green button does something else as long as it is called something else (_controls).
+        about, first = hint("refine.apply"), {
+            "Select object": Hint("Selects what you clicked or boxed in the preview. One Undo in PhotoCraft takes it "
+                                  "back.", "Select the object", topic="select"),
+            PICK_OBJECT: Hint("Then click the object in the preview.", "Pick an object", topic="select"),
+            "Refresh": Hint("Reads the picture again. Your corrections stay.", "Refresh", topic="select-edges")}
+        ui.tip(self.apply, lambda _event: first.get(self.apply.cget("text"), about))
+        self.lacks = canvas_start.select_offer(card, area, small=True, before=self.footer)
+        self.said = canvas_say.Line(area, self.ws, local={"again": self.again, "box": lambda: self.choose("box")},
+                                    pack={"fill": "x", "before": self.footer}, wrap=px(PREVIEW[0] - 54),
+                                    on_close=self.forget)
 
     @property
     def dirty(self):
         return bool(self.strokes or self.grow.get() or self.feather.get())
+
+    @property
+    def fresh(self):
+        """Whether the dot or box made here can be looked for as it is: not one that found nothing, which would only
+        miss again until the next click or box."""
+        return bool(self.target) and (not self.note or self.note in PICK_AGAIN)
 
     def can_leave(self, *, discard=False):
         """Keep this draft until Apply, Reset or explicit dismissal."""
@@ -645,7 +700,7 @@ class _Refiner:
         if self.picking or self.saving or self.source is None:
             return
         self.target = self.origin = None
-        self.note = text
+        self.note, self.told = text, None
         self.draw()
 
     def _pick_ended(self):
@@ -662,7 +717,26 @@ class _Refiner:
             return
         if st.get("kind") == "select" and st.get("state") == "error":
             self.note = st.get("message") or "The operation failed."
+            actions, detail = st.get("actions") or (), st.get("detail") or ""
+            # The technical text of a plain miss says the same again.
+            self.told = canvas_say.told(self.note, level="warn", actions=actions,
+                                        detail="" if self.note in detail else detail) if actions else None
         self.draw()
+
+    def forget(self):
+        """The dot or box made here, and what its pick said, go: the words of the Select card are searched for, or the
+        line was closed."""
+        if self.picking or self.saving or self.source is None:
+            return
+        self.target = self.origin = None
+        self.note = ""
+        self.draw()
+
+    def again(self):
+        """Try again: the same dot or box once more, after a failure that was not about the object."""
+        self.note = ""
+        self.draw()
+        self.submit()
 
     def _gone(self, pc):
         """Whether a mask tool lost its selection: the picture is in front, PhotoCraft has no selection now."""
@@ -675,6 +749,12 @@ class _Refiner:
         self.apply.configure(text="Refresh")
         cw.enable(self.apply, not self.loading, "Wait for the preview to load.", self.ws.notice)
         self.hint.configure(text="")
+        self.said.show(None)
+
+    def _lines(self):
+        """The lines under the preview: what a failed pick said with its buttons, and what Select lacks here (``_say``,
+        with its answer)."""
+        return _say(self.said, self.lacks, self.told if self.note else None, on=self.tool in ("click", "box"))
 
     def refresh(self):
         if self.leaving:
@@ -682,6 +762,9 @@ class _Refiner:
         if self.picking:
             self._pick_ended()
             return
+        if self._lines():
+            self.note = ""  # what the pick lacked is there now: the same dot or box can go again
+            self.draw()
         if self.loading or self.saving or self.picture is None:
             return
         pc = self.bar.watcher.snapshot()
@@ -767,11 +850,12 @@ class _Refiner:
         pc = self.bar.watcher.snapshot()
         # Deselect with nothing changed here: the preview offers a pick instead of a Refresh that cannot read a mask.
         gone = self.outdated and not self.dirty and self._gone(pc)
+        self._lines()
         if self.saving:
             text = "Applying mask…"
         elif self.picking:
             text = FINDING
-        elif self.note:
+        elif self.note and self.told is None:
             text = self.note
         elif gone:
             text = GONE
@@ -790,9 +874,9 @@ class _Refiner:
             why = wait or text
         else:
             label = "Select object" if picking else "Apply mask"
-            enabled = not self.saving and not self.loading and (self.target if picking else self.dirty)
+            enabled = not self.saving and not self.loading and (self.fresh if picking else self.dirty)
             first = {"click": "Click the object in the preview first.", "box": "Drag a box around the object first."}
-            why = wait or first.get(self.tool, "Change the mask in the preview first.")
+            why = wait or self.note or first.get(self.tool, "Change the mask in the preview first.")
         if self.hint.cget("text") != text:
             self.hint.configure(text=text)
         colour = ui.WARN if self.note and text == self.note else cw.DIM

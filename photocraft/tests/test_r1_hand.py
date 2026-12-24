@@ -362,10 +362,15 @@ class CancelledNoticeTests(Fixture):
         self.assertEqual(self.toast(), "Cancelled. Your earlier results are still here.")
 
     def test_cancel_after_the_canvas_grew_does_not_claim_nothing_changed(self):
+        # The service takes a stopped Expand back; what it could not take back is its own sentence (0.52.0).
+        left = ("The canvas of Lake.pcraft has already changed. "
+                "To go back, use Undo in PhotoCraft until the old canvas returns.")
         self.run_job("expand")
         self.pc["document"] = {**self.pc["document"], "width": 2256}
+        self.service.state.snapshot.return_value.update(message=f"Cancelled. {left}", left=left)
         self.end()
-        self.assertEqual(self.toast(), "Cancelled. The canvas had already grown.")
+        self.assertEqual(self.ws.told_here()["text"], f"Cancelled. {left}")  # on the tool's line, until it is closed
+        self.assertIsNone(self.toast())
 
     def test_finished_failed_and_unseen_jobs_say_no_such_thing(self):
         self.run_job()

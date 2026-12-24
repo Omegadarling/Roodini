@@ -8,8 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 if __package__:
+    from . import key_ring  # noqa: F401  (no test asks for real keys)
     from . import test_canvas_bar as canvas
 else:
+    import key_ring  # noqa: F401
     import test_canvas_bar as canvas
 
 from roodini_photocraft import canvas_widgets, cloud_catalog, cloud_models, cloud_settings

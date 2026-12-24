@@ -25,6 +25,7 @@ from . import canvas_cloud, ui
 from . import canvas_widgets as cw
 from . import generate as gen
 from .edit_plan import AUTO_EDIT
+from .howto import hint
 from .scale import px
 
 AUTOMATIC_OWN = "Automatic uses its own settings. Pick a model to use these."
@@ -32,10 +33,7 @@ AUTOMATIC_NOT = "Automatic does not use {}."
 NOT_USED = "This model does not use {}."
 # The settings that every run of a tool uses, on its card, so a forgotten seed is seen (round 4 #30).
 SET_PREFIX = "Set for every run: "
-SET_TIP = ("These settings go with every run of this tool until you reset them. With a fixed seed the same prompt "
-           "gives the same picture each time.")
 RESET = "Reset"
-RESET_TIP = "Use a random seed again, and clear Avoid and Change amount."
 AVOID_SHOWN = 32  # characters of the Avoid text the line shows
 PROBE = 0.5       # a strength the job keeps only where Change amount works
 
@@ -184,9 +182,9 @@ def row(parent, ws, mode, bar):
     frame = cw.frame(parent, pady=(4, 0))
     words = cw.label(frame, "", color=cw.WARN, small=True)
     words.configure(justify="left")
-    ui.tip(words, SET_TIP)
+    ui.tip(words, hint("run.chosen"))
     reset = cw.button(frame, RESET, lambda: clear(ws, mode), tone="flat", side="right")
-    ui.tip(reset, RESET_TIP)
+    ui.tip(reset, hint("run.reset"))
     frame.pack_forget()
 
     def refresh():

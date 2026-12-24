@@ -49,9 +49,10 @@ class SelectionTests(unittest.TestCase):
             doc.update(revision=5, history=[*doc["history"], "Brush Tool"])
             bridge._read.return_value = Image.new("RGBA", (40, 30), "blue")
             self.assertNotEqual(selection.capture(key_for(0, doc))["image"], initial["image"])
-            bridge._snapshot.return_value = (bridge._read.return_value, Image.new("L", (40, 30), 127))
-            self.assertTrue(selection.capture(key_for(0, doc), show_mask=True)["maskShown"])
-            bridge._snapshot.assert_called_once()
+            with patch.object(selection, "_selected", return_value=Image.new("L", (40, 30), 127)) as mask:
+                self.assertTrue(selection.capture(key_for(0, doc), show_mask=True)["maskShown"])
+            mask.assert_called_once()
+            bridge._snapshot.assert_not_called()  # the picture is known: only its selection is read
 
     def test_grow_remembers_the_exact_radius_after_one_successful_document_edit(self):
         doc = dict(name="Mask", revision=1, width=1600, height=1200, activeLayer=1, hasSelection=True)
@@ -169,7 +170,7 @@ class SelectionTests(unittest.TestCase):
                 selector.run(Mock(), request, Mock(), lambda: False, Mock())
                 self.assertEqual(selector.model.mask.call_args.kwargs["box"], box)
                 self.assertEqual(bridge._open.call_args.args[0].getchannel("A").tobytes(), mask.tobytes())
-                bridge.client.run.assert_called_with(
+                bridge.client.run.assert_any_call(
                     "select.loadSelection", channel="transparency", document=1, layer=90, operation=operation
                 )
                 bridge._close.assert_called_once_with(1)

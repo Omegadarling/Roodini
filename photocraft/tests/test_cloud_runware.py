@@ -28,8 +28,9 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests"), str(ROOT.parent / "gimp-roodini")]
 
+import key_ring  # noqa: E402, F401  (no test asks for real keys)
 from roodini_photocraft import (  # noqa: E402
     cloud_catalog,
     cloud_http,
@@ -744,7 +745,10 @@ class Models(Base):
                     self.assertEqual((sent["outputType"], sent["outputFormat"], sent["includeCost"]),
                                      ("base64Data", "PNG", True))
                     fields, inputs = expected(shape, task, n)
-                    extra = EXTRA.get(model, {})
+                    extra = dict(EXTRA.get(model, {}))
+                    if model.startswith("openai:") and task == I:
+                        # "auto" may leave it transparent. Inside a selection, opaque left a black strip.
+                        extra["settings"] = {"background": "opaque"}
                     self.assertEqual(set(sent), COMMON | fields | set(extra))
                     for name, value in extra.items():
                         self.assertEqual(sent[name], value)
@@ -1018,10 +1022,14 @@ class Catalog(unittest.TestCase):
                                            "you allow sending them.")
         self.assertEqual(cloud_http.HOSTS["runware"], "api.runware.ai")
         self.assertEqual(cloud_http.TIMEOUTS["runware"], 300)  # the newest models draw for longer
-        # Only the requests checked live carry no "unconfirmed" note (2026-12-20).
+        # Only the requests checked live carry no "unconfirmed" note (2026-12-20 and 2026-12-22).
         sure = {m.model for m in cloud_runware.catalog() if not m.unconfirmed}
         self.assertEqual(sure, {"runware:101@1", "runware:102@1", "bfl:flux@erase", "bfl:flux@3.1-image",
-                                "bfl:flux@3-image-klein", "runware:300@1", "bfl:flux@outpainting"})
+                                "bfl:flux@3-image-klein", "runware:300@1", "bfl:flux@outpainting",
+                                "google:gemini-nano-banana@3", "alibaba:qwen-image@3.0-pro", "bytedance:seedream@5.5",
+                                "ideogram:4.6@0", "ideogram:4.6@precise-edit", "klingai:kling-image@4.0",
+                                "klingai:kling-image@o3", "krea:krea@3", "meta:muse@image-2", "minimax:h3@image",
+                                "sourceful:riverflow-2.5@pro", "xai:grok-imagine@image-2.0"})
 
     def test_routing_offers_runware_where_its_models_fit(self):
         for task in ("generate", "edit", "remove", "outpaint", "instruct"):

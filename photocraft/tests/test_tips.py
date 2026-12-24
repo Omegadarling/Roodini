@@ -1,4 +1,4 @@
-"""Every control, model and removal method has a tooltip, and both panels show them."""
+"""Every control of the browser page, every model and every removal method has a tooltip, and somebody reads each."""
 
 import gc
 import re
@@ -189,6 +189,15 @@ class BrowserViewTests(unittest.TestCase):
         keys = set(re.findall(r'data-tip="([^"$]+)"', self.html))
         self.assertGreater(len(keys), 50)
         self.assertEqual(keys - set(tips.CONTROLS), set())
+
+    def test_every_tip_is_read_by_somebody(self):
+        """By the page, or by the panels that are built and never shown. The toolbars and cards have howto.HINTS."""
+        readers = [p.read_text("utf-8") for p in PAGE.parents[1].glob("*.py") if p.name != "tips.py"]
+        code = "".join([self.html, *(text for text in readers if "import CONTROLS" in text or "tips.CONTROLS" in text)])
+        for key in tips.CONTROLS:
+            if not key.startswith("go."):  # of the mode the page is in: test_the_go_button_and_dropdowns_...
+                with self.subTest(key):
+                    self.assertRegex(code, f"[\"'`]{re.escape(key)}[\"'`]")
 
     def test_the_page_gets_control_tips_once_and_model_tips_with_the_models(self):
         page = tips.page()

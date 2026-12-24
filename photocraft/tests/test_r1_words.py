@@ -3,6 +3,7 @@
 """Words where people look: grey examples in empty boxes, tool hints, dark switched-off buttons that say why,
 and the cursor in the prompt after a toolbar click. Withdrawn Tk windows and the Canvas tests' in-memory editor."""
 
+import sys
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -15,11 +16,33 @@ else:
 
 tk = canvas.tk
 event = canvas.event
-from roodini_photocraft import canvas_strip, tips, ui  # noqa: E402
+from roodini_photocraft import canvas_live, canvas_select, canvas_strip, tips, ui  # noqa: E402
 from roodini_photocraft import canvas_widgets as cw  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 
 TOOLS = {"generate": 180, "select": 300, "fill": 390, "remove": 600}  # x of each tool on the wide toolbar (Expand is
 # the fourth since round 4 #28, so Remove moved right)
+MAC = sys.platform == "darwin"  # its buttons are Tk's themed ones (canvas_widgets._AquaButton)
+OFF = cw.FIELD if MAC else cw.FACE  # the dark face of a main button that is switched off
+
+
+def face(button):
+    """The colour a button really shows now. A Mac's has it in its style: a tile for on, and one for off."""
+    if not isinstance(button, cw._AquaButton):
+        return button.tk.call(button._w, "cget", "-background")
+    style = str(button.tk.call(button._w, "cget", "-style"))
+    on, off = next(tiles for name, tiles in button._root()._roodini_styles.values() if name == style)[:2]
+    return "#{:02x}{:02x}{:02x}".format(*(off if button.cget("state") == "disabled" else on).get(3, 3))
+
+
+def pictures(button):
+    """The name of a button's picture; of a Mac's the one for on, the word "disabled" and the one for off."""
+    return [str(part) for part in button.tk.splitlist(button.tk.call(button._w, "cget", "-image"))]
+
+
+def picture(button):
+    """The name of the picture it shows now."""
+    return pictures(button)[-1 if str(button["state"]) == "disabled" else 0]
 
 
 class Fixture(unittest.TestCase):
@@ -39,6 +62,10 @@ class Fixture(unittest.TestCase):
     def toast(self):
         self.assertIsNotNone(self.ws.toast, "no notice")
         return next(self.fixture._widgets(self.ws.toast.body, tk.Label))["text"]
+
+    def tool_hint(self, action):
+        card = action == "select" and not canvas_live.possible(self.bar)  # Select on its card, with the small preview
+        return hint("mode.select.card" if card else "mode." + action)
 
     def with_models(self):
         self.bar._model_ids = {"Painter": "test"}
@@ -135,7 +162,9 @@ class PlaceholderTests(Fixture):
                 draft = self.bar.select_view_panel.query if mode == "select" else ws.drafts[mode]
                 draft.set("")
                 hint = ws.main.field.placeholder
-                self.assertEqual(hint["text"], text)
+                self.assertEqual(hint.examples[0], text)
+                # Linux may have wider letters: then the box shows the next example, the first that fits whole.
+                self.assertIn(hint["text"], hint.examples if sys.platform == "linux" else hint.examples[:1])
                 self.assertTrue(hint.winfo_manager())
                 draft.set("a red barn")
                 self.assertFalse(hint.winfo_manager())
@@ -184,8 +213,9 @@ class PlaceholderTests(Fixture):
         self.assertEqual(note.placeholder["text"], "Optional comment")
         self.assertTrue(note.placeholder.winfo_manager())
         self.assertEqual(review.note.get(), "")
-        self.assertIn("Saved on this computer", ui.tip_of(note, None))
-        self.assertTrue(note.placeholder.bind("<Enter>"), "the note's tooltip also shows over the example")
+        self.assertEqual(ui.tip_of(note, None), hint("results.note"))
+        self.assertIn(ui.TIP_TAG, note.placeholder.bindtags(), "the note's tooltip also shows over the example")
+        self.assertIs(note.placeholder.tip_owner, note)
         review.closed = True
 
 
@@ -195,7 +225,7 @@ class HintTests(Fixture):
         for action, x in TOOLS.items():
             with self.subTest(action=action):
                 self.assertEqual(strip._hit(event(x, 27))[0], action)
-                self.assertEqual(strip._tip(event(x, 27)), tips.CONTROLS["mode." + action])
+                self.assertEqual(strip._tip(event(x, 27)), self.tool_hint(action))
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
         self.ws.sync()
         compact = self.ws.strips["operations"]
@@ -203,7 +233,7 @@ class HintTests(Fixture):
         order = [tool[0] for tool in canvas_strip.TOOLBAR]  # Expand right after Edit (round 4 #28)
         for action in TOOLS:
             i = order.index(action)
-            self.assertEqual(compact._tip(event(60 + 41 * i, 27)), tips.CONTROLS["mode." + action])
+            self.assertEqual(compact._tip(event(60 + 41 * i, 27)), self.tool_hint(action))
 
     def test_one_icon_gets_a_different_hint_for_each_thing_it_stands_for(self):
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
@@ -212,19 +242,20 @@ class HintTests(Fixture):
         tool = self.ws.strips["operations"]._tip(event(190, 27))   # Expand, the fourth tool (round 4 #28)
         self.ws.navigate("expand")
         expand = ui.tip_of(self.button(self.ws.main, "Expand"), None)
-        self.assertEqual((layout, tool, expand),
-                         (canvas_strip.LAYOUT_TIP, tips.CONTROLS["tool.expand"], tips.CONTROLS["go.expand"]))
+        self.assertEqual((layout, tool, expand), (hint("bar.layout"), hint("mode.expand"), hint("go.expand")))
         remove = self.ws.strips["remove"]
         brushes = remove._tip(event(185, 25)), remove._tip(event(225, 25))
-        self.assertEqual(brushes, (canvas_strip.BRUSH_TIPS["add"], canvas_strip.BRUSH_TIPS["subtract"]))
-        self.assertNotEqual(brushes[1], tips.CONTROLS["mode.remove"])
+        self.assertEqual(brushes, (hint("remove.brush"), hint("remove.less")))
+        self.assertNotEqual(brushes[1], hint("mode.remove"))
 
     def test_wide_remove_bar_and_select_card_use_the_written_explanations(self):
         remove = self.ws.strips["remove"]
-        self.assertEqual(remove._tip(event(30, 90)), tips.CONTROLS["remove.cast"])
+        self.assertEqual(remove._tip(event(30, 90)), hint("remove.cast"))
         self.ws.navigate("select")
         for op in ("replace", "add", "subtract"):
-            self.assertEqual(ui.tip_of(self.button(self.ws.main, op.title()), None), tips.CONTROLS["select." + op])
+            tip = ui.tip_of(self.button(self.ws.main, op.title()), None)
+            self.assertTrue(hint("select." + op).startswith(tip) and tip, tip)
+            self.assertNotIn("Quicker", tip)  # this card's preview knows neither Shift nor Alt
         self.assertIn("With nothing typed", ui.tip_of(self.button(self.ws.main, "Select"), None))
 
     def test_no_file_name_bar_photocraft_shows_the_name(self):
@@ -242,23 +273,23 @@ class SwitchedOffTests(Fixture):
     def test_main_button_turns_dark_and_its_icon_grey_when_off(self):
         frame = tk.Frame(self.bar.root)
         run = cw.button(frame, "Run edit", Mock(), tone="go", icon="canvas-wand")
-        real = run.tk.call(run._w, "cget", "-background")
-        self.assertEqual((real, run.cget("bg"), run["bg"]), (cw.MINT, cw.MINT, cw.MINT))
-        bright = str(run.tk.call(run._w, "cget", "-image"))
+        self.assertEqual((face(run), run.cget("bg"), run["bg"]), (cw.MINT, cw.MINT, cw.MINT))
+        bright = picture(run)
         run.configure(state="disabled")
-        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.FACE)
+        self.assertEqual(face(run), OFF)
         self.assertEqual(run.cget("bg"), cw.MINT)
-        self.assertNotEqual(str(run.tk.call(run._w, "cget", "-image")), bright)
+        self.assertNotEqual(picture(run), bright)
         run["state"] = "normal"
-        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.MINT)
-        self.assertEqual(str(run.tk.call(run._w, "cget", "-image")), bright)
+        self.assertEqual(face(run), cw.MINT)
+        self.assertEqual(picture(run), bright)
         run.configure(bg=cw.ACTIVE, state="disabled")
-        self.assertEqual((run.cget("bg"), run.tk.call(run._w, "cget", "-background")), (cw.ACTIVE, cw.FACE))
+        self.assertEqual((run.cget("bg"), face(run)), (cw.ACTIVE, OFF))
         run.configure(state="normal")
-        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.ACTIVE)
+        self.assertEqual(face(run), cw.ACTIVE)
         plain = cw.button(frame, "Overlay", Mock())
-        self.assertIs(type(plain), tk.Button)
+        self.assertIs(type(plain), cw._AquaButton if MAC else tk.Button)
 
+    @unittest.skipIf(MAC, "canvas_widgets._Button, which a Mac does not have")
     def test_a_card_drag_never_flashes_the_held_button_dark(self):
         frame = tk.Frame(self.bar.root)
         command = Mock()
@@ -266,10 +297,10 @@ class SwitchedOffTests(Fixture):
         run.winfo_id()  # Tk delivers events only to a window that exists
         run.event_generate("<ButtonPress-1>", x=1, y=1)
         run.configure(state="disabled")  # what a card drag does while the button is held
-        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.MINT)
+        self.assertEqual(face(run), cw.MINT)
         run.event_generate("<ButtonRelease-1>", x=1, y=1)
         self.bar.root.update_idletasks()
-        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.FACE)
+        self.assertEqual(face(run), cw.FACE)
         command.assert_not_called()
 
     def test_a_picture_set_by_the_caller_stays(self):
@@ -277,17 +308,19 @@ class SwitchedOffTests(Fixture):
         b = cw.button(frame, "", Mock(), tone="active", icon="canvas-wand")
         picture = tk.PhotoImage(master=frame, width=4, height=4)
         b.configure(image=picture, state="disabled")
-        self.assertEqual(str(b.tk.call(b._w, "cget", "-image")), str(picture))
+        self.assertEqual(pictures(b), [str(picture)])
 
     def test_aqua_icon_has_a_switched_off_picture(self):
         with patch.object(cw.sys, "platform", "darwin"):
             b = cw.button(tk.Frame(self.bar.root), "Run edit", Mock(), tone="go", icon="canvas-wand")
         self.assertIsInstance(b, cw._AquaButton)
-        spec = [str(part) for part in b.tk.splitlist(b.tk.call(b._w, "cget", "-image"))]
+        spec = pictures(b)
         self.assertEqual(spec[1], "disabled")
         self.assertNotEqual(spec[0], spec[2])
+        self.assertEqual(face(b), cw.MINT)
         b.configure(state="disabled")
         self.assertEqual(b.cget("state"), "disabled")
+        self.assertEqual(face(b), cw.FIELD)
 
     def test_card_control_says_why_on_hover_and_click(self):
         frame = tk.Frame(self.bar.root)
@@ -298,7 +331,7 @@ class SwitchedOffTests(Fixture):
         cw.enable(run, False, tips.NO_PICTURE, explain)
         run.winfo_id()  # Tk delivers events only to a window that exists
         self.assertEqual(str(run["state"]), "disabled")
-        self.assertEqual(ui.tip_of(run, None), tips.NO_PICTURE)
+        self.assertEqual(ui.tip_of(run, None), "Usual hint\n" + tips.NO_PICTURE)  # what it is for, then why it is off
         with patch.object(run, "winfo_width", return_value=120), patch.object(run, "winfo_height", return_value=32):
             run.event_generate("<ButtonPress-1>", x=5, y=5)
             run.event_generate("<ButtonRelease-1>", x=5, y=5)
@@ -374,11 +407,12 @@ class SwitchedOffTests(Fixture):
         self.pc["selection"] = None
         self.ws.sync()
         remove = self.ws.strips["remove"]
-        for x in (295, 360, 540):  # subtract, Grow, Remove
+        for x in (295, 405, 587):  # subtract, Grow, Remove
             self.assertEqual(remove._hit(event(x, 30)), ("explain", tips.NO_SELECTION))
+        self.assertEqual(remove._hit(event(344, 30)), ("explain", canvas_select.NO_ROUGH))  # Make exact
         self.assertEqual(remove._hit(event(250, 30))[0], "add")
-        remove._down(event(540, 30))
-        remove._up(event(540, 30))
+        remove._down(event(590, 30))
+        remove._up(event(590, 30))
         self.assertEqual(self.toast(), tips.NO_SELECTION)
         self.service.start.assert_not_called()
 
@@ -391,18 +425,21 @@ class SwitchedOffTests(Fixture):
         ws.sync()
         run = self.button(ws.main, "Run edit")
         self.assertEqual(str(run["state"]), "disabled")
-        self.assertEqual(run.tk.call(run._w, "cget", "-background"), cw.FACE)
-        self.assertEqual(ui.tip_of(run, None), tips.NO_PICTURE)
+        self.assertEqual(face(run), OFF)
+        self.assertEqual((ui.tip_of(run, None), ui.tip_of(run, None).reason), (hint("go.fill"), tips.NO_PICTURE))
         ws.navigate("expand")
         expand = self.button(ws.main, "Expand")
-        self.assertEqual((str(expand["state"]), ui.tip_of(expand, None)), ("disabled", tips.NO_PICTURE))
+        self.assertEqual((str(expand["state"]), ui.tip_of(expand, None), ui.tip_of(expand, None).reason),
+                         ("disabled", hint("go.expand"), tips.NO_PICTURE))
         ws.navigate("generate")
         destination = self.button(ws.main, "New image")
         self.assertEqual(str(destination["state"]), "disabled")
-        self.assertIn("Generate makes a new image", ui.tip_of(destination, None))
+        self.assertIn("Generate makes a new image", ui.tip_of(destination, None).reason)
         ws.navigate("select")
         go = self.button(ws.main, "Select")
-        self.assertEqual((str(go["state"]), ui.tip_of(go, None)), ("disabled", tips.NO_PICTURE))
+        self.assertEqual((str(go["state"]), ui.tip_of(go, None)),
+                         ("disabled", ui.tip_off(hint("select.go"), tips.NO_PICTURE)))
+        self.assertIn("With nothing typed", ui.tip_of(go, None))
         self.pc.update(document={"name": "Lake.pcraft", "width": 20, "height": 10}, documentKey="doc")
         ws.sync()
         self.assertEqual(str(go["state"]), "normal")

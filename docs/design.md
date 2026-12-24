@@ -62,8 +62,13 @@ gimp-roodini/roodini/
   server.py          ServerManager: discovers/starts the hidden backend,
                      talks to the supervisor through a state file
   supervisor.py      standalone process: owns the ComfyUI child in a Win32 Job
-                     Object, watches the GIMP pid, enforces the idle timeout,
-                     runs download and node-install tasks
+                     Object, watches the GIMP pid, enforces the idle timeout;
+                     as another process (--mode tasks), the task worker:
+                     downloads, node installs, setting up ComfyUI
+  setup_state.py     pure: what the setup wants, where each part stands, and
+                     the worker's coming and going
+  shared_files.py    pure: whole writes, patient reads and locks for files
+                     that several processes share
   ui_text.py         pure: dialog strings, status lines, error next steps
   dialogs.py         GTK: Fill, Expand, Text to Image and Settings dialogs
   models_ui.py       GTK: the Models tab
@@ -108,6 +113,15 @@ exits". The design therefore splits responsibilities:
   spawns a new supervisor if there is no healthy server.
 - The plug-in process reads `os.getppid()` to learn GIMP's pid and passes it
   to the supervisor as `--watch-pid`.
+- Downloads, installs and the setup of ComfyUI belong to a second detached
+  process, the task worker (`supervisor.py --mode tasks`), so they go on when
+  GIMP or ComfyUI ends. There is one per profile: it holds `tasks.lock`, which
+  the system frees when the process ends, however it ends. The process that
+  owns ComfyUI does no tasks. It, and every window that shows the queue, only
+  starts a worker for tasks that nobody is at (`supervisor.WorkerCaller`).
+- Before Roodini's own files are replaced, `tasks/quit` sends the worker home
+  (`setup_state.send_worker_home`): it puts its task back into the queue, keeps
+  what it loaded, and ends.
 
 Two GIMP instances sharing one profile are the awkward case: both plug-ins
 can find no state file at the same moment, and the GIMP that started the

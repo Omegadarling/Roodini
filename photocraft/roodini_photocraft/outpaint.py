@@ -48,7 +48,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 from roodini.geometry import Rect
 from roodini.remote_models import (
@@ -135,6 +135,7 @@ EMPTY = 0.5
 BLANK = 6
 LAP = 256  # how much of the part painted before it a later part is shown (pixels along the band)
 SHORTEST = 256  # no part is shorter than this along the band; a band shorter than two of them is one part
+TONE = 12  # levels a draft is moved at most to meet the part before it: an object drawn anew is no change of tone
 CONTINUE = (
     "a seamless continuation of the picture: the same scene, style, lighting and perspective carried on into this area"
 )
@@ -460,6 +461,8 @@ def mask(size: tuple[int, int], part: Part) -> Image.Image:
             strip.putdata(ramp)
             strip = strip.resize((right - left, reach), Image.NEAREST)
         chosen.paste(strip, at)
+    # The corner between two fades stays out. Given a whole rectangle, FIBO filled it with a scene of its own, a picture
+    # on the wall or a hanging sofa: 7 of 7 close views, and none of 8 with the corner left out (live, 2026-12-24).
     return chosen
 
 
@@ -514,6 +517,28 @@ def painted(canvas: Image.Image, layer: PCLayer, chosen: Image.Image) -> Image.I
     region = Image.composite(_pixels(layer), result.crop(box).convert("RGB"), chosen.crop(box))
     result.paste(region.convert("RGBA"), box[:2])
     return result
+
+
+def ground(canvas: Image.Image, draft: Image.Image, chosen: Image.Image, made: list[tuple[Image.Image, PCLayer]],
+           context: tuple[int, int, int, int]) -> Image.Image:
+    """What a part of a wide result is redrawn over: the draft in all of the part (``chosen``), and the canvas with the
+    parts already ``made`` around it. Where the part overlaps the one before it, the canvas holds that one's finished
+    pixels and the draft began right below them; the two differ by a few levels in tone, and the redraw kept that step
+    as a line across a plain wall. The draft now starts in the finished part's tone and finds back to its own."""
+    under = draft.convert("RGB")
+    if made:
+        x, y, width, height = context
+        box = (x, y, x + width, y + height)
+        done = Image.new("L", (width, height), 0)
+        for other, _layer in made:
+            done = ImageChops.lighter(done, other.crop(box).point(lambda value: 255 if value >= 128 else 0))
+        piece, soft = under.crop(box), ImageFilter.BoxBlur(max(width, height) // 16)
+        moved = ImageChops.subtract(canvas.convert("RGB").crop(box), piece, 1, 128)
+        # Eight times as much, for the blur to keep parts of a level; it leaves half of it at the join, none further on.
+        moved = moved.point(lambda value: 128 + 8 * max(-TONE, min(TONE, value - 128)))
+        moved = Image.composite(moved, Image.new("RGB", moved.size, (128, 128, 128)), done).filter(soft).filter(soft)
+        under.paste(ImageChops.add(piece, moved.point(lambda value: 128 + round((value - 128) / 4)), 1, -128), box[:2])
+    return Image.composite(under.convert("RGBA"), canvas.convert("RGBA"), chosen.point(lambda value: 255 if value else 0))
 
 
 def merged(parts: list[tuple[Image.Image, PCLayer]], name: str, label: str = "") -> PCLayer:

@@ -430,7 +430,7 @@ class CastTests(Clean):
 
 
 class LooseTests(unittest.TestCase):
-    """The loose-selection look-up (cast.LOOSE), off until a GPU replay."""
+    """The loose-selection look-up (cast.LOOSE), on since a GPU replay of 202 rough selections (0.52)."""
 
     def setUp(self):
         from test_cast import OBJECT, SHADOW, SIZE, matte, model, picture
@@ -444,16 +444,16 @@ class LooseTests(unittest.TestCase):
                                                      casts={"shadow": [self.matte(self.SHADOW)]})
         return cast.find(self.picture(), self.box, ask, segment), described
 
-    def test_off_by_default_and_a_loose_box_then_finds_no_name(self):
-        self.assertFalse(cast.LOOSE)
-        found, described = self.find()
+    def test_with_the_switch_off_a_loose_box_finds_no_name(self):
+        with patch.object(cast, "LOOSE", False):
+            found, described = self.find()
         self.assertIsNone(found.mask)
         self.assertEqual(found.looked, "unnamed")
         self.assertFalse(any(" of the " in text for text in described))
 
-    def test_on_the_object_inside_the_box_stands_for_it(self):
-        with patch.object(cast, "LOOSE", True):
-            found, described = self.find()
+    def test_on_by_default_the_object_inside_the_box_stands_for_it(self):
+        self.assertTrue(cast.LOOSE)
+        found, described = self.find()
         self.assertEqual(found.looked, "found")
         self.assertEqual(found.words, "shadow")
         self.assertIsNotNone(found.outline)

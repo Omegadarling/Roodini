@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 from roodini_photocraft import canvas_engine as ce  # noqa: E402
 from roodini_photocraft import ui  # noqa: E402
+from roodini_photocraft.howto import hint  # noqa: E402
 
 from roodini.config import Settings  # noqa: E402
 
@@ -71,7 +72,7 @@ class CanvasSettingsTests(unittest.TestCase):
     def test_managed_setup_button_tracks_current_route(self):
         refresh = ce.engine(self.card)
         self.measure()
-        self.find("Set up this computer").invoke()
+        self.find("AI engine settings").invoke()
         self.card.ws.panel.assert_called_once_with("local_engine")
         self.service.app_for.return_value = Mock()
         refresh()
@@ -99,26 +100,17 @@ class CanvasSettingsTests(unittest.TestCase):
         self.bar.api.post.assert_called_once_with("/api/settings", {"idle_timeout_minutes": 18})
         self.card.close.assert_called_once()
 
-    def test_setup_obeys_preflight_and_shows_progress(self):
-        self.facts.update(comfy_ok=False, preflight={"blocked": True, "text": "Cannot install here"})
+    def test_the_folder_follows_what_the_setup_has_put_there(self):
+        """The setup names the engine's folder while this form is open: it shows that one, unless another was just typed."""
         refresh = ce.local_engine(self.card)
-        self.find("How to install")
-        self.assertFalse(any(w.cget("text").startswith("Download") for w in self.all(tk.Button)))
-        self.facts["preflight"] = {"blocked": False, "folder": "setup", "size": "5 GB"}
-        refresh()
-        self.measure()
-        with patch.object(ce.threading, "Thread") as thread:
-            self.find("Download the AI engine (5 GB)").invoke()  # round 4: no code name for newcomers
-            thread.call_args.kwargs["target"]()
-        self.service.setup_comfy.assert_called_once()
-        self.find(ce.SETTING_UP, tk.Label)  # under the progress line: setting up, true while it unpacks too
-        self.facts["setup"] = {"text": "Unpacking"}
-        refresh()
-        self.find("Unpacking", tk.Label)
-        self.facts.update(comfy_ok=True, setup=None)
         self.service.app.settings.comfy_dir = "setup"
         refresh()
         self.assertEqual(self.all(tk.Entry)[0].get(), "setup")
+        self.all(tk.Entry)[0].insert("end", " of mine")
+        self.service.app.settings.comfy_dir = "another"
+        refresh()
+        self.assertEqual(self.all(tk.Entry)[0].get(), "setup of mine")
+        self.assertFalse([w for w in self.all(tk.Button) if w.cget("text").startswith("Download")])
 
     def test_stop_and_save_are_guarded(self):
         ce.local_engine(self.card)
@@ -128,12 +120,13 @@ class CanvasSettingsTests(unittest.TestCase):
         self.service.app_for.return_value = Mock()
         self.find("Stop the AI engine").invoke()
         self.find("Save settings").invoke()
-        self.service.app.stop_backend.assert_not_called()
+        self.service.stop_engine.assert_not_called()
         self.card.close.assert_not_called()
         self.service.app_for.return_value = self.service.app
-        self.service.app.stop_backend.return_value = "Stopped"
+        self.service.stop_engine.return_value = "Stopped"
         self.find("Stop the AI engine").invoke()
-        self.service.app.stop_backend.assert_called_once()
+        self.service.stop_engine.assert_called_once()
+        self.find("Stopped", tk.Label)
 
     def test_generation_validates_before_saving_changed_values_only(self):
         ce.generation(self.card)
@@ -197,15 +190,27 @@ class CanvasSettingsTests(unittest.TestCase):
             self.find("Forget").invoke()
         self.bar.api.post.assert_called_with("/api/models/token", {"forget": True})
 
+    def test_a_model_file_of_ones_own_cannot_be_had_again(self):
+        self.facts["rows"] = [{"id": "mine", "name": "Mine, your file", "runnable": True, "installed": True,
+                               "capabilities": ["fill"], "origin": "local"}]
+        ce.models(self.card)
+        self.measure()
+        trash = next(b for b in self.all(tk.Button) if ui.tip_of(b, None) == hint("models.delete"))
+        with patch.object(ce.messagebox, "askyesno", return_value=False) as ask:
+            trash.invoke()
+        self.assertTrue(ask.call_args.args[1].endswith("This is your own file: Roodini cannot get it back."))
+        self.service.uninstall.assert_not_called()
+
     def test_uninstall_requires_explicit_confirmation(self):
         self.facts["rows"] = [{"id": "example", "name": "Example", "runnable": True,
                                "installed": True, "capabilities": ["fill"]}]
         ce.models(self.card)
         self.measure()
-        trash = next(b for b in self.all(tk.Button) if ui.tip_of(b, None) == ce.CONTROLS["models.uninstall"])
+        trash = next(b for b in self.all(tk.Button) if ui.tip_of(b, None) == hint("models.delete"))
         with patch.object(ce.messagebox, "askyesno", return_value=False) as ask:
             trash.invoke()
             self.assertEqual(ask.call_args.kwargs["default"], "no")
+            self.assertTrue(ask.call_args.args[1].endswith("You can download it again later."))
         self.service.uninstall.assert_not_called()
         with patch.object(ce.messagebox, "askyesno", return_value=True), patch.object(ce.threading, "Thread") as thread:
             trash.invoke()

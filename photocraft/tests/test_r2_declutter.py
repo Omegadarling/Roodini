@@ -104,7 +104,7 @@ class SizeOnTheBar(Fixture):
         self.assertIn(bar.state.count, drawn)   # the count keeps its place at the right
         x, y, w, h, _action, tip = self.refine_hit(bar)
         self.assertGreater(y, 60)                # on the second row, beside the shadow switch
-        self.assertIn("opacity", tip)
+        self.assertIn("Soft edges count in part", tip)
         point = self.ws.strips["remove"].point
         with patch.object(self.ws, "panel") as panel:
             bar._down(event(x + w // 2, y + h // 2))

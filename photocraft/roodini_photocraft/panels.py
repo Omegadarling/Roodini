@@ -23,9 +23,11 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw
 
+from roodini.catalog import after_removal
 from roodini.config import FIBO_CONTEXT_MODES, FIBO_EDIT_MODES, validate_fibo_settings
 
 from . import ui
+from .pick_queue import only_picks
 from .tips import CONTROLS, FEATHER_GROWTH
 from .ui import ACCENT, BAD, BG, CW, DIM, LINE, OK, PANEL, TEXT
 
@@ -507,7 +509,7 @@ class ReferenceView(tk.Frame):
     def _add_files(self, paths: tuple[str, ...]) -> None:
         if not paths:
             return
-        if self.bar.service.busy():
+        if self.bar.service.busy() and not only_picks(self.bar.canvas_bars):
             self.say("Wait for the current job before adding reference images.")
             return
         if self.adding:
@@ -820,7 +822,7 @@ class ModelsView(tk.Frame):
 
         if modes is None:
             box = parts["visibility"] = check("Show in dropdown", row["visible"], 190)
-            box.var.trace_add("write", lambda *_: self._visibility(row["id"], {"visible": box.get()}))
+            ui.follow(box, box.var, lambda *_: self._visibility(row["id"], {"visible": box.get()}))
         else:
             boxes = parts["modes"] = {}
             width = sum(ui.fonts(line).body.measure(m.title()) + 33 for m in supported)
@@ -829,7 +831,7 @@ class ModelsView(tk.Frame):
                 line.pack(fill="x")
             for mode in supported:
                 box = boxes[mode] = check(mode.title(), mode in modes, ui.fonts(line).body.measure(mode.title()) + 33)
-                box.var.trace_add("write", lambda *_: self._visibility(
+                ui.follow(box, box.var, lambda *_: self._visibility(
                     row["id"], {"modes": [m for m, item in boxes.items() if item.get()]}))
 
     def _visibility(self, model_id: str, change: dict) -> None:
@@ -859,7 +861,7 @@ class ModelsView(tk.Frame):
 
     def _get(self, model_id: str) -> None:
         self.say("")
-        self._run(self.bar.service.app.queue_download, model_id)
+        self._run(self.bar.service.download, model_id)
 
     def _nodes(self, model_id: str) -> None:
         self.say("")
@@ -874,7 +876,7 @@ class ModelsView(tk.Frame):
         if not ui.ask(
             self.bar.root,
             f"Uninstall {short_name(row['name'])}?\n\n"
-            f"Its files ({row['size']}) are deleted. Files other models use are kept. You can download it again later.",
+            f"Its files ({row['size']}) are deleted. Files other models use are kept. {after_removal(row)}",
             "Uninstall",
         ):
             return
@@ -1079,8 +1081,7 @@ class EngineView(tk.Frame):
         threading.Thread(target=work, daemon=True).start()
 
     def stop(self) -> None:
-        self.say(self.bar.service.app.stop_backend(), DIM)
-        self.bar.service.engine = ""
+        self.say(self.bar.service.stop_engine(), DIM)
 
     def logs(self) -> None:
         self.bar.service.app.open_log_folder()

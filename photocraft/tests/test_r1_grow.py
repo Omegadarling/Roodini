@@ -74,6 +74,10 @@ class CustomGrowTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.bar, self.ws = self.fixture.bar, self.fixture.canvas
+        # A card that opens under the pointer takes no press at first, and this computer's pointer may rest anywhere.
+        elsewhere = patch.object(self.ws, "under_pointer", return_value=False)
+        elsewhere.start()
+        self.addCleanup(elsewhere.stop)
         self.service = self.bar.service
         self.errors = []
         self.bar.root.report_callback_exception = lambda kind, value, tb: self.errors.append(value)
@@ -404,9 +408,9 @@ class NumberFieldTests(unittest.TestCase):
         self.assertIsNone(selected(self.field))
 
     def test_tooltip_still_hides_on_a_click(self):
-        # A tooltip binds any button press on the field itself. A narrower binding there would replace it.
+        # A tooltip listens with a bind tag of its own, before the field's: no binding of the field replaces it.
         ui.tip(self.field, "Target megapixels")
-        self.assertEqual(set(self.field.bind()), {"<Button>", "<Leave>", "<Motion>", "<Enter>"})
+        self.assertEqual(self.field.bindtags()[0], ui.TIP_TAG)
         with patch.object(ui.Tips, "hide") as hide:
             click(self.field, focused=False)
         hide.assert_called()

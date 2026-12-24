@@ -16,7 +16,7 @@ Sizes = Mapping[str, Point]
 WORKFLOWS = ("generate", "select", "fill", "expand", "results", "progress", "held")
 PANELS = ("method", "pixels", "view", "engine", "models", "cloud", "settings", "reconnect",
           "advanced", "references", "history", "layout", "compare", "refine", "notice", "generation", "local_engine",
-          "said", "help", "news")
+          "said", "help", "news", "guide")
 NAMES = (*WORKFLOWS, "remove", "operations", "engine")
 # The one bar (round 3 #20): the tools' row (operations, then the computer at its right) over the work of the chosen
 # tool (its card, or the Remove bar), together at the lower edge of the canvas.
@@ -72,6 +72,16 @@ def _box(point: Point, size: Point) -> Bounds:
 def _clear(box: Bounds, used: list[Bounds], gap: int) -> bool:
     x, y, right, bottom = box
     return all(right + gap <= x1 or x >= x2 + gap or bottom + gap <= y1 or y >= y2 + gap for x1, y1, x2, y2 in used)
+
+
+def together(box: Bounds, others: list[Bounds]) -> Bounds:
+    """``box`` and all of ``others`` that lie together with it, a GAP or less apart, as one: (left, top, right,
+    bottom)."""
+    rest = list(others)
+    while near := [other for other in rest if not _clear(other, [box], px(GAP) + 1)]:
+        rest = [other for other in rest if other not in near]
+        box = tuple(pick(sides) for pick, sides in zip((min, min, max, max), zip(box, *near, strict=True), strict=True))
+    return box
 
 
 def fits(bounds: Bounds, sizes: Sizes, points: Mapping[str, Point]) -> bool:
@@ -327,17 +337,19 @@ def positions(
     return result
 
 
-def floating(bounds, size, key, pins, sizes, points, spot=None):
+def floating(bounds, size, key, pins, sizes, points, spot=None, top=None):
     """Prefer an unoccupied slot near the trigger, leaving the underlying controls still. With ``spot`` (the changed
-    spot in screen pixels), off it where there is room."""
+    spot in screen pixels), off it where there is room. ``top``: where the upper edge of a settings card is that is open
+    already. It stays there, so what is under the pointer does not move when lines come or go further down."""
     left, t, r, b = bounds
     w, h = size
     if key in pins:
         u, v = pins[key]
-        return clamp(bounds, size, (left + round(u * (r - left - w)), t + round(v * (b - t - h))))
+        y = t + round(v * (b - t - h)) if top is None else top
+        return clamp(bounds, size, (left + round(u * (r - left - w)), y))
     name = key.removeprefix("panel:")
     gap = px(GAP)
-    target = (r - w - px(28), t + max(px(10), (b - t - h) // 2))
+    target = (r - w - px(28), t + max(px(10), (b - t - h) // 2) if top is None else max(t, min(top, b - h)))
     job = next((n for n in WORKFLOWS if n in points and n in sizes), None)
     # The one bar's edge away from the work: just above the tools' row when the row is over the work (the bar at the
     # lower edge), just below the work when the row is at the top. Panels open there, beside the bar, not on it.
@@ -389,6 +401,27 @@ def floating(bounds, size, key, pins, sizes, points, spot=None):
         kept = _row_boxes(sizes, points)
         point = _slot(bounds, size, target, kept, gap) if kept else None
     return point or clamp(bounds, size, target)
+
+
+def corner(bounds: Bounds, size: Point, key: str, pins, sizes: Sizes, points: Mapping[str, Point],
+           area: Bounds | None = None, avoid: list[Bounds] | None = None, spot: Bounds | None = None) -> Point | None:
+    """Where the setup's card stands (guide_card): at the top left of PhotoCraft's canvas (``area``), off Roodini's bars,
+    off what PhotoCraft shows over its canvas (``avoid``) and off the changed ``spot``; or where the artist has dragged it.
+    None where there is no room: the card then waits out of sight and covers nothing."""
+    left, top, right, bottom = bounds
+    if key in pins:
+        u, v = pins[key]
+        return clamp(bounds, size, (left + round(u * (right - left - size[0])), top + round(v * (bottom - top - size[1]))))
+    gap, inset = px(GAP), px(INSETS)
+    inside = area or (left + inset[0], top + inset[1], right - inset[2], bottom - inset[3])
+    inside = inside[0] + gap, inside[1] + gap, inside[2] - gap, inside[3] - gap
+    if inside[2] - inside[0] < size[0] or inside[3] - inside[1] < size[1]:
+        return None
+    used = [_box(point, sizes[n]) for n, point in points.items()] + list(avoid or ())
+    if spot is not None:
+        pad = px(SPOT_PAD)
+        used.append((spot[0] - pad, spot[1] - pad, spot[2] + pad, spot[3] + pad))
+    return _slot(inside, size, inside[:2], used, gap)
 
 
 def _row_boxes(sizes, points) -> list[Bounds]:
