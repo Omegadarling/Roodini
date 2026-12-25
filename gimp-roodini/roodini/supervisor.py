@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import http.client
 import ipaddress
 import json
@@ -53,6 +54,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -63,7 +65,17 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from roodini import catalog, comfy_setup, computer, downloads, hardware, key_store, local_models, setup_state  # noqa: E402
+from roodini import (  # noqa: E402
+    catalog,
+    comfy_setup,
+    computer,
+    downloads,
+    hardware,
+    key_store,
+    local_models,
+    setup_state,
+    uninstall_plan,
+)
 from roodini.comfy_api import urlopen  # noqa: E402
 from roodini.config import LOG_FILENAME, Settings, comfy_layout, engine_state  # noqa: E402
 from roodini.log import redact  # noqa: E402
@@ -297,6 +309,11 @@ def server_busy(url: str) -> bool | None:
         return None
 
 
+def just_used(state: dict[str, Any]) -> bool:
+    """Somebody has asked for this engine a moment ago (ServerManager.touch): a job that is being prepared is not in its queue yet."""
+    return time.time() - float(state.get("last_used") or 0) < TaskWorker.IDLE_FOR
+
+
 class Logger:
     """Append-only log writer with token redaction (no ``logging`` setup needed)."""
 
@@ -468,6 +485,7 @@ class TaskWorker:
     PAUSES, SILENCE = downloads.PAUSES, 30.0
     OPENER: Any = None  # how an address is opened (tests)
     ROOM = 1024**3  # what a download for the setup leaves free on the drive
+    IDLE_FOR = 10.0  # seconds without a job before the engine is asked to end because it holds a file that goes
     # Kept in memory and written at most twice a second; everything else is written at once.
     QUICK = frozenset(("done", "total", "speed", "file_done", "file_total", "checked", "fraction"))
 
@@ -594,7 +612,7 @@ class TaskWorker:
                 continue
             self._wish_looked = float("-inf")  # the wish may be older than the task: read it once more
             if not self._wanted(task) and drop(path):
-                self._note(task, "error", "not a part of the setup")
+                self._note(task, "cancelled", "not a part of the setup")
 
     def sent_home(self) -> bool:
         """An update or the uninstaller needs the files this process runs from (setup_state.send_worker_home)."""
@@ -696,11 +714,20 @@ class TaskWorker:
                 "state": state,
                 "message": message,
                 "finished": time.time(),
+                "models_root": self._models_root_of(task),  # what is said of another ComfyUI is not true of this one
                 **extra,
             }
             self.status["history"] = ([entry] + self.status["history"])[:30]
         self._write_status(sync=True)
         self.log(f"task {task.get('id')} {state}: {message}")
+
+    def _models_root_of(self, task: dict[str, Any]) -> str:
+        """The models folder a task is about, "" for one that is about none."""
+        if task.get("custom_nodes_dir"):
+            return str(Path(task["custom_nodes_dir"]).with_name("models"))
+        if task.get("plan") and task.get("type") == "download":
+            return str(self._root_of_the_wish())
+        return str(task.get("models_root") or "")
 
     def _for_the_wish(self, task: dict[str, Any]) -> bool:
         """How it ended answers the wish too. A download of hers may be for another ComfyUI: the one in use until the setup's
@@ -951,22 +978,27 @@ class TaskWorker:
         return local_models.with_local(entries, catalog.default_models_root(comfy_dir), self.base)
 
     def _catalog_files(self, task: dict[str, Any]) -> dict[str, catalog.FileSpec]:
-        """Files of the task's catalog entry, keyed by normalised ``dest``."""
+        """Files of the task's catalog entry, keyed by ``dest``. What is loaded has a plain name; a file of the person's own
+        (no address) has the name a look into the folder has found."""
         entry = catalog.by_id(self._catalog(), str(task.get("model_id") or ""))
-        return {downloads.safe_relative_path(f.dest): f for f in entry.files}
+        return {downloads.safe_relative_path(f.dest) if f.url else f.dest: f for f in entry.files}
 
     def _checked_models_root(self, task: dict[str, Any]) -> Path:
         root = Path(task["models_root"])
         expected = catalog.default_models_root(self._comfy_dir())
         if not same_path(root, expected):
-            raise ValueError(f"task models folder {root} is not the configured {expected}")
+            raise self._another_folder(root, expected)
         return root
+
+    def _another_folder(self, named: Path, expected: Path) -> downloads.DownloadError:
+        self.log(f"the task's folder {named} is not the configured {expected}", "WARNING")
+        return downloads.DownloadError("other", "Another ComfyUI folder was chosen before its turn came. If you still want it, try again.")
 
     def checked_download_files(self, task: dict[str, Any]) -> list[tuple[catalog.FileSpec, Path]]:
         """The task's files as catalog entries with their destination paths.
 
-        Raises ``ValueError`` when the models folder is not the configured one
-        or a file (URL plus destination) is not one of the catalog entry named by
+        Raises ``DownloadError`` when the models folder is not the configured one, and ``ValueError`` when
+        a file (URL plus destination) is not one of the catalog entry named by
         ``model_id``. Size, sha256, the optional flag
         and the gated flag always come from the catalog, never from the task.
         """
@@ -974,10 +1006,10 @@ class TaskWorker:
         known = self._catalog_files(task)
         out = []
         for f in task["files"]:
-            spec = known.get(downloads.safe_relative_path(f["dest"]))
+            spec = known.get(str(f["dest"]).replace("\\", "/"))
             if spec is None or spec.url != f.get("url"):
                 raise ValueError(f"{f.get('dest')!r} from {f.get('url')!r} is not a catalog download")
-            out.append((spec, downloads.safe_join(root, spec.dest)))
+            out.append((spec, uninstall_plan.place(root, spec)))
         return out
 
     def checked_node_install(self, task: dict[str, Any]) -> tuple[Path, Path, list[catalog.NodeSpec]]:
@@ -991,7 +1023,7 @@ class TaskWorker:
         nodes_dir = Path(task["custom_nodes_dir"])
         expected_dir = catalog.default_custom_nodes_dir(comfy_dir)
         if not same_path(nodes_dir, expected_dir):
-            raise ValueError(f"task custom_nodes folder {nodes_dir} is not the configured {expected_dir}")
+            raise self._another_folder(nodes_dir, expected_dir)
         layout = comfy_layout(comfy_dir)
         python = Path(task["python"])
         if layout is None or not same_path(python, layout["python"]):
@@ -1008,17 +1040,18 @@ class TaskWorker:
     def _is_there(self, wish: Wish, key: str) -> bool:
         return setup_state.there(wish, key, catalog.load_catalog(), str(setup_state.engine_folder(wish) or self._comfy_dir()))
 
+    def _root_of_the_wish(self) -> Path | str:
+        wish = self.wish()
+        folder = (setup_state.engine_folder(wish) if wish is not None else None) or self._comfy_dir()
+        return catalog.default_models_root(folder) if folder else ""
+
     def _files_of_part(self, key: str) -> list[tuple[catalog.FileSpec, Path]]:
         """The files of a part of the setup, with their places. The task named only the part: what belongs to it says the
         shipped catalog, where it goes the wish."""
-        wish = self.wish()
-        folder = setup_state.engine_folder(wish) if wish is not None else None
-        folder = folder or self._comfy_dir()
-        if not folder:
+        root = self._root_of_the_wish()
+        if not str(root):
             raise ValueError("no ComfyUI folder is set")
-        root = catalog.default_models_root(folder)
-        # The names are the shipped catalog's. A folder in there may lead to another drive: people share their models that way.
-        return [(f, root.joinpath(*downloads.safe_relative_path(f.dest).split("/"))) for f in catalog.by_id(catalog.load_catalog(), key).files]
+        return [(f, uninstall_plan.place(root, f)) for f in catalog.by_id(catalog.load_catalog(), key).files]  # the shipped names
 
     # loading -----------------------------------------------------------
 
@@ -1052,12 +1085,19 @@ class TaskWorker:
             files, room = self.checked_download_files(task), 256 * 1024 * 1024
             live = catalog.by_id(self._catalog(), str(task.get("model_id") or "")).source != "bundled"
         files.sort(key=lambda f: f[0].role == catalog.PREVIEW_ROLE)  # the model first, then its live preview
+        for spec, dest in files:  # what is in the way is said at once, not after gigabytes
+            if not spec.url or not spec.size or spec.role == catalog.PREVIEW_ROLE:
+                continue
+            if away := next((p for p in (dest, *dest.parents) if os.path.lexists(p) and not p.exists()), None):
+                raise downloads.in_the_way(away)  # a link of the person's, for the file or its folder, to a drive that is not there
+            if dest.is_file() and setup_state.size_of(dest) != spec.size:
+                raise downloads.in_the_way(dest)
         total_all = sum(int(spec.size or 0) for spec, _ in files)
         done_before = 0
         results, missed = [], ""
         for index, (spec, dest) in enumerate(files):
-            # For the setup a file counts by its size (setup_state.there): one that has another is not Roodini's, and said so.
-            if spec.optional and dest.is_file() and (not plan or setup_state.size_of(dest) == spec.size):
+            preview = spec.role == catalog.PREVIEW_ROLE
+            if not spec.url or (spec.optional and dest.is_file()):  # without an address: the person's own file
                 done_before += int(spec.size or 0)
                 continue
             self._set_current(
@@ -1090,13 +1130,12 @@ class TaskWorker:
             gated = spec.gated or bool(task.get("use_token"))
             token = self._token() if gated and not plan else None
             self.log(f"download {spec.url} -> {dest}")
-            preview = spec.role == catalog.PREVIEW_ROLE
             try:
                 result = self._load(
                     spec.url, dest, spec.size, spec.sha256, token=token or None, progress=progress, checking=checking,
                     public=not (gated or live), keep_existing=True, room=room, patient=not preview,
                 )
-            except downloads.DownloadError as err:
+            except (downloads.DownloadError, OSError) as err:
                 if not preview or self._back or self._stopped:
                     raise
                 # Only the picture while it draws needs this file, and the next job asks for it again: no reason to keep
@@ -1124,6 +1163,11 @@ class TaskWorker:
                     "resumed_from": result.resumed_from,
                 }
             )
+            if not result.skipped:
+                try:
+                    uninstall_plan.note(self.base, dest)
+                except OSError as err:  # it stays then when its model is uninstalled
+                    self.log(f"could not note that {spec.dest} was loaded: {err}", "WARNING")
             done_before += int(spec.size or result.bytes_written or 0)
         if missed and not results:
             raise downloads.DownloadError("network", missed)
@@ -1148,9 +1192,15 @@ class TaskWorker:
                 nodes_dir.mkdir(parents=True, exist_ok=True)
                 self._load(*downloads.node_archive(n.repo, n.folder, n.commit, nodes_dir), room=256 * 1024 * 1024,
                            patient=wish is not None and wish.made > 0)
-            downloads.install_custom_node(
-                n.repo, n.folder, n.commit, nodes_dir, python, self.log, self._runner, self._step_cancelled
-            )
+            try:
+                downloads.install_custom_node(
+                    n.repo, n.folder, n.commit, nodes_dir, python, self.log, self._runner, self._step_cancelled
+                )
+            except downloads.PipError as err:
+                self.log(f"{n.folder}: {err}", "ERROR")
+                raise downloads.DownloadError("packages", (
+                    f"{n.folder} needs Python packages from pypi.org, and they could not be installed. "
+                    "Check the internet connection, then try again. If that does not help, the log says why.")) from err
         if task.get("opencv", True):
             self._ensure_opencv(python, task)
         if self.on_restart_backend and task.get("restart_backend", True):
@@ -1397,23 +1447,70 @@ class TaskWorker:
             self._rest("held", "the AI engine is at work", told=time.monotonic() - began > downloads.HELD_FOR, seconds=0.5)
 
     def _remove(self, task: dict[str, Any]) -> None:
-        root = self._checked_models_root(task)
-        known = self._catalog_files(task)
-        removed = []
-        for rel in task["files"]:
-            try:
-                rel = downloads.safe_relative_path(rel)
-                path = downloads.safe_join(root, rel)
-            except ValueError:
-                continue
-            if rel not in known:
-                continue  # only files the catalog put there are ever deleted
-            for p in (path, downloads.part_path(path)):
-                if p.is_file():
-                    if not drop(p, tries=1200):  # 30 s: an engine that was asked to end holds its models a moment longer
-                        p.unlink()  # says what holds it
-                    removed.append(str(p))
-        self._finish(task, "done", f"removed {len(removed)} file(s)", removed=removed)
+        """Delete the files the task names, as far as they still go with their model: another one that needs them may have come
+        since, and a task of an older version names more (uninstall_plan). All of them or none: nothing would show what is left of
+        half a model."""
+        root, entries = self._checked_models_root(task), self._catalog()
+        entry = catalog.by_id(entries, str(task.get("model_id") or ""))
+        plan = uninstall_plan.plan(entry, entries, root, self.base, self._comfy_dir())
+        if not plan.goes:
+            raise downloads.DownloadError("kept", plan.says)
+        named, seen = {str(rel).replace("\\", "/") for rel in task["files"]}, task.get("seen") or {}
+        paths = {f: uninstall_plan.place(root, f) for f in entry.files}
+        removed = [p for f, path in paths.items() if f.dest in plan.goes and f.dest in named
+                   for p in (path, downloads.part_path(path)) if p.is_file()]
+        self._set_current(task_id=task.get("id"), type="remove", model_id=entry.id, state="removing", started=time.time())
+        self._wait_until_free(removed)
+        removed = [p for p in removed if p.is_file()]  # somebody may have deleted one by hand meanwhile
+        for f, path in paths.items():  # the question may have been open for long, and the task may have waited for days
+            if f.dest in seen and path in removed and not uninstall_plan.same(path, seen[f.dest]):
+                raise downloads.DownloadError("kept", (
+                    f"{f.filename} has changed in the meantime, so nothing was deleted. If you still want to delete it, uninstall it again."))
+        if os.name == "nt":  # a write-protected file would stay there, and half a model with it. The person has said yes to it
+            for path in removed:
+                os.chmod(path, stat.S_IWRITE)
+        for path in removed:
+            if not drop(path):
+                path.unlink()  # says what holds it
+        try:
+            uninstall_plan.forget(self.base, removed)
+        except OSError as err:
+            self.log(f"could not note that files are gone: {err}", "WARNING")
+        self._finish(task, "done", f"removed {len(removed)} file(s)", removed=[str(p) for p in removed])
+
+    def _wait_until_free(self, paths: list[Path]) -> None:
+        """Until each of these files can be deleted, for half a minute. An engine may hold the file of a model for as long as it
+        runs: one of Roodini's that has had nothing to do for some seconds (an Expand pauses between its rounds) is asked to end,
+        and the next job starts it again."""
+        began = quiet = time.monotonic()
+        while held := next((p for p in paths if self._is_held(p)), None):
+            state = self._runs_from(Path(self._comfy_dir()))
+            if not state or server_busy(str(state.get("url") or "")) is not False:
+                quiet = time.monotonic()
+            elif time.monotonic() - quiet >= self.IDLE_FOR and not state.get("stop"):
+                now = self._runs_from(Path(self._comfy_dir()))  # once more: a job may have come while the engine was asked
+                if now and not just_used(now):
+                    self.log(f"asked the AI engine to end: it holds {held.name}")
+                    write_json(self.base / "server-state.json", {**now, "stop": "idle"}, sync=False, shared=True)
+            if self.cancel_requested():
+                raise downloads.DownloadError("cancelled", "stopped")
+            if time.monotonic() - began >= downloads.HELD_FOR:
+                raise PermissionError(errno.EACCES, "in use", str(held))
+            time.sleep(0.25)
+
+    @staticmethod
+    def _is_held(path: Path) -> bool:
+        """Another program has the file open. Windows wants the same for a new name as for a deletion, be it the old name. Elsewhere
+        an open file can go, and the folder says who may delete in it."""
+        if os.name != "nt":
+            return path.exists() and not os.access(path.parent, os.W_OK)
+        try:
+            os.rename(path, path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return True
+        return False
 
 
 # ------------------------------------------------------------------- main ----
@@ -1804,6 +1901,9 @@ def _run_backend(args: argparse.Namespace, base: Path, state_path: Path, config_
                 reason = f"GIMP (pid {args.watch_pid}) is gone" + (f" and so are {handed_over}" if handed_over else "")
                 break
             current = read_json(state_path)
+            if current.get("stop") == "idle" and (just_used(current) or server_busy(url) is not False):
+                note(stop=None)  # a job has come since the worker asked (TaskWorker._wait_until_free)
+                continue
             if current.get("stop"):
                 reason = "stop requested"
                 break

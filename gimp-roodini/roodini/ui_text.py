@@ -373,6 +373,10 @@ _NEXT_STEPS = (
     ("stopped while it was generating", ""),  # backends/comfy.py CONNECTION_LOST says what to do
     ("ran out of memory", ""),  # describe_error already says what to do
     ("press download again", ""),
+    ("then try again", ""),  # a file in use: the message says what to do
+    ("if you still want it, try again", ""),
+    ("nothing was deleted", ""),
+    ("not enough room", "Next step: make some room on that drive, then press Download again."),
     ("only allows this download", ""),  # a download message that already says what to do
     (
         "timed out",

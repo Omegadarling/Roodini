@@ -225,11 +225,17 @@ function Assert-SafeDest([string]$Dest) {
     }
 }
 
+function Get-FileLength([string]$Path) {
+    # Of the file itself: a link to one has a length of 0. A link that leads nowhere has none.
+    try { $file = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite') } catch { return -1 }
+    try { return $file.Length } finally { $file.Dispose() }
+}
+
 function Test-ModelInstalled($Entry, [string]$Root) {
     foreach ($f in $Entry.files) {
         $p = Join-Path $Root $f.dest
         if (-not (Test-Path -LiteralPath $p)) { return $false }
-        if ($f.size -and (Get-Item -LiteralPath $p).Length -ne $f.size) { return $false }
+        if ($f.size -and (Get-FileLength $p) -ne $f.size) { return $false }
     }
     return $true
 }
@@ -307,10 +313,11 @@ if ($Model) {
             if ($f.url -notmatch '^https://') { Fail "catalog URL is not https: $($f.url)" }
             $dest = Join-Path $root $f.dest
             New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
-            if ((Test-Path -LiteralPath $dest) -and (-not $f.size -or (Get-Item -LiteralPath $dest).Length -eq $f.size)) {
+            if ((Test-Path -LiteralPath $dest) -and (-not $f.size -or (Get-FileLength $dest) -eq $f.size)) {
                 Write-Host "   present  $($f.dest)"; continue
             }
             if ($f.optional -and (Test-Path -LiteralPath $dest)) { continue }
+            if (Test-Path -LiteralPath $dest) { Fail "$dest is already there, but it is not the file this model lists, so it was left alone. Rename it or move it away, then run this again." }
             $useToken = $false
             if ($f.gated -or $m.gated) {
                 if (-not $HfToken) { $HfToken = Get-SavedHfKey }
@@ -339,6 +346,7 @@ if ($Model) {
             Move-Item -Force -LiteralPath $part -Destination $dest
         }
         foreach ($n in $m.requires_nodes) {
+            if ($n.repo -eq 'bundled') { continue }  # Roodini's own pack: Roodini puts it there when it starts ComfyUI
             if ($n.repo -notmatch '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or
                 $n.commit -notmatch '^[0-9a-f]{40}$' -or $n.folder -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.+-]*$') {
                 Fail "catalog node entry is not a pinned GitHub repository: $($n.repo) $($n.folder) $($n.commit)"

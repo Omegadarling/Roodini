@@ -78,13 +78,31 @@ def model_detail(row: dict[str, Any], needed_by: str = "") -> str:
     return " · ".join(x for x in (what, row.get("size") or "", row.get("amd_note") or "") if x)
 
 
-def needed_by(entries: list[Any], model_id: str) -> str:
-    """'Needed by the SDXL models' for a part other models use (the Fooocus patch)."""
+def needed_by(entries: list[Any], model_id: str, unused: bool = False) -> str:
+    """'Needed by the SDXL models' for a part other models use (the Fooocus patch). ``unused``: none of those is here, so it may go."""
     users = [e for e in entries if model_id in getattr(e, "requires_models", ())]
+    if users and unused:
+        return "No model here needs it"
     archs = {getattr(e, "arch", "") for e in users}
     if len(archs) == 1 and next(iter(archs)) in ARCH_NAMES:
         return f"Needed by the {ARCH_NAMES[next(iter(archs))]} models"
     return "Needed by other models" if users else "Used by other models"
+
+
+def tell_states(app: Any, rows: list[dict[str, Any]], status: dict[str, Any]) -> list[str]:
+    """Put into each row what the lists say of it: how far it is, what stopped its last task, and who needs it when it is only a part.
+    Returns the models whose task waits."""
+    from roodini import catalog as cat
+
+    tasks, current = app.server.pending_tasks(), status.get("current") or {}
+    pending, leaving = [t.get("model_id") for t in tasks], [t.get("model_id") for t in tasks if t.get("type") == "remove"]
+    history = cat.told_of(app.models_root, status.get("history") or ())
+    for row in rows:
+        row["statusText"] = cat.row_status(row, current, pending, leaving)
+        row["problem"] = cat.last_problem(row, history, current, pending)
+        if not row["runnable"]:
+            row["neededBy"] = SELECT_JOB if "select" in row["capabilities"] else needed_by(list(app.catalog), row["id"], row["removable"])
+    return pending
 
 
 def choose_card_line(amd: bool = False) -> str:

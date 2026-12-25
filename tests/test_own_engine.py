@@ -133,6 +133,10 @@ class OwnEngineCase(unittest.TestCase):
 
 
 class WhoseEngine(OwnEngineCase):
+    def setUp(self):
+        super().setUp()
+        self.patch(comfy_api, "LOOPBACK_PROBE_TIMEOUT", 0.5)  # here somebody does answer, on a busy computer not within 0.02 s
+
     def test_which_one_is_roodinis_own(self):
         self.assertEqual(self.manager.own_engine()["main"], Path(self.main))
         hers = self.make(self.root / "AI" / ENGINE_FOLDER)  # the same archive, unpacked by the person
@@ -565,7 +569,7 @@ class RoomForTheRest(OwnEngineCase):
         file = catalog.by_id(app.catalog, "lama-big").files[0]
         free = 512 * 1024 * 1024 + 5000  # the reserve and a little
         with mock.patch("roodini.app.shutil.disk_usage", return_value=SimpleNamespace(free=free)):
-            with self.assertRaisesRegex(ModelMissing, "not enough disk space"):
+            with self.assertRaisesRegex(ModelMissing, "There is not enough room for LaMa: "):
                 app.queue_download("lama-big")
             part = downloads.part_path(app.models_root / file.dest)
             part.parent.mkdir(parents=True, exist_ok=True)

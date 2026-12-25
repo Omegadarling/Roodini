@@ -70,6 +70,13 @@ class PhotoCraftZipTests(unittest.TestCase):
         self.assertIn("legacy.py", have)  # the settings and engine folders from before the rename
         self.assertFalse([n for n in self.names if n.startswith("openfill")])
 
+    def test_the_scripts_can_be_started_after_unzip(self):
+        """unzip takes no rights from a ZIP that says MS-DOS, as one built on Windows does by itself."""
+        with zipfile.ZipFile(self.zip) as zf:
+            self.assertEqual({i.create_system for i in zf.infolist()}, {3})
+            may = {i.filename[len(self.top) + 1 :] for i in zf.infolist() if i.external_attr >> 16 == 0o100755}
+        self.assertEqual(may, {"install.sh", "roodini-photocraft.sh"})
+
     def test_needed_files(self):
         for need in (
             "LICENSE",

@@ -83,7 +83,42 @@ assert.ok(waits.includes('<span class="pct">Waiting</span>')&&waits.includes("da
 assert.ok(shown("Waiting").includes("data-stop")&&!shown("Waiting").includes("width:"));
 assert.ok(shown("").includes("data-get")&&!shown("").includes("note bad"));
 const stopped=row({id:"l",name:"LaMa",installed:false,runnable:true,statusText:"",problem:"Not downloaded: <b> is in the way."});
+const here=more=>row({id:"l",name:"LaMa",installed:true,runnable:true,removable:true,statusText:"Installed",...more}), bin=html=>html.includes("data-remove");
+assert.ok(bin(here())&&bin(here({missing_models:["p"]}))&&here({missing_models:["p"]}).includes("data-get")&&!bin(here({removable:false})));
+assert.ok(bin(here({installed:false,partial:["x"]}))&&here({installed:false,partial:["x"]}).includes("Resume")&&!bin(here({statusText:"Removing"})));
+assert.ok(here({installed:false,partial:[]}).includes(">Download<"));
+const lacks=more=>here({missing_nodes:["ComfyUI-GGUF"],...more}).includes("data-nodes");
+assert.ok(lacks()&&!lacks({missing_models:["p"]})&&!lacks({runnable:false})&&!lacks({remote:true})&&!lacks({statusText:"Installing"})&&!lacks({missing_nodes:[]}));
+const goes=here({installed:false,partial:["x"],statusText:"Removing"}); assert.ok(goes.includes(">Removing<")&&!bin(goes)&&!goes.includes("data-get"));
+const leaves=here({statusText:"Will be deleted"}); assert.ok(leaves.includes("data-stop")&&leaves.includes("Will be deleted")&&!bin(leaves));
 assert.ok(stopped.includes('<div class="note bad">Not downloaded: &lt;b&gt; is in the way.</div>')&&stopped.includes("data-get"));
+""")
+
+    def test_what_is_available(self):
+        """Whatever the page can delete it can also get back: Select's model, and half of a helper file."""
+        avail = self.part("const avail=", "const row=(r)=>{")
+        self.run_node(self.rig() + "models=[{id:'lama',runnable:true},{id:'select',capabilities:['select']},{id:'patch',partial:['a']},{id:'none of it',partial:[]},{id:'one of its two files',partial:[],removable:true},"
+                      "{id:'here',runnable:true,installed:true}].map(r=>({name:r.id,...r}));" + avail + "\nassert.deepEqual(avail.map(r=>r.id),['lama','one of its two files','patch','select']);\n")
+
+    def test_install_asks_for_the_add_on(self):
+        self.assertIn('querySelectorAll("[data-nodes]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/nodes",{id:b.dataset.nodes})))', self.script)
+
+    def test_the_question_before_a_model_goes(self):
+        """What is asked comes from the program. When nothing of the model may go, it is only told."""
+        self.run_node(self.rig() + r"""
+let answer, asked=[], told=[], notes=[], yes=false;
+async function get(path){asked.push(path);return answer} function mnote(...x){notes.push(x)} async function act(fn){await fn()}
+const confirm=text=>{told.push(text);return yes};
+""" + self.part("async function uninstall(r){", "// The Hugging Face key") + r"""
+(async()=>{
+  const r={id:"a b",name:"RORem"};
+  answer={goes:{"unet/a":[1,2.5]},ask:"Uninstall RORem?",says:"This deletes it."}; await uninstall(r);
+  assert.deepEqual([asked,told,posted],[["/api/models/uninstall?id=a%20b"],["Uninstall RORem?\n\nThis deletes it."],[]]);
+  yes=true; await uninstall(r); assert.deepEqual(posted,[["/api/models/remove",{id:"a b",files:{"unet/a":[1,2.5]}}]]);
+  told=[]; answer={goes:{},ask:"",says:"Roodini does not delete RORem."}; await uninstall(r);
+  answer={error:"No."}; await uninstall(r);
+  assert.deepEqual([told,notes,posted.length],[[],[["Roodini does not delete RORem.","bad"],["No.","bad"]],1]);
+})().catch(e=>{console.error(e);process.exitCode=1});
 """)
 
 

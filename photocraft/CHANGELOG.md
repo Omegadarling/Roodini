@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.2] - 2026-12-25
+
+Uninstalling a model no longer takes files of yours along.
+
+### 0.54.2
+
+- Uninstalling a model leaves helper files alone that were in your ComfyUI before, such as clip_l, t5xxl or ae. They used to go with it, although other programs may need them.
+- Before Manage models deletes a model, it names the files that go and those that stay, and says how large they are. The trash can is there for a half-finished download too.
+- New since 0.51.2: with **Select** on Windows, what the pointer rests on lights up, and one click selects it. **Settings > Set up Roodini…** shows every part of the AI, and hints show with a picture what a control does.
+- What Roodini has downloaded itself goes with its model, unless another model here may need it. Helper files that an older Roodini downloaded can stay, because Roodini cannot tell them from yours.
+- **Take the AI off** and **Check everything** leave files of yours alone too, in the AI engine that Roodini has put on your computer. A clip_l of your own in there was deleted. Now it goes to the folder `kept` beside the engine, or gets the ending `.damaged`.
+- The setup no longer offers to take off a model that was in your ComfyUI before Roodini. After a second try-out it did, and one click deleted the model without a question. If **Take it off** is missing at a part that an older version has downloaded, uninstall it in **Manage models**.
+- An uninstall deletes the whole model or nothing. If another program uses one of the files, the list says which. Before, half of a model could stay behind, and nothing showed it.
+- A model file that two linked folders lead to stands in the list once. It stood there twice, and whoever deleted one of the two deleted the only file.
+- If you delete a model's large file yourself, a trash can stays under **Available** for the helper files that Roodini has downloaded with it since 0.54.2, up to 9 GB.
+- You can uninstall a model that the AI engine has just used. Roodini stops the engine first, but never while it works. An uninstall that still waits can be stopped.
+- You can delete a model file of your own whatever its name is. A space or a bracket in it used to stop that.
+- Manage models says why a download cannot begin, for example when the drive is too full. Before, it only said that it could not update the model.
+- If a file of your own has the name of a model's helper file, such as ae.safetensors, but is another one, the download says so at once. Before, the model never counted as installed, and nobody said why.
+- When a helper file could not be downloaded, such as the one for RealVisXL, the model that needs it says why.
+- An add-on that could not be installed completely no longer counts as installed. The list says why, and **Install** tries again, now on the browser page too.
+- Where a folder inside ComfyUI's `models` folder is a link to another place, downloads go there too, and the free space is measured there. Roodini deletes there only what it has downloaded itself.
+- A link of yours to a model file on a drive that is not connected stays. A download used to put its own file in its place. The list names the link, also when a whole folder leads to such a drive.
+- After you choose another ComfyUI folder, the list no longer shows what went wrong in the old one.
+- On the browser page a long folder name no longer runs out of its box.
+
 ## [0.54.1] - 2026-12-24
 
 Two repairs of 0.54.0 worked in GIMP only. Now they work in PhotoCraft too.

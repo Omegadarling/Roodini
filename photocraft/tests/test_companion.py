@@ -1260,6 +1260,7 @@ class FactsCacheTests(unittest.TestCase):
             rows = [
                 {"id": "lama-big", "name": "LaMa", "installed": True, "runnable": True, "statusText": "Installed"},
                 {"id": "x", "name": "X", "installed": False, "runnable": True, "statusText": "Downloading 42%"},
+                {"id": "y", "name": "Y", "installed": True, "runnable": True, "statusText": "Will be deleted"},
             ]
             facts = {"comfy_ok": True, "models": {"remove": [("lama-big", "LaMa")]}, "rows": rows, "hardware": "h"}
             first._save_cache(facts)
@@ -1268,7 +1269,7 @@ class FactsCacheTests(unittest.TestCase):
             loaded = again._load_cache()
             self.assertTrue(loaded["cached"])
             self.assertEqual(loaded["models"]["remove"], [("lama-big", "LaMa")])
-            self.assertEqual([r["statusText"] for r in loaded["rows"]], ["Installed", ""])  # no stale download
+            self.assertEqual([r["statusText"] for r in loaded["rows"]], ["Installed", "", ""])  # no stale download
             self.assertEqual(again._load_cache("local"), {})  # legacy cache has no source
             facts["source"] = "local"
             first._save_cache(facts)
@@ -1429,7 +1430,7 @@ class ServiceModelTests(unittest.TestCase):
             catalog=catalog,
             settings=settings,
             paths=SimpleNamespace(config=tmp / "config.json"),
-            remove_model=lambda model_id: removed.append(model_id) or "task-1",
+            remove_model=lambda model_id, named=None: removed.append(model_id) or "task-1",
         )
         service = Service.__new__(Service)
         service.app = app
@@ -1466,6 +1467,20 @@ class ServiceModelTests(unittest.TestCase):
             self.assertEqual(service.uninstall("realvisxl-v5"), "task-1")
             self.assertEqual(removed, ["realvisxl-v5"])
             self.assertEqual(service.app.settings.active_model, "")
+
+    def test_an_uninstall_that_is_refused_changes_nothing(self):
+        from types import SimpleNamespace
+
+        from roodini.backend import BackendError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service, _tasks, _removed = self.make(Path(tmp))
+            service.setup = mock.Mock(wish=SimpleNamespace(models=["realvisxl-v5"]))
+            service.app.remove_model = mock.Mock(side_effect=BackendError("Roodini does not delete RealVisXL V5.0."))
+            with self.assertRaises(BackendError):
+                service.uninstall("realvisxl-v5", {"checkpoints/a": [1, 2.5]})
+            service.setup.leave_out.assert_not_called()
+            self.assertEqual(service.app.settings.active_model, "realvisxl-v5")
 
 
 class PageTests(unittest.TestCase):

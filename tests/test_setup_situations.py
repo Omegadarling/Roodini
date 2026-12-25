@@ -42,9 +42,9 @@ class SituationCase(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "never happened")
             time.sleep(0.02)
 
-    def loaded(self, stage, most, twice=1.05):
-        """At most ``most`` bytes came over the line, apart from a little that was under way at a cut."""
-        self.assertLessEqual(stage.line.sent, most * twice + 0.3 * MB)
+    def loaded(self, stage, most, twice=1.05, under_way=0.3 * MB):
+        """At most ``most`` bytes came over the line, apart from what was ``under_way`` at a cut."""
+        self.assertLessEqual(stage.line.sent, most * twice + under_way)
 
 
 class TheEngine(SituationCase):
@@ -135,20 +135,20 @@ class TheEngine(SituationCase):
         (s.comfy / "ComfyUI/lib/f007.txt").unlink()
         s.line.rate, s.line.sent = 1.5 * MB, 0
         press(s.wish, s.base, ENGINE, fresh=True)
-        s.until(lambda i: s.current().get("state") == "downloading" and s.current().get("done", 0) > 0.6 * MB)
+        s.until(lambda i: s.current().get("state") == "downloading" and s.current().get("done", 0) > 1.1 * MB)
         self.assertIsNotNone(comfy_layout(s.comfy), "it works until its successor is here")
         # The files the worker runs from are replaced: it is sent home.
         (s.base / "tasks/quit").write_text("", encoding="utf-8")
         self.wait_for(lambda: not s.current())
         self.assertEqual(s.worker.pending(), [])
         s.leave()
-        self.assertGreater(setup_state.bytes_there(s.wish, ENGINE, s.world.entries, ""), 0.6 * MB)
+        self.assertGreater(setup_state.bytes_there(s.wish, ENGINE, s.world.entries, ""), 1.1 * MB)
         clear_queue(s.base)  # the new version starts
         self.assertEqual(list((s.base / "tasks").glob("*")), [])
         s.wish, s.looks, s.line.rate = Wish.load(s.base), Looks(), 200 * MB
         s.until(finished)
         self.assertEqual(engine_state(s.place)["fresh"], s.wish.fresh)
-        self.loaded(s, self.archive)
+        self.loaded(s, self.archive, under_way=0.6 * MB)  # a Mac's sockets hold up to 0.5 MB; from the beginning it would be 1.1 more
         self.assertTrue((s.comfy / "ComfyUI/lib/f007.txt").is_file())
         self.assertEqual({n: (s.comfy / "ComfyUI" / n).read_bytes() for n in own}, own)
         self.assertTrue((s.models / f"checkpoints/{LAMA}.safetensors").is_file())

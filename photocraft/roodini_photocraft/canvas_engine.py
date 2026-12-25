@@ -10,7 +10,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 from types import SimpleNamespace
 
-from roodini.catalog import after_removal
+from roodini.backend import BackendError
+from roodini.catalog import LEAVES
 from roodini.config import (
     FIBO_CONTEXT_MODES,
     FIBO_EDIT_MODES,
@@ -1165,7 +1166,8 @@ def _visible_rows(rows, installed, tool, query):
     query = query.strip().casefold()
     result = []
     for row in rows:
-        if bool(row.get("installed")) != installed or not (installed or row.get("runnable") or _selects(row)):
+        there = installed or row.get("runnable") or _selects(row) or row.get("partial") or row.get("removable")
+        if bool(row.get("installed")) != installed or not there:
             continue
         caps = row.get("capabilities") or ()
         if wanted:
@@ -1202,26 +1204,28 @@ def _local_models(card, body):
         picker.configure(text=tool + "   ▾")
         refresh()
 
-    def toggle_all():
+    def again():
+        """Nothing in the list has changed, but what a press has shown was not done. It stays where it was scrolled to."""
         nonlocal last
+        last = last and (None, *last[1:])
+        refresh()
+
+    def toggle_all():
         try:
             bar.api.post("/api/models/visibility-all", {"perMode": scope_state.get() == "all", "models": targets})
         except (OSError, ValueError, RuntimeError):
-            last = None
-            refresh()
+            again()
             status.configure(text="Could not save model visibility.", fg=WARNING)
             return
         bar.refresh_model_visibility()
         refresh()
 
     def toggle(row, update):
-        nonlocal last
         try:
             bar.api.post("/api/models/visibility", {"id": row["id"], **update})
         except (OSError, ValueError, RuntimeError):
             inventory.invalidate(row["id"])
-            last = None
-            refresh()
+            again()
             status.configure(text="Could not save the model preference.", fg=WARNING)
             return
         bar.refresh_model_visibility()
@@ -1281,12 +1285,22 @@ def _local_models(card, body):
         if not _managed(card) or bar.service.busy():
             status.configure(text="Choose this computer for the tool and wait for any running job.", fg=WARNING)
             return
-        if messagebox.askyesno("Uninstall model", f"Uninstall {row['name']}?\n\nOnly files unique to this model "
-                               f"will be deleted. {after_removal(row)}", default="no",
-                               parent=body.winfo_toplevel()):
-            request(row["id"], "Uninstall")
+        try:
+            plan = bar.service.app.uninstall_plan(row["id"])
+        except (BackendError, OSError, ValueError) as err:
+            status.configure(text=str(err), fg=WARNING)
+            return
+        if not plan.goes:
+            card.ws.notice(plan.says)
+        elif messagebox.askyesno("Uninstall model", plan.ask, detail=plan.says, default="no", parent=body.winfo_toplevel()):
+            request(row["id"], "Uninstall", plan.goes)
 
-    def request(model_id, action):
+    def told(words):
+        card.ws.notice(words)
+        if body.winfo_exists():
+            again()  # nothing was sent: "Request sent" goes
+
+    def request(model_id, action, named=None):
         service = bar.service
         target = service.app_for(card.ws.mode)
         if target is not service.app or target.settings.remote_fibo:
@@ -1300,11 +1314,13 @@ def _local_models(card, body):
                 elif action == "Install":
                     target.queue_node_install(model_id)
                 elif action == "Uninstall":
-                    service.uninstall(model_id)
+                    service.uninstall(model_id, named)
                 else:
                     service.download(model_id)
+            except BackendError as err:  # too little room, a login that is missing: the program's own words
+                bar.call_soon(told, str(err))
             except Exception:  # noqa: BLE001 - present a brief local message on the UI thread
-                bar.call_soon(card.ws.notice, "Could not update the model. Check the model settings.")
+                bar.call_soon(told, "Could not update the model. Check the model settings.")
             bar.refresher.wake.set()
 
         threading.Thread(target=work, name="Roodini model request", daemon=True).start()
@@ -1344,7 +1360,7 @@ def _local_models(card, body):
         detail = model_detail(row, row.get("neededBy", ""))
         visible = row["visible"] if row["visibleModes"] is None else bool(row["visibleModes"])
         action = ""
-        if progress.startswith(("Downloading", "Waiting")):
+        if progress.startswith(("Downloading", "Waiting", LEAVES)):
             action, detail = "Stop", progress
         elif progress.startswith(("Installing", "Working", "Removing")):
             detail = progress
@@ -1352,9 +1368,8 @@ def _local_models(card, body):
             action = "Install"
         elif not installed or row.get("missing_models"):
             action = "Resume" if row.get("partial") else "Download"
-        removable = (_managed(card) and not row.get("remote") and installed
-                     and (row.get("runnable") or _selects(row))
-                     and not action and not progress.startswith(("Installing", "Working", "Removing")))
+        removable = (_managed(card) and row.get("removable") and action != "Stop"
+                     and not progress.startswith(("Installing", "Working", "Removing")))
         if removable:
             button = cw.button(line, "", lambda: remove(row), icon="trash", tone="flat", side="right")
             ui.tip(button, hint("models.delete"))

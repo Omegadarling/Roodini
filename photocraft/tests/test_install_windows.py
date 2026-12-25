@@ -32,7 +32,7 @@ sys.path[:0] = [str(APP), str(CORE)]
 from roodini_photocraft import __version__, install, own_engine, shell_links  # noqa: E402
 from roodini_photocraft import photocraft_files as pf  # noqa: E402
 
-from roodini import catalog  # noqa: E402
+from roodini import catalog, uninstall_plan  # noqa: E402
 from roodini.config import ENGINE_FOLDER, ENGINE_STATE_FILE  # noqa: E402
 from roodini.setup_state import QUIT, WISH_FILE, Host, Wish  # noqa: E402
 from roodini.shared_files import hold  # noqa: E402
@@ -399,6 +399,9 @@ def removal():
     return module
 
 
+SIZE = 2 * 1024 * 1024  # of every made-up file of an engine, and the listed size of a part
+
+
 @unittest.skipUnless(WINDOWS, "the uninstaller of Windows")
 class Uninstalls(Case):
     def setUp(self):
@@ -409,6 +412,8 @@ class Uninstalls(Case):
         import roodini
 
         self.enter(patch.object(roodini, "engine_removal", module, create=True))
+        real, listed = catalog.load_merged, lambda e: dataclasses.replace(e, files=tuple(dataclasses.replace(f, size=SIZE) for f in e.files))
+        self.enter(patch.object(catalog, "load_merged", lambda *a, **k: [listed(e) for e in real(*a, **k)]))
         self.asked, self.answers = [], []
         self.enter(patch.object(ctypes, "windll", types.SimpleNamespace(user32=types.SimpleNamespace(MessageBoxW=self.message))))
 
@@ -422,7 +427,7 @@ class Uninstalls(Case):
         for path in (comfy / "main.py", self.engine / ENGINE_FOLDER / "python_embeded" / "python.exe",
                      comfy / "models" / ours[0], *(comfy / "models" / name for name in models)):
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(bytes(2 * 1024 * 1024))
+            path.write_bytes(bytes(SIZE))
         base = self.profile / "roodini"
         base.mkdir(parents=True, exist_ok=True)
         wish = Wish()
@@ -484,13 +489,16 @@ class Uninstalls(Case):
 
     def test_the_engine_goes_and_the_persons_files_stay(self):
         self.full_install()
-        self.make_engine("checkpoints/my own.safetensors")
+        noted = ("unet/RORem-unet.safetensors", "vae_approx/taesdxl_decoder.pth")
+        self.make_engine("checkpoints/my own.safetensors", "clip/clip_l.safetensors", *noted)
+        for name in noted:  # Roodini has noted what it has loaded, and nothing of the clip_l beside it: that one was there before
+            uninstall_plan.note(self.profile / "roodini", self.engine / ENGINE_FOLDER / "ComfyUI/models" / name)
         self.answers = [6, 6]
         self.assertEqual(install.uninstall_windows_dialog(), 0)
         self.assertFalse((self.engine / ENGINE_FOLDER).exists())
-        kept = [path.name for path in self.engine.rglob("*") if path.is_file()]
-        self.assertEqual(kept, ["my own.safetensors"])
-        self.assertIn(f"Files of yours that lay in the AI engine's folder are now in {self.engine / 'kept'}.", self.asked[-1][1])
+        kept = sorted(path.name for path in self.engine.rglob("*") if path.is_file())
+        self.assertEqual(kept, ["clip_l.safetensors", "my own.safetensors"])
+        self.assertIn(f"What may be yours in the AI engine's folder is now in {self.engine / 'kept'}.", self.asked[-1][1])
         self.assertFalse((self.profile / "roodini" / WISH_FILE).exists())  # installed again, it asks again
         self.assertFalse(self.app.exists())
 
@@ -548,6 +556,33 @@ class Uninstalls(Case):
         self.assertFalse(self.home.exists())
         self.assertTrue((self.engine / ENGINE_FOLDER / "ComfyUI" / "main.py").exists())
         self.assertEqual((slept[:1], list(tasks.iterdir())), ([3.0], []))  # one that still loads had a moment to go home
+
+    @contextlib.contextmanager
+    def without(self, *names):
+        """The program as it is after a virus scanner took these files of the core: nothing can import them any more."""
+        import roodini
+
+        with patch.dict(sys.modules, {f"roodini.{name}": None for name in names}), patch.dict(vars(roodini)):
+            for name in names:
+                vars(roodini).pop(name, None)
+            yield
+
+    def test_nor_does_a_damaged_list_of_what_goes_with_the_engine_hold_it_up(self):
+        self.full_install()
+        self.make_engine()
+        self.assertTrue(own_engine._parts(self.engine, self.app))
+        with self.without("uninstall_plan"):
+            self.assertEqual(own_engine._parts(self.engine, self.app), set(), "All of it stays")
+
+    def test_with_a_damaged_program_the_engine_stays_whatever_is_answered(self):
+        self.full_install()
+        self.make_engine()
+        self.answers = [6, 6]
+        with self.without("server"):
+            self.assertEqual(install.uninstall_windows_dialog(), 0)
+        self.assertEqual([title for title, _text, _flags in self.asked], ["Remove Roodini?", "Roodini removed"])
+        self.assertTrue((self.engine / ENGINE_FOLDER / "ComfyUI" / "main.py").exists())
+        self.assertFalse(self.home.exists())
 
     def test_without_an_engine_none_is_named(self):
         self.full_install()

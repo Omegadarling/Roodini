@@ -3442,13 +3442,14 @@ class Service:
         if wish is not None and model_id in wish.models:
             self.setup.leave_out(model_id)
 
-    def uninstall(self, model_id: str) -> str:
-        """Delete one installed model's files (a task for the download worker). Files another
-        installed model also uses stay; companion entries (the Fooocus patch) are their own
-        entries and stay too. The model set active by hand falls back to the automatic choice."""
+    def uninstall(self, model_id: str, named=None) -> str:
+        """Delete one installed model's files (a task for the download worker). What another
+        installed model or another program needs stays (``App.uninstall_plan`` says it); companion entries
+        (the Fooocus patch) are their own entries and stay too. ``named``: what goes by the
+        plan the question has shown. The model set active by hand falls back to the automatic choice."""
         app = self.app
+        task = app.remove_model(model_id, named)
         self._leave_out(model_id)
-        task = app.remove_model(model_id)
         if app.settings.active_model == model_id:
             app.settings.active_model = ""
             app.settings.save(app.paths.config)
@@ -3457,10 +3458,12 @@ class Service:
     def stop_download(self, model_id: str) -> list[str]:
         """Stop downloading one model: drop its queued tasks and cancel it when it is the one
         running. Its parts (the Fooocus patch) stop too, unless another queued model needs
-        them. What was downloaded stays on disk, so Download resumes it. Returns the ids
-        stopped."""
+        them. What was downloaded stays on disk, so Download resumes it. A model whose removal
+        waits for its turn has the same button, and stays. Returns the ids stopped."""
         from roodini import catalog as cat
 
+        if self._stop_removal(model_id):
+            return [model_id]
         self._leave_out(model_id)
         server = self.app.server
         queued = [t for t in server.pending_tasks() if t.get("type") == "download"]
@@ -3482,7 +3485,7 @@ class Service:
                     continue
                 try:
                     task = json.loads(path.read_text(encoding="utf-8"))
-                    if task.get("type") == "download" and task.get("model_id") in stop:
+                    if task.get("type") in ("download", "install_nodes") and task.get("model_id") in stop:
                         path.unlink()
                 except (OSError, ValueError):
                     pass
@@ -3491,6 +3494,20 @@ class Service:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "cancel").write_text(str(time.time()), encoding="utf-8")
         return sorted(stop)
+
+    def _stop_removal(self, model_id: str) -> bool:
+        """Take the removal of this model out of the queue. False: none waits there."""
+        stopped = False
+        for path in self.app.server.tasks_dir.glob("*-remove.json"):
+            try:
+                if json.loads(path.read_text(encoding="utf-8")).get("model_id") == model_id:
+                    path.unlink()
+                    stopped = True
+            except (OSError, ValueError):
+                pass  # the worker has just taken it
+        if stopped and self.setup is not None:
+            self.setup.keep(model_id)  # uninstall() had taken it out of the setup
+        return stopped
 
     def _result_view(self, image: PCImage, ids: tuple, view, *, follow=False):
         """Read tab identity, picker layers and undo state from the same editor frame."""

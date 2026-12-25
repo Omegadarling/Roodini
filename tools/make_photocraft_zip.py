@@ -107,6 +107,7 @@ class _Pack:
     def add(self, name: str, data: bytes, packed: bool = True) -> None:
         info = zipfile.ZipInfo(name, date_time=self.stamp)
         info.compress_type = zipfile.ZIP_DEFLATED if packed else zipfile.ZIP_STORED
+        info.create_system = 3  # Unix. A ZIP built on Windows says MS-DOS, and then unzip drops the right to start the scripts
         info.external_attr = (stat.S_IFREG | (0o755 if Path(name).name in EXECUTABLE else 0o644)) << 16
         self.zip.writestr(info, data)
 

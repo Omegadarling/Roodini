@@ -82,6 +82,7 @@ def build(out_dir: Path, version: str | None = None, root: Path = ROOT) -> Path:
                 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             info = zipfile.ZipInfo(rel, date_time=time.localtime()[:6])
             info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3  # Unix. A ZIP built on Windows says MS-DOS, and then unzip drops the right to start the scripts
             info.external_attr = (stat.S_IFREG | (0o755 if rel in EXECUTABLE else 0o644)) << 16
             zf.writestr(info, data)
     return target

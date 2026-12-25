@@ -52,6 +52,8 @@ gimp-roodini/roodini/
   catalog.py         pure: models/catalog.json parsing and validation
   downloads.py       pure: resumable, sha256-verified downloads; pinned
                      custom-node installs
+  uninstall_plan.py  pure: which files go with a model, which stay, and the question
+                     before it
   progress.py        pure: preview frame parsing, ETA, frame throttling
   websocket.py       pure: minimal RFC 6455 client (stdlib sockets only)
   comfy_api.py       pure: urllib client for /system_stats, /object_info,

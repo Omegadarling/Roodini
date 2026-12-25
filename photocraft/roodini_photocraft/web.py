@@ -220,14 +220,9 @@ class Api:
         scenes = removal_scenes(available, app.settings.remote_fibo)
         status = app.task_status()
         current = status.get("current") or {}
-        pending = [t.get("model_id") for t in app.server.pending_tasks()]
-        from .modelinfo import hardware_line, needed_by
+        from .modelinfo import hardware_line, tell_states
 
-        for row in rows:
-            row["statusText"] = cat.row_status(row, current, pending)
-            row["problem"] = cat.last_problem(row, status.get("history") or (), current, pending)
-            if not row["runnable"]:
-                row["neededBy"] = needed_by(list(app.catalog), row["id"])
+        pending = tell_states(app, rows, status)
         if app.settings.remote_fibo:
             if source_id != app.settings.fibo_source:
                 rows, source_id = [], app.settings.fibo_source
@@ -336,7 +331,20 @@ class Api:
             ],
         }
 
+    def uninstall_plan(self, model_id: str) -> dict[str, Any]:
+        """What the page asks before a model is deleted: the files that go, and the words. When none goes, ``says`` tells why."""
+        said = self.service.app.uninstall_plan(model_id)
+        return {"goes": said.goes, "ask": said.ask, "says": said.says}
+
     # POST -----------------------------------------------------------------------------
+
+    @staticmethod
+    def _for_a_model(do, *args) -> Any:
+        """Something the list of models asks for. Its answer is about that model, not about a picture (:func:`_said`)."""
+        try:
+            return do(*args)
+        except BackendError as err:
+            raise RuntimeError(str(err)) from None
 
     def cloud(self, changes: dict[str, Any] | None = None) -> dict[str, Any]:
         """The page gets key availability only, even if the service adds new private fields."""
@@ -469,7 +477,7 @@ class Api:
             note = svc.keep(str(body.get("which", "selected")))
             return {"ok": True, "note": note if isinstance(note, str) else ""}
         if path == "/api/models/download":
-            return {"tasks": self.service.download(str(body["id"]))}
+            return {"tasks": self._for_a_model(svc.download, str(body["id"]))}
         if path == "/api/models/activate":
             target = svc.app_for(body.get("mode", "edit")) if hasattr(svc, "routes") else app
             if "source" in body and body["source"] != (
@@ -538,11 +546,12 @@ class Api:
         if path == "/api/references/order":
             return refs.order(body.get("ids"))
         if path == "/api/models/remove":
-            return {"task": svc.uninstall(str(body["id"]))}
+            named = body.get("files")
+            return {"task": self._for_a_model(svc.uninstall, str(body["id"]), named if isinstance(named, dict) else None)}
         if path == "/api/models/stop":
             return {"stopped": svc.stop_download(str(body["id"]))}
         if path == "/api/models/nodes":
-            return {"task": app.queue_node_install(str(body["id"]))}
+            return {"task": self._for_a_model(app.queue_node_install, str(body["id"]))}
         if path == "/api/models/token":
             if body.get("forget") is True:
                 app.forget_token()
@@ -568,6 +577,8 @@ class Api:
                     app.settings.autostart = False
                 app.settings.save(app.paths.config)
                 app.reload_settings()
+            if "comfy_dir" in values:
+                svc.rescan_models()  # the person's own model files in that folder
             return self.settings()
         if path == "/api/comfy/setup":
             svc.setup_comfy(str(body.get("action") or "start"), str(body.get("part") or ""))
@@ -675,6 +686,8 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     self._json(200, api.pictures())
                 elif path == "/api/cloud":
                     self._json(200, api.cloud())
+                elif path == "/api/models/uninstall":
+                    self._json(200, api.uninstall_plan((parse_qs(urlparse(self.path).query).get("id") or [""])[0]))
                 elif path == "/api/models/token":
                     self._json(200, api.token_status())
                 elif path == "/api/cloud/models":

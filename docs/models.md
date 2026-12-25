@@ -38,7 +38,8 @@ Generate.
 Sizes are in GiB, as the model manager shows them. Any model can also be
 picked for Remove. Your own SD 1.5 inpainting, SDXL and FLUX.1 Fill files in
 ComfyUI's model folders show up too, marked "your file", under their own
-licenses.
+licenses. Text encoders and VAE files that were in your ComfyUI before stay
+when you delete a model.
 
 The ComfyUI node packs Roodini adds when a model needs them are
 [comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) by Acly
@@ -119,8 +120,8 @@ A flat list in four sections; each row shows the name and its state on one
 line, then size, license and whether it fits this PC in small grey text, and
 one button at the right that follows the state (Download, Downloading 43% -
 Cancel, Set active, Active; Ready for removal models, which Remove object
-uses by itself). A small menu holds Delete downloaded files, Open the model
-page and Read the license.
+uses by itself). A small menu holds Delete this model, Open the model page
+and Read the license.
 
 1. **Installed**: downloaded models, the active one first, then partly
    downloaded ones (Resume download).

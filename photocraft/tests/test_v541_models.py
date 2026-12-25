@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Manage models in PhotoCraft: whose file a model is, and what stopped a download. Both come from the program's real rows and
-its real worker. In 0.54.0 the lists were ready to say both, and nobody told them."""
+its real worker."""
+import dataclasses
 import hashlib
 import io
 import json
@@ -51,7 +52,7 @@ class OnThisComputer(unittest.TestCase):
     def app(self, entries):
         """The App of the lists: its own rows, without a profile, a key store or an engine."""
         app = App.__new__(App)
-        app.settings, app.catalog = self.settings, entries
+        app.settings, app.catalog, app.paths = self.settings, entries, SimpleNamespace(base=self.base)
         app.require_backend_install = lambda: None
         app._has_hf_key = lambda: False
         app.active_model_id = lambda: ""
@@ -84,11 +85,9 @@ class OnThisComputer(unittest.TestCase):
         for rows in self.lists(app):
             own, = [r for r in rows if r["id"].startswith("local-")]
             other, = [r for r in rows if r["id"] == "m"]
-            self.assertTrue(own["installed"])
-            self.assertEqual(catalog.after_removal(own), "This is your own file: Roodini cannot get it back.")
-            self.assertEqual(catalog.after_removal(other), "You can download it again later.")
+            self.assertEqual((own["installed"], own["origin"], other["origin"]), (True, "local", "bundled"))
 
-    def press(self, times=1):
+    def press(self, times=1, model="m"):
         """Download, by the real worker. What comes from the internet is there at once."""
         class Answer(io.BytesIO):
             status = 200
@@ -101,8 +100,8 @@ class OnThisComputer(unittest.TestCase):
             def getcode(self):
                 return 200
 
-        entry = listed()
-        task = {"id": "1", "type": "download", "model_id": "m", "models_root": str(self.models), "use_token": False,
+        entry = dataclasses.replace(listed(), id=model)
+        task = {"id": "1", "type": "download", "model_id": model, "models_root": str(self.models), "use_token": False,
                 "files": [{"url": f.url, "dest": f.dest, "size": f.size, "sha256": f.sha256} for f in entry.files]}
         with patch.object(catalog, "load_catalog", lambda *_a, **_k: [entry]), \
                 patch.object(supervisor.TaskWorker, "OPENER", staticmethod(lambda req, timeout=None: Answer(req.full_url))):
@@ -127,11 +126,69 @@ class OnThisComputer(unittest.TestCase):
             for rows in self.lists(app):
                 self.assertFalse(rows[0]["installed"])
                 self.assertRegex(rows[0]["problem"], r"^Not downloaded: clip_l\.safetensors is already in .+ left alone\. "
-                                                     r"Move or delete it yourself, then press Download again\.$")
+                                                     r"Rename it or move it away, then press Download again\.$")
         theirs.unlink()
         self.history = self.press()
         for rows in self.lists(app):
             self.assertEqual((rows[0]["installed"], rows[0]["problem"]), (True, ""))
+
+    def test_a_part_of_a_model_that_was_stopped(self):
+        """Such a part is a task of its own, and no list shows it. The model that waits for it says why."""
+        whole = catalog.FileSpec("checkpoint", "https://huggingface.co/a/c/resolve/main/whole.safetensors", "checkpoints/whole.safetensors", 4, "")
+        (self.models / "checkpoints").mkdir(parents=True, exist_ok=True)
+        (self.models / whole.dest).write_bytes(b"here")
+        theirs = self.models / "clip/clip_l.safetensors"
+        theirs.parent.mkdir(parents=True, exist_ok=True)
+        theirs.write_bytes(b"of another program")
+        app = self.app([dataclasses.replace(listed(), id="model", files=(whole,), requires_models=("part",)),
+                        dataclasses.replace(listed(), id="part", template="", capabilities=())])
+        for done in (False, True):
+            self.history = self.press(model="part")
+            for rows in self.lists(app):
+                model, = [r for r in rows if r["id"] == "model"]
+                self.assertEqual((model["installed"], model["missing_models"]), (True, [] if done else ["part"]))
+                self.assertRegex(model["problem"], "^$" if done else r"^Not downloaded: clip_l\.safetensors is already in ")
+            theirs.unlink(missing_ok=True)
+
+    def test_a_model_that_nobody_asked_for_is_quiet(self):
+        """The part failed for the one that waits for it. Red words at the others would tell of a download that never was."""
+        lacks = {"id": "model", "installed": False, "missing_models": ["part"]}
+        failed = [{"model_id": "part", "type": "download", "state": "error", "message": "no room", "finished": time.time()}]
+        for more, told in (({}, ""), ({"installed": True}, "Not downloaded: no room"), ({"partial": ["checkpoints/half"]}, "Not downloaded: no room")):
+            with self.subTest(more):
+                self.assertEqual(catalog.last_problem({**lacks, **more}, failed), told)
+
+    def test_what_is_said_of_a_part_that_can_go(self):
+        """Nobody must take Select's model for one that nothing needs, nor the patch while a model that needs it is on its way."""
+        select, patch_, painter = (catalog.by_id(catalog.load_catalog(), i) for i in ("wevisone-vl-2b-int8", "fooocus-inpaint-patch", "realvisxl-v5"))
+        for entry in (select, patch_):
+            for f in entry.files:
+                (self.models / f.dest).parent.mkdir(parents=True, exist_ok=True)
+                with open(self.models / f.dest, "wb") as out:
+                    out.truncate(f.size)
+        app, half = self.app([select, patch_, painter]), self.models / (painter.files[0].dest + ".part")
+        half.parent.mkdir(parents=True, exist_ok=True)
+        for queued, begun, needed in ((False, False, False), (True, False, True), (True, True, True), (False, True, True)):
+            app.server.pending_tasks = lambda queued=queued: [{"type": "download", "model_id": painter.id}] * queued
+            half.write_bytes(b"half") if begun else half.unlink(missing_ok=True)
+            for rows in self.lists(app):
+                said = {r["id"]: (r["removable"], r["neededBy"]) for r in rows if not r["runnable"]}
+                self.assertEqual(said, {select.id: (True, "Select · finds the object you click, box or describe"),
+                                        patch_.id: (False, "Needed by the SDXL models") if needed else (True, "No model here needs it")})
+
+    def test_a_removal_that_waits_is_no_download(self):
+        """Both lie in one queue, and each list tells them apart."""
+        app = self.app([listed()])
+        for kind, word in (("remove", "Will be deleted"), ("download", "Waiting")):
+            app.server.pending_tasks = lambda kind=kind: [{"type": kind, "model_id": "m"}]
+            self.assertEqual([rows[0]["statusText"] for rows in self.lists(app)], [word] * 2)
+
+    def test_what_went_wrong_in_another_comfyui_is_not_told(self):
+        app = self.app([listed()])
+        for folder, told in ((self.models, "Not downloaded: no room"), (self.base / "another" / "models", "")):
+            self.history = [{"model_id": "m", "type": "download", "state": "error", "message": "no room", "finished": time.time(),
+                             "models_root": str(folder)}]
+            self.assertEqual([rows[0]["problem"] for rows in self.lists(app)], [told] * 2)
 
 
 class LastProblem(unittest.TestCase):
@@ -150,6 +207,14 @@ class LastProblem(unittest.TestCase):
                 self.assertEqual(said(history), "")
         self.assertEqual(said([failed], row, {"model_id": "m"}), "", "It is on its way again")
         self.assertEqual(said([failed], row, None, ["m"]), "", "It waits for its turn")
+        waits = {**row, "installed": True, "missing_models": ["part", "another"]}
+        part = {**failed, "model_id": "another", "message": "no net"}
+        self.assertEqual(said([part], waits), "Not downloaded: no net")
+        self.assertEqual(said([{**part, "state": "done"}, part], waits), "")
+        self.assertEqual(said([{**part, "type": "remove"}], waits), "", "What the list never offers")
+        self.assertEqual(said([part], waits, {"model_id": "another"}), "", "It is on its way")
+        self.assertEqual(said([part], waits, None, ["part"]), "", "The other one waits for its turn")
+        self.assertEqual(said([part, failed], waits), "Not downloaded: no room", "Its own files first")
         here = {**row, "installed": True}
         self.assertEqual(said([failed], here), "", "It is there meanwhile")
         self.assertEqual(said([failed], {**here, "missing_models": ["part"]}), "Not downloaded: no room")

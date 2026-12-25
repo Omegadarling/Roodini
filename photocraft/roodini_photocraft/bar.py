@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw
 
+from roodini.catalog import LEAVES
 from roodini.config import model_visible
 from roodini.remote_models import H3_IMAGE_ID
 
@@ -33,7 +34,7 @@ from .cast import OPTION as CAST_OPTION
 from .edit_plan import AUTO_EDIT
 from .howto import hint
 from .menu import Watcher
-from .modelinfo import choose_card_line, hardware_line, needed_by
+from .modelinfo import choose_card_line, hardware_line, tell_states
 from .removal_advice import AUTO, SCENE_PLACEHOLDER, removal_scenes, selection_hint
 from .scale import px
 from .selection_advice import area_label
@@ -198,7 +199,7 @@ class Refresher:
         data["models"] = {k: [tuple(m) for m in v] for k, v in (data.get("models") or {}).items()}
         for row in data.get("rows") or []:
             if str(row.get("statusText", "")).startswith(
-                ("Downloading", "Waiting", "Removing", "Installing", "Working")
+                ("Downloading", "Waiting", "Removing", "Installing", "Working", LEAVES)
             ):
                 row["statusText"] = ""
         data["cached"] = True
@@ -468,7 +469,7 @@ class Refresher:
         rows = app.model_rows(None)
         status = app.task_status()
         current = status.get("current") or {}
-        pending = [t.get("model_id") for t in app.server.pending_tasks()]
+        pending = tell_states(app, rows, status)
         models: dict[str, list[tuple[str, str]]] = {}
         for row in rows:
             if row["installed"] and row["runnable"] and not row["missing_models"] and not row["missing_nodes"]:
@@ -486,7 +487,7 @@ class Refresher:
         )
         busy = [r for r in rows if r["id"] == current.get("model_id") or r["id"] in pending]
         if busy:
-            facts["downloading"] = "; ".join(f"{r['name']}: {cat.row_status(r, current, pending)}" for r in busy)
+            facts["downloading"] = "; ".join(f"{r['name']}: {r['statusText']}" for r in busy)
         names = {r["id"]: r["name"] for r in rows}
         if current.get("type") == "download" and current.get("model_id") in names:
             total = current.get("total") or 0
@@ -506,11 +507,6 @@ class Refresher:
                     "fraction": 0.0,
                 }
         facts["starter_missing"] = [r["id"] for r in rows if r["id"] in STARTER and not r["installed"]]
-        for row in rows:
-            row["statusText"] = cat.row_status(row, current, pending)
-            row["problem"] = cat.last_problem(row, status.get("history") or (), current, pending)
-            if not row["runnable"]:
-                row["neededBy"] = needed_by(list(app.catalog), row["id"])
         facts["rows"] = rows
         if not app.settings.remote_fibo and getattr(app.settings, "autostart", True) is False:
             # Nothing starts this computer's engine for a job (Start the AI engine with PhotoCraft is off): whether it

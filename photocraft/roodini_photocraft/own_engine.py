@@ -161,7 +161,7 @@ def usual_folder() -> Path | None:
 
 def _folder() -> Path | None:
     _find_core()
-    from roodini import legacy
+    from roodini import legacy, server  # noqa: F401 - remove() needs that one: when a file of the core is gone, the engine stays
     from roodini.config import ENGINE_FOLDER, ENGINE_STATE_FILE
     from roodini.setup_state import Wish
 
@@ -180,14 +180,14 @@ def _folder() -> Path | None:
 
 def _parts(engine: Path, app: Path) -> set[str]:
     """The files of the parts Roodini loads for its tools, as they are named in the engine's models folder, without those
-    that another model in there needs as well. ``app``: the program, which has their list; without it no model is taken for
-    one of them, and all stay."""
-    from roodini import catalog, engine_removal
-    from roodini.config import ENGINE_FOLDER
-
+    that another model in there needs as well, or that are the person's own. ``app``: the program, which has their list; without
+    it, or with a damaged one, no model is taken for one of them, and all stay."""
     try:
-        return engine_removal.part_files(catalog.load_merged(plugin_dir=app, base=settings()), engine / ENGINE_FOLDER)
-    except (OSError, catalog.CatalogError):
+        from roodini import catalog, uninstall_plan
+        from roodini.config import ENGINE_FOLDER
+
+        return uninstall_plan.with_the_engine(catalog.load_merged(plugin_dir=app, base=settings()), engine / ENGINE_FOLDER, settings())
+    except (*DAMAGED, OSError):
         return set()
 
 

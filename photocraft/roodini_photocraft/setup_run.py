@@ -42,6 +42,7 @@ from roodini import (
     hardware,
     setup_plan,
     setup_state,
+    uninstall_plan,
 )
 from roodini.config import ENGINE_FOLDER, comfy_layout, engine_state
 from roodini.log import redact
@@ -457,6 +458,11 @@ class Setup:
         """Manage models: Stop or Remove was pressed. The setup must not bring it back."""
         self._change(lambda wish: wish.left_out.append(model_id) if model_id in wish.models and model_id not in wish.left_out else None)
 
+    def keep(self, model_id: str) -> None:
+        """Manage models: a removal was stopped before it began. A part that is whole belongs to the setup again. Half a download
+        does not go on by itself: somebody has stopped it."""
+        self._change(lambda wish: wish.left_out.remove(model_id) if model_id in wish.left_out and model_id in wish.got else None)
+
     def settle(self, timeout: float = 5.0) -> bool:
         """Wait until everything that was pressed is done and looked at. For tests, and for a window that is about to close."""
         end = time.monotonic() + timeout
@@ -767,7 +773,7 @@ class Setup:
         look.engine = self._engine(wish)
         look.told, look.hidden = tuple(wish.told), wish.hidden
         look.not_planned = self._not_planned(wish, look)
-        look.stays = tuple(PARTS) if wish.previous else tuple(PART_OF[m] for m, at in wish.got.items() if m in PART_OF and (at == BEFORE or self._led_away(m)))
+        look.stays = tuple(PARTS) if wish.previous else tuple(PART_OF[m] for m in wish.got if m in PART_OF and not self._ours(m))
         have, _total = setup_view.done_bytes(look)
         at_work = next((i for i in items if i.state in ("running", "waiting")), None)
         loads = at_work is not None and STEPS.get(at_work.step, "loading") == "loading"  # reading a file once more says nothing about the line
@@ -840,6 +846,8 @@ class Setup:
             if item.why == "exists":  # for the engine it is a folder: somebody's ComfyUI lies where this one would go
                 spot = Path(item.detail or ENGINE_FOLDER) if item.key == ENGINE else self._stranger(item.key)
                 out["file"] = spot.name if spot else "A file"
+                if spot and os.path.lexists(spot) and not spot.exists():
+                    out["file"] += ", a link to a place that is not there right now,"
         if any(i.why == "oldcard" for i in items) or said.get("why") == "oldcard":
             out["size"] = human(self._engine_bytes("cu126"))  # "Get the other one": its size, not that of the one that is there
         return out
@@ -1134,9 +1142,9 @@ class Setup:
                 look.blanks[f"room.{part}"] = room(self._short(look.sizes[part]) or look.sizes[part], needed=True)
         older = own and (left.get("select") == "renew" or ("select" in there and bool(self._too_old_for(comfy_dir))))
         look.blanks["works"] = w.WORKS["older" if older else "all" if all(part in there for part in fits) else "some"]
-        look.blanks["click"] = w.CLICK_A_LINE if (own and there) or any(left.get(part, "none") in ("none", "slow") for part in PARTS if part not in there) else ""
+        look.stays = tuple(part for part, model in there.items() if not self._ours(model))
+        look.blanks["click"] = w.CLICK_A_LINE if (own and set(there) - set(look.stays)) or any(left.get(part, "none") in ("none", "slow") for part in PARTS if part not in there) else ""
         look.blanks["size"] = human(self._engine_bytes(setup_plan.build_for(facts) if facts else "nvidia"))
-        look.stays = tuple(part for part, model in there.items() if not own or self._led_away(model))
         if not own:
             look.drop += ("service",)
         if look.page == "what":
@@ -1330,11 +1338,12 @@ class Setup:
                     out[part] = model
         return out
 
-    def _led_away(self, model: str) -> bool:
-        """Its files lie behind a link in the models folder. The worker deletes nothing there (supervisor._remove), so nobody is offered it."""
-        root, entry = catalog.default_models_root(self._comfy_dir(self.wish or Wish())), next((e for e in self._entries() if e.id == model), None)
-        inside = os.path.realpath(root) + os.sep
-        return entry is not None and any(not os.path.realpath(root / f.dest).startswith(inside) for f in entry.files)
+    def _ours(self, model: str) -> bool:
+        """Roodini has brought this part, so it may take it off without a question. Manage models asks one, and can delete the others."""
+        wish = self.wish or Wish()
+        comfy_dir, entry = self._comfy_dir(wish), next((e for e in self._entries() if e.id == model), None)
+        engine = "" if wish.got.get(model) == BEFORE else comfy_dir  # it lay there already: then a note has to say so
+        return entry is not None and uninstall_plan.brought(entry, catalog.default_models_root(comfy_dir), self.base, engine)
 
     def _lacks(self) -> bool:
         """Roodini's tools have no engine on this computer, or not one model for it."""
@@ -1370,13 +1379,19 @@ class Setup:
         return setup_plan.archive_of(wish.build, self._manifest())[1] + sum(map(self._bytes_of, self._present(self._comfy_dir(wish)).values()))
 
     def _stranger(self, model: str) -> Path | None:
-        """The file that has the name of one of a model's, but is not it."""
+        """The file that has the name of one of a model's, but is not it. Or a link of the person's, for that file or its folder, to a place
+        that is not there right now."""
         entry = next((e for e in self._entries() if e.id == model), None)
         if entry is None or self.wish is None:
             return None
         root = catalog.default_models_root(self._comfy_dir(self.wish))
-        there = [(root / f.dest, catalog.file_installed(root, f)) for f in entry.files if (root / f.dest).is_file()]
-        return next((path for path, right in sorted(there, key=lambda x: x[1])), None)
+        for f in (f for f in entry.files if f.role != catalog.PREVIEW_ROLE):
+            path = root / f.dest
+            if away := next((p for p in (path, *path.parents) if os.path.lexists(p) and not p.exists()), None):
+                return away
+            if path.is_file() and not catalog.file_installed(root, f):
+                return path
+        return None
 
     # ================================================== every button ==================================================
 
@@ -1747,7 +1762,7 @@ class Setup:
     def _do_remove(self, part: str) -> None:
         """Take a part off: its files go, and it does not come back by itself."""
         wish, model = self._stored(), self._key(part)
-        if model == ENGINE or wish.got.get(model) == BEFORE or self._led_away(model):
+        if model == ENGINE or not self._ours(model):
             return
         if model not in wish.left_out:
             wish.left_out.append(model)
@@ -1896,7 +1911,7 @@ class Setup:
             return
         if bad:
             self._end_check()
-            self._aside("the damaged files", lambda: self._put_away(bad), lambda _done: self._load_again(bad))
+            self._aside("the damaged files", lambda: self._put_away(bad), lambda renamed: self._load_again(bad, renamed or []))
             return
         check.phase = "engine"
         if self.wish.engine_dir:
@@ -1906,23 +1921,30 @@ class Setup:
         else:
             self._test_the_tools(check)
 
-    def _put_away(self, bad: list) -> None:
-        """Damaged files make room for whole ones. In a ComfyUI of the person's own, or behind a link to another drive, one may be a file
-        of theirs with the same name: it is only renamed there."""
-        comfy = self._comfy_dir(self.wish)
-        own = engine_removal.ours(comfy) and all(os.path.realpath(path).startswith(os.path.realpath(comfy) + os.sep) for _model, path in bad)
+    def _put_away(self, bad: list) -> list[str]:
+        """Damaged files make room for whole ones. Only what Roodini has loaded itself is deleted. Any other one may be a file of the
+        person's with the same name: it is only renamed. Returns the new names."""
+        renamed: list[str] = []
         while self.scene.busy and not self._left:
             time.sleep(0.5)
         if self._left:
-            return  # the next check finds them again
+            return renamed  # the next check finds them again
         self.app.server.request_stop()  # the engine holds the file of a model it has loaded
         end = time.monotonic() + 30
         for _model, path in bad:
-            engine_removal.patiently((lambda path=path: path.unlink(missing_ok=True)) if own else (lambda path=path: os.replace(path, _free_name(path))), path, end)
+            if uninstall_plan.loaded(self.base, path):
+                engine_removal.patiently(lambda path=path: path.unlink(missing_ok=True), path, end)
+            else:
+                new = _free_name(path)
+                engine_removal.patiently(lambda path=path, new=new: os.replace(path, new), path, end)
+                renamed.append(new.name)
+        return renamed
 
-    def _load_again(self, bad: list) -> None:
+    def _load_again(self, bad: list, renamed: list[str]) -> None:
         self._press(*dict.fromkeys(model for model, _path in bad), herself=False)
         self._note = w.NOTE["damaged"].format(names=join([w.TOOL[PART_OF[m]] for m, _path in bad]))
+        if renamed:
+            self._note += " " + w.NOTE["renamed"].format(files=join(renamed))
 
     def _test_the_tools(self, check: _Check) -> None:
         check.phase = "tools"
@@ -1970,7 +1992,7 @@ class Setup:
         self._turn_to("")
         self.opened = True
         place = Path(self.wish.engine_dir)
-        parts = engine_removal.part_files(self._entries(), place / ENGINE_FOLDER)
+        parts = uninstall_plan.with_the_engine(self._entries(), place / ENGINE_FOLDER, self.base)
 
         def say(done: int, total: int) -> None:
             self._progress = done / total if total else 1.0

@@ -124,7 +124,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .mrow .names{flex:1;min-width:0;display:flex;flex-direction:column}
 .mrow .pct{font-size:12px;color:var(--dim);white-space:nowrap}
 .divider{height:1px;background:var(--line)}
-.note{font-size:12px;line-height:16px}
+.note{font-size:12px;line-height:16px;overflow-wrap:anywhere}
 .note.bad{color:var(--bad)}.note.ok{color:var(--ok)}.note.dim{color:var(--dim)}
 .note.warn{color:var(--warn)}.note.text{color:var(--text)}.btn.warn{color:var(--warn);border-color:var(--warn)}
 .spacer{flex:1}
@@ -1677,11 +1677,13 @@ async function loadModels(){
   fillSelect();tipSelects();if(layout.collapsed.includes("models"))return;
   const inst=models.filter(r=>r.installed).sort((a,b)=>(!a.runnable)-(!b.runnable)||(!a.active)-(!b.active)||a.name.localeCompare(b.name));
   updateAllPerMode();
-  const avail=models.filter(r=>!r.installed&&r.runnable).sort((a,b)=>a.name.localeCompare(b.name));
-  const row=(r)=>{const st=r.statusText||"";let right="",extra="";const busyRow=/^(Downloading|Waiting)/.test(st);
-    if(r.installed){if((r.missing_models||[]).length)right=`<button class="btn" data-get="${r.id}" data-tip="models.download">Download</button>`;else if(/^(Removing|Installing|Working)/.test(st))right=`<span class="pct">${esc(st)}</span>`;else if(r.runnable&&!r.remote)right=`<button class="icon-btn" data-remove="${r.id}" data-tip="models.uninstall" aria-label="Uninstall ${esc(r.name)}">${svg("trash","currentColor")}</button>`}
-    else if(busyRow){const pct=share(st),why=waitsFor(st);right=`<span class="pct">${st.startsWith("Downloading")?(pct||0)+"%":"Waiting"}</span><button class="icon-btn" data-stop="${r.id}" data-tip="models.stop" aria-label="Stop downloading">${svg("close","currentColor")}</button>`;if(pct!==null)extra=`<div class="bar"><i style="width:${pct}%"></i></div>`;if(why)extra+=`<div class="small">${esc(st)}.</div>`}
-    else right=`<button class="btn" data-get="${r.id}" data-tip="models.download">${r.partial?"Resume":"Download"}</button>`;
+  const avail=models.filter(r=>!r.installed&&(r.runnable||r.removable||(r.partial||[]).length||(r.capabilities||[]).includes("select"))).sort((a,b)=>a.name.localeCompare(b.name));
+  const row=(r)=>{const st=r.statusText||"";let right="",extra="";const busyRow=/^(Downloading|Waiting|Will be deleted)/.test(st);
+    const bin=r.removable?`<button class="icon-btn" data-remove="${r.id}" data-tip="models.uninstall" aria-label="Uninstall ${esc(r.name)}">${svg("trash","currentColor")}</button>`:"";
+    if(/^(Removing|Installing|Working)/.test(st))right=`<span class="pct">${esc(st)}</span>`;
+    else if(r.installed&&!busyRow)right=((r.missing_models||[]).length?`<button class="btn" data-get="${r.id}" data-tip="models.download">Download</button>`:(r.missing_nodes||[]).length&&r.runnable&&!r.remote?`<button class="btn" data-nodes="${r.id}" data-tip="models.install">Install</button>`:"")+bin;
+    else if(busyRow){const pct=share(st),why=waitsFor(st);right=`<span class="pct">${st.startsWith("Downloading")?(pct||0)+"%":st.startsWith("Waiting")?"Waiting":st}</span><button class="icon-btn" data-stop="${r.id}" data-tip="models.stop" aria-label="Stop">${svg("close","currentColor")}</button>`;if(pct!==null)extra=`<div class="bar"><i style="width:${pct}%"></i></div>`;if(why)extra+=`<div class="small">${esc(st)}.</div>`}
+    else right=`<button class="btn" data-get="${r.id}" data-tip="models.download">${(r.partial||[]).length?"Resume":"Download"}</button>`+bin;
     if(r.problem)extra+=`<div class="note bad">${esc(r.problem)}</div>`;
     if(r.installed&&r.runnable)extra+=visibilityControls(r);
     const det=r.installed&&!r.runnable?[r.neededBy||"Needed by other models",r.size].join(" · "):detail(r)+((r.missing_models||[]).length?" · Needs one more download":"");
@@ -1692,8 +1694,14 @@ async function loadModels(){
   if(installed.rendered!==content){installed.innerHTML=content;installed.rendered=content}
   $("inst-box").hidden=!inst.length;$("available").innerHTML=avail.map(row).join("");$("avail-box").hidden=!avail.length;applyTips($("sec-models"));
   document.querySelectorAll("[data-get]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/download",{id:b.dataset.get})));
+  document.querySelectorAll("[data-nodes]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/nodes",{id:b.dataset.nodes})));
   document.querySelectorAll("[data-stop]").forEach(b=>b.onclick=()=>act(()=>post("/api/models/stop",{id:b.dataset.stop})));
-  document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>{const r=models.find(x=>x.id===b.dataset.remove);if(confirm(`Uninstall ${short(r.name)}? Its files (${r.size}) are deleted. Files other models use are kept.${r.origin==="local"?" This is your own file: Roodini cannot get it back.":""}`))act(()=>post("/api/models/remove",{id:r.id}))})}
+  document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>uninstall(models.find(x=>x.id===b.dataset.remove)))}
+async function uninstall(r){
+  const said=await get("/api/models/uninstall?id="+encodeURIComponent(r.id));
+  if(said.error||!Object.keys(said.goes).length)mnote(said.error||said.says,"bad");
+  else if(confirm(said.ask+"\n\n"+said.says))act(()=>post("/api/models/remove",{id:r.id,files:said.goes}));
+}
 // The Hugging Face key: the page only ever learns "saved" or "not saved" and at most its last four characters.
 function tokenState(s){if(!s)return;$("token-state").textContent=s.can_save===false?s.problem:s.saved?(s.hint?"Saved · ends "+s.hint:"Saved"):"Not saved";$("forget-token").disabled=!s.saved;$("save-token").disabled=$("token").disabled=s.can_save===false}
 $("save-token").onclick=async()=>{const value=$("token").value;$("token").value="";try{tokenState(await post("/api/models/token",{token:value}));mnote("Hugging Face key saved.","ok")}catch(e){mnote(e.message,"bad")}};

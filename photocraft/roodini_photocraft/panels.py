@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw
 
-from roodini.catalog import after_removal
 from roodini.config import FIBO_CONTEXT_MODES, FIBO_EDIT_MODES, validate_fibo_settings
 
 from . import ui
@@ -874,17 +873,14 @@ class ModelsView(tk.Frame):
         self._run(self.bar.service.stop_download, model_id)
 
     def _uninstall(self, row: dict[str, Any]) -> None:
-        from .bar import short_name
-
-        if not ui.ask(
-            self.bar.root,
-            f"Uninstall {short_name(row['name'])}?\n\n"
-            f"Its files ({row['size']}) are deleted. Files other models use are kept. {after_removal(row)}",
-            "Uninstall",
-        ):
+        plan = self.bar.service.app.uninstall_plan(row["id"])
+        if not plan.goes:
+            self.say(plan.says, BAD)
+            return
+        if not ui.ask(self.bar.root, f"{plan.ask}\n\n{plan.says}", "Uninstall"):
             return
         self.say("")
-        self._run(self.bar.service.uninstall, row["id"])
+        self._run(self.bar.service.uninstall, row["id"], plan.goes)
 
     def _token_words(self) -> str:
         """Saved or not, the last four characters at most, or why no key can be saved here. Never the key."""

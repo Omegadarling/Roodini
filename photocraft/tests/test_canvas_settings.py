@@ -17,6 +17,7 @@ from roodini_photocraft import canvas_engine as ce  # noqa: E402
 from roodini_photocraft import ui  # noqa: E402
 from roodini_photocraft.howto import hint  # noqa: E402
 
+from roodini.backend import BackendError, ModelMissing  # noqa: E402
 from roodini.config import Settings  # noqa: E402
 
 
@@ -190,21 +191,60 @@ class CanvasSettingsTests(unittest.TestCase):
             self.find("Forget").invoke()
         self.bar.api.post.assert_called_with("/api/models/token", {"forget": True})
 
-    def test_a_model_file_of_ones_own_cannot_be_had_again(self):
-        self.facts["rows"] = [{"id": "mine", "name": "Mine, your file", "runnable": True, "installed": True,
-                               "capabilities": ["fill"], "origin": "local"}]
+    def trash(self, **row):
+        self.facts["rows"] = [{"id": "mine", "name": "Mine", "runnable": True, "installed": True, "removable": True, "capabilities": ["fill"], **row}]
         ce.models(self.card)
+        if not row.get("installed", True):
+            self.find("Available").invoke()
         self.measure()
-        trash = next(b for b in self.all(tk.Button) if ui.tip_of(b, None) == hint("models.delete"))
-        with patch.object(ce.messagebox, "askyesno", return_value=False) as ask:
+        return next((b for b in self.all(tk.Button) if ui.tip_of(b, None) == hint("models.delete")), None)
+
+    def test_the_question_before_a_model_goes_is_the_programs(self):
+        """What goes and what stays says App.uninstall_plan, the same in every list. When nothing may go it says why, and nothing is asked."""
+        trash, self.card.ws.notice = self.trash(), Mock()
+        plan = self.service.app.uninstall_plan
+        plan.return_value = SimpleNamespace(goes={"unet/a": [1, 2.0]}, ask="Uninstall Mine?", says="This deletes it.")
+        with patch.object(ce.messagebox, "askyesno", return_value=True) as ask, patch.object(ce.threading, "Thread") as thread:
             trash.invoke()
-        self.assertTrue(ask.call_args.args[1].endswith("This is your own file: Roodini cannot get it back."))
-        self.service.uninstall.assert_not_called()
+            thread.call_args.kwargs["target"]()
+        plan.assert_called_once_with("mine")
+        self.assertEqual((ask.call_args.args[1], ask.call_args.kwargs["detail"]), ("Uninstall Mine?", "This deletes it."))
+        self.service.uninstall.assert_called_once_with("mine", {"unet/a": [1, 2.0]})
+        self.card.ws.notice.assert_not_called()
+        plan.return_value = SimpleNamespace(goes={}, ask="", says="Roodini does not delete Mine.")
+        with patch.object(ce.messagebox, "askyesno") as ask:
+            trash.invoke()
+            self.card.ws.notice.assert_called_once_with("Roodini does not delete Mine.")
+            plan.side_effect = BackendError("Models are managed on Studio.")
+            trash.invoke()
+        ask.assert_not_called()
+        self.find("Models are managed on Studio.", tk.Label)
+        self.service.uninstall.assert_called_once()
+
+    def test_half_of_a_helper_file_has_a_place_in_the_list(self):
+        """The Fooocus patch, 1.2 GB, is no model of its own. Whoever stops its download finds the half of it, and can go on or delete it."""
+        half = {"id": "patch", "name": "Fooocus patch", "installed": False, "capabilities": [], "partial": ["inpaint/a"]}
+        shown = lambda row, installed: [r["id"] for r in ce._visible_rows([row], installed, "All tools", "")]  # noqa: E731
+        self.assertEqual((shown(half, False), shown(half, True)), (["patch"], []))
+        self.assertEqual(shown({**half, "partial": []}, False), [])
+        self.assertEqual(shown({**half, "partial": [], "removable": True}, False), ["patch"], "One of its two files is whole")
+
+    def test_where_a_model_can_be_uninstalled(self):
+        """Wherever something of it lies here: also when an add-on is missing that this computer cannot get, and after a stopped download."""
+        for row, there in (({}, True), ({"missing_nodes": ["ComfyUI-GGUF"]}, True), ({"missing_models": ["part"]}, True),
+                           ({"installed": False, "partial": ["unet/a"]}, True), ({"installed": False, "removable": False}, False),
+                           ({"removable": False}, False), ({"statusText": "Removing"}, False), ({"statusText": "Will be deleted"}, False)):
+            with self.subTest(row):
+                self.assertEqual(self.trash(**row) is not None, there)
+                if row.get("statusText") == "Will be deleted":
+                    self.find("Stop")
+            for child in self.card.body.winfo_children():
+                child.destroy()
 
     def test_what_stopped_a_download_stands_under_its_name(self):
         """All of it: it says what to do, and there is no other place to read it."""
         said = ("Not downloaded: clip_l.safetensors is already in C:\\Users\\somebody\\Documents\\ComfyUI\\models\\text_encoders "
-                "but it is not the file this model lists, so it was left alone. Move or delete it yourself, then press Download again.")
+                "but it is not the file this model lists, so it was left alone. Rename it or move it away, then press Download again.")
         usual = {"name": "Example", "runnable": True, "installed": False, "capabilities": ["fill"]}
         self.facts["rows"] = [{"id": "stopped", **usual, "problem": said}, {"id": "fine", **usual, "problem": ""}]
         ce.models(self.card)
@@ -218,18 +258,32 @@ class CanvasSettingsTests(unittest.TestCase):
         button = next(b for b in self.all(tk.Button) if b.cget("text").strip() == "Download")
         self.assertLessEqual(why.winfo_rootx() + why.winfo_width(), button.winfo_rootx())
 
-    def test_uninstall_requires_explicit_confirmation(self):
-        self.facts["rows"] = [{"id": "example", "name": "Example", "runnable": True,
-                               "installed": True, "capabilities": ["fill"]}]
+    def test_a_download_that_cannot_begin_says_why(self):
+        self.facts["rows"] = [{"id": "m", "name": "Example", "runnable": True, "installed": False, "capabilities": ["fill"]}]
+        self.card.ws.notice = Mock()
         ce.models(self.card)
-        self.measure()
-        trash = next(b for b in self.all(tk.Button) if ui.tip_of(b, None) == hint("models.delete"))
+        self.find("Available").invoke()
+        room = "There is not enough disk space for 'Example': it needs 6.5 GB, 2.8 GB are free."
+        for problem, words in ((ModelMissing(room), room),
+                               (OSError("C:/a private folder"), "Could not update the model. Check the model settings.")):
+            with self.subTest(words), patch.object(ce.threading, "Thread") as thread:
+                self.service.download.side_effect = problem
+                self.find("Download").invoke()
+                self.assertTrue(any(w.cget("text").startswith("Request sent") for w in self.all(tk.Label)))
+                with patch.object(ce.ModelList, "populate", autospec=True, side_effect=ce.ModelList.populate) as drawn:
+                    thread.call_args.kwargs["target"]()
+                self.assertFalse(drawn.call_args.kwargs["reset"], "The list would jump to its top")
+                self.card.ws.notice.assert_called_with(words)
+                self.assertFalse(any(w.cget("text").startswith("Request sent") for w in self.all(tk.Label)))
+
+    def test_uninstall_requires_explicit_confirmation(self):
+        trash = self.trash()
+        self.service.app.uninstall_plan.return_value = SimpleNamespace(goes={"unet/a": [1, 2.0]}, ask="", says="")
         with patch.object(ce.messagebox, "askyesno", return_value=False) as ask:
             trash.invoke()
             self.assertEqual(ask.call_args.kwargs["default"], "no")
-            self.assertTrue(ask.call_args.args[1].endswith("You can download it again later."))
         self.service.uninstall.assert_not_called()
         with patch.object(ce.messagebox, "askyesno", return_value=True), patch.object(ce.threading, "Thread") as thread:
             trash.invoke()
             thread.call_args.kwargs["target"]()
-        self.service.uninstall.assert_called_once_with("example")
+        self.service.uninstall.assert_called_once_with("mine", {"unet/a": [1, 2.0]})

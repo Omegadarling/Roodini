@@ -236,11 +236,14 @@ def scan(
     models_root: Path | None, entries: Iterable[cat.ModelEntry], base: Path | None = None
 ) -> tuple[list[cat.ModelEntry], list[dict[str, str]]]:
     """(catalog entries for recognised files, skipped files with the reason). Files the
-    catalog already lists (bundled or chosen from the hubs) are left to their own entry."""
+    catalog already lists (bundled or chosen from the hubs) are left to their own entry. A file that two folders lead to
+    (people link unet and diffusion_models to each other) is listed once: whoever deletes the second one deletes the only one."""
     if models_root is None or not Path(models_root).is_dir():
         return [], []
     entries = list(entries)
     known = {f.dest.replace("\\", "/").lower() for e in entries for f in e.files}
+    real = lambda path: os.path.normcase(os.path.realpath(path))  # noqa: E731
+    listed = {real(Path(models_root) / f.dest) for e in entries for f in e.files if cat.file_installed(Path(models_root), f)}
     by_id = {e.id: e for e in entries}
     cache = _cache(base)
     fresh: dict[str, Any] = {}
@@ -248,7 +251,7 @@ def scan(
     skipped: list[dict[str, str]] = []
     for path in candidates(Path(models_root)):
         rel = path.relative_to(models_root).as_posix()
-        if rel.lower() in known:
+        if rel.lower() in known or (at := real(path)) in listed:
             continue
         try:
             st = path.stat()
@@ -276,6 +279,7 @@ def scan(
         if not found.family or template is None:
             skipped.append({"file": rel, "reason": found.note or "no matching bundled model to copy settings from"})
             continue
+        listed.add(at)
         out.append(entry_for(path, rel, st.st_size, found.family, template))
     _save_cache(base, fresh)
     return out, skipped

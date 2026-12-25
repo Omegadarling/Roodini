@@ -490,8 +490,9 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "models.stop": ("Stop", "What is already here stays, so you can go on later.", "", "models"),
     "models.parts": ("Install its parts", "This model needs extra parts in ComfyUI. Roodini adds them.", "", "models"),
     "models.delete": (
-        "Remove it",
-        "Deletes its files from this computer. Files that other models use stay.", "", "models"),
+        "Uninstall it",
+        "Deletes the model from this computer. Roodini asks first, and names the files that go and those that stay.", "",
+        "models"),
     "models.details": ("About this model", "{detail}", "", "models"),
     "models.key": (
         "Hugging Face key",

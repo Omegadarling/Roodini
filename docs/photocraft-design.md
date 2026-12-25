@@ -79,6 +79,7 @@ Everything is in Roodini’s own folder: `%APPDATA%\Roodini for PhotoCraft` on W
 | `roodini/config.json.last-start` | A copy of them from the last start, without any key. Roodini goes on with it if the settings file is ever damaged. |
 | `bar.json` | Toolbar choices and your last 30 prompts. **History › Clear history** empties them. |
 | `roodini/keys.json` | Windows only: API keys, encrypted for your account. macOS uses the Keychain and Linux the Secret Service. On its first start Roodini also copies keys it finds in environment variables such as `OPENAI_API_KEY`. |
+| `roodini/loaded-files.json` | Which model files Roodini downloaded itself, with their folders, sizes and times. Of a model's helper files, these go with it when you uninstall it. In the AI engine that Roodini downloaded, those of the setup's parts go without such a note when only Roodini gives them their name. |
 | `edit-choices.jsonl`, `removal-choices.jsonl` | Which methods were offered and which one you kept. No pixels and no words. |
 | `canvas-reviews` | Your stars and notes, if **Rate results** is on |
 | `lent-tool.json` | Only while **Pick** or a brush is on: which of PhotoCraft’s tools was yours, so that it comes back even after a crash |
@@ -101,7 +102,7 @@ If Python has no Tk, Roodini cannot draw its toolbar over PhotoCraft. It then op
 
 ## Start options
 
-`roodini-photocraft.sh` on Linux and macOS, and `python -m roodini_photocraft` everywhere, accept these options. Run them in the unzipped Roodini folder, or in `photocraft/` of the repository.
+`sh roodini-photocraft.sh` on Linux and macOS, and `python -m roodini_photocraft` on Windows, accept these options. Run them in the unzipped Roodini folder (in the Windows download, in its folder `files`), or in `photocraft/` of the repository.
 
 | Option | Meaning |
 | --- | --- |

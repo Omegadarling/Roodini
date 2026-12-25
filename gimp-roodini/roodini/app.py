@@ -35,6 +35,7 @@ from . import (
     quality,
     setup_state,
     ui_text,
+    uninstall_plan,
     workflow,
 )
 from . import catalog as cat
@@ -546,6 +547,8 @@ class App:
                 if self.settings.remote_fibo
                 else cat.install_status(e, self.models_root, self.custom_nodes_dir, self.catalog, server_files)
             )
+            if e.source == local_models.SOURCE and e.files[0].dest in st.missing and not (self.models_root / e.files[0].dest).is_file():
+                continue  # a file of the person's own that is gone since the folders were looked at
             label = st.label
             if label == "Available" and e.gated and not self._has_hf_key():
                 label = "Needs token"
@@ -573,6 +576,7 @@ class App:
                     "missing_nodes": st.missing_nodes,
                     "missing_models": st.missing_models,
                     "partial": st.partial,
+                    "removable": cat.removable(e, st),
                     "capabilities": list(e.capabilities),
                     "removal_label": (
                         {
@@ -599,6 +603,14 @@ class App:
                     "remote": self.settings.remote_fibo,
                 }
             )
+        here, left = {row["id"] for row in rows if row["installed"] or row["partial"]}, set()
+        if not self.settings.remote_fibo:
+            # A model that is on its way needs its helpers as well.
+            here |= {task.get("model_id") for task in self.server.pending_tasks() if task.get("type") == "download"}
+            left = uninstall_plan.left_overs(self.catalog, self.models_root, self.paths.base, self.settings.comfy_dir)
+        needed = {dep for e in self.catalog if e.id in here for dep in e.requires_models}
+        for row in rows:  # what Manage models offers to uninstall. A helper entry (the Fooocus patch) only when nothing here needs it
+            row["removable"] = not row["remote"] and (row["id"] in left or (row["removable"] and (row["runnable"] or row["id"] not in needed)))
         return rows
 
     def set_active(self, model_id: str) -> cat.ModelEntry:
@@ -716,19 +728,22 @@ class App:
         if cat.gated_files_missing(entry, self.models_root) and not self._has_hf_key():
             pages = ", ".join(cat.login_pages(entry, self.models_root)) or entry.page
             raise ModelMissing(
-                f"'{model_display_name(entry.name)}' needs a free Hugging Face login: accept the license at {pages} "
-                "and paste your access key in the Models tab (the Download button shows the steps)."
+                f"{model_display_name(entry.name)} needs a free Hugging Face login. Accept the license at {pages}, save your "
+                "Hugging Face key in the list of models, then press Download again."
             )
-        self.models_root.mkdir(parents=True, exist_ok=True)
-        free = shutil.disk_usage(self.models_root).free
-        # What an earlier try has loaded lies on the drive already and is not needed again.
-        need = sum(
-            max(0, (f.size or 0) - setup_state.size_of(downloads.part_path(self.models_root / f.dest)))
-            for f in entry.files if not cat.file_installed(self.models_root, f)
-        )
-        if need and free < need + 512 * 1024 * 1024:
+        try:
+            self.models_root.mkdir(parents=True, exist_ok=True)
+        except OSError as err:
             raise ModelMissing(
-                f"not enough disk space for '{model_display_name(entry.name)}': needs {cat.human_size(need)}, {cat.human_size(free)} free"
+                f"The folder for the models, {self.models_root}, cannot be reached. If it leads to another drive, connect "
+                "that drive, then press Download again."
+            ) from err
+        for need, free in self._room_for(entry):
+            if free >= need:
+                continue
+            raise ModelMissing(
+                f"There is not enough room for {model_display_name(entry.name)}: {cat.human_size(need)} are needed, and "
+                f"{cat.human_size(free)} are free."
             )
         ids = []
         if include_dependencies:
@@ -737,6 +752,19 @@ class App:
                     ids += self.queue_download(dep, include_dependencies=False)
         ids.append(self.server.queue_task(self.download_task(entry)))
         return ids
+
+    def _room_for(self, entry: cat.ModelEntry) -> list[tuple[int, int]]:
+        """(bytes that are needed for ``entry``, bytes that are free) on each drive its files go to: a folder in the models folder
+        may be a link to another one. What an earlier try has loaded lies there already and is not needed again."""
+        drives: dict[int, list[int]] = {}
+        for f in entry.files:
+            path = uninstall_plan.place(self.models_root, f)
+            left = 0 if cat.file_installed(self.models_root, f) else (f.size or 0) - setup_state.size_of(downloads.part_path(path))
+            if left > 0:
+                folder = path.parent if path.parent.is_dir() else self.models_root
+                drive = drives.setdefault(folder.stat().st_dev, [512 * 1024 * 1024, shutil.disk_usage(folder).free])
+                drive[0] += left
+        return [(need, free) for need, free in drives.values()]
 
     def download_task(self, entry: cat.ModelEntry) -> dict[str, Any]:
         """The worker's task that loads every file of ``entry``."""
@@ -811,19 +839,22 @@ class App:
         entry = cat.by_id(self.catalog, model_id)
         return [n for n in entry.requires_nodes if cat.node_missing(self.custom_nodes_dir, n)]
 
-    def remove_model(self, model_id: str) -> str:
+    def uninstall_plan(self, model_id: str) -> uninstall_plan.Plan:
+        """What uninstalling this model deletes, what stays, and the question before it."""
         self._require_local_management()
         entry = cat.by_id(self.catalog, model_id)
-        shared = {
-            f.dest
-            for e in self.catalog
-            if e.id != model_id
-            for f in e.files
-            if cat.install_status(e, self.models_root, None).installed
-        }
-        files = [f.dest for f in entry.files if f.dest not in shared]
-        task = {"type": "remove", "model_id": entry.id, "models_root": str(self.models_root), "files": files}
-        return self.server.queue_task(task)
+        leaving = [t.get("model_id") for t in self.server.pending_tasks() if t.get("type") == "remove"]
+        return uninstall_plan.plan(entry, self.catalog, self.models_root, self.paths.base, self.settings.comfy_dir, leaving)
+
+    def remove_model(self, model_id: str, named: dict[str, list | None] | None = None) -> str:
+        """Queue the deletion of what :meth:`uninstall_plan` says. ``named``: what goes by the plan that a question has shown (its
+        ``goes``). No other file goes, whatever has changed since."""
+        plan = self.uninstall_plan(model_id)
+        seen = {dest: now if named is None else named[dest] for dest, now in plan.goes.items() if named is None or dest in named}
+        if not seen:
+            raise BackendError("Its files have changed in the meantime, so nothing was deleted." if plan.goes else plan.says)
+        return self.server.queue_task({"type": "remove", "model_id": model_id, "models_root": str(self.models_root), "files": list(seen),
+                                       "seen": seen})
 
     def open_models_folder(self) -> None:
         _open_folder(self.models_root)

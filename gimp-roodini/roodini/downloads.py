@@ -58,7 +58,7 @@ CheckFn = Callable[[int, int], None]  # bytes read, bytes in all, while a file's
 class DownloadError(RuntimeError):
     """``code`` is one of: auth, notfound, disk, hash, network, busy, held (another program has the file open), other
     (another Roodini loads this very file), write (the drive refused the file), drive (it is not there), scanner (the file
-    was taken away as soon as it was here), cancelled, size, exists."""
+    was taken away as soon as it was here), cancelled, size, exists, packages (those of an add-on), kept (not Roodini's to delete)."""
 
     def __init__(
         self,
@@ -112,16 +112,6 @@ def safe_relative_path(rel: str) -> str:
     if any(not is_safe_name(seg) for seg in segments):
         raise ValueError(f"unsafe path: {rel!r}")
     return "/".join(PurePosixPath(norm).parts)
-
-
-def safe_join(root: Path, rel: str) -> Path:
-    """``root / rel`` after :func:`safe_relative_path`, verified to stay inside ``root``."""
-    root = Path(root)
-    path = root.joinpath(*safe_relative_path(rel).split("/"))
-    resolved_root, resolved = root.resolve(), path.resolve()
-    if resolved_root not in resolved.parents:
-        raise ValueError(f"path escapes {root}: {rel!r}")
-    return path
 
 
 def validate_node_spec(repo: str, folder: str, commit: str) -> None:
@@ -204,9 +194,14 @@ def _busy_for(err: HTTPError) -> float:
 
 
 def _in_use_message(path: Path, err: BaseException) -> str:
+    if os.name != "nt":  # an open file is no obstacle there
+        return (
+            f"{path.name} could not be changed. You need permission to write to it and to its folder, {path.parent}. "
+            "Change that, then try again."
+        )
     return (
-        f"{path.name} cannot be changed ({err.__class__.__name__}); another program, often the AI backend, "
-        "may be using it. Stop the AI backend, then press Download again."
+        f"{path.name} could not be changed. Another program may be using it, often the AI engine (ComfyUI). "
+        "Stop that one, then try again."
     )
 
 
@@ -220,9 +215,10 @@ def is_disk_full(err: BaseException) -> bool:
 def plain_os_message(err: BaseException) -> str:
     """Plain words for an error that escaped a download (file in use, dropped connection)."""
     if isinstance(err, PermissionError):
+        if err.filename:
+            return _in_use_message(Path(err.filename), err)
         return (
-            f"A file could not be changed ({err.filename or 'permission denied'}); another program, often the AI "
-            "backend, may be using it. Stop the AI backend, then press Download again."
+            "A file could not be changed. Another program may be using it, often the AI engine (ComfyUI). Stop that one, then try again."
         )
     return "The connection dropped during the download. Press Download again; the part already downloaded is kept."
 
@@ -254,11 +250,17 @@ def _sha256_of(path: Path, cancel: CancelFn | None = None, checking: CheckFn | N
 HELD_FOR = 30.0  # seconds a finished file is given: a virus scanner reads new files, and holds them meanwhile
 
 
-def _exists_error(dest: Path) -> DownloadError:
+def in_the_way(dest: Path) -> DownloadError:
+    if not dest.exists():  # a link of the person's, to a drive that is not there right now
+        return DownloadError(
+            "exists",
+            f"{dest.name} in {dest.parent} is a link to a place that is not there right now, so it was left alone. "
+            "Connect that drive or remove the link, then press Download again.",
+        )
     return DownloadError(
         "exists",
         f"{dest.name} is already in {dest.parent} but it is not the file this model lists, so it was "
-        "left alone. Move or delete it yourself, then press Download again.",
+        "left alone. Rename it or move it away, then press Download again.",
     )
 
 
@@ -276,8 +278,8 @@ def _put_in_place(
         try:
             with open(part, "rb+") as fh:
                 os.fsync(fh.fileno())
-            if keep_existing and result.path.exists():
-                raise _exists_error(result.path)
+            if keep_existing and os.path.lexists(result.path):
+                raise in_the_way(result.path)
             os.replace(part, result.path)
             return result
         except FileNotFoundError as err:
@@ -374,7 +376,7 @@ def download_file(
     known) are checked before the ``.part`` file is renamed onto ``dest``.
 
     A file already at ``dest`` that does not match is deleted and fetched again,
-    unless ``keep_existing`` is set (live hub entries, every part of the setup): then
+    unless ``keep_existing`` is set (every model, every part of the setup): then
     it may be the user's own file, so it is left alone and the download stops with an
     explanation.
 
@@ -391,7 +393,7 @@ def download_file(
                     _unlink_quietly(part_path(dest))  # of a try that another way to the file made needless
                 return DownloadResult(dest, 0, expected_sha256, 0, skipped=True)
             if keep_existing:
-                raise _exists_error(dest)
+                raise in_the_way(dest)
             dest.unlink()  # wrong size or hash: start over
         part = part_path(dest)
         length = part.stat().st_size if part.is_file() else 0
@@ -579,7 +581,7 @@ WAITS_FOR = {
     "blocked": "Something blocks the download",
     "disk": "The drive is full",
     "drive": "The drive is not there",
-    "held": "Another program holds the file",
+    "held": "Another program holds the file" if os.name == "nt" else "No permission to write there",
     "other": "Another Roodini downloads it",
 }
 LONGEST_BUSY = 3600.0  # a server that wants to be left alone for longer is asked after this
@@ -1102,11 +1104,13 @@ def install_node_from_zip(
     custom_nodes_dir: Path,
     cancel: CancelFn | None = None,
     opener: Callable[..., Any] = urlopen,
+    prepare: Callable[[Path], None] = lambda _folder: None,
 ) -> Path:
     """Install the GitHub zip archive of ``commit`` as ``custom_nodes_dir/folder`` (no git needed).
 
     The archive of a commit carries that commit's id as its zip comment, which
-    is checked against the pin before anything is unpacked.
+    is checked against the pin before anything is unpacked. ``prepare`` gets the unpacked folder before
+    it has its name: an add-on whose folder is there counts as installed (``catalog.node_missing``).
     """
     validate_node_spec(repo, folder, commit)
     nodes = Path(custom_nodes_dir)
@@ -1125,8 +1129,10 @@ def install_node_from_zip(
             if len(tops) != 1:
                 raise RuntimeError(f"the archive for {folder} does not have a single top folder")
             zf.extractall(work, members)
-        shutil.move(str(work / tops.pop()), str(nodes / folder))
-        (nodes / folder / NODE_MARKER).write_text(commit + "\n", encoding="utf-8")
+        unpacked = work / tops.pop()
+        prepare(unpacked)
+        (unpacked / NODE_MARKER).write_text(commit + "\n", encoding="utf-8")
+        shutil.move(str(unpacked), str(nodes / folder))
     finally:
         shutil.rmtree(work, ignore_errors=True)
         _unlink_quietly(zip_path)
@@ -1199,6 +1205,10 @@ def ensure_bundled_nodes(custom_nodes_dir: Path, log: Callable[[str], None] | No
         return False
 
 
+class PipError(RuntimeError):
+    """The Python packages of an add-on could not be installed. Its text is pip's own."""
+
+
 def install_custom_node(
     repo: str,
     folder: str,
@@ -1228,6 +1238,15 @@ def install_custom_node(
     if sys.platform == "win32":
         kw["creationflags"] = subprocess.CREATE_NO_WINDOW
     marker = target / NODE_MARKER
+
+    def packages(unpacked: Path) -> None:
+        req = unpacked / "requirements.txt"
+        if req.is_file():
+            log(f"installing requirements with {python}")
+            r = runner([*pip_install_command(python, log, runner), "-r", str(req)], **kw)
+            if r.returncode != 0:
+                raise PipError(f"pip install failed: {(r.stderr or r.stdout).strip()[-800:]}")
+
     if (target / ".git").is_dir():
         git = git_executable()
         log(f"checking out {commit}")
@@ -1253,13 +1272,8 @@ def install_custom_node(
         )
     else:
         log(f"downloading {repo} @ {commit[:10]}")
-        install_node_from_zip(repo, folder, commit, Path(custom_nodes_dir), cancel, opener)
-    req = target / "requirements.txt"
-    if req.is_file():
-        log(f"installing requirements with {python}")
-        r = runner([*pip_install_command(python, log, runner), "-r", str(req)], **kw)
-        if r.returncode != 0:
-            raise RuntimeError(f"pip install failed: {(r.stderr or r.stdout).strip()[-800:]}")
+        return install_node_from_zip(repo, folder, commit, Path(custom_nodes_dir), cancel, opener, packages)
+    packages(target)
     return target
 
 

@@ -212,7 +212,7 @@ GIMP_TOO = "Roodini in GIMP uses them too, and could no longer work."  # {gimp}
 S["taking"] = s("Taking the AI off", "Roodini deletes the AI engine and its parts. Everything that is yours stays.", auto="a minute or two")
 S["gone"] = s("The AI is off this computer", "That freed {n}. You can set it up again at any time in Settings, Set up Roodini.", "{kept}", main=("close", "Close"),
               more=[("open_folder", "Open the folder")])
-KEPT_HERE = "What was not Roodini's is kept in {folder}."  # {kept}
+KEPT_HERE = "What may be yours is kept in {folder}."  # {kept}
 S["elsewhere"] = s(HOME, "The setup is open in another window of Roodini. It goes on there.", main=("close", "Close"))
 STATE = {  # the right side of a row
     "ready": "ready", "here": "here", "getting": "{percent}", "checking": "being checked", "unpacking": "{count} of {files} files", "parts": "nearly in place",
@@ -243,6 +243,8 @@ S["room"] = s("Drive {drive} is full", "Roodini needs {n} more there. Make some 
               more=[PAUSE], auto="looks every 5 s")
 S["drive_gone"] = s("Drive {drive} is not there", "Roodini was setting up the AI on it. Connect the drive, and it goes on by itself.", more=[WAYS], auto="looks every 5 s")
 S["file_held"] = s("Another program is holding a file", "Most likely your virus scanner looks at it. Roodini waits and tries again.", more=[PAUSE], auto="as for a lost line")
+if sys.platform != "win32":  # an open file is no obstacle there
+    S["file_held"] = s("Roodini may not write there", "This computer does not let it write to the folder with the AI’s files. Once it does, this goes on by itself.", more=[PAUSE], auto="as for a lost line")
 S["other"] = s("Another Roodini is setting up the AI", "Both use the same one, so this one waits until it is done.", more=[("hide", "Close")], auto="goes on by itself")
 S["taken"] = s("A part of the AI engine was taken away", "Virus scanners do that by mistake with new files. Roodini can put it back.",
                main=("redo", "Put it back"), more=[WAYS], links=[DETAILS])
@@ -281,6 +283,7 @@ NOTE = {  # one more line on the screen that shows: what a press has led to
     "signer": "Roodini did not open the file, because it does not carry Microsoft's signature.",
     "offline": "Microsoft could not be reached. Please check the connection and try again.",
     "damaged": "A file for {names} was damaged. Roodini downloads it again.",
+    "renamed": "Not deleted, only renamed: {files}. If that is not yours, you can delete it.",
     "asleep": "This waits until the AI engine is running.",
     "nothing": "There is nothing to show yet.",
 }

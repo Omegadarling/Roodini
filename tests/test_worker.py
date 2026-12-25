@@ -179,7 +179,7 @@ class WhatIsRefused(unittest.TestCase):
         s.start()  # the worker alone: a window would have tidied the queue already
         wait_for(self, lambda: len(s.status().get("history") or []) == 3)
         said = {h["task_id"]: (h["state"], h["message"]) for h in s.status()["history"]}
-        self.assertEqual({said[i] for i in ("1-x", "2-x", "3-x")}, {("error", "not a part of the setup")})
+        self.assertEqual({said[i] for i in ("1-x", "2-x", "3-x")}, {("cancelled", "not a part of the setup")})
         self.assertEqual(s.line.seen, [])
         s.until(finished)
         self.assertEqual(s.line.sent, s.world.facts[LAMA][0])
@@ -251,12 +251,12 @@ class WhatIsHers(unittest.TestCase):
         hers.parent.mkdir(parents=True)
         hers.write_bytes(b"another one")
         items = s.until(lambda i: i[ROREM].state == "failed")
-        self.assertEqual((items[ROREM].why, hers.read_bytes()), ("exists", b"another one"))
+        self.assertEqual((items[ROREM].why, hers.read_bytes(), s.line.seen), ("exists", b"another one", []), "said before gigabytes are loaded")
         hers.write_bytes((STOCK / LAMA).read_bytes())  # the right one, whoever brought it
-        s.line.sent = 0
+        came = hers.stat().st_mtime_ns
         press(s.wish, s.base, ROREM)
         s.until(finished)
-        self.assertEqual(s.line.sent, 0)
+        self.assertEqual(hers.stat().st_mtime_ns, came)
 
 
 class AnotherChoice(unittest.TestCase):
@@ -513,12 +513,21 @@ class Troubles(WorkerCase):
             wait_for(self, lambda: s.look()[LAMA].state == "done" and s.status()["history"], 20)
         self.assertEqual((s.status()["history"][0]["state"], (s.models / small.dest).exists()), ("done", False))
 
+    def test_a_part_that_has_no_folder_to_go_to(self):
+        """Its files would come into whatever folder this process was started in."""
+        Settings(comfy_dir="").save(self.base / "config.json")
+        with self.assertRaisesRegex(ValueError, "no ComfyUI folder is set"):
+            self.worker()._files_of_part(LAMA)
+
     def test_a_model_that_the_engine_holds_a_moment_longer_is_removed(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         s = Stage(self, STOCK, Path(folder.name), own=False, models=[LAMA])
         s.until(finished)
         file = f"checkpoints/{LAMA}.safetensors"
+        patient = mock.patch.object(downloads, "HELD_FOR", 30.0)  # until the answer is there: the worker may be between two looks
+        patient.start()
+        self.addCleanup(patient.stop)
         with open(s.models / file, "rb"):
             s.queue({"id": "1-hers", "type": "remove", "model_id": LAMA, "models_root": str(s.models), "files": [file]})
             REAL_SLEEP(1.5)
@@ -998,6 +1007,21 @@ class TheEnginesProcess(WorkerCase):
                     thread.join(60)
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(read_json(self.base / supervisor.EXIT_FILE)["reason"], "stop requested")
+
+    def test_a_job_that_comes_after_all_is_not_cut_off(self):
+        """The worker has asked an idle engine to end because it holds the file of a model that goes. Then somebody presses Remove."""
+        thread, state = self.run_it()
+        for busy, used in ((False, time.time() + 60), (True, 0.0), (None, 0.0)):  # None: it has no time to answer
+            with self.subTest(busy=busy):
+                self.busy = busy
+                write_json(state, {**read_json(state), "last_used": used, "stop": "idle"}, shared=True)
+                self.wait_for(lambda: "stop" not in read_json(state))
+                self.assertTrue(thread.is_alive())
+        self.busy = False
+        write_json(state, {**read_json(state), "last_used": 0.0, "stop": "idle"}, shared=True)
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(read_json(self.base / supervisor.EXIT_FILE)["reason"], "stop requested")
 
     def test_a_full_drive_does_not_end_it(self):
         thread, state = self.run_it()

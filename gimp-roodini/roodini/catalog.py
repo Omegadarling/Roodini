@@ -100,6 +100,8 @@ class CatalogError(ValueError):
 # Role of the small TAESD decoder ComfyUI draws the live preview with (models/vae_approx). Downloaded
 # with the model, but a model without it is still installed: only the preview is missing.
 PREVIEW_ROLE = "preview"
+# The roles that are the model itself. All others are its helpers, which other programs may use as well (uninstall_plan.py).
+ITSELF = ("checkpoint", "unet", "lora", "inpaint_model", "text_encoder", "fooocus_head", "fooocus_patch")
 
 
 def missing_previews(entry: ModelEntry, models_root: Path) -> list[FileSpec]:
@@ -693,6 +695,12 @@ def install_status(
     return InstallStatus(not missing, missing, partial, missing_nodes, missing_models, seen)
 
 
+def removable(entry: ModelEntry, status: InstallStatus) -> bool:
+    """The model itself lies here, or half of it: there is something to uninstall, also when a helper is missing. Half of a helper alone
+    may be there for another model."""
+    return any(f.role in ITSELF and (f.dest not in status.missing or f.dest in status.partial) for f in entry.files)
+
+
 def stand_ins(entry: ModelEntry, dep: str, catalog: Iterable[ModelEntry]) -> list[ModelEntry]:
     """The entries that can serve as ``entry``'s companion model ``dep``: ``dep`` itself
     first; for the FLUX.1 Fill removal LoRA, also any other FLUX.1 Fill (the Q6_K GGUF, the
@@ -1018,6 +1026,7 @@ def model_row(
         "missing_nodes": status.missing_nodes,
         "missing_models": status.missing_models,
         "partial": status.partial,
+        "removable": removable(entry, status),
         "capabilities": list(entry.capabilities),
         "template": entry.template or "",
         "seen_by_server": status.seen_by_server,
@@ -1061,8 +1070,13 @@ def gated_files_missing(entry: ModelEntry, models_root: Path) -> bool:
     return entry.gated and bool(missing)  # gated as a whole, no per-file flags
 
 
-def row_status(row: dict[str, Any], current: dict[str, Any] | None = None, pending: Iterable[str] = ()) -> str:
-    """Short state shown next to the model name."""
+LEAVES = "Will be deleted"  # its removal waits for the worker: like a download that waits it can be stopped
+
+
+def row_status(row: dict[str, Any], current: dict[str, Any] | None = None, pending: Iterable[str] = (),
+               leaving: Iterable[str] = ()) -> str:
+    """Short state shown next to the model name. ``pending``: the models with a task that waits; ``leaving``: those of them
+    whose task is their removal."""
     current = current or {}
     if current.get("model_id") == row["id"]:
         kind = current.get("type")
@@ -1079,6 +1093,8 @@ def row_status(row: dict[str, Any], current: dict[str, Any] | None = None, pendi
         if kind == "remove":
             return "Removing"
         return "Working"
+    if row["id"] in set(leaving):
+        return LEAVES
     if row["id"] in set(pending):
         return "Waiting"
     if row.get("active") and row.get("installed") and not row.get("missing_models") and not row.get("missing_nodes"):
@@ -1101,19 +1117,30 @@ def row_status(row: dict[str, Any], current: dict[str, Any] | None = None, pendi
 NOT_DONE = {"download": "Not downloaded", "install_nodes": "Not installed", "remove": "Not deleted"}
 
 
+def told_of(models_root: Path, history: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tasks of ``history`` that were about this models folder: a file that is in the way in one ComfyUI is not in another."""
+    here = os.path.normcase(str(models_root))
+    return [task for task in history if os.path.normcase(str(task.get("models_root") or here)) == here]
+
+
 def last_problem(row: dict[str, Any], history: Iterable[dict[str, Any]] = (), current: dict[str, Any] | None = None,
                  pending: Iterable[str] = ()) -> str:
     """What stopped this model's last task (``history``: the worker's), for a list with no other place to say it: for a day,
-    and only while the model still lacks what the task was for."""
-    if (current or {}).get("model_id") == row["id"] or row["id"] in set(pending):
+    and only while the model still lacks what the task was for. A part that other models need, such as the Fooocus patch, is a
+    task of its own: the models that are here and wait for it say it."""
+    parts = [str(part) for part in row.get("missing_models") or ()]
+    if {row["id"], *parts} & {(current or {}).get("model_id"), *pending}:
         return ""
-    last = next((task for task in history if task.get("model_id") == row["id"]), {})
-    kind = last.get("type")
-    lacks = {"download": not row.get("installed") or row.get("missing_models"), "install_nodes": row.get("missing_nodes"),
-             "remove": row.get("installed")}
-    if last.get("state") != "error" or not lacks.get(kind) or time.time() - (last.get("finished") or 0) > 86400:
-        return ""
-    return f"{NOT_DONE[kind]}: {textwrap.shorten(str(last.get('message') or 'unknown error'), 400, placeholder='…')}"
+    lacks = {"download": not row.get("installed") or parts, "install_nodes": row.get("missing_nodes"),
+             "remove": row.get("installed") or row.get("removable")}
+    for wanted in (row["id"], *(parts if row.get("installed") or row.get("partial") else ())):
+        last = next((task for task in history if task.get("model_id") == wanted), {})
+        kind = last.get("type")
+        if wanted != row["id"] and kind != "download":
+            continue
+        if last.get("state") == "error" and lacks.get(kind) and time.time() - (last.get("finished") or 0) <= 86400:
+            return f"{NOT_DONE[kind]}: {textwrap.shorten(str(last.get('message') or 'unknown error'), 400, placeholder='…')}"
+    return ""
 
 
 def model_role(row: dict[str, Any]) -> str:
@@ -1174,13 +1201,6 @@ def row_details(row: dict[str, Any]) -> str:
     if not row.get("runnable", True):
         parts.append("helper file for another model")
     return "  ·  ".join(parts)
-
-
-def after_removal(row: dict[str, Any]) -> str:
-    """What the question before a model is deleted says about getting it back: a file of the person's own has no address."""
-    if row.get("origin") == "local":
-        return "This is your own file: Roodini cannot get it back."
-    return "You can download it again later."
 
 
 def _months_since(iso_date: str, now: float | None = None) -> float | None:

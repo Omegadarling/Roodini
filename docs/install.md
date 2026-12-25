@@ -195,7 +195,7 @@ Tested end to end in October 2026 on a MacBook Air M3 (16 GB, macOS 14.7) with G
    ```
 
    Without OpenCV (`opencv-python-headless`) Generative Expand paints the new border from a flat colour. If you leave it out, Roodini installs it into this venv the first time a fill needs it, and tells you.
-3. Run `sh install.sh` in the unzipped release or a clone. It finds `~/ComfyUI` by itself (otherwise add `--comfy-dir <folder>`).
+3. On the [project page](https://github.com/Omegadarling/Roodini), choose **Code**, then **Download ZIP**. Unzip it and run `sh install.sh` in that folder. It finds `~/ComfyUI` by itself (otherwise add `--comfy-dir <folder>`).
 4. Restart GIMP and run `Filters > Roodini > Generative Fill...`; get LaMa and DreamShaper 8 Inpainting when the model manager opens.
 
 On the M3, a 512 px fill with DreamShaper 8 takes 50 to 90 s once warm, Remove object with LaMa about 5 s, and the first request of a session another 20 to 70 s while ComfyUI loads. A selection larger than about 700 px is filled in tiles, which takes several minutes per tile pass on a Mac; fill large areas in a few smaller pieces. Intel Macs are untested. A fresh [2.0.0-beta.6 check](evidence/macos-gimp-2026-10-26/) on October 26 used a smaller 512 × 384 scene at 25 steps: Fill 38.6 s including startup, LaMa Remove 1.9 s, Expand right by 64 pixels 25.5 s, and Create as a layer 24.6 s. These runs use different settings from the earlier timings.
@@ -219,7 +219,7 @@ At eight steps with a 512 × 384 image, the M3 checks took 20.1 s for Fill, 4.0 
 
 ### Linux and Flatpak
 
-Start GIMP once so the profile exists, then:
+Start GIMP once so the profile exists. On the [project page](https://github.com/Omegadarling/Roodini), choose **Code**, then **Download ZIP**. Unzip it, and in that folder run:
 
 ```sh
 sh install.sh --comfy-dir ~/ComfyUI
@@ -237,7 +237,7 @@ For a normal portable or manual installation:
 4. Open **Manage models** (PhotoCraft) or **Models** (GIMP). Supported files appear there. Roodini recognises SD 1.5 inpainting, SDXL and FLUX.1 Fill files; not every model that ComfyUI runs is supported. For FLUX 3, Qwen Image 2.1, FIBO and other newer models in PhotoCraft, start ComfyUI yourself and [connect to it](../photocraft/README.md#help-computers) instead of picking its folder.
 5. Pick an installed model and try a small selection. A model may need extra files or nodes, which Models will show.
 
-Choosing a folder saves its location. Later, generation and model installation can add Roodini's node pack, other required nodes or Python packages to that engine. For an engine managed by another app, use the guidance below first. Models stored only through `extra_model_paths.yaml` are not all discovered by Roodini's local scanner yet.
+Choosing a folder saves its location. Later, generation and model installation can add Roodini's node pack, other required nodes or Python packages to that engine. When you uninstall a model, only the model itself goes, and the helper files that Roodini downloaded for it. For an engine managed by another app, use the guidance below first. Models stored only through `extra_model_paths.yaml` are not all discovered by Roodini's local scanner yet.
 
 ### Krita AI Diffusion (Acly)
 
@@ -336,7 +336,7 @@ If you want to remove the [saved Hugging Face key](security.md#the-hugging-face-
 
 PhotoCraft and GIMP stay installed, and so do your settings and photos. Only a PhotoCraft that Roodini had to unpack itself, on a computer without installers, goes with it.
 
-On Windows, the uninstaller asks once whether to delete the AI engine and its parts too, and says how much room that makes. If you say yes, whatever in the engine's folder is not Roodini's is moved into a folder `kept` beside it first: models from elsewhere, workflows, pictures and add-ons of yours. If you say no, everything stays in `%LOCALAPPDATA%\Roodini\ComfyUI`, or where you put it. A ComfyUI of your own is never touched. Say no if you still use Roodini in GIMP, which shares that engine.
+On Windows, the uninstaller asks once whether to delete the AI engine and its parts too, and says how much room that makes. If you say yes, whatever in the engine's folder is not Roodini's is moved out of it first: models from elsewhere, workflows and pictures into a folder `kept` beside it, add-ons of yours into `kept-add-ons`. If you say no, everything stays in `%LOCALAPPDATA%\Roodini\ComfyUI`, or where you put it. A ComfyUI of your own is never touched. Say no if you still use Roodini in GIMP, which shares that engine.
 
 ## If something goes wrong
 

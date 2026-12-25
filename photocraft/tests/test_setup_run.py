@@ -36,7 +36,7 @@ from roodini_photocraft import setup_words as w  # noqa: E402
 from roodini_photocraft.setup_run import ACTIONS, LESSON_ACTIONS, WINDOW_ACTIONS, Setup  # noqa: E402
 
 from roodini import app as app_module  # noqa: E402
-from roodini import catalog, comfy_setup, computer, engine_doctor, engine_removal, setup_state  # noqa: E402
+from roodini import catalog, comfy_setup, computer, engine_doctor, engine_removal, setup_state, uninstall_plan  # noqa: E402
 from roodini.config import ENGINE_FOLDER, comfy_layout  # noqa: E402
 from roodini.setup_plan import GB, PART_OF, Drive, Facts  # noqa: E402
 from roodini.setup_state import ENGINE, Wish, key_of  # noqa: E402
@@ -238,11 +238,14 @@ class World(unittest.TestCase):
         time.sleep(0.06)
 
     def model(self, model, comfy=None, share=1.0):
-        entry = catalog.by_id(self.app.catalog, model)
+        """The files of a part. When it is in the queue the worker has loaded it, else it was there before."""
+        entry, loaded = catalog.by_id(self.app.catalog, model), model in self.queued()
         for f in entry.files:
             path = catalog.default_models_root(comfy or self.comfy) / (f.dest + ("" if share == 1 else ".part"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body(f.dest, int(f.size * share)))
+            if loaded and share == 1:
+                uninstall_plan.note(self.base, path)
         if share == 1:
             self.take(model)
             self.result(model)
@@ -595,6 +598,30 @@ class OtherWays(Windows):
         self.assertNotIn(PEOPLE, self.stored().left_out)
         self.assertFalse(any(read_json(p).get("type") == "remove" for p in (self.base / "tasks").glob("*.json")))
 
+    def test_another_try_does_not_make_it_roodinis(self):
+        """One press on "Take it off" deletes, and nobody is asked. In 0.54.1 it was offered at her own model once its try-out had failed."""
+        hers = self.own_engine()
+        self.model(PEOPLE, comfy=hers)
+        setup = self.ways()
+        self.press(setup, "use", "theirs")
+        self.press(setup, "use")
+        self.app.queue_node_install = Mock()
+        self.press(setup, "start")
+        for model in (SMALL, SELECT, CHANGE):
+            self.model(model, comfy=hers)
+            setup.worked(model, 1.0)
+        setup.open()
+        self.key(setup)
+        setup.tried(PEOPLE, {"ok": False, "seconds": 0.0, "why": ""})
+        self.key(setup)
+        self.press(setup, "retest", "people")
+        setup.worked(PEOPLE, 1.0)
+        self.key(setup)
+        self.assertEqual({row[0]: row[3] and row[3][0] for row in setup.view().rows},
+                         {"engine": None, "small": "remove", "people": None, "select": "remove", "change": "remove"})
+        self.press(setup, "remove", "people")
+        self.assertFalse(any(read_json(p).get("type") == "remove" for p in (self.base / "tasks").glob("*.json")))
+
     def test_the_add_ons_come_when_photocraft_is_there(self):
         """The first window holds everything back until PhotoCraft has come. Her ComfyUI still gets its add-ons then."""
         hers = self.own_engine()
@@ -663,6 +690,24 @@ class OtherWays(Windows):
         self.app.queue_node_install = Mock()
         self.press(setup, "get", "people")
         self.assertEqual((self.stored().not_planned, self.stored().models), ({"select": "old"}, [SMALL, PEOPLE]))
+
+    def test_who_came_before_the_setup_is_offered_to_take_off_only_what_roodini_has_loaded(self):
+        """One press deletes, and nobody is asked."""
+        hers = self.own_engine()
+        self.app.settings.comfy_dir = str(hers)
+        self.model(SMALL, comfy=hers)
+        self.model(PEOPLE, comfy=hers)
+        for f in catalog.by_id(self.app.catalog, SMALL).files:
+            uninstall_plan.note(self.base, catalog.default_models_root(hers) / f.dest)
+        setup = self.make()
+        setup.start(0)
+        setup.open()
+        self.key(setup)
+        self.assertEqual(self.key(setup), "adopt")
+        rows = {row[0]: row[3] and row[3][0] for row in setup.view().rows}
+        self.assertEqual((rows["small"], rows["people"]), ("remove", None))
+        self.press(setup, "remove", "people")
+        self.assertEqual(self.queued(), [])
 
     def test_her_comfyui_is_not_there_any_more(self):
         """Nothing is loaded into the folder it was in, and the card asks again."""
@@ -1140,6 +1185,14 @@ class WhatGoesWrong(Windows):
         self.press(setup, "retest", "small")
         self.assertEqual(setup.untested(), [SMALL])
 
+    def link_to_nowhere(self, place):
+        """Windows makes a link to a file only for an administrator or a developer. One to a folder that is gone looks the same."""
+        import _winapi
+
+        (self.root / "away").mkdir()
+        _winapi.CreateJunction(str(self.root / "away"), str(place))
+        (self.root / "away").rmdir()
+
     def test_a_part_that_cannot_be_loaded(self):
         for code, screen in (("notfound", "moved"), ("hash", "changed"), ("exists", "exists"), ("unknown", "part")):
             with self.subTest(code):
@@ -1158,6 +1211,13 @@ class WhatGoesWrong(Windows):
                     self.assertIn(f"{path.name} is there already", setup.view().lines[0])
                     self.press(setup, "open_folder", "people")
                     self.assertEqual(self.opened_pages[-1], str(path.parent))
+                    path.unlink()
+                    self.link_to_nowhere(path)
+                    self.key(setup)
+                    self.assertIn(f"{path.name}, a link to a place that is not there right now, is there already", setup.view().lines[0])
+                    os.rmdir(path)
+                    path.write_bytes(b"hers")
+                    self.key(setup)
                 if ("without", "Go on without it") in setup.view().more:
                     self.press(setup, "without", "people")
                     self.assertIn(PEOPLE, self.stored().left_out)
@@ -1165,6 +1225,23 @@ class WhatGoesWrong(Windows):
                     if code == "exists":
                         self.assertEqual(path.read_bytes(), b"hers")
                 self.forget(setup)
+
+    def test_a_folder_that_leads_to_a_drive_that_is_not_there(self):
+        """The card names the link, and no file that is right."""
+        setup = self.begin()
+        self.engine()
+        self.model(PEOPLE)
+        root = catalog.default_models_root(self.comfy)
+        shutil.rmtree(root / "clip")
+        self.link_to_nowhere(root / "clip")
+        self.result(PEOPLE, "error", "exists")
+        self.key(setup)
+        self.fails(PEOPLE, "exists")
+        self.assertEqual(self.key(setup), "exists")
+        self.assertIn("clip, a link to a place that is not there right now, is there already", setup.view().lines[0])
+        self.press(setup, "open_folder", "people")
+        self.assertEqual(self.opened_pages[-1], str(root))
+        os.rmdir(root / "clip")
 
     def test_this_computer_once_more(self):
         """From the trouble to the other ways, and "This computer does it all" again: that means another try."""
@@ -1757,13 +1834,45 @@ class CheckAndRepair(Windows):
     def test_a_damaged_file_is_loaded_again(self):
         setup = self.ready()
         dest = catalog.default_models_root(self.comfy) / catalog.by_id(self.app.catalog, PEOPLE).files[0].dest
-        whole = dest.read_bytes()
+        whole, written = dest.read_bytes(), dest.stat().st_mtime
         dest.write_bytes(b"?" + whole[1:])
+        os.utime(dest, (written, written))
         self.press(setup, "check")
         self.assertEqual(self.key(setup), "run")
         self.assertIn("A file for removing people was damaged. Roodini downloads it again.", setup.view().lines)
-        self.assertFalse(dest.exists())
+        self.assertEqual((dest.exists(), dest.with_name(dest.name + ".damaged").exists()), (False, False))
         self.assertEqual(self.queued(), [PEOPLE])
+
+    def test_her_own_file_in_roodinis_engine_is_only_renamed(self):
+        """She has put a finer clip_l in the place of the one Roodini had loaded. The check cannot tell it from a damaged one, the note can."""
+        setup = self.ready()
+        dest = catalog.default_models_root(self.comfy) / catalog.by_id(self.app.catalog, PEOPLE).files[1].dest
+        dest.write_bytes(b"a finer one")
+        os.utime(dest, (dest.stat().st_mtime + 60,) * 2)
+        self.press(setup, "check")
+        self.assertEqual(self.key(setup), "run")
+        self.assertEqual((dest.exists(), dest.with_name(dest.name + ".damaged").read_bytes()), (False, b"a finer one"))
+        self.assertIn(f"Not deleted, only renamed: {dest.name}.damaged. If that is not yours, you can delete it.", " ".join(setup.view().lines))
+
+    def test_nothing_can_be_clicked_when_nothing_is_offered(self):
+        """In the place of each of the parts Roodini had loaded lies a file of hers now."""
+        self.engine()
+        self.app.settings.comfy_dir = str(self.comfy)
+        for model in ALL:
+            self.model(model)
+        setup = self.make()
+        setup.start(0)
+        setup.open()
+        self.key(setup)
+        self.assertEqual(self.key(setup), "adopt")
+        self.assertIn(w.CLICK_A_LINE.strip(), " ".join(setup.view().lines))
+        for model in ALL:
+            file = catalog.default_models_root(self.comfy) / catalog.by_id(self.app.catalog, model).files[0].dest
+            uninstall_plan.note(self.base, file)
+            os.utime(file, (1, 1))
+        self.key(setup)
+        self.assertEqual({row[3] and row[3][0] for row in setup.view().rows}, {None})
+        self.assertNotIn(w.CLICK_A_LINE.strip(), " ".join(setup.view().lines))
 
     def test_a_file_behind_a_link_is_never_deleted(self):
         """The models folder of Roodini's engine leads to another drive of hers: nobody can tell who brought what lies there."""
@@ -1782,6 +1891,26 @@ class CheckAndRepair(Windows):
         self.key(setup)
         self.assertEqual((dest.exists(), dest.with_name(dest.name + ".damaged").exists()), (False, True))
         os.rmdir(root) if sys.platform == "win32" else root.unlink()
+
+    def test_after_her_engine_was_moved_nothing_is_offered(self):
+        """The notes name the old place, and the setup knows its parts as ones that were there before: nobody can tell who brought them."""
+        setup = self.ready()
+        (self.comfy / engine_removal.FILES_NOTE).write_text("main.py\n", encoding="utf-8")
+        there = self.root / "large drive" / ENGINE_FOLDER
+        there.parent.mkdir()
+        shutil.move(str(self.comfy), str(there))
+        self.app.settings.comfy_dir = str(there)
+        self.app.settings.save(self.app.paths.config)
+        for _ in range(3):
+            self.key(setup)
+        setup.open()
+        for model in ALL:
+            setup.worked(model, 1.0)
+        self.key(setup)
+        self.assertTrue(engine_removal.ours(there))
+        self.assertEqual({row[0]: row[3] and row[3][0] for row in setup.view().rows}, dict.fromkeys(("engine", "small", "people", "select", "change")))
+        self.press(setup, "remove", "people")
+        self.assertFalse(any(read_json(p).get("type") == "remove" for p in (self.base / "tasks").glob("*.json")))
 
     def test_in_her_own_comfyui_a_file_is_never_deleted(self):
         hers = self.root / "AI" / ENGINE_FOLDER
@@ -1887,6 +2016,9 @@ class TakeItOff(Windows):
         hers = self.comfy / "ComfyUI/output/evening.png"
         hers.parent.mkdir(parents=True)
         hers.write_text("hers")
+        clip = catalog.by_id(self.app.catalog, PEOPLE).files[1].dest  # a finer one of hers in the place of Roodini's
+        finer = catalog.default_models_root(self.comfy) / clip
+        os.utime(finer, (finer.stat().st_mtime + 60,) * 2)
         setup.open()
         self.key(setup)
         self.press(setup, "service")
@@ -1895,6 +2027,7 @@ class TakeItOff(Windows):
         self.assertEqual(self.press(setup, "off_yes"), "gone")
         self.assertFalse(self.comfy.exists())
         self.assertEqual((self.place / "kept/output/evening.png").read_text(), "hers")
+        self.assertEqual([p.relative_to(self.place / "kept/models").as_posix() for p in (self.place / "kept/models").rglob("*") if p.is_file()], [clip])
         self.press(setup, "open_folder")
         self.assertEqual(self.opened_pages[-1], str(self.place / "kept"))
         self.assertEqual((self.press(setup, "close"), setup.due(), self.queued()), ("", False, []))

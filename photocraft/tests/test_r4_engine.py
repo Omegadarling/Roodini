@@ -40,7 +40,7 @@ def select_row(model_id, *, installed=False, status="", partial=False):
     size = SELECT_SIZES[model_id]
     return {"id": model_id, "name": f"WeVisOne-VL 2B {model_id[-4:].upper()} - finds objects for Select",
             "installed": installed, "runnable": False, "missing_models": [], "missing_nodes": [], "partial": partial,
-            "capabilities": ["select"], "bytes": size, "size": cat.human_size(size), "statusText": status,
+            "removable": installed or bool(partial), "capabilities": ["select"], "bytes": size, "size": cat.human_size(size), "statusText": status,
             "template": ""}
 
 

@@ -38,7 +38,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import catalog as cat  # noqa: E402
-from . import hardware, hub, ui_text  # noqa: E402
+from . import hardware, hub, ui_text, uninstall_plan  # noqa: E402
 from .backend import BackendError  # noqa: E402
 from .dialogs import style  # noqa: E402
 
@@ -140,7 +140,7 @@ class ModelRow(Gtk.ListBoxRow):
         more.set_tooltip_text("More actions")
         more.add(Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.MENU))
         menu = Gtk.Menu()
-        self.remove_item = Gtk.MenuItem(label="Delete downloaded files...")
+        self.remove_item = Gtk.MenuItem(label="Delete this model...")
         self.remove_item.connect("activate", lambda *_: panel.remove_clicked(self.model_id))
         menu.append(self.remove_item)
         page = Gtk.MenuItem(label="Open the model page")
@@ -188,7 +188,7 @@ class ModelRow(Gtk.ListBoxRow):
             self.bar.show()
         else:
             self.bar.hide()
-        self.remove_item.set_sensitive(bool(row["installed"] or row["partial"]) and not current)
+        self.remove_item.set_sensitive(row["removable"] and not current)
         self.login_item.set_visible(bool(row.get("gated")) and row.get("origin") != "civitai")
 
 
@@ -550,6 +550,9 @@ class ModelsPanel(Gtk.Box):
                     bool(self._hw and self._hw.is_amd),
                 )
             )
+        left = uninstall_plan.left_overs(entries, root, self.app.paths.base, self.app.settings.comfy_dir)
+        for row in rows:
+            row["removable"] = row["removable"] or row["id"] in left
         cat.apply_repo_stats(rows, self._repo_stats)
         return rows
 
@@ -849,26 +852,32 @@ class ModelsPanel(Gtk.Box):
             self._say(ui_text.with_next_step(str(err)))
 
     def remove_clicked(self, model_id: str) -> None:
-        """Menu entry Delete downloaded files: confirm, then queue the removal."""
+        """Menu entry Delete this model: confirm, then queue the removal."""
         r = self._row(model_id)
         if not r:
+            return
+        try:
+            plan = self.app.uninstall_plan(model_id)
+        except (BackendError, OSError, cat.CatalogError) as err:
+            self._say(ui_text.with_next_step(f"The files of {r['name']} could not be deleted: {err}"))
+            return
+        if not plan.goes:
+            self._say(plan.says)
             return
         dialog = Gtk.MessageDialog(
             transient_for=self.get_toplevel(),
             modal=True,
             message_type=Gtk.MessageType.WARNING,
             buttons=Gtk.ButtonsType.OK_CANCEL,
-            text=f"Delete the files of '{r['name']}' ({r['size']})?",
+            text=plan.ask,
         )
-        dialog.format_secondary_text(
-            "Files shared with other downloaded models are kept. " + cat.after_removal(r)
-        )
+        dialog.format_secondary_text(plan.says)
         answer = dialog.run()
         dialog.destroy()
         if answer != Gtk.ResponseType.OK:
             return
         try:
-            self.app.remove_model(model_id)
+            self.app.remove_model(model_id, plan.goes)
         except (BackendError, OSError, cat.CatalogError) as err:
             self._say(ui_text.with_next_step(f"The files of {r['name']} could not be deleted: {err}"))
             return

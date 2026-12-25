@@ -49,7 +49,7 @@ EMPHASIS = {
     "On your computer", "With a cloud model", "Some models have no such switch and always change the whole picture",
     "On Roodini’s own engine", "On a ComfyUI of your own",
     "The small pictures", "A percentage", "While results wait, PhotoCraft’s dotted outline is hidden,",
-    "Did you throw away too much?", "Fewer names in the lists", "FLUX.1 Fill needs a Hugging Face login",
+    "Did you throw away too much?", "Fewer names in the lists", "To uninstall a model", "FLUX.1 Fill needs a Hugging Face login",
     "Newer and larger models", "By SSH", "On this computer", "On another computer", "On another computer of yours", "To a company", "off",
     "(cloud)", "How sharp it is", "Where keys are kept", "To be sure that nothing is sent",
     "one paid picture request", "Generate, edits in a selection and removals", "An edit of the whole picture",

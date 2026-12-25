@@ -1250,7 +1250,7 @@ class EveryControl(Cards):
     def the_models(self):
         """Installed and Available, with a model in every state, and the key that some need."""
         usual = {"runnable": True, "capabilities": ["fill"], "supportedModes": ["generate", "edit"], "size": "2 GB"}
-        rows = [{"id": "everywhere", "name": "Painter", "installed": True, **usual},
+        rows = [{"id": "everywhere", "name": "Painter", "installed": True, "removable": True, **usual},
                 {"id": "somewhere", "name": "Drawer", "installed": True, **usual},
                 {"id": "parts", "name": "Needs parts", "installed": True, "missing_nodes": ["x"], **usual},
                 {"id": "more", "name": "Not here", **usual},

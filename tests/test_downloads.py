@@ -221,7 +221,12 @@ class DownloadTests(unittest.TestCase):
         with self.assertRaises(downloads.DownloadError) as ctx:
             downloads.download_file(self.url, self.dest, opener=cut)
         self.assertEqual(ctx.exception.code, "network")
-        self.assertIn("Stop the AI backend", downloads.plain_os_message(PermissionError(13, "denied", "x.part")))
+        for path, name in (("C:/ComfyUI/models/unet/x.part", "x.part"), (None, "A file")):
+            said = downloads.plain_os_message(PermissionError(13, "denied", path))
+            why = ("Another program may be using it, often the AI engine (ComfyUI). Stop that one, then try again." if os.name == "nt" or not path
+                   else "You need permission to write to it and to its folder, C:/ComfyUI/models/unet. Change that, then try again.")
+            self.assertEqual(said, f"{name} could not be changed. {why}")
+            self.assertEqual(ui_text.with_next_step(said), said, "GIMP adds no advice of its own")
 
     def test_civitai_auth_message_does_not_ask_for_a_hugging_face_token(self):
         def denied(req, timeout=60.0):
@@ -417,13 +422,6 @@ class PathValidationTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError, msg=bad):
                 downloads.safe_relative_path(bad)
-
-    def test_safe_join_stays_inside(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            self.assertEqual(downloads.safe_join(root, "inpaint/x.pt"), root / "inpaint" / "x.pt")
-            with self.assertRaises(ValueError):
-                downloads.safe_join(root, "../x.pt")
 
     def test_validate_node_spec(self):
         downloads.validate_node_spec(REPO, "comfyui-inpaint-nodes", COMMIT)
@@ -639,7 +637,7 @@ class SupervisorTaskValidationTests(WorkerFixture):
     def test_other_models_root_is_refused(self):
         task = self._download_task()
         task["models_root"] = self.tmp.name
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(downloads.DownloadError, "^Another ComfyUI folder was chosen"):
             self.worker.checked_download_files(task)
 
     def _node_task(self, **node_overrides):
@@ -674,7 +672,8 @@ class SupervisorTaskValidationTests(WorkerFixture):
     def test_remove_only_deletes_catalog_files_inside_models_root(self):
         (self.models_root / "inpaint").mkdir()
         target = self.models_root / "inpaint" / "MAT_Places512_G_fp16.safetensors"
-        target.write_bytes(b"x")
+        with open(target, "wb") as f:
+            f.truncate(catalog.by_id(self.entries, "mat-places512").files[0].size)
         stray = self.models_root / "inpaint" / "mine.safetensors"
         stray.write_bytes(b"x")
         outside = Path(self.tmp.name) / "outside.txt"

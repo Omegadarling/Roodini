@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Downloads that need a Hugging Face login work again after an update from a version that kept the key in the settings file.
 - Roodini's own ComfyUI takes another port when 8188 is in use, and its first start says that it takes some minutes.
 - A model download no longer replaces a file of your own that has the same name: Roodini says so and leaves the file alone. Before it deletes a model file of your own, it says that it cannot get it back.
+- Deleting a model leaves text encoders and VAE files alone that were in your ComfyUI before, such as `clip_l`, `t5xxl` or `ae`. They used to go with it. The question names the files that go and those that stay.
 
 - Reduce ComfyUI discovery round trips by sharing loader reads during a scan and checking independent model families concurrently. Refresh model availability before a render.
 - Speed up alpha compositing on partially transparent inputs when Pillow is available. Keep the existing fallback for installations without Pillow.

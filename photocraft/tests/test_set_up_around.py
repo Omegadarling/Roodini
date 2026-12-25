@@ -613,9 +613,25 @@ class ManageModels(evening.Evening):
             alone.assert_called_once_with("mat-places512")
         with patch.object(self.app, "remove_model") as gone:
             self.svc.uninstall(SMALL)
-        gone.assert_called_once_with(SMALL)
+        gone.assert_called_once_with(SMALL, None)
         self.key(self.setup)
         self.assertEqual(self.setup.wish.left_out, [SMALL], "it would come back by itself")
+
+    def test_a_removal_that_was_stopped(self):
+        """A part that was whole belongs to the setup again. Half a download does not begin again by itself."""
+        self.wanted(SMALL)
+        self.setup.wish.models, self.setup.wish.got[SMALL] = [SMALL, PEOPLE], 5.0
+        for model, left_out in ((SMALL, []), (PEOPLE, [PEOPLE])):
+            with self.subTest(model), patch.object(self.app, "remove_model"):
+                self.svc.uninstall(model)
+                self.key(self.setup)
+                self.assertIn(model, self.setup.wish.left_out)
+                task = self.base / "tasks" / "7-remove.json"
+                task.parent.mkdir(exist_ok=True)
+                task.write_text(json.dumps({"type": "remove", "model_id": model}), encoding="utf-8")
+                self.assertEqual(self.svc.stop_download(model), [model])
+                self.key(self.setup)
+                self.assertEqual((self.setup.wish.left_out, task.exists()), (left_out, False))
 
     def test_an_artist_who_came_before_the_setup_has_no_wish_afterwards_either(self):
         self.everything(SMALL)

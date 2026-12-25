@@ -723,7 +723,7 @@ def _uninstall_all(message: Callable[..., int], photocraft_goes: bool) -> int:
     uninstall_windows()
     said = [f"{'Your' if photocraft_goes else 'PhotoCraft, your'} settings and your photos are still there."]
     if kept:
-        said.append(f"Files of yours that lay in the AI engine's folder are now in {kept}.")
+        said.append(f"What may be yours in the AI engine's folder is now in {kept}.")
     elif not goes and (stayed := engine or own_engine.usual_folder()):
         said.append(f"The AI engine and its parts are still in {stayed}.")
     message(None, "\n\n".join(said), "Roodini removed", 0x40)
@@ -1555,7 +1555,7 @@ def main(argv: list[str] | None = None) -> int:
                 engine, app = own_engine.folder(), windows_home() / "app"
                 if engine is not None and _sure(own_engine.question(engine, app)):
                     kept = own_engine.remove(engine, app)
-                    print("The AI engine is deleted." + (f" Files of yours that lay in it are in {kept}." if kept else ""))
+                    print("The AI engine is deleted." + (f" What may be yours is now in {kept}." if kept else ""))
                 code = uninstall_windows()
                 remove_own_python()
                 return code

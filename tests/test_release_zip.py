@@ -76,6 +76,7 @@ class ReleaseZipTests(unittest.TestCase):
                 # Archive Utility (Finder) applies the mode only with the regular-file type bits set.
                 self.assertEqual(zf.getinfo(name).external_attr >> 16, 0o100755, name)
             self.assertEqual(zf.getinfo("README.md").external_attr >> 16, 0o100644)
+            self.assertEqual({i.create_system for i in zf.infolist()}, {3}, "unzip takes no rights from a ZIP that says MS-DOS")
 
     def test_no_openfill_names_and_the_registration_module_ships(self):
         # The rename to Roodini: the old plug-in folder, entry and installer are not in the zip under their old
