@@ -225,6 +225,7 @@ class Api:
 
         for row in rows:
             row["statusText"] = cat.row_status(row, current, pending)
+            row["problem"] = cat.last_problem(row, status.get("history") or (), current, pending)
             if not row["runnable"]:
                 row["neededBy"] = needed_by(list(app.catalog), row["id"])
         if app.settings.remote_fibo:

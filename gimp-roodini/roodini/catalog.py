@@ -28,6 +28,7 @@ import json
 import math
 import os
 import re
+import textwrap
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -1095,6 +1096,24 @@ def row_status(row: dict[str, Any], current: dict[str, Any] | None = None, pendi
     if row.get("needs_login") and row.get("status") == "Needs token":
         return "Needs a free Hugging Face login"
     return ""
+
+
+NOT_DONE = {"download": "Not downloaded", "install_nodes": "Not installed", "remove": "Not deleted"}
+
+
+def last_problem(row: dict[str, Any], history: Iterable[dict[str, Any]] = (), current: dict[str, Any] | None = None,
+                 pending: Iterable[str] = ()) -> str:
+    """What stopped this model's last task (``history``: the worker's), for a list with no other place to say it: for a day,
+    and only while the model still lacks what the task was for."""
+    if (current or {}).get("model_id") == row["id"] or row["id"] in set(pending):
+        return ""
+    last = next((task for task in history if task.get("model_id") == row["id"]), {})
+    kind = last.get("type")
+    lacks = {"download": not row.get("installed") or row.get("missing_models"), "install_nodes": row.get("missing_nodes"),
+             "remove": row.get("installed")}
+    if last.get("state") != "error" or not lacks.get(kind) or time.time() - (last.get("finished") or 0) > 86400:
+        return ""
+    return f"{NOT_DONE[kind]}: {textwrap.shorten(str(last.get('message') or 'unknown error'), 400, placeholder='…')}"
 
 
 def model_role(row: dict[str, Any]) -> str:

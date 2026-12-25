@@ -201,6 +201,23 @@ class CanvasSettingsTests(unittest.TestCase):
         self.assertTrue(ask.call_args.args[1].endswith("This is your own file: Roodini cannot get it back."))
         self.service.uninstall.assert_not_called()
 
+    def test_what_stopped_a_download_stands_under_its_name(self):
+        """All of it: it says what to do, and there is no other place to read it."""
+        said = ("Not downloaded: clip_l.safetensors is already in C:\\Users\\somebody\\Documents\\ComfyUI\\models\\text_encoders "
+                "but it is not the file this model lists, so it was left alone. Move or delete it yourself, then press Download again.")
+        usual = {"name": "Example", "runnable": True, "installed": False, "capabilities": ["fill"]}
+        self.facts["rows"] = [{"id": "stopped", **usual, "problem": said}, {"id": "fine", **usual, "problem": ""}]
+        ce.models(self.card)
+        self.find("Available").invoke()
+        self.measure()
+        why, = [w for w in self.all(tk.Label) if w.cget("text").startswith("Not downloaded")]
+        self.assertEqual((why.cget("text"), str(why.cget("fg"))), (said, ce.WARNING))
+        self.assertLessEqual(int(str(why.cget("wraplength"))), why.winfo_width())
+        self.assertGreaterEqual(why.winfo_height(), why.winfo_reqheight())
+        self.assertGreater(why.winfo_height(), 3 * self.bar.fonts.small.metrics("linespace"))
+        button = next(b for b in self.all(tk.Button) if b.cget("text").strip() == "Download")
+        self.assertLessEqual(why.winfo_rootx() + why.winfo_width(), button.winfo_rootx())
+
     def test_uninstall_requires_explicit_confirmation(self):
         self.facts["rows"] = [{"id": "example", "name": "Example", "runnable": True,
                                "installed": True, "capabilities": ["fill"]}]

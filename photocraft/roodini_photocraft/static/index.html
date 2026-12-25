@@ -1682,6 +1682,7 @@ async function loadModels(){
     if(r.installed){if((r.missing_models||[]).length)right=`<button class="btn" data-get="${r.id}" data-tip="models.download">Download</button>`;else if(/^(Removing|Installing|Working)/.test(st))right=`<span class="pct">${esc(st)}</span>`;else if(r.runnable&&!r.remote)right=`<button class="icon-btn" data-remove="${r.id}" data-tip="models.uninstall" aria-label="Uninstall ${esc(r.name)}">${svg("trash","currentColor")}</button>`}
     else if(busyRow){const pct=share(st),why=waitsFor(st);right=`<span class="pct">${st.startsWith("Downloading")?(pct||0)+"%":"Waiting"}</span><button class="icon-btn" data-stop="${r.id}" data-tip="models.stop" aria-label="Stop downloading">${svg("close","currentColor")}</button>`;if(pct!==null)extra=`<div class="bar"><i style="width:${pct}%"></i></div>`;if(why)extra+=`<div class="small">${esc(st)}.</div>`}
     else right=`<button class="btn" data-get="${r.id}" data-tip="models.download">${r.partial?"Resume":"Download"}</button>`;
+    if(r.problem)extra+=`<div class="note bad">${esc(r.problem)}</div>`;
     if(r.installed&&r.runnable)extra+=visibilityControls(r);
     const det=r.installed&&!r.runnable?[r.neededBy||"Needed by other models",r.size].join(" · "):detail(r)+((r.missing_models||[]).length?" · Needs one more download":"");
     const refs=r.generateReferenceLimit ? ` · Generate takes up to ${r.generateReferenceLimit} reference${r.generateReferenceLimit===1?"":"s"}` : "";

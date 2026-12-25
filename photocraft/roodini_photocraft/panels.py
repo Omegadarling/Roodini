@@ -699,6 +699,7 @@ class ModelsView(tk.Frame):
             bool(row.get("missing_models")),
             bool(row.get("missing_nodes")),
             row.get("neededBy", ""),
+            row.get("problem", ""),
             row.get("visible", True),
             row.get("visibleModes"),
             row.get("supportedModes"),
@@ -787,6 +788,8 @@ class ModelsView(tk.Frame):
         from .tips import model_tip
 
         ui.tip(names, model_tip(row["id"], [row]))
+        if row.get("problem"):
+            ui.small(body, row["problem"], BAD, wrap=CW - 2 - 24).pack(anchor="w", pady=(4, 0))
         if row["installed"] and row["runnable"]:
             self._visibility_controls(body, row, parts)
         self._rows[row["id"]] = parts

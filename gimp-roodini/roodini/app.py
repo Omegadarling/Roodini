@@ -565,6 +565,7 @@ class App:
                     if self.settings.remote_fibo and e.arch == "sdxl"
                     else ("first-party" if e.source_type == "first-party" else "community quant"),
                     "uploader": e.uploader,
+                    "origin": e.source,
                     "gated": e.gated,
                     "runnable": e.runnable,
                     "active": e.id == active,

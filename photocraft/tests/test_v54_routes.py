@@ -61,7 +61,9 @@ class TunnelTests(r2.Clean):
                 go_on.wait(5)
 
         with patch.object(comfy_connection, "_ensure_connection", side_effect=connect):
-            threading.Thread(target=comfy_connection.ensure_connection, args=(FAR.url, self.folder), daemon=True).start()
+            away = threading.Thread(target=comfy_connection.ensure_connection, args=(FAR.url, self.folder), daemon=True)
+            away.start()
+            self.addCleanup(lambda: (go_on.set(), away.join(5)))  # or it would end an attempt of the next test
             self.assertTrue(entered.wait(2))
             other = threading.Thread(target=comfy_connection.ensure_connection, args=(STUDIO.url, self.folder), daemon=True)
             other.start()

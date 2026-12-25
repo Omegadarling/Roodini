@@ -81,7 +81,9 @@ assert.ok(shown("Downloading 43%").includes('<span class="pct">43%</span>')&&sho
 const waits=shown("Waiting at 43%: no connection");
 assert.ok(waits.includes('<span class="pct">Waiting</span>')&&waits.includes("data-stop")&&waits.includes("width:43%")&&waits.includes("no connection."));
 assert.ok(shown("Waiting").includes("data-stop")&&!shown("Waiting").includes("width:"));
-assert.ok(shown("").includes("data-get"));
+assert.ok(shown("").includes("data-get")&&!shown("").includes("note bad"));
+const stopped=row({id:"l",name:"LaMa",installed:false,runnable:true,statusText:"",problem:"Not downloaded: <b> is in the way."});
+assert.ok(stopped.includes('<div class="note bad">Not downloaded: &lt;b&gt; is in the way.</div>')&&stopped.includes("data-get"));
 """)
 
 

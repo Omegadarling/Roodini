@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.1] - 2026-12-24
+
+Two repairs of 0.54.0 worked in GIMP only. Now they work in PhotoCraft too.
+
+### 0.54.1
+
+- Manage models says under a model's name why its download stopped, for example because a file of your own has the same name. 0.54.0 left your file alone, but said nothing.
+- Before Manage models deletes a model file of your own, it says that Roodini cannot get it back. 0.54.0 said that you could download it again.
+
 ## [0.54.0] - 2026-12-24
 
 This release also brings the changes of 0.51.3, 0.52.0, 0.52.1 and 0.53.0, which were not published on their own.

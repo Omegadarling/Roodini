@@ -16,7 +16,7 @@ For [cloud services in PhotoCraft](../photocraft/README.md#help-cloud) or [model
 
 ### What was tried
 
-Version 0.54.0 for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named:
+Version 0.54 for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named:
 
 - **Windows 11 with NVIDIA cards:** everything, from the setup on an empty computer to the update from 0.51.2 and the uninstaller.
 - **A Mac with Apple silicon:** installing, opening every tool and card, removing a small thing without AI, uninstalling. Not with AI models there.
@@ -204,7 +204,7 @@ GIMP's own Python can only be started by GIMP on macOS, so Roodini runs its back
 
 ### PhotoCraft on macOS
 
-Version 0.54.0 was tried on a Mac [without AI models](#what-was-tried). The last one checked with them there was 0.42. Download `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarling/Roodini/releases/latest) and unzip it.
+Version 0.54 was tried on a Mac [without AI models](#what-was-tried). The last one checked with them there was 0.42. Download `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarling/Roodini/releases/latest) and unzip it.
 
 1. Get the macOS DMG from [PhotoCraft releases](https://github.com/storytold/photocraft/releases) and copy PhotoCraft to `/Applications` or `~/Applications`.
 2. If your Mac has no Python with Tk, the installer in step 4 offers to bring one of its own along (40 MB, no administrator, only for Roodini). You can also install Python 3.10 or newer from [python.org](https://www.python.org/downloads/macos/) first. Then open the new Python folder in Applications and double-click **Install Certificates.command**, or Roodini may not be able to download models; the installer adds Pillow to it. Or use [ComfyUI's Python](#use-comfyuis-python).

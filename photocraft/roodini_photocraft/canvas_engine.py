@@ -1372,6 +1372,10 @@ def _local_models(card, body):
         title = model_label(column, plain_name, bar.fonts.bold, bold=True, color=cw.TEXT if visible else cw.DIM)
         ui.tip(title, about)
         model_label(column, detail, bar.fonts.small, small=True, color=cw.DIM)
+        if row.get("problem"):  # the whole of it, on as many lines as it needs: it says what to do
+            why = cw.label(column, row["problem"], small=True, color=WARNING, side="top", anchor="w", fill="x")
+            why.configure(justify="left", wraplength=px(200))
+            why.bind("<Configure>", lambda event: why.configure(wraplength=max(px(100), event.width)))
         if installed and row.get("runnable"):
             controls(listing, row)
         cw.line(listing)
