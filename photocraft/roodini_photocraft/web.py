@@ -25,7 +25,7 @@ from roodini.backend import BackendError
 from roodini.config import normalize_model_modes, normalize_panel_layout, row_visible, validate_fibo_settings
 from roodini.supervisor import read_json, write_json
 
-from . import __version__, brand, generate, guide, layer_scope, tips
+from . import __version__, brand, generate, guide, layer_scope, tips, updates
 from .references import MAX_UPLOAD
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
@@ -185,8 +185,30 @@ class Api:
             "comfyReady": ready,
             "comfyProblem": "" if ready else _comfy_problem(app),
             "setup": self.service.setup_progress() if app is self.service.app else None,
+            "update": self.update(),
             "pick": self._pick,
         }
+
+    def update(self, body: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """A newer Roodini (updates.Updates.state), after what ``body`` asks for: look, get, stop, back, or the two choices."""
+        mine = getattr(self.service, "updates", None)
+        if not isinstance(mine, updates.Updates):
+            return None
+        do = (body or {}).get("do")
+        if do == "look":
+            mine.look()
+        elif do == "stop":
+            mine.stop()
+        elif do in ("get", "back") and (why := updates.not_now(self.service)):
+            raise RuntimeError(why)
+        elif do == "back":
+            mine.go_back()
+        elif do == "get":
+            if not (mine.is_sure() and mine.leave()):
+                mine.get(then=lambda: updates.not_now(self.service) or mine.leave())
+        elif body:
+            mine.choose(**{name: body[name] for name in ("look", "auto") if isinstance(body.get(name), bool)})
+        return mine.state()
 
     def models(self, mode="edit") -> dict[str, Any]:
         from .removal_advice import removal_scenes
@@ -599,6 +621,8 @@ class Api:
         if path == "/api/logs":
             app.open_log_folder()
             return {"ok": True}
+        if path == "/api/update":
+            return self.update(body)
         if path == "/api/pictures/delete":
             return svc.delete_old_pictures()
         raise KeyError(path)
@@ -679,7 +703,7 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     rows = data.get("rows") or []
                     self._json(200, data | {"tips": tips.model_tips(rows), "generateTips": tips.generate_tips(rows)})
                 elif path == "/api/tips":
-                    self._json(200, tips.page())
+                    self._json(200, tips.page(service=api.service))
                 elif path == "/api/sources":
                     self._json(200, api.sources())
                 elif path == "/api/pictures":

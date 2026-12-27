@@ -1295,6 +1295,18 @@ def _local_models(card, body):
         elif messagebox.askyesno("Uninstall model", plan.ask, detail=plan.says, default="no", parent=body.winfo_toplevel()):
             request(row["id"], "Uninstall", plan.goes)
 
+    def look_again():
+        """Refresh. The artist may have put model files into the folders of the ComfyUI here since. That reads something of each, so the
+        toolbars do not wait for it."""
+        here = _managed(card)
+
+        def work():
+            if here:
+                bar.service.rescan_models()
+            bar.refresher.wake.set()
+
+        threading.Thread(target=work, name="Roodini looks for models", daemon=True).start()
+
     def told(words):
         card.ws.notice(words)
         if body.winfo_exists():
@@ -1364,10 +1376,10 @@ def _local_models(card, body):
             action, detail = "Stop", progress
         elif progress.startswith(("Installing", "Working", "Removing")):
             detail = progress
-        elif row.get("missing_nodes") and not row.get("missing_models"):
-            action = "Install"
-        elif not installed or row.get("missing_models"):
+        elif not installed or row.get("missing_models"):  # its add-ons come with it (Service.download)
             action = "Resume" if row.get("partial") else "Download"
+        elif row.get("missing_nodes"):
+            action = "Install"
         removable = (_managed(card) and row.get("removable") and action != "Stop"
                      and not progress.startswith(("Installing", "Working", "Removing")))
         if removable:
@@ -1483,7 +1495,7 @@ def _local_models(card, body):
     way_in = canvas_start.way_in(card, body, pady=(4, 6), before=rule)  # while there is no engine here, or not one model
     inventory = ModelList(card, body)
     nav = cw.frame(body, pady=(8, 0))
-    ui.tip(cw.button(nav, "Refresh", bar.refresher.wake.set, tone="flat"), hint("models.refresh"))
+    ui.tip(cw.button(nav, "Refresh", look_again, tone="flat"), hint("models.refresh"))
     inventory.navigation(nav)
     cw.button(nav, "Done", card.close, tone="go", icon="check", side="right", fill="x", expand=True)
     if card.ws.mode == "select":

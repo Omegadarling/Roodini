@@ -121,12 +121,13 @@ def on_this_computer(url, sources=None) -> bool:
 
 
 def here_label(sources=None) -> str:
-    """This computer's name: its built-in name (sources.this_computer), else its host name, else "this computer"."""
+    """This computer's name: the one of the server that is saved under it (sources.sources), else its host name, else "this
+    computer"."""
     from roodini.sources import this_computer
 
     here = this_computer()
     for source in _sources() if sources is None else sources:
-        if here and source.id == here:
+        if here and getattr(source, "id", "") == here:
             return source.label
     name = (os.environ.get("COMPUTERNAME") or socket.gethostname() or "").split(".")[0].strip()
     return name or "this computer"
@@ -193,8 +194,8 @@ def engines(service) -> list[Engine]:
     ComfyUIs on this computer it knows by name (only counted when they answer)."""
     from .engine_routes import MODES
 
-    app, here = service.app, here_label()
-    known = known_sources(service)
+    app, known = service.app, known_sources(service)
+    here = here_label(known)
     found: dict[tuple, Engine] = {}
 
     def add(engine: Engine) -> None:
@@ -294,7 +295,7 @@ def _look(service, client_for) -> list[Seen]:
 def report(service, client_for=None) -> dict:
     """What Roodini keeps on this computer and where else it sent pictures:
     {computer, files, bytes, deletable, lines: [[text, tone]], confirm}, tone one of text, dim, warn."""
-    computer = here_label()
+    computer = here_label(known_sources(service))
     try:
         seen = _look(service, client_for)
         usage = engine_files.measure(_roots(seen).values())
@@ -326,7 +327,7 @@ def delete(service, client_for=None) -> dict:
     """Delete the old pictures in the roodini and openfill folders on this computer, found again now. Files a prompt
     in an engine's queue reads, files younger than 15 minutes and locked files stay. {deleted, bytes, left, line,
     tone}."""
-    computer = here_label()
+    computer = here_label(known_sources(service))
     try:
         plan: dict[tuple[str, str], list] = {}
         for item in _look(service, client_for):

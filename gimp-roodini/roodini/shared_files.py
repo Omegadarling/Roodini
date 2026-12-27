@@ -134,6 +134,10 @@ class _Number:
         self._file.write(text.encode("ascii"))
         self._file.flush()
 
+    @property
+    def closed(self) -> bool:
+        return self._file.closed
+
     def close(self) -> None:
         if not self._file.closed:
             self._write("")

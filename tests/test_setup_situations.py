@@ -133,7 +133,7 @@ class TheEngine(SituationCase):
             (s.comfy / "ComfyUI" / name).parent.mkdir(parents=True, exist_ok=True)
             (s.comfy / "ComfyUI" / name).write_bytes(data)
         (s.comfy / "ComfyUI/lib/f007.txt").unlink()
-        s.line.rate, s.line.sent = 1.5 * MB, 0
+        s.line.rate, s.line.sent, s.line.crawls_from = 1.5 * MB, 0, 1.2 * MB
         press(s.wish, s.base, ENGINE, fresh=True)
         s.until(lambda i: s.current().get("state") == "downloading" and s.current().get("done", 0) > 1.1 * MB)
         self.assertIsNotNone(comfy_layout(s.comfy), "it works until its successor is here")
@@ -145,7 +145,7 @@ class TheEngine(SituationCase):
         self.assertGreater(setup_state.bytes_there(s.wish, ENGINE, s.world.entries, ""), 1.1 * MB)
         clear_queue(s.base)  # the new version starts
         self.assertEqual(list((s.base / "tasks").glob("*")), [])
-        s.wish, s.looks, s.line.rate = Wish.load(s.base), Looks(), 200 * MB
+        s.wish, s.looks, s.line.rate, s.line.crawls_from = Wish.load(s.base), Looks(), 200 * MB, float("inf")
         s.until(finished)
         self.assertEqual(engine_state(s.place)["fresh"], s.wish.fresh)
         self.loaded(s, self.archive, under_way=0.6 * MB)  # a Mac's sockets hold up to 0.5 MB; from the beginning it would be 1.1 more

@@ -56,6 +56,7 @@ class Wish:
     paused: bool = False
     got: dict[str, float] = field(default_factory=dict)  # what was there once; it is never loaded again without a press
     left_out: list[str] = field(default_factory=list)  # taken out by the person
+    leaving: dict[str, float] = field(default_factory=dict)  # of those the ones that were wanted until their removal was pressed, and when
     asked: dict[str, float] = field(default_factory=dict)  # the last press for a part; an older failure is over
     proven: dict[str, dict[str, Any]] = field(default_factory=dict)  # model: {"ok", "at", "seconds", "why"}
     lesson: dict[str, str] = field(default_factory=dict)  # sky, person, own: "", going, kept (own), done, skipped
@@ -337,6 +338,7 @@ def press(wish: Wish, base: Path, *keys: str, fresh: bool = False) -> None:
             wish.models.append(key)
         if key in wish.left_out:
             wish.left_out.remove(key)
+        wish.leaving.pop(key, None)
     if fresh:
         wish.fresh = f"{max(now, float(wish.fresh or 0) + 0.001):.3f}"
     wish.paused, wish.finished = False, 0.0
@@ -347,6 +349,7 @@ def go_without_card(wish: Wish, base: Path) -> None:
     """Go on without the card: only what also works on the processor stays wanted."""
     wish.cpu = True
     wish.left_out += [m for m in wish.models if m != SMALL and m not in wish.left_out]
+    wish.leaving.clear()  # whatever becomes of their files, they stay out
     wish.save(base)
 
 

@@ -1,6 +1,6 @@
 # Installing Roodini
 
-The short steps are in the guides: [PhotoCraft](../photocraft/README.md#help-install) and [GIMP](#roodini-for-gimp-3). This page has the rest: Linux and macOS, AMD cards, a ComfyUI of your own, the install script options and uninstalling.
+The short steps are in the guides: [PhotoCraft](../photocraft/README.md#help-install) and [GIMP](#roodini-for-gimp-3). This page has the rest: Linux and macOS, AMD cards, a ComfyUI of your own, the install script options, updating and uninstalling.
 
 ## What you need
 
@@ -16,9 +16,10 @@ For [cloud services in PhotoCraft](../photocraft/README.md#help-cloud) or [model
 
 ### What was tried
 
-Version 0.54 for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named:
+Roodini for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named. The second point was tried with version 0.54.0, the others with 0.55:
 
-- **Windows 11 with NVIDIA cards:** everything, from the setup on an empty computer to the update from 0.51.2 and the uninstaller.
+- **Updating by itself,** on Windows 11, on a Mac with Apple silicon, and on Ubuntu 24.04 with PhotoCraft 0.23.1 on a virtual screen: **Update now**, going back, an update when PhotoCraft closes, and a broken new version, after which the old one came back by itself. The new versions were made up for this and came from the same computer. Finding a version on the real GitHub and downloading it was tried too.
+- **Windows 11 with NVIDIA cards:** everything else, from the setup on an empty computer to the update from 0.51.2 with the download and the uninstaller.
 - **A Mac with Apple silicon:** installing, opening every tool and card, removing a small thing without AI, uninstalling. Not with AI models there.
 - **Linux,** Ubuntu 24.04 on an ARM processor with PhotoCraft 0.23.1, on a virtual screen: installing, opening every tool and card, selecting by words, removing and editing with a ComfyUI on the same computer, uninstalling. Not on a desktop such as GNOME or KDE.
 - **Not tried:** Windows 10, Windows on ARM, AMD and Intel cards, a tablet pen.
@@ -47,8 +48,8 @@ From then on, open **PhotoCraft with Roodini** in the Start menu or on the deskt
 - **Before you press Set it up, nothing is downloaded.** If you close the window then, nothing stays on your computer. If you close it later, everything that was loaded stays, and the setup goes on from there the next time you open **PhotoCraft with Roodini** or the downloaded file.
 - **No administrator is needed.** PhotoCraft comes from [its makers](https://github.com/storytold/photocraft/releases), with their own installer, for your user only. Roodini opens that file only if it carries their signature. On a computer that allows no installers, Roodini unpacks PhotoCraft's portable version instead. A PhotoCraft older than 0.24.0 is brought up to date; if it was installed for everyone, Windows asks for permission once. If you cannot give it, answer **No** a second time: Roodini then unpacks the portable version for you alone. Only if your Windows lacks Microsoft's Visual C++ runtime, which the AI engine needs, does Windows ask for permission once.
 - **Nothing starts with Windows.** While parts are still missing and you close PhotoCraft, a small window goes on loading them. Close it, and the setup rests until you open PhotoCraft with Roodini again.
-- **Your photos stay on your computer.** Roodini asks GitHub, Hugging Face, python.org and pypi.org for files, and Microsoft for one that Windows may lack, or whether your network wants a sign-in. It tells them nothing about you.
-- **Every file is checked before it is used,** against a SHA-256 that comes with Roodini, or for PhotoCraft the one its makers list. Two are checked in another way: Microsoft's file by Microsoft's signature, and the ComfyUI add-on for inpainting by its commit.
+- **Your photos stay on your computer.** Roodini asks GitHub, Hugging Face, python.org and pypi.org for files, and Microsoft for one that Windows may lack, or whether your network wants a sign-in. Once a day it asks GitHub whether there is a newer Roodini; you can turn that off. It tells them nothing about you.
+- **Every file is checked before it is used,** against a SHA-256 that comes with Roodini, or for PhotoCraft the one its makers list. A new version of Roodini is checked against the SHA-256 that stands beside it on GitHub. Two are checked in another way: Microsoft's file by Microsoft's signature, and the ComfyUI add-on for inpainting by its commit.
 
 | Folder | What is in it |
 |---|---|
@@ -56,10 +57,11 @@ From then on, open **PhotoCraft with Roodini** in the Start menu or on the deskt
 | `%LOCALAPPDATA%\Roodini for PhotoCraft\runtime` | Its own Python 3.13 with Tk and Pillow: the plain files from [python.org](https://www.python.org/downloads/windows/) and [pypi.org](https://pypi.org/project/pillow/). Nothing is registered, and no other program sees it |
 | `%LOCALAPPDATA%\Roodini for PhotoCraft\PhotoCraft` | PhotoCraft's portable version, only where its installer cannot be used |
 | `%LOCALAPPDATA%\Roodini for PhotoCraft\downloads`, `setup` | Files on their way. Both are gone when all is done |
+| `%LOCALAPPDATA%\Roodini for PhotoCraft\update`, `updated.json` | A new version on its way, and after an update the one you had before, for going back. The small file notes how the last update went |
 | `%LOCALAPPDATA%\Roodini\ComfyUI` | The AI engine and its models, unless you chose another place |
 | `%APPDATA%\Roodini for PhotoCraft` | Your settings and Roodini's logs |
 
-**To update,** do the same two steps with the new download. It asks once and keeps your settings, computers, models and the AI engine. If PhotoCraft is open, it asks you to close it first.
+**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: do the same two steps with the new download. It asks once and keeps your settings, computers, models and the AI engine. If PhotoCraft is open, it asks you to close it first.
 
 #### If something is in the way
 
@@ -87,6 +89,8 @@ Download `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarl
 4. Open PhotoCraft the usual way: from the app menu, or by opening an image in the file manager. Roodini comes with it. Its card **Set up Roodini** finds `~/ComfyUI` and gets the models once you say so. If ComfyUI is in another folder, choose **Other ways** there, then **I already have ComfyUI**, and pick it.
 
 The installer gives PhotoCraft's menu entry to Roodini (a copy in `~/.local/share/applications` that starts PhotoCraft through Roodini). To keep them apart, run `sh install.sh --separate-icon` and use **PhotoCraft with Roodini**.
+
+**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: close PhotoCraft, unzip the new download and run `sh install.sh` in it, with `--separate-icon` if you used that before. Your settings, computers and models stay.
 
 On Linux the toolbar does not follow PhotoCraft’s window, and **Ctrl+Alt+O** works only after a click on Roodini. While PhotoCraft runs, open pictures from outside your home folder with its **File › Open**: the file manager gives them a second PhotoCraft without Roodini.
 
@@ -133,13 +137,15 @@ ROODINI_PYTHON="$HOME/ComfyUI/.venv/bin/python" sh install.sh
 
 Change the example path to match your installation. A virtual environment may be named `venv` instead of `.venv`; Windows virtual environments use `Scripts\python.exe`. Paths with spaces work. The launcher remembers the chosen Python. If you move or remove that environment, rerun the installer with its new path.
 
-The browser page runs on this computer only. Keep PhotoCraft open while you use it. Its controls have [other names](photocraft-design.md#the-browser-page) than the toolbar’s. To try this without installing launchers on macOS or Linux, set the same variable and run `sh roodini-photocraft.sh`.
+The browser page runs on this computer only. Keep PhotoCraft open while you use it. Its controls have [other names](photocraft-design.md#the-browser-page) than the toolbar’s. To try this without installing launchers on macOS or Linux, set the same variable and run `sh roodini-photocraft.sh`. Started like that, Roodini neither looks for new versions nor updates itself.
 
 ### After updating PhotoCraft
 
 The launcher looks for PhotoCraft each time it starts, rather than storing a version number. An update in the usual installed location should be found automatically. Roodini keeps its ComfyUI folder setting and models separate from the PhotoCraft installation. Explicit `--photocraft` or `PHOTOCRAFT_BIN` paths take priority. Portable copies, moved apps or old symlinks may still point to an older version, so keep one intended copy in the standard location or update that explicit path. A future PhotoCraft API change may still need a Roodini update.
 
 ## Roodini for GIMP 3
+
+The plug-in for GIMP does not update itself. For a newer one, close GIMP, download the project page's ZIP again and run the installer as the first time. Your settings and models stay.
 
 ### Upgrading from OpenFill
 
@@ -177,7 +183,7 @@ python tests/check_pins.py    # do their publishers still list the same files?
 python tools/make_photocraft_zip.py --windows --runtime ../roodini-runtime --download
 ```
 
-A release has both zips, and those files once more by themselves: the starter gets them there when python.org or pypi.org cannot be reached. The tool prints their names.
+A release has both zips, and those files once more by themselves: the starter gets them there when python.org or pypi.org cannot be reached. The tool prints their names. Roodini's update needs three things more: the tag `photocraft-v<version>`, the file `SHA256SUMS.txt`, and that GitHub shows the release as the latest one. A Roodini that you change and give to others asks the project named in `RELEASES` in `photocraft/roodini_photocraft/updates.py`: put your own there, or it replaces itself with ours.
 
 ### macOS
 
@@ -204,7 +210,7 @@ GIMP's own Python can only be started by GIMP on macOS, so Roodini runs its back
 
 ### PhotoCraft on macOS
 
-Version 0.54 was tried on a Mac [without AI models](#what-was-tried). The last one checked with them there was 0.42. Download `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarling/Roodini/releases/latest) and unzip it.
+Version 0.55 was tried on a Mac [without AI models](#what-was-tried). The last one checked with them there was 0.42. Download `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarling/Roodini/releases/latest) and unzip it.
 
 1. Get the macOS DMG from [PhotoCraft releases](https://github.com/storytold/photocraft/releases) and copy PhotoCraft to `/Applications` or `~/Applications`.
 2. If your Mac has no Python with Tk, the installer in step 4 offers to bring one of its own along (40 MB, no administrator, only for Roodini). You can also install Python 3.10 or newer from [python.org](https://www.python.org/downloads/macos/) first. Then open the new Python folder in Applications and double-click **Install Certificates.command**, or Roodini may not be able to download models; the installer adds Pillow to it. Or use [ComfyUI's Python](#use-comfyuis-python).
@@ -212,6 +218,8 @@ Version 0.54 was tried on a Mac [without AI models](#what-was-tried). The last o
 4. Open Terminal in the unzipped `roodini-photocraft-*` folder and run `sh install.sh`.
 5. Open `~/Applications/PhotoCraft with Roodini.app`. Its card **Set up Roodini** finds `~/ComfyUI` and gets the models once you say so. If ComfyUI is in another folder, choose **Other ways** there, then **I already have ComfyUI**, and pick it.
 6. Open an image and try [your first removal](../photocraft/README.md#help-first-removal).
+
+**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: close PhotoCraft, unzip the new download and run `sh install.sh` in it. Your settings, computers and models stay.
 
 On macOS the toolbar does not follow PhotoCraft when you move or minimize it, and Select’s arrow works in the small preview, not on the picture. Install does not replace PhotoCraft or change file associations. To remove Roodini, close its PhotoCraft session and open `~/Applications/Uninstall Roodini for PhotoCraft.app`, or run `sh install.sh --uninstall` from the source/archive folder. Settings, PhotoCraft and ComfyUI models stay in place.
 
@@ -237,7 +245,7 @@ For a normal portable or manual installation:
 4. Open **Manage models** (PhotoCraft) or **Models** (GIMP). Supported files appear there. Roodini recognises SD 1.5 inpainting, SDXL and FLUX.1 Fill files; not every model that ComfyUI runs is supported. For FLUX 3, Qwen Image 2.1, FIBO and other newer models in PhotoCraft, start ComfyUI yourself and [connect to it](../photocraft/README.md#help-computers) instead of picking its folder.
 5. Pick an installed model and try a small selection. A model may need extra files or nodes, which Models will show.
 
-Choosing a folder saves its location. Later, generation and model installation can add Roodini's node pack, other required nodes or Python packages to that engine. When you uninstall a model, only the model itself goes, and the helper files that Roodini downloaded for it. For an engine managed by another app, use the guidance below first. Models stored only through `extra_model_paths.yaml` are not all discovered by Roodini's local scanner yet.
+Choosing a folder saves its location. Later, generation and model installation can add Roodini's node pack, other required nodes or Python packages to that engine. When you uninstall a model, only the model itself goes, and the helper files that Roodini downloaded for it. For an engine managed by another app, use the guidance below first. Models stored only through `extra_model_paths.yaml` are not all discovered by Roodini's local scanner yet. While ComfyUI has such a file, helper files with common names, such as `clip_l`, stay when you uninstall a model: one of those models may need them.
 
 ### Krita AI Diffusion (Acly)
 

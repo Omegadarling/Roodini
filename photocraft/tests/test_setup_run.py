@@ -292,7 +292,7 @@ class Buttons(unittest.TestCase):
     def test_the_names_the_others_rely_on(self):
         """The window before PhotoCraft, the card in it, the tools' tests and the uninstaller are built against these."""
         for found, args in ((Setup.start, "self wait"), (Setup.notice, "self"), (Setup.size, "self part"), (Setup.untested, "self"), (Setup.beginner, "self"),
-                            (Setup.want, "self model_id"), (Setup.leave_out, "self model_id"), (Setup.settle, "self timeout"),
+                            (Setup.want, "self model_id"), (Setup.leave_out, "self model_id removal"), (Setup.settle, "self timeout"),
                             (v.screen, "key blanks drop warn note"), (engine_removal.take_off, "install_dir parts say wait going_on"),
                             (engine_removal.part_files, "entries comfy_dir")):
             self.assertEqual(" ".join(inspect.signature(found).parameters), args, found)
@@ -1346,7 +1346,7 @@ class WhatGoesWrong(Windows):
                 self.key(setup)
                 if by == "repair":
                     setup._know()
-                    self.assertTrue(setup.settle())
+                    self.assertTrue(setup.settle(60))
                     self.assertEqual(self.press(setup, "repair"), "run")
                 else:
                     self.assertEqual(self.press(setup, "use", "here"), "plan")
@@ -2842,7 +2842,7 @@ class Anybody(Windows):
         setup.scene.step, met = "", []
         setup._asked.clear()
         for _ in range(60):
-            self.assertTrue(setup.settle())
+            self.assertTrue(setup.settle(60))
             if not setup.opened:
                 setup.open()
             key = self.key(setup)

@@ -41,8 +41,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import webbrowser
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -70,6 +72,7 @@ COMMAND_HEADERS = (
 )
 ICON_DIR = Path("roodini_photocraft/static")
 SETUP_BOOT = "Roodini setup.pyw"  # opens the window before PhotoCraft (first_window.py), here and in the download
+KEPT_WITHOUT = (SETUP_BOOT, "roodini-photocraft.sh", "NOTICE")  # what a version that is kept beside others does not need
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # beside a program without one, each command would open its own
 
 
@@ -113,7 +116,7 @@ def _read(path: Path) -> str:
 
 def installed_version(app: Path) -> str:
     """The version of the copy in ``app``, "" when there is none."""
-    match = re.search(r'__version__\s*=\s*"([^"]+)"', _read(app / "roodini_photocraft" / "__init__.py"))
+    match = re.search(r"""__version__[^=\n]*=\s*["']([^"'\n]+)["']""", _read(app / "roodini_photocraft" / "__init__.py"))
     return match[1] if match else ""
 
 
@@ -150,9 +153,14 @@ def complete(app: Path) -> bool:
         return False
     if _same(src, app):
         return True
-    if _read(app / LAID_DOWN) != LAID_DOWN_TEXT:
-        return False
-    pairs = [(file, app / "models" / file.name) for file in _model_lists(src)] + [(file, app / file.name) for file in _beside(src)]
+    return _read(app / LAID_DOWN) == LAID_DOWN_TEXT and _all_there(app)
+
+
+def _all_there(app: Path, leave_out: Iterable[str] = ()) -> bool:
+    """Every file of this version is in ``app``, with the same contents."""
+    src = source_root()
+    pairs = [(file, app / "models" / file.name) for file in _model_lists(src)]
+    pairs += [(file, app / file.name) for file in _beside(src) if file.name not in leave_out]
     for source, folder in ((src / "roodini_photocraft", app / "roodini_photocraft"), (_core_source(src), app / "roodini")):
         pairs += [(file, folder / file.relative_to(source)) for file in source.rglob("*")
                   if file.is_file() and file.suffix != ".pyc" and not {"__pycache__", "tests", "e2e"} & set(file.relative_to(source).parts)]
@@ -162,6 +170,39 @@ def complete(app: Path) -> bool:
         return False
 
 
+def _gather(staging: Path, leave_out: Iterable[str] = ()) -> Path:
+    """Everything this version is made of, in the new folder ``staging``; of the files beside the packages not ``leave_out``.
+    OSError on a full drive, for example, and then nothing of it is left."""
+    src = source_root()
+    shutil.rmtree(staging, ignore_errors=True)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "e2e")
+    try:
+        shutil.copytree(src / "roodini_photocraft", staging / "roodini_photocraft", ignore=ignore)
+        shutil.copytree(_core_source(src), staging / "roodini", ignore=ignore)
+        staging.joinpath("models").mkdir()
+        for file in _model_lists(src):
+            shutil.copy2(file, staging / "models" / file.name)
+        for file in _beside(src):
+            if file.name not in leave_out:
+                shutil.copy2(file, staging / file.name)
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return staging
+
+
+def copy_version(dest: Path) -> None:
+    """This version in the folder ``dest`` of its own, beside the others that are kept (versions.py). Its starter lies above
+    them, so nothing in it opens a window of its own. A folder of this version that is whole is used as it is."""
+    if dest.is_dir() and _all_there(dest, leave_out=KEPT_WITHOUT):
+        return
+    staging = _gather(dest.with_name(f".staging-{dest.name}"), KEPT_WITHOUT)
+    _all_to_disk(staging)
+    if dest.exists():
+        own_engine.remove_tree(dest)
+    staging.rename(dest)
+
+
 def copy_app(dest: Path) -> None:
     """Copy the companion, the Roodini core and the model lists to ``dest`` (replacing it). The task worker that runs from
     there goes home first.
@@ -169,31 +210,20 @@ def copy_app(dest: Path) -> None:
     Refuses a folder the release scripts manage (it holds ``.versions``): replacing it would lose every kept version."""
     if (dest / ".versions").exists():
         raise RuntimeError(f"{dest} holds the versions the release scripts installed; update it with those instead.")
-    src = source_root()
-    if _same(src, dest):
+    if _same(source_root(), dest):
         return  # started from the installed copy itself: there is nothing to copy
-    core = _core_source(src)
-    staging = dest.with_name(dest.name + ".new")
-    shutil.rmtree(staging, ignore_errors=True)
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "tests", "e2e")
-    try:
-        shutil.copytree(src / "roodini_photocraft", staging / "roodini_photocraft", ignore=ignore)
-        shutil.copytree(core, staging / "roodini", ignore=ignore)
-        staging.joinpath("models").mkdir()
-        for file in _model_lists(src):
-            shutil.copy2(file, staging / "models" / file.name)
-        for file in _beside(src):
-            shutil.copy2(file, staging / file.name)
-    except OSError:  # a full drive, for example: what is installed stays as it is
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    swap(_gather(dest.with_name(dest.name + ".new")), dest)
+
+
+def swap(staging: Path, dest: Path) -> None:
+    """The folder ``staging`` takes the place of ``dest``, in any case: file by file where Windows does not move the folder."""
     old = dest.with_name(dest.name + ".old")
     shutil.rmtree(old, ignore_errors=True)
     own_engine.send_worker_home(dest)
     try:
         if dest.exists():
-            dest.rename(old)
-        staging.rename(dest)
+            _rename_soon(dest, old)
+        _rename_soon(staging, dest)
     except OSError:
         # Windows: a running program keeps the folder busy. Copy the new files over it instead.
         try:
@@ -207,6 +237,84 @@ def copy_app(dest: Path) -> None:
     finally:
         own_engine.let_worker_in(dest)
     shutil.rmtree(old, ignore_errors=True)
+
+
+def trade(fresh: Path, dest: Path, aside: Path, patience: float = 10.0) -> None:
+    """The folder ``fresh`` takes the place of ``dest``, which goes to ``aside``: two renames, one right after the other, so whenever
+    a computer goes off ``dest`` is one of the two and never something in between. Windows moves no folder that somebody works in or
+    that a virus scanner looks at. When that does not end, OSError, and all is as it was: file by file there could be a mixture of
+    two versions, and that starts no more."""
+    end = time.monotonic() + (patience if sys.platform == "win32" else 0.0)
+    own_engine.send_worker_home(dest)
+    try:
+        while True:
+            try:
+                if dest.exists():
+                    dest.rename(aside)
+                try:
+                    fresh.rename(dest)
+                    return
+                except OSError:
+                    if not dest.exists() and aside.exists():
+                        aside.rename(dest)
+                    raise
+            except OSError:
+                if time.monotonic() >= end:
+                    if not dest.exists() and aside.exists():
+                        shutil.copytree(aside, dest)
+                    raise
+            time.sleep(0.25)
+    finally:
+        own_engine.let_worker_in(dest)
+
+
+def installed_app() -> Path:
+    """Where this installer puts the program for this user."""
+    home = windows_home() if sys.platform == "win32" else mac_home() if sys.platform == "darwin" else share_dir()
+    return home / "app"
+
+
+def put_in_place(aside: Path) -> Path:
+    """This version in the place of the installed one, which loaded it itself (updates.py) and goes to ``aside``, whole: the program
+    alone. What starts it, the icons and the menu entries, names this folder and the Python that runs this, and both stay. So it
+    is left as it is, and an icon that the person took away does not come back. A version that needs something else there has to
+    write it here. OSError when it cannot be done, and then nothing has changed."""
+    app = installed_app()
+    staging = _gather(app.with_name(app.name + ".new"))
+    try:
+        if sys.platform == "win32":
+            (staging / BOOT).write_text(BOOT_TEXT, encoding="utf-8")
+            write_uninstall_boot(staging)
+            (staging / LAID_DOWN).write_text(LAID_DOWN_TEXT, encoding="utf-8")
+        _all_to_disk(staging)
+        trade(staging, app, aside)
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return app
+
+
+def _all_to_disk(folder: Path) -> None:
+    """The person may switch the computer off as soon as PhotoCraft is closed."""
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(_to_disk, [file for file in folder.rglob("*") if file.is_file()]))
+
+
+def forget_updates(home: Path) -> None:
+    """Somebody has installed a version by hand: the one that an update kept for going back is not the one before it."""
+    shutil.rmtree(home / UPDATE, ignore_errors=True)
+
+
+def _rename_soon(path: Path, to: Path) -> None:
+    """A virus scanner may still look at one of the files for a moment, and Windows moves no folder then."""
+    for left in (0.5, 1.0, 1.5, 2.0, 2.5, 2.5, 0.0):  # the AI engine of 0.54 or older works in there for two seconds more
+        try:
+            path.rename(to)
+            return
+        except PermissionError:
+            if not left or sys.platform != "win32":
+                raise
+        time.sleep(left)
 
 
 def _rename(path: Path, to: Path) -> bool:
@@ -719,12 +827,12 @@ def _uninstall_all(message: Callable[..., int], photocraft_goes: bool) -> int:
     engine, app = own_engine.folder(), windows_home() / "app"
     # "No" is the button that Enter presses.
     goes = engine is not None and message(None, own_engine.question(engine, app), "Remove Roodini?", 0x124) == 6
-    kept = own_engine.remove(engine, app) if goes else ""  # first: while it is at work, everything stays
+    kept = own_engine.remove(engine, app) if goes else None  # first: while it is at work, everything stays
     uninstall_windows()
     said = [f"{'Your' if photocraft_goes else 'PhotoCraft, your'} settings and your photos are still there."]
     if kept:
         said.append(f"What may be yours in the AI engine's folder is now in {kept}.")
-    elif not goes and (stayed := engine or own_engine.usual_folder()):
+    elif kept is None and (stayed := engine or own_engine.usual_folder()):
         said.append(f"The AI engine and its parts are still in {stayed}.")
     message(None, "\n\n".join(said), "Roodini removed", 0x40)
     remove_own_python()
@@ -1016,12 +1124,14 @@ def lay_down(python: str, *, shared_desktop: bool = False) -> dict:
         raise ShortcutsTaken(taken)
     app = windows_home() / "app"
     app.parent.mkdir(parents=True, exist_ok=True)
-    (app / LAID_DOWN).unlink(missing_ok=True)
-    copy_app(app)
-    (app / BOOT).write_text(BOOT_TEXT, encoding="utf-8")
-    write_uninstall_boot(app)
-    made = windows_shortcuts(windows_home(), python, shared_desktop=shared_desktop)
-    (app / LAID_DOWN).write_text(LAID_DOWN_TEXT, encoding="utf-8")
+    with own_engine.no_update_meanwhile():
+        (app / LAID_DOWN).unlink(missing_ok=True)
+        copy_app(app)
+        forget_updates(app.parent)
+        (app / BOOT).write_text(BOOT_TEXT, encoding="utf-8")
+        write_uninstall_boot(app)
+        made = windows_shortcuts(windows_home(), python, shared_desktop=shared_desktop)
+        (app / LAID_DOWN).write_text(LAID_DOWN_TEXT, encoding="utf-8")
     return made
 
 
@@ -1051,8 +1161,10 @@ def install_windows(python: str) -> int:
 
 
 # Beside app/ in Roodini's program folder: its own Python, the unzipped download, what was half loaded or half copied.
-OWN_FOLDERS = ("runtime", "runtime.new", "runtime.old", "setup", "setup.new", "downloads", "app.new", "app.old")
-OWN_FILES = ("starter.lock", "runtime-error.txt")
+UPDATE = "update"  # what updates.py loads, and the version before this one
+UPDATED = "updated.json"  # beside it: what updates have done to this installation
+OWN_FOLDERS = ("runtime", "runtime.new", "runtime.old", "setup", "setup.new", "downloads", "app.new", "app.old", UPDATE)
+OWN_FILES = ("starter.lock", "runtime-error.txt", UPDATED)
 GONE = ".gone-"  # in the name of a folder that a hidden command removes (remove_after)
 
 
@@ -1071,7 +1183,8 @@ def uninstall_windows() -> int:
     own_engine.forget_unfinished_setup(app)
     if app.exists():
         try:
-            own_engine.remove_tree(app)
+            with own_engine.no_update_meanwhile():
+                own_engine.remove_tree(app)
         except OSError:
             if any(app.iterdir()):
                 raise
@@ -1109,12 +1222,9 @@ def _inside(path: str | Path, folder: str | Path) -> bool:
 
 def _unpacked_photocraft() -> Path | None:
     """The PhotoCraft Roodini unpacked where no installer was allowed. Not one that is open, nor one that keeps the
-    person's settings in there."""
-    from . import photocraft_files
-
-    folder = windows_home() / photocraft_files.OWN_FOLDER
-    if not folder.is_dir() or (folder / photocraft_files.DATA_FOLDER).is_dir() or own_engine.runs(
-            folder / photocraft_files.EXE):
+    person's settings in there. Asked also of a damaged Roodini, so nothing of the core is loaded for it."""
+    folder = windows_home() / places.PHOTOCRAFT
+    if not folder.is_dir() or (folder / places.PHOTOCRAFT_DATA).is_dir() or own_engine.runs(folder / places.PHOTOCRAFT_EXE):
         return None
     return folder
 
@@ -1265,7 +1375,9 @@ def install_mac(python: str) -> int:
         print(f"{uninstaller} already exists and is not a Roodini launcher. Rename it first.")
         return 1
     app = mac_home() / "app"
-    copy_app(app)
+    with own_engine.no_update_meanwhile():
+        copy_app(app)
+        forget_updates(app.parent)
     contents = bundle / "Contents"
     executable = contents / "MacOS" / "roodini-photocraft"
     # An owned native app here (under the name its Info.plist gives, or the names the installers use) stays as it is.
@@ -1328,7 +1440,8 @@ def uninstall_mac() -> int:
     own_engine.send_worker_home(app)
     own_engine.forget_unfinished_setup(app)
     if app.exists():
-        shutil.rmtree(app)
+        with own_engine.no_update_meanwhile():
+            shutil.rmtree(app)
     own_engine.let_worker_in(app)
     for bundle in (mac_app(), mac_uninstall_app(), *legacy_mac_apps()):
         if not owns_mac_app(bundle):
@@ -1379,7 +1492,9 @@ def install(get_photocraft: bool, separate: bool, python: str) -> int:
         plain_entry(Path(photocraft))  # PhotoCraft's own entry: put back if Roodini is removed
         print(f"PhotoCraft installed: {photocraft}")
     app = share_dir() / "app"
-    copy_app(app)
+    with own_engine.no_update_meanwhile():
+        copy_app(app)
+        forget_updates(app.parent)
     command = write_command(app, python)
     entry = install_entry(command, photocraft, separate)
     install_uninstall_entry()
@@ -1472,8 +1587,9 @@ def uninstall_dialog() -> int:
 
 def _remove_unix_python(home: Path) -> None:
     """The Python install.sh brought, as the last step: this may run with it, and could load nothing more from it."""
-    for name in ("runtime", "runtime.new", "downloads"):
+    for name in ("runtime", "runtime.new", "downloads", UPDATE):
         shutil.rmtree(home / name, ignore_errors=True)
+    (home / UPDATED).unlink(missing_ok=True)
 
 
 def uninstall(with_photocraft: bool = False) -> int:
@@ -1481,7 +1597,8 @@ def uninstall(with_photocraft: bool = False) -> int:
     own_engine.send_worker_home(app)
     own_engine.forget_unfinished_setup(app)
     if app.exists():
-        shutil.rmtree(app)
+        with own_engine.no_update_meanwhile():
+            shutil.rmtree(app)
     own_engine.let_worker_in(app)
     folder = data_home() / "applications"
     legacy = (*LEGACY_SEPARATE_IDS, *LEGACY_UNINSTALL_IDS)
@@ -1555,7 +1672,8 @@ def main(argv: list[str] | None = None) -> int:
                 engine, app = own_engine.folder(), windows_home() / "app"
                 if engine is not None and _sure(own_engine.question(engine, app)):
                     kept = own_engine.remove(engine, app)
-                    print("The AI engine is deleted." + (f" What may be yours is now in {kept}." if kept else ""))
+                    print(f"The AI engine and its parts are still in {engine}: a part of Roodini is damaged." if kept is None else
+                          "The AI engine is deleted." + (f" What may be yours is now in {kept}." if kept else ""))
                 code = uninstall_windows()
                 remove_own_python()
                 return code

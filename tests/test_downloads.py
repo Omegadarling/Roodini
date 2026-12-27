@@ -684,6 +684,7 @@ class SupervisorTaskValidationTests(WorkerFixture):
             "type": "remove",
             "models_root": str(self.models_root),
             "files": ["inpaint/MAT_Places512_G_fp16.safetensors", "inpaint/mine.safetensors", "../../outside.txt"],
+            "unasked": False,
         }
         self.worker._remove(task)
         self.assertFalse(target.exists())

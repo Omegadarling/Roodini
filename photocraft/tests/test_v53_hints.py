@@ -10,6 +10,7 @@ import dataclasses
 import inspect
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,6 +51,7 @@ from roodini_photocraft import (  # noqa: E402
     scale,
     tether,
     ui,
+    updates,
     versions,
     win_shortcut,
 )
@@ -955,6 +957,7 @@ class EveryControl(Cards):
         self.the_models()
         self.what_is_missing()
         self.help_and_news()
+        self.a_newer_roodini()
         self.assertGreater(self.seen, 800)
         # No card was left out: one that is added has to be built here too.
         cards = set(re.findall(r'"(\w+)": \w+\.\w+', inspect.getsource(canvas_bar.builder)))
@@ -1304,6 +1307,21 @@ class EveryControl(Cards):
                         self.check(body)
         self.ws.news_lines = ["Something new."]
         self.check(self.panel_of("news"))
+
+    def a_newer_roodini(self):
+        with tempfile.TemporaryDirectory(prefix="roodini hints ") as folder, patch.object(self.service, "updates", create=True):
+            mine = self.service.updates = updates.Updates(Path(folder), updates.Place(Path(folder) / "app"))
+            self.check(self.panel_of("update"))
+            mine._note(newest={"version": "99.0.0", "file": "roodini-photocraft-99.0.0.zip", "url": f"{updates.RELEASES}/x.zip", "sha256": ""})
+            for mine.phase in ("", "loading"):
+                self.ws.side.refresh()
+                self.check(self.ws.side.body)
+            with patch.object(mine, "previous", return_value="0.1.0"), patch.object(mine, "go_back"):
+                self.check(self.panel_of("help"))
+                self.ws.side.go_back["ask"]()
+                self.check(self.ws.side.body)
+            self.check(self.panel_of("settings"))
+            self.ws.panel(None)
 
     def test_what_the_bar_hands_over_stays_a_hint(self):
         """canvas_bar.describe words the count, the computer and the size of the selection. Off or not, the strip shows

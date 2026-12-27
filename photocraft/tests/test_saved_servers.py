@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from roodini_photocraft import server_discovery
+from roodini_photocraft import engine_pictures, server_discovery, tips
 from roodini_photocraft.engine_routes import EngineRoutes, RoutedApp
 from roodini_photocraft.service import Service
 from roodini_photocraft.web import Api
@@ -86,6 +86,30 @@ class SavedServerTests(unittest.TestCase):
             self.svc.add_server("Other", "other.local")
         self.assertEqual(len(self.svc.routes.sources), 2)
         self.assertEqual(self.svc.app.paths.config.read_bytes(), before)
+
+    def test_a_server_with_this_computers_own_name_is_the_local_one(self):
+        away = asdict(Source("laptop", "Laptop", "http://127.0.0.1:18190", "laptop", 8188))
+        for address in ("http://127.0.0.1:8188", "http://127.0.0.1:8000"):  # the usual port, and ComfyUI Desktop's
+            here = asdict(Source("studio", "My studio", address))
+            with self.subTest(address=address), patch("roodini.sources.this_computer", return_value="studio"):
+                self.assertEqual([s.label for s in sources([away, here])], ["Laptop", "My studio"])
+                self.assertEqual(get_source("studio", [away, here]).url, address)
+                self.svc.app.settings.comfy_servers = [away, here]
+                self.svc.select_source("studio")
+                self.assertEqual(self.svc.app.settings.active_url, address)
+                self.svc.app.reload_settings()
+                self.assertEqual(self.svc.app.source_label(), "My studio")
+                self.assertEqual([row["name"] for row in self.api.sources()["sources"]], ["Laptop", "My studio"])
+                self.assertEqual(self.api.post("/api/servers/add", {"address": address})["id"], "studio")
+                self.assertEqual(tips.page(service=self.svc)["pictures"]["checking"].count("My studio"), 1)
+                self.assertEqual({e.name for e in engine_pictures.engines(self.svc) if e.local}, {"My studio"})
+
+    def test_a_server_with_the_name_of_another_computer_leaves_the_local_one(self):
+        rows = [asdict(Source("studio", "Studio", "http://127.0.0.1:18190", "studio", 8188)),
+                asdict(Source("bench", "Bench", "http://bench.local:8188"))]
+        for name in ("laptop", "studio", ""):  # "studio" reaches itself through a forward: that is no local ComfyUI
+            with self.subTest(name=name), patch("roodini.sources.this_computer", return_value=name):
+                self.assertEqual([s.label for s in sources(rows)], ["Local ComfyUI", "Studio", "Bench"])
 
     def test_safe_addresses_and_distinct_forwards(self):
         for address in (

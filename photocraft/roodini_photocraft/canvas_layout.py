@@ -16,7 +16,7 @@ Sizes = Mapping[str, Point]
 WORKFLOWS = ("generate", "select", "fill", "expand", "results", "progress", "held")
 PANELS = ("method", "pixels", "view", "engine", "models", "cloud", "settings", "reconnect",
           "advanced", "references", "history", "layout", "compare", "refine", "notice", "generation", "local_engine",
-          "said", "help", "news", "guide")
+          "said", "help", "news", "guide", "update")
 NAMES = (*WORKFLOWS, "remove", "operations", "engine")
 # The one bar (round 3 #20): the tools' row (operations, then the computer at its right) over the work of the chosen
 # tool (its card, or the Remove bar), together at the lower edge of the canvas.

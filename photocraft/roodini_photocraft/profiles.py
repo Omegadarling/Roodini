@@ -110,7 +110,7 @@ def legacy_locations(home: Path | None = None, platform: str | None = None, envi
 
 def default_profile(environ=None) -> Path:
     """Where the companion keeps settings, logs and the exchange folder. Creates and copies nothing."""
-    return custom_profile(environ) or default_location(environ=environ)
+    return custom_profile(environ) or places.noted_profile() or default_location(environ=environ)
 
 
 def legacy_profile(profile: Path, home: Path | None = None, platform: str | None = None, environ=None) -> Path | None:

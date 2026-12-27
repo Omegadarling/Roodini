@@ -2692,6 +2692,9 @@ def probe_safe_png(data: bytes) -> bytes:
     return data[:end_ihdr] + chunk + data[end_ihdr:]
 
 
+YOURS = ", your file)"  # the end of the name of a model file of the person's own (local_models.entry_for); before it, in brackets, its family
+
+
 def model_display_name(name: str) -> str:
     """The user-facing part of a catalog model name.
 
@@ -2699,9 +2702,12 @@ def model_display_name(name: str) -> str:
     [dev] (first-party safetensors, fp8 at load time)" or "MAT Places512 (fp16)
     - prompt-free object removal". Messages about a missing or running model
     only need the model itself: everything from the first " (" or " - " on is
-    dropped. A name that would become empty is returned unchanged.
+    dropped. A name that would become empty is returned unchanged. A file of the
+    person's own is called what it is called: "my dog (1) - new".
     """
     text = (name or "").strip()
+    if text.endswith(YOURS):
+        return text.rpartition(" (")[0] or text
     for marker in (" (", " - "):
         index = text.find(marker)
         if index > 0:

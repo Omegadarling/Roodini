@@ -157,6 +157,9 @@ class OnThisComputer(unittest.TestCase):
         for more, told in (({}, ""), ({"installed": True}, "Not downloaded: no room"), ({"partial": ["checkpoints/half"]}, "Not downloaded: no room")):
             with self.subTest(more):
                 self.assertEqual(catalog.last_problem({**lacks, **more}, failed), told)
+        here = {**lacks, "installed": True}
+        self.assertEqual(catalog.last_problem(here, [{**failed[0], "type": "remove", "state": "done"}, *failed]), "", "It was here since, and went")
+        self.assertEqual(catalog.last_problem(here, [{**failed[0], "type": "install_nodes"}]), "", "Its add-ons are no matter of this model")
 
     def test_what_is_said_of_a_part_that_can_go(self):
         """Nobody must take Select's model for one that nothing needs, nor the patch while a model that needs it is on its way."""
@@ -222,6 +225,14 @@ class LastProblem(unittest.TestCase):
         self.assertEqual(said([{**failed, "type": "remove"}]), "")
         self.assertEqual(said([{**failed, "type": "install_nodes"}], {**here, "missing_nodes": ["n"]}), "Not installed: no room")
         self.assertEqual(said([{**failed, "type": "install_nodes"}], here), "")
+        add_on = {**failed, "type": "install_nodes", "message": "no packages"}
+        lacks_both = {**row, "missing_nodes": ["n"]}
+        self.assertEqual(said([{**add_on, "state": "done"}, failed], lacks_both), "Not downloaded: no room", "One press asks for both")
+        self.assertEqual(said([{**failed, "state": "done"}, add_on], {**here, "missing_nodes": ["n"]}), "Not installed: no packages")
+        self.assertEqual(said([add_on, failed], lacks_both), "Not downloaded: no room", "The model itself first")
+        self.assertEqual(said([add_on], lacks_both), "", "The model is gone, and nobody misses its add-ons")
+        self.assertEqual(said([{**part, "type": "install_nodes"}, part], waits), "Not downloaded: no net", "What became of the part's add-ons says nothing")
+        self.assertEqual(said([{**failed, "type": "remove", "state": "done"}, failed], lacks_both), "", "It was deleted since")
         long = said([{**failed, "message": "first line\n  second " + "word " * 200}])
         self.assertTrue(long.startswith("Not downloaded: first line second word") and long.endswith("…") and len(long) < 420)
 

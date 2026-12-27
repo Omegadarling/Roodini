@@ -28,12 +28,14 @@ import hashlib
 import json
 import os
 import struct
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from . import catalog as cat
+from .workflow import YOURS
 
 FOLDERS = ("checkpoints", "unet", "diffusion_models")
 EXTENSIONS = (".safetensors", ".gguf")
@@ -241,7 +243,7 @@ def scan(
     if models_root is None or not Path(models_root).is_dir():
         return [], []
     entries = list(entries)
-    known = {f.dest.replace("\\", "/").lower() for e in entries for f in e.files}
+    known = {cat.slashes(f.dest).lower() for e in entries for f in e.files}
     real = lambda path: os.path.normcase(os.path.realpath(path))  # noqa: E731
     listed = {real(Path(models_root) / f.dest) for e in entries for f in e.files if cat.file_installed(Path(models_root), f)}
     by_id = {e.id: e for e in entries}
@@ -282,7 +284,9 @@ def scan(
         listed.add(at)
         out.append(entry_for(path, rel, st.st_size, found.family, template))
     _save_cache(base, fresh)
-    return out, skipped
+    # The tools' lists go by the name. Two files of the same name are told by where they lie, or a list would have only one of them.
+    names = Counter(e.name for e in out)
+    return [e if names[e.name] == 1 else replace(e, name=f"{e.files[0].dest} ({e.name.rpartition(' (')[2]}") for e in out], skipped
 
 
 def with_local(
@@ -312,7 +316,7 @@ def entry_for(path: Path, rel: str, size: int, family: str, template: cat.ModelE
     return replace(
         template,
         id=local_id(rel),
-        name=f"{stem} ({FAMILY_NAMES[family]}, your file)",
+        name=f"{stem} ({FAMILY_NAMES[family]}{YOURS}",
         page="",
         license_name="your own file",
         license_url="",

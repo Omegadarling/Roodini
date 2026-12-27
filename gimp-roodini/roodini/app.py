@@ -161,6 +161,10 @@ class App:
         self.server = ServerManager(self.settings, self.paths, self.log)
         self.plugin_dir = Path(__file__).resolve().parent.parent
         self.remote_models = None
+        if (self.paths.base / "verified_sdxl.json").is_file():
+            from . import remote_sdxl
+
+            remote_sdxl.read_own(self.paths.base)
         if self.settings.remote_fibo:
             from .remote_models import RemoteModels
 
@@ -607,6 +611,7 @@ class App:
         if not self.settings.remote_fibo:
             # A model that is on its way needs its helpers as well.
             here |= {task.get("model_id") for task in self.server.pending_tasks() if task.get("type") == "download"}
+            here |= uninstall_plan.on_another_drive(self.catalog, self.models_root, self.paths.base)
             left = uninstall_plan.left_overs(self.catalog, self.models_root, self.paths.base, self.settings.comfy_dir)
         needed = {dep for e in self.catalog if e.id in here for dep in e.requires_models}
         for row in rows:  # what Manage models offers to uninstall. A helper entry (the Fooocus patch) only when nothing here needs it
@@ -843,18 +848,20 @@ class App:
         """What uninstalling this model deletes, what stays, and the question before it."""
         self._require_local_management()
         entry = cat.by_id(self.catalog, model_id)
-        leaving = [t.get("model_id") for t in self.server.pending_tasks() if t.get("type") == "remove"]
-        return uninstall_plan.plan(entry, self.catalog, self.models_root, self.paths.base, self.settings.comfy_dir, leaving)
+        waiting = [(t.get("type"), t.get("model_id")) for t in self.server.pending_tasks()]
+        leaving, coming = ([model for kind, model in waiting if kind == wanted] for wanted in ("remove", "download"))
+        return uninstall_plan.plan(entry, self.catalog, self.models_root, self.paths.base, self.settings.comfy_dir, leaving, coming)
 
     def remove_model(self, model_id: str, named: dict[str, list | None] | None = None) -> str:
         """Queue the deletion of what :meth:`uninstall_plan` says. ``named``: what goes by the plan that a question has shown (its
-        ``goes``). No other file goes, whatever has changed since."""
+        ``goes``). No other file goes, whatever has changed since. Without a question a file goes only when it is Roodini's for certain:
+        noted, or with the very contents that the list names."""
         plan = self.uninstall_plan(model_id)
         seen = {dest: now if named is None else named[dest] for dest, now in plan.goes.items() if named is None or dest in named}
         if not seen:
             raise BackendError("Its files have changed in the meantime, so nothing was deleted." if plan.goes else plan.says)
         return self.server.queue_task({"type": "remove", "model_id": model_id, "models_root": str(self.models_root), "files": list(seen),
-                                       "seen": seen})
+                                       "seen": seen, "unasked": named is None})
 
     def open_models_folder(self) -> None:
         _open_folder(self.models_root)
@@ -900,8 +907,19 @@ class App:
                     self._active_backend = None
                     self._device_checked = False
 
+    def look_for_own_files(self) -> None:
+        """The person's own model files in the ComfyUI folder that is in use now: the list gets those that are new, and loses those that
+        are gone. Reads the beginning of each file it does not know, so with many of them it takes a while."""
+        if not self.settings.remote_fibo:  # else the list is that of another computer
+            listed, root, found = [e for e in self.catalog if e.source != local_models.SOURCE], None, []
+            while root != self.models_root:  # another folder may have been chosen while this one was read
+                root = self.models_root
+                found = local_models.with_local(listed, root, self.paths.base)
+            self.catalog = found
+
     def use_comfy_dir(self, path: str) -> None:
-        """Make ``path`` the ComfyUI folder; raises ``BackendError`` when it holds no ComfyUI."""
+        """Make ``path`` the ComfyUI folder; raises ``BackendError`` when it holds no ComfyUI. Its own models are not in the list before
+        :meth:`look_for_own_files`."""
         self._require_local_management()
         if comfy_layout(path) is None:
             raise BackendError(

@@ -16,7 +16,7 @@ cropped and numbered. *This computer* is the AI engine that Roodini’s setup ha
 | `edit-card.jpg`, `edit-result.jpg` | A grey sofa turned into dark green velvet | MOSS AnyPaint |
 | `expand-card.jpg`, `expand-result.jpg` | The same room, 400 pixels wider on the right. The new part was painted with Edit | MOSS AnyPaint |
 | `generate-card.jpg`, `generate-result.jpg` | A bicycle, and flowers in its basket | MOSS Image, then MOSS AnyPaint |
-| `settings-card.jpg` | The Settings card | |
+| `settings-card.jpg` | The Settings card, in Roodini 0.55 on December 27, 2026 | |
 | `set-up.jpg` | The first window of the setup, and the first step of the guided removal | |
 
 The small pictures in `photocraft/roodini_photocraft/howto/` show how a control works, in Roodini’s

@@ -65,6 +65,7 @@ Pictures travel as 8-bit PNG files, because the control channel offers no direct
 | --- | --- | --- |
 | ComfyUI on this computer | The area around the selection or the whole picture, the mask, references, your words. Select sends the visible picture, at most 1,536 pixels on its long side, and close-ups. On Windows it does so as soon as the pointer rests on the picture while **Pick** is lit. | Roodini deletes its files when the job is done, unless `debug` is on in its settings file. Only the masks from Select and the shadow search stay, with your words, until ComfyUI starts again. |
 | ComfyUI on another computer | The same | In ComfyUI’s temporary folder until ComfyUI restarts there. Each result file also holds the job, with your words. |
+| GitHub, once a day | The question which version of Roodini is the newest, and nothing else. Off without **Look for new versions once a day** in **Settings › Updates**. [What is checked](security.md#updates-of-roodini-for-photocraft) | |
 | A cloud service, only if you turn it on | Your words and references. Edit, Remove and Expand also send up to the whole picture and a mask. A text adviser gets only your words. | See the provider’s terms |
 
 With **Include shadows and reflections** on, Remove also asks the computer that Select uses.
@@ -82,8 +83,11 @@ Everything is in Roodini’s own folder: `%APPDATA%\Roodini for PhotoCraft` on W
 | `roodini/loaded-files.json` | Which model files Roodini downloaded itself, with their folders, sizes and times. Of a model's helper files, these go with it when you uninstall it. In the AI engine that Roodini downloaded, those of the setup's parts go without such a note when only Roodini gives them their name. |
 | `edit-choices.jsonl`, `removal-choices.jsonl` | Which methods were offered and which one you kept. No pixels and no words. |
 | `canvas-reviews` | Your stars and notes, if **Rate results** is on |
+| `updates.json`, `update.log` | Whether Roodini looks for new versions, the newest one it found, and what the last updates did |
 | `lent-tool.json` | Only while **Pick** or a brush is on: which of PhotoCraft’s tools was yours, so that it comes back even after a crash |
 | the log | What Roodini did, with file names. It can name an object found in a picture. |
+
+Two things lie in Roodini’s program folder instead (`%LOCALAPPDATA%\Roodini for PhotoCraft` on Windows, `~/.local/share/roodini-photocraft` on Linux; on a Mac it is the same folder as above): `update/previous`, the version before the last update, and `updated.json`, how that update went.
 
 Your choices and stars decide only which result is shown first.
 
@@ -98,7 +102,7 @@ To report a security problem, see [SECURITY.md](../SECURITY.md).
 
 ## The browser page
 
-If Python has no Tk, Roodini cannot draw its toolbar over PhotoCraft. It then opens the same tools as a page in your browser. It is an older layout with other names: **Kind of removal** instead of the method button, **Variations** instead of **Results**, and **Engine** instead of **Settings › Computer**. The setup stands at the top of that page: its question, how far it is, or what is in its way, with one button. The [guide](../photocraft/README.md) describes the toolbar.
+If Python has no Tk, Roodini cannot draw its toolbar over PhotoCraft. It then opens the same tools as a page in your browser. It is an older layout with other names: **Kind of removal** instead of the method button, **Variations** instead of **Results**, and **Engine** instead of **Settings › Computer**. The setup stands at the top of that page: its question, how far it is, or what is in its way, with one button. Updates and the way back to the version before stand below its settings. The [guide](../photocraft/README.md) describes the toolbar.
 
 ## Start options
 

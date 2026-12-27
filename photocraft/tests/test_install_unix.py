@@ -85,8 +85,11 @@ class Linux(Case):
     @unittest.skipIf(sys.platform == "win32", "a link to the program, which Windows lets no ordinary user make")
     def test_photocraft_comes_along_when_the_person_agrees(self):
         self.terminal("")
+        kept = install.share_dir() / install.UPDATE / "previous"  # of an update before this version was installed by hand
+        kept.mkdir(parents=True)
         self.assertEqual(install.install(False, False, "/usr/bin/python3"), 0)
         self.assertEqual(self.loaded, [self.release.file])
+        self.assertFalse(kept.parent.exists())
 
     def test_the_question_names_the_size(self):
         self.terminal("n")
@@ -151,9 +154,10 @@ class TheirOwnPython(Case):
 
     def test_it_goes_with_roodini(self):
         share = install.share_dir()
-        for name in ("app", "runtime", "downloads"):
+        for name in ("app", "runtime", "downloads", install.UPDATE):
             (share / name).mkdir(parents=True)
             (share / name / "file").write_text("x")
+        (share / install.UPDATED).write_text("{}")
         settings = self.home / ".config" / "roodini-photocraft"
         settings.mkdir(parents=True)
         self.assertEqual(install.uninstall(), 0)
@@ -192,8 +196,11 @@ class Mac(Case):
         own = install.mac_home() / "runtime" / "bin" / "python3"
         own.parent.mkdir(parents=True)
         own.write_text("")
+        kept = install.mac_home() / install.UPDATE / "previous"  # of an update before this version was installed by hand
+        kept.mkdir(parents=True)
         with patch.object(companion, "find_photocraft", return_value=["/Applications/PhotoCraft.app/Contents/MacOS/PhotoCraft"]):
             self.assertEqual(install.install(False, False, str(own)), 0)
+        self.assertFalse(kept.parent.exists())
         for bundle in (install.mac_app(), install.mac_uninstall_app()):
             program = install._mac_executable(bundle).read_text(encoding="utf-8")
             self.assertIn("unset PYTHONHOME\nexport PYTHONNOUSERSITE=1\n", program)

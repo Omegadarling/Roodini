@@ -162,6 +162,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     <span class="name">Roodini</span>
     <span class="status" data-tip="status"><span class="dot" id="dot"></span><span id="status">Checking...</span></span>
   </div>
+  <button type="button" class="btn accent" id="update-go" hidden></button>
 </header>
 
 <div id="workspace">
@@ -412,6 +413,14 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     </div>
   </section>
 </main>
+<div class="content stack" id="update-area" hidden>
+  <div class="small" id="update-line" role="status"></div>
+  <div class="stack" id="update-news" style="gap:4px"></div>
+  <div class="bar" id="update-barbox" hidden><i id="update-bar"></i></div>
+  <div style="display:flex;gap:8px"><button type="button" class="btn" id="update-do"></button><button type="button" class="btn" id="update-back" data-tip="update.back" hidden></button></div>
+  <label class="check" data-tip="update.daily"><input type="checkbox" id="update-look"><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span>Look for new versions once a day</span></label>
+  <label class="check" data-tip="update.by_itself"><input type="checkbox" id="update-auto"><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span>Install them when I close PhotoCraft, without asking</span></label>
+</div>
 <div class="content" id="result-area">
     <div class="card" id="setup" hidden></div>
     <div class="card" id="job" hidden>
@@ -466,7 +475,7 @@ const ICON={
   close:'<path d="M18 6L6 18"/><path d="M6 6l12 12"/>'};
 function svg(name,color,size){size=size||16;return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${(1.5*24/size).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
-const short=n=>(n||"").split(" (")[0].trim()||n;
+const short=n=>(n||"").endsWith(", your file)")?n.slice(0,n.lastIndexOf(" (")):(n||"").split(" (")[0].trim()||n;
 const C={ok:"#3fb950",warn:"#e8a33d",bad:"#e5534b",dim:"#9a9ba2",accent:"#4a8ef0"};
 const GO={generate:"Generate",select:"Select by description",fill:"Generate",remove:"Remove",expand:"Expand",txt2img:"Create"};
 const PH={generate:"Describe the picture you want.",fill:"Describe what to add, or leave it empty to fill from the surroundings.",expand:"Optional: describe what the new area shows.",txt2img:"Describe the image you want."};
@@ -1350,6 +1359,33 @@ function setupCard(s){const c=$("setup");let html="";const loads=word=>models.fi
     if($("setup-do"))$("setup-do").onclick=async()=>{try{await post("/api/comfy/setup",{action:s.setup.button[0],part:s.setup.part})}catch(e){say(e.message,"bad")}};
     if($("setup-folder"))$("setup-folder").onclick=()=>{openSection("engine");$("s-comfy_dir").focus()};if($("setup-help"))$("setup-help").onclick=()=>window.open("__INSTALL_GUIDE__");if($("setup-models"))$("setup-models").onclick=()=>openSection("models")}}
 
+// A newer Roodini (updates.Updates.state): a line, the one button that helps, and the two choices. The button in the header leads there.
+let updateDo="";
+function updateBlock(u){
+  const area=$("update-area"),go=$("update-go");area.hidden=!u||!u.can;go.hidden=area.hidden||!u.newest;if(area.hidden)return;
+  const works=u.phase==="loading"||u.phase==="trying",last=u.last||{},failed=last.ok===false&&last.from===u.version;
+  go.textContent="Update to "+u.newest;
+  const line=u.why||(failed&&!works?`The ${last.what==="back"?"way back":"update to "+last.to} did not work, so you still have ${u.version}. ${last.why||""}`:u.phase==="looking"?"Looking for a new version…":
+    u.phase==="trying"?"Trying it on this computer…":u.phase==="loading"?(u.waits?u.waits+". It goes on by itself.":`Downloading Roodini ${u.newest}…`):
+    u.newest?`There is a newer Roodini: ${u.newest}. You have ${u.version}. `+(u.atEnd?"It is installed when you close PhotoCraft.":"Roodini closes for a few seconds. PhotoCraft and your pictures stay open."):
+    u.current?`This is Roodini ${u.version}, the newest version.`:`This is Roodini ${u.version}.`);
+  if($("update-line").textContent!==line)$("update-line").textContent=line;
+  const news=u.news.map(text=>`<div class="small">•  ${esc(text)}</div>`).join("");
+  if($("update-news").dataset.html!==news){$("update-news").dataset.html=news;$("update-news").innerHTML=news}
+  $("update-barbox").hidden=!works;$("update-bar").style.width=(u.phase==="trying"?100:u.size?Math.round(100*u.done/u.size):0)+"%";
+  updateDo=u.phase==="loading"?"stop":u.newest?"get":"look";
+  $("update-do").textContent={stop:"Stop",get:"Update now",look:"Look for a new version"}[updateDo];
+  $("update-do").className=updateDo==="get"?"btn accent":"btn";$("update-do").disabled=u.phase==="looking"||u.phase==="trying";
+  $("update-back").hidden=!u.previous||works;$("update-back").textContent="Go back to "+u.previous;
+  $("update-look").checked=u.look;$("update-auto").checked=u.auto;
+}
+async function askUpdate(body){try{updateBlock(await post("/api/update",body))}catch(e){say(e.message,"bad")}}
+$("update-go").onclick=()=>$("update-area").scrollIntoView({block:"nearest"});
+$("update-do").onclick=()=>askUpdate({do:updateDo});
+$("update-back").onclick=()=>askUpdate({do:"back"});
+$("update-look").onchange=()=>askUpdate({look:$("update-look").checked});
+$("update-auto").onchange=()=>askUpdate({auto:$("update-auto").checked});
+
 function fmt(s){s=Math.round(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function showVariations(job) {
   const names = job.variations || [];
@@ -1544,7 +1580,7 @@ async function tick(){
   // The tool's computer in the same words as the toolbars; Local repair no longer makes it "Ready".
   const cmp=s.computer,cloudPick=($('model').value||'').startsWith('cloud:');
   const st=cloudPick?["Cloud service","ok"]:cmp?[`${cmp.name} · ${cmp.words}`,cmp.tone==="ready"?"ok":(cmp.tone==="connecting"||cmp.tone==="starting")?"dim":"warn"]:mode==="select"?["Select","dim"]:ready?["Ready","ok"]:["Not set up","warn"];$("status").textContent=st[0];$("status").title=cmp&&!cloudPick?cmp.sentence:"";$("dot").style.background=C[st[1]];
-  context();if(mode==="expand"){presets();expSize()}setupCard(s);
+  context();if(mode==="expand"){presets();expSize()}setupCard(s);updateBlock(s.update);
   const j=s.job, running=j.state==="running";busy=s.busy||running;
   $("cancel").disabled=!!j.committing||!!j.ready;$("cancel").textContent=j.committing?"Adding result...":"Cancel";
   $("go").disabled=busy||$("model").value===""||autoWaiting()||referenceBlocked();scopeRow(s);

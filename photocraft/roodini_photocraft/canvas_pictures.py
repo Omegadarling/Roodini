@@ -26,7 +26,7 @@ class Pictures:
     def __init__(self, card, parent):
         self.card, self.bar = card, card.bar
         self.service = self.bar.service
-        self.computer = ep.here_label()
+        self.computer = ep.here_label(ep.known_sources(self.service))
         self.frame = cw.frame(parent, pady=(6, 0))
         cw.line(self.frame)
         self.lines = cw.frame(self.frame)

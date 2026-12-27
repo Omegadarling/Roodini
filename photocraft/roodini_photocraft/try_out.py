@@ -290,6 +290,11 @@ class Tester:
         self._stopped, self._starts, self._start_at = True, 0, 0.0
         self.give_way()
 
+    def at_work(self) -> bool:
+        """A test runs now, or is about to."""
+        with self._lock:
+            return self._stop is not None
+
     def give_way(self) -> None:
         """A job of the person's own begins: the test that runs, if there is one, ends now and comes later. Never waits."""
         with self._lock:

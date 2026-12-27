@@ -20,10 +20,10 @@ import traceback
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from roodini import engine_files, png, setup_plan
+from roodini import engine_files, engine_removal, png, setup_plan
 from roodini.app import App, NothingSelected
 from roodini.backend import BackendError, BackendUnavailable, GenerationCancelled, describe_error
-from roodini.comfy_api import ComfyApiError
+from roodini.comfy_api import ComfyApiError, ComfyClient
 from roodini.config import model_visible, validate_generation_settings
 from roodini.job_inputs import reuse_inputs
 from roodini.progress import parse_preview_frame
@@ -99,6 +99,7 @@ from .setup_view import HARD, SOFT
 from .staged_preview import offer as offer_preview
 from .tips import NO_PICTURE
 from .uncover import Uncover
+from .updates import CLOSES, Updates
 
 NO_SELECTION = "Select an area first: Marquee, Lasso or Object Selection. Select > All works on the whole image."
 TEXTURE_LABEL = "Local background repair"  # the saved key of the patch without AI (names.RESULTS shows its name)
@@ -583,6 +584,8 @@ class Service:
                              log=getattr(self.app, "log", None))
         # The launcher starts it and ends it.
         self.setup = Setup(self.app, getattr(bridge, "profile", None) or self.app.paths.base)
+        # A newer Roodini. The launcher says where this one is installed: any other copy is never changed.
+        self.updates = Updates(getattr(bridge, "profile", None) or self.app.paths.base)
         self.tester = try_out.Tester(self)
 
     def _find_comfy(self) -> None:
@@ -620,8 +623,10 @@ class Service:
             app.refresh_remote_models(force=True)
             return
         try:
-            entries = cat.load_merged(plugin_dir=app.plugin_dir, base=app.paths.base)
-            found, _skipped = local_models.scan(app.models_root, entries, app.paths.base)
+            entries, root, found = cat.load_merged(plugin_dir=app.plugin_dir, base=app.paths.base), None, []
+            while root != app.models_root:  # another folder may have been chosen while this one was read
+                root = app.models_root
+                found, _skipped = local_models.scan(root, entries, app.paths.base)
             app.catalog = cat.merge_entries(entries, found)
         except Exception as err:  # noqa: BLE001 - the catalog stays as it was
             app.log.warning("models not rescanned: %s", err)
@@ -682,14 +687,15 @@ class Service:
         if self._cast_missed and self.setup.once("shadow"):
             self._noted(setup_words.SHADOW, "info")
 
-    def warm_up(self) -> None:
+    def warm_up(self, anew: bool = False) -> None:
         """Start ComfyUI in the background so the first Generate does not wait for it (only
-        when it is set up and a model is there to use)."""
+        when it is set up and a model is there to use). ``anew``: one that still runs belongs to the version before an update,
+        and is just ending."""
         if self.tester is not None:
             self.tester.begin()
         app = self.app_for("edit")
         if self.starts_engine(app) and (app.has_model_for("fill") or app.has_model_for("remove")):
-            self.start_engine(app)
+            self.start_engine(app, anew=anew)
 
     def starts_engine(self, app: App | None = None) -> bool:
         """There is an AI engine on this computer, and Roodini starts it when it is needed."""
@@ -744,6 +750,20 @@ class Service:
         soon = self.engine == "starting" and not self.app.server.read_state()  # nobody can be asked yet, see ``_start_engine``
         said, self.engine = STOPS_SOON if soon else self.app.stop_backend(), ""
         return said
+
+    def engine_has_work(self) -> bool:
+        """The ComfyUI that Roodini has started, and that ends with it, is at work: on something the person does in its own page in
+        the browser, for example. A test of Roodini's own (try_out) does not count: it is done again."""
+        if not self.app.server.read_state() or (self.tester is not None and self.tester.at_work()):
+            return False
+        client = ComfyClient(self.app.server.url(), timeout=1.0)
+        if not client._loopback_port_open():
+            return False  # it has ended
+        try:
+            queue = client.queue()
+        except ComfyApiError:
+            return client.last_failure == "timeout"  # one that reads a large model answers late
+        return bool(queue.get("queue_running") or queue.get("queue_pending"))
 
     def engine_works(self) -> None:
         """Roodini's own engine answers: whatever was said of its last start is over."""
@@ -1250,6 +1270,8 @@ class Service:
         return self._references_for(mode).add_files(paths)
 
     def _start(self, kind: str, params: dict[str, Any]) -> None:
+        if getattr(getattr(self, "updates", None), "leaving", "") in ("update", "back"):  # it would be cut off, and may cost money
+            raise RuntimeError(CLOSES)
         if getattr(getattr(self, "state", None), "held", ""):  # before the busy check, which would only say a job runs
             raise RuntimeError(HELD_FIRST)
         params = dict(params)
@@ -3431,25 +3453,33 @@ class Service:
     # models -----------------------------------------------------------------------------
 
     def download(self, model_id: str) -> list[str]:
-        """Get one model. A part of the setup is loaded by the setup, in its order and with its patience."""
+        """Get one model, and the add-ons it needs in ComfyUI: one press for one wish. A part of the setup is loaded by the setup, in
+        its order and with its patience."""
         if self.setup is not None and self.setup.want(model_id) is True:
             return [model_id]
-        return self.app.queue_download(model_id)
+        app, add_ons = self.app, None
+        tasks = app.queue_download(model_id)
+        try:  # OpenCV, which they can do without, only into Roodini's own engine: in another one it could bring a newer NumPy along
+            add_ons = app.queue_node_install(model_id, opencv=engine_removal.ours(app.settings.comfy_dir))
+        except BackendError as err:  # ComfyUI itself is still on its way, say. The list offers them when the model is here
+            app.log.info("the add-ons for %s were not asked for: %s", model_id, err)
+        return [*tasks, add_ons] if add_ons else tasks
 
-    def _leave_out(self, model_id: str) -> None:
-        """Stop or Remove was pressed: the setup would go on with a part of its own, or bring it back."""
+    def _leave_out(self, model_id: str, removal: float = 0.0) -> None:
+        """Stop or Remove was pressed: the setup would go on with a part of its own, or bring it back. ``removal``: when its
+        removal was asked for."""
         wish = getattr(self.setup, "wish", None)
         if wish is not None and model_id in wish.models:
-            self.setup.leave_out(model_id)
+            self.setup.leave_out(model_id, removal)
 
     def uninstall(self, model_id: str, named=None) -> str:
         """Delete one installed model's files (a task for the download worker). What another
         installed model or another program needs stays (``App.uninstall_plan`` says it); companion entries
         (the Fooocus patch) are their own entries and stay too. ``named``: what goes by the
         plan the question has shown. The model set active by hand falls back to the automatic choice."""
-        app = self.app
+        app, now = self.app, time.time()  # before the worker can have an answer
         task = app.remove_model(model_id, named)
-        self._leave_out(model_id)
+        self._leave_out(model_id, now)
         if app.settings.active_model == model_id:
             app.settings.active_model = ""
             app.settings.save(app.paths.config)

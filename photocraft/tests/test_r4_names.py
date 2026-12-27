@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 from roodini_photocraft import (  # noqa: E402
+    bar,
     canvas_bar,
     canvas_dropdown,
     canvas_engine,
@@ -32,6 +33,7 @@ from roodini_photocraft import (  # noqa: E402
 )
 from roodini_photocraft.service import TEXTURE_LABEL, TEXTURE_REMOVAL  # noqa: E402
 
+from roodini import catalog, local_models  # noqa: E402
 from roodini.config import Settings  # noqa: E402
 from roodini.remote_models import (  # noqa: E402
     FLUX3_KLEIN_ID,
@@ -95,6 +97,22 @@ class ModelNames(unittest.TestCase):
         for label, key in (("Automatic", None), ("GPT Image (OpenAI)", "cloud:openai:gpt-image"),
                            ("Choose model…", "")):
             self.assertEqual(names.model(label, key, "fill", (HERE,)), label)
+
+    def test_a_file_of_ones_own_is_called_what_it_is_called(self):
+        """In 0.54.2 "my dog (1) [v2]" was "my dog []". Nothing in the name of somebody's file is a code or a detail."""
+        for stem in ("my dog (1) [v2]", "photo_v3_fp16", "RealVisXL_V5.0_fp16 (copy)", "GGUF", "a - b", "v2"):
+            for family in local_models.FAMILY_NAMES:
+                entry = local_models.entry_for(Path(f"{stem}.safetensors"), f"checkpoints/{stem}.safetensors", 1, family,
+                                               catalog.load_catalog()[0])
+                for label in (entry.name, f"{entry.name} · Workshop"):
+                    self.assertEqual(names.model(label, entry.id, "fill", ("Workshop",)), stem)
+        two = {f"my dog {n} (SDXL, your file)": f"local-{n}" for n in ("v2", "v3")}
+        self.assertEqual(list(names.menu(two, "fill").values()), ["my dog v2", "my dog v3"])
+        # Remove's list makes its names shorter before.
+        facts = {"models": {"remove": [("lama-big", "LaMa (Big-LaMa)")], "fill": [("a", "my dog (1) (SDXL, your file)"), ("b", "my dog (2) [v2] (SDXL, your file)")]}}
+        choices = bar.removal_choices(facts)
+        self.assertEqual({key: names.menu(choices, "remove")[label] for label, key in choices.items() if key in "ab"}, {"a": "my dog (1)", "b": "my dog (2) [v2]"})
+        self.assertEqual(bar.short_name("my dog (2) [v2] (SDXL, your file)"), "my dog (2) [v2]")
 
     def test_a_list_never_offers_the_same_words_twice(self):
         pair = {"Checkpoint A FP8 · Workshop": "remote-sdxl-a", "Checkpoint A BF16 · Workshop": "remote-sdxl-b"}

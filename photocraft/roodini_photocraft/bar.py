@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw
 
 from roodini.catalog import LEAVES
 from roodini.config import model_visible
+from roodini.local_models import YOURS
 from roodini.remote_models import H3_IMAGE_ID
 
 from . import brand, canvas_cloud, edit_plan, engine_link, generate_size, layer_scope, scale, sharpness, ui
@@ -87,7 +88,9 @@ def icon_image(size: int = 64) -> Image.Image:
 
 
 def short_name(name: str) -> str:
-    """A model's name without its parenthesised details."""
+    """A model's name without its parenthesised details. A file of the artist's own has the name it has (names.plain)."""
+    if name.endswith(YOURS):
+        return name.rpartition(" (")[0] or name
     return name.split(" (")[0].strip() or name
 
 
@@ -120,7 +123,7 @@ def removal_choices(facts: dict[str, Any], *, existing_server: bool = False) -> 
     for model_id, name in removers + painters:
         if model_id == default:
             continue
-        label = short_name(name)
+        label = name if name.endswith(YOURS) else short_name(name)  # whole: by its end names.plain knows whose it is
         while label in out:
             label += " "
         out[label] = model_id
@@ -1795,6 +1798,8 @@ class Bar:
             wanted = self.prefs.get("removal", "")
             if wanted == "Local removal (automatic)":
                 wanted = TEXTURE_LABEL
+            elif wanted and wanted not in choices:  # up to 0.54.2 a file of the artist's own was remembered by the first part of its name
+                wanted = next((name for name in choices if name.endswith(YOURS) and name.split(" (")[0].strip() == wanted.strip()), wanted)
         elif tab == gen.KIND:
             # The models that start from text, under their own remembered pick (not the active Edit model).
             choices = {name: i for i, name in models.get(gen.CAPABILITY, [])}
@@ -2313,12 +2318,22 @@ class Bar:
             ui.tip(cell, ui.tip_of(self.thumbs))
             self.thumb_cells.append(cell)
 
+    def _keep_for_update(self) -> None:
+        """Roodini leaves for its update, whoever asked for it and wherever: what stands in the prompt boxes goes along."""
+        from . import canvas_update
+
+        try:
+            canvas_update.on_leave(self.canvas_bars)
+        except Exception as err:  # noqa: BLE001 - nothing that would keep Roodini from closing
+            print("the prompt boxes were not kept:", err)
+
     def run(self, alive, *, editor_pid=None) -> None:
         """Tk's loop until ``alive()`` turns false (PhotoCraft closed)."""
         gc.disable()  # from here on ``_tidy`` alone collects
 
         def check() -> None:
             if not alive():
+                self._keep_for_update()
                 self._save_prefs()
                 self.root.destroy()
                 return

@@ -287,6 +287,7 @@ class ModelDisplayNameTests(unittest.TestCase):
 
     def test_never_empty(self):
         self.assertEqual(w.model_display_name("(fp16)"), "(fp16)")
+        self.assertEqual(w.model_display_name("my dog (1) - new [v2] (SDXL, your file)"), "my dog (1) - new [v2]")
         self.assertEqual(w.model_display_name(""), "")
 
 

@@ -452,7 +452,7 @@ CONTROLS = {
     # models
     "models.hardware": "This computer's graphics card, memory and free disk space, or the computer the models are on.",
     "models.visible": "Global applies to all supported tools. Choose Per mode to show this model only in checked tools.",
-    "models.download": "Download this model into the ComfyUI folder. You can keep working meanwhile.",
+    "models.download": "Download this model into the ComfyUI folder, and the ComfyUI nodes it needs. You can keep working meanwhile.",
     "models.install": "Install the ComfyUI nodes this model needs.",
     "models.uninstall": "Uninstall this model. Roodini asks first, and names the files that go and those that stay.",
     "models.stop": "Stop. What has already been downloaded stays, so you can go on later.",
@@ -486,6 +486,9 @@ CONTROLS = {
     "engine.pictures": "Copies of your pictures, masks and results that earlier runs left in ComfyUI's input, output "
                        "and temp folders on this computer. Your PhotoCraft files are not touched.",
     "engine.deletePictures": "Delete these copies for good. Pictures a running job still needs stay.",
+    "update.daily": "Roodini asks GitHub which version is the newest. It sends nothing else.",
+    "update.back": "Roodini closes for a few seconds and is the version you had before the last update.",
+    "update.by_itself": "A new version is downloaded while you work, and installed after you close PhotoCraft.",
     # generation
     "gen.steps": "Steps: more add detail and take longer. 20 to 30 is typical.",
     "gen.cfg": "Prompt strictness: how closely the result follows the prompt. 5 to 8 is typical; higher can look harsh.",
@@ -539,11 +542,11 @@ NO_SELECTION = "Select something first."
 MAKE_SELECTION = "Make a selection"
 
 
-def page(rows: Any = ()) -> dict[str, Any]:
+def page(rows: Any = (), service: Any = None) -> dict[str, Any]:
     """Everything the browser view shows as tooltips, and the Engine section's words about old pictures."""
     from . import engine_pictures as ep
 
-    computer = ep.here_label()
+    computer = ep.here_label(ep.known_sources(service))
     return {"controls": CONTROLS, "models": model_tips(rows), "manage": MANAGE,
             "auto": scene_tip(AUTO), "manual": scene_tip(SCENE_PLACEHOLDER),
             "generateNone": [gen.NO_MODELS_TITLE, gen.NO_MODELS],

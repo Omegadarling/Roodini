@@ -521,6 +521,14 @@ class TheTester(Evening):
         self.assertFalse(any(c.args and c.args[0] != "ui.inspect" for c in self.pc.call.call_args_list), "PhotoCraft hears nothing")
         self.pc.run.assert_not_called()
 
+    def test_it_says_that_it_is_at_work(self):
+        """An update does not wait for a test, but for whatever else the engine works on (Service.engine_has_work)."""
+        self.wanted()
+        seen, once = [self.tester.at_work()], self.tester._once
+        with patch.object(self.tester, "_once", side_effect=lambda *a: seen.append(self.tester.at_work()) or once(*a)):
+            self.looks()
+        self.assertEqual((seen, self.tester.at_work()), ([False, *[True] * 4], False))
+
     def test_afterwards_the_engine_is_left_alone(self):
         """Only the start of a test counts as use: the engine's idle time ends it as after any job."""
         self.wanted()

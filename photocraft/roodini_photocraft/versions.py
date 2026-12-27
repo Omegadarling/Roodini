@@ -16,8 +16,9 @@ and ``stay`` puts it back.
 
 The installer in this repository (install.py, which "Install Roodini for PhotoCraft.cmd" and install.sh run, on
 Windows, macOS and Linux alike) copies one version straight into ``app/`` (copy_app) and starts it from there,
-without ``.versions``; it keeps no earlier version. Such a copy, like a development checkout, cannot go back:
-``layout`` returns None, the Help card says so and nothing is changed. That stays so across the rename (0.49): the
+without ``.versions``; it keeps no earlier version. For such a copy, as for a development checkout, ``layout`` returns
+None, and the Help card says that there is none, unless Roodini has updated itself: then updates.py keeps the one before
+and brings it back. That stays so across the rename (0.49): the
 copy installed as OpenFill for PhotoCraft stays in its own folder (places.legacy_windows_homes), untouched, and is
 not offered as a version to go back to.
 
@@ -31,7 +32,9 @@ names that folder has (``launcher_text``).
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,7 +45,7 @@ from . import __version__, places
 LAUNCHER = "Roodini for PhotoCraft.pyw"
 LEGACY_LAUNCHERS = ("OpenFill for PhotoCraft.pyw",)   # the launcher of the versions before the rename
 RECEIPT = "installation.json"
-VERSIONS = ".versions"
+VERSIONS = places.KEPT
 GOING_BACK = "before-going-back-"
 PACKAGES = ("roodini_photocraft", "roodini")
 LEGACY_PACKAGES = ("openfill_photocraft", "openfill")
@@ -143,6 +146,16 @@ class Layout:
     def gone_back(self) -> bool:
         """Going back is already chosen: the launcher starts an older version than this one."""
         return version_key(self.starts) < version_key(self.running)
+
+    def leads_elsewhere(self, script: str) -> bool:
+        """The launcher, which has started this process (``script``), starts another version by now. Not where that one's folder is
+        missing: then the launcher has led here itself, and would do so again. Nor for a launcher of another home that has led here."""
+        try:
+            if not os.path.samefile(script, self.launcher):
+                return False
+        except OSError:
+            return False
+        return self.starts != self.running and _complete(self.app / VERSIONS / self.starts)
 
 
 def _release_backup(home: Path, running: str, name: str = LAUNCHER) -> tuple[Path | None, str | None]:
@@ -259,6 +272,53 @@ def stay(where: Layout, kept: Path) -> None:
     if note.get("receipt_restored") and (kept / RECEIPT).is_file():
         _replace(where.home / RECEIPT, (kept / RECEIPT).read_bytes())
     (kept / "going-back.json").replace(kept / "stayed.json")
+
+
+def switch_to(where: Layout, version: str) -> Path:
+    """Let the launcher start ``version`` from the next start, which lies complete beside the running one (updates.py put it
+    there). As the release scripts do it: the launcher and the receipt it replaces are kept in the returned folder,
+    ``backups/before-<version>-<time>``, so the new version's Help card goes back to exactly them. Raises ValueError when the
+    launcher is not the one that was looked at."""
+    launcher, receipt, live = where.launcher, where.home / RECEIPT, where.app / VERSIONS / version
+    if not _complete(live):
+        raise ValueError(f"{live} is not complete.")
+    if _starts(launcher) != where.starts:
+        raise ValueError("Roodini's starter changed meanwhile.")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    backup = where.home / "backups" / f"before-{version}-{stamp}"
+    backup.mkdir(parents=True, exist_ok=False)
+    old, record = launcher.read_bytes(), _load(receipt)
+    (backup / where.name).write_bytes(old)
+    new = launcher_text(version, f"{VERSIONS}/{where.running}").encode("utf-8")
+    if record:
+        (backup / RECEIPT).write_bytes(receipt.read_bytes())
+    _replace(launcher, new)
+    if record:
+        files = {file.relative_to(live).as_posix(): _sha256(file.read_bytes()) for package in (*PACKAGES, "models")
+                 for file in sorted((live / package).rglob("*")) if file.is_file() and "__pycache__" not in file.parts}
+        record.update(
+            version=version, installed=str(live), sha256=files, files_verified=len(files), launcher=str(launcher),
+            launcher_sha256=_sha256(new), previous_version=where.starts,
+            previous_runtime=str(where.app / VERSIONS / where.starts), previous_launcher=str(launcher),
+            previous_launcher_sha256=_sha256(old), backup=str(backup), updated_utc=datetime.now(timezone.utc).isoformat(),
+            validation="installed by Roodini itself (updates.py)")
+        try:
+            _replace(receipt, json.dumps(record, indent=2).encode("utf-8"))
+        except BaseException:
+            _replace(launcher, old)
+            raise
+    return backup
+
+
+def switch_back(where: Layout, backup: Path) -> None:
+    """The version that ``switch_to`` let in does not start: what it replaced comes back."""
+    _replace(where.launcher, (backup / where.name).read_bytes())
+    if (backup / RECEIPT).is_file():
+        _replace(where.home / RECEIPT, (backup / RECEIPT).read_bytes())
+
+
+def _sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
 
 
 def last_going_back(where: Layout) -> Path | None:

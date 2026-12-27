@@ -320,6 +320,7 @@ def builder(name):
         canvas_results,
         canvas_select,
         canvas_tools,
+        canvas_update,
     )
 
     return {
@@ -332,7 +333,7 @@ def builder(name):
         "method": canvas_tools.method, "pixels": canvas_tools.pixels, "view": canvas_tools.view,
         "results": canvas_results.results, "progress": canvas_results.progress, "compare": canvas_results.compare,
         "held": canvas_results.held, "said": canvas_say.dock, "guide": guide_card.build,
-        "help": canvas_help.build, "news": canvas_help.news_card,
+        "help": canvas_help.build, "news": canvas_help.news_card, "update": canvas_update.build,
     }[name]
 
 
@@ -477,9 +478,10 @@ class Workspace:
                 return False
         self.sync()
         if self.active:
-            from . import canvas_help
+            from . import canvas_help, canvas_update
 
             canvas_help.on_open(self)  # round 4 #31: what is new, at the first start after an update
+            canvas_update.on_open(self)
         return self.active and not bar.gui_hidden and not bar.canvas_waiting
 
     def close(self):

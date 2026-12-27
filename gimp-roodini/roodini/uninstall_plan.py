@@ -4,8 +4,9 @@
 A model needs files that other programs know under the same names: text encoders, a VAE, the decoder of the preview. In a ComfyUI of
 the person's own they may lie there since long before Roodini, whose downloads leave a file alone that is there. So with its model goes
 only what Roodini has loaded itself. The worker notes that (``note``) in ``loaded-files.json``. Who brought a file that is not noted
-nobody can tell: it stays, in Roodini's own engine too, but for those of the setup's parts that have a name only Roodini gives. And the
-person may use what Roodini has loaded, with a model that is not on the list.
+nobody can tell: it stays, in Roodini's own engine too, but for those of the setup's parts that have a name only Roodini gives. Where no
+question names such a file it is read first, and goes only when it is the listed one (``is_the_listed``). And the person may use what
+Roodini has loaded, with a model that is not on the list.
 
 Nothing else goes that lies behind a link inside the models folder: people share their models that way, and other programs use them. A
 models folder that is a link itself is named in the question."""
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,7 @@ from .workflow import model_display_name
 NOTES = "loaded-files.json"  # in the profile: the files Roodini has loaded itself
 LOADED = (".safetensors", ".gguf", ".sft", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl")  # what ComfyUI takes for a model
 ENCODERS = ("cond_stage_model.", "conditioner.", "text_encoder")  # how the tensors of a checkpoint's own text encoders are called
+MORE_FOLDERS = "extra_model_paths.yaml"  # beside ComfyUI's main.py: the folders of other programs in which it finds models as well
 
 
 @dataclass(frozen=True)
@@ -39,25 +41,32 @@ class Plan:
     goes: dict[str, list | None] = field(default_factory=dict)
     ask: str = ""
     says: str = ""
+    away: bool = False  # something of it lies on a drive that is not connected right now
 
 
 def plan(entry: catalog.ModelEntry, entries: Iterable[catalog.ModelEntry], models_root: Path, base: Path, comfy_dir: str,
-         leaving: Iterable[str] = ()) -> Plan:
+         leaving: Iterable[str] = (), coming: Iterable[str] = ()) -> Plan:
     """What uninstalling ``entry`` does now. ``base``: the profile with the notes. ``leaving``: the models whose own removal waits for
-    its turn. No file stays for their sake."""
+    its turn. No file stays for their sake. ``coming``: those whose download does; they count as if they were here."""
     root, entries, leaving = Path(models_root), list(entries), {entry.id, *leaving}
-    others = [e for e in entries if e.id not in leaving]
+    if gone := next((at for f in entry.files if f.role in ITSELF and (at := _out_of_reach(root, place(root, f)))), None):
+        return _away(entry, gone)
+    others, coming = [e for e in entries if e.id not in leaving], set(coming)
+    here = lambda e: e.id in coming or _lies_here(root, e)  # noqa: E731
     own, noted = _own_engine(root, comfy_dir), _notes(base)
     known = [e for e in entries if e.id in leaving or not _of_gimps_search(e)]
-    stranger = lru_cache(None)(lambda: _stranger(root, known))  # it looks at every model here: only when something hangs on it
+    # It looks at every model here: only when something hangs on it.
+    stranger = lru_cache(None)(lambda: _finds_more(root, base) or _stranger(root, known))
     parts = {dest for dest in engine_removal.part_files(entries) if _name(root / dest) not in noted} if own else set()
     parts -= {f.dest for f in entry.files if _common(f)}
     goes, stays = [], []
     for f in entry.files:
         path = place(root, f)
-        if any(_same_place(root, f, g) and _lies_here(root, e) for e in others for g in e.files):
+        if any(_same_place(root, f, g) and here(e) for e in others for g in e.files):
             stays.append(f)
         elif not path.is_file():
+            if f.role != catalog.PREVIEW_ROLE and _name(path) in noted and (gone := _out_of_reach(root, path)):
+                return _away(entry, gone)  # else the rest would go, and later no list offers what Roodini has loaded there
             goes.append(f)
         elif same(path, noted.get(_name(path))):
             (stays if f.role not in ITSELF and _common(f) and stranger() else goes).append(f)
@@ -74,7 +83,21 @@ def plan(entry: catalog.ModelEntry, entries: Iterable[catalog.ModelEntry], model
     seen = {f.dest: look(place(root, f)) for f in goes}
     # A models folder that is a link leads to a collection, which other programs may use as well.
     where = "" if own else "your ComfyUI" if _within(root, Path(comfy_dir)) else os.path.realpath(root)
-    return Plan(seen, ask, _says(entry, others, goes, stays, root, where))
+    if not any(seen.values()) and not any(downloads.part_path(place(root, f)).is_file() for f in goes):
+        return Plan(says=f"There is nothing of {_title(entry)} that can go right now: another model needs what is left of it.")
+    # Those that lie on a drive that is away need this one again when it is back.
+    return Plan(seen, ask, _says(entry, others, goes, stays, root, where, here, coming | on_another_drive(others, root, base)))
+
+
+def _away(entry: catalog.ModelEntry, gone: Path) -> Plan:
+    return Plan(away=True, says=(f"Roodini cannot delete {_title(entry)} right now: {gone} cannot be reached. If it leads to another drive, "
+                                 "connect that drive, then uninstall the model again."))
+
+
+def on_another_drive(entries: Iterable[catalog.ModelEntry], models_root: Path, base: Path) -> set[str]:
+    """The models that Roodini has loaded to a drive that is not connected right now."""
+    root, noted = Path(models_root), _notes(base)
+    return {e.id for e in entries if any(downloads.leads_nowhere(p) and _name(p) in noted for p in (place(root, f) for f in e.files if f.role in ITSELF))}
 
 
 def brought(entry: catalog.ModelEntry, models_root: Path, base: Path, comfy_dir: str) -> bool:
@@ -92,7 +115,7 @@ def with_the_engine(entries: Iterable[catalog.ModelEntry], comfy_dir: str | Path
     the one Roodini has noted, or lists; and a helper with a commonly known name that is not noted. An engine that stands aside because it
     is being replaced (engine_folder.step_aside) goes as well: its files are noted under the place they came from."""
     entries, root, noted = list(entries), catalog.default_models_root(str(comfy_dir)), _notes(base)
-    engines = [Path(comfy_dir), *(Path(comfy_dir).parent / engine_removal.KEPT).glob("engine*")]
+    engines = _engines(comfy_dir)
     out = set.intersection(*(engine_removal.part_files(entries, engine) for engine in engines))
     for models in map(catalog.default_models_root, engines):
         for f in (f for e in entries if e.id in PART_OF for f in e.files):
@@ -122,9 +145,47 @@ def left_overs(entries: Iterable[catalog.ModelEntry], models_root: Path, base: P
     return out
 
 
+def not_the_listed(entries: Iterable[catalog.ModelEntry], comfy_dir: str | Path, base: Path, parts: Iterable[str],
+                   cancel: downloads.CancelFn | None = None, reading: downloads.CheckFn | None = None) -> set[str]:
+    """Of ``parts`` (:func:`with_the_engine`) those that are the person's after all: nobody has noted them, and what is in them is not
+    what the list names, or cannot be read. Somebody may have copied a file of the same name and size there, such as a model trained
+    further. Whoever deletes without a question about each file asks this first. It reads such files whole, up to 13 GB; only an engine
+    from before 0.54.2 has any. ``reading(bytes read, bytes in all)``."""
+    root, noted, parts = catalog.default_models_root(str(comfy_dir)), _notes(base), set(parts)
+    files = {f.dest: f for e in entries if e.id in PART_OF for f in e.files if f.dest in parts and _name(place(root, f)) not in noted}
+    found = [(f, path) for engine in _engines(comfy_dir) for f in files.values()
+             if (path := place(catalog.default_models_root(engine), f)).is_file()]
+    total, before, out = sum(setup_state.size_of(path) for _f, path in found), 0, set()
+    for f, path in found:
+        try:
+            listed = is_the_listed(path, f, cancel, lambda done, _all, before=before: reading and reading(before + done, total))
+        except OSError:
+            listed = False
+        if not listed:
+            out.add(f.dest)
+        before += setup_state.size_of(path)
+    return out
+
+
+def is_the_listed(path: Path, spec: catalog.FileSpec, cancel: downloads.CancelFn | None = None,
+                  reading: downloads.CheckFn | None = None) -> bool:
+    """What is in this file is what the list names. Reads all of it; raises OSError."""
+    return spec.sha256 is not None and downloads._sha256_of(path, cancel, reading) == spec.sha256
+
+
+def _engines(comfy_dir: str | Path) -> list[Path]:
+    """Roodini's engine, and what stands aside while it is replaced (engine_folder.step_aside)."""
+    return [Path(comfy_dir), *(Path(comfy_dir).parent / engine_removal.KEPT).glob("engine*")]
+
+
 def place(root: Path, spec: catalog.FileSpec) -> Path:
     """Where a file of a catalog entry lies. A folder in there may lead to another drive: a download goes through it."""
-    return Path(root).joinpath(*spec.dest.replace("\\", "/").split("/"))
+    return Path(root).joinpath(*catalog.slashes(spec.dest).split("/"))
+
+
+def _out_of_reach(root: Path, path: Path) -> Path | None:
+    """What on the way to ``path`` leads nowhere right now, None when nothing does: most likely a drive that is not connected."""
+    return downloads.leads_nowhere(path) or (None if root.is_dir() else root)
 
 
 def _common(spec: catalog.FileSpec) -> bool:
@@ -139,8 +200,17 @@ def _of_gimps_search(entry: catalog.ModelEntry) -> bool:
 
 
 def _lies_here(root: Path, entry: catalog.ModelEntry) -> bool:
-    """The model itself is here, or half of it: it needs its helpers, now or when the rest has come."""
-    return any(p.is_file() or downloads.part_path(p).is_file() for p in (place(root, f) for f in entry.files if f.role in ITSELF))
+    """The model itself is here, or half of it: it needs its helpers, now or when the rest has come. Behind a link that leads nowhere
+    right now it may be."""
+    return any(p.is_file() or downloads.part_path(p).is_file() or downloads.leads_nowhere(p)
+               for p in (place(root, f) for f in entry.files if f.role in ITSELF))
+
+
+def _finds_more(root: Path, base: Path) -> bool:
+    """This ComfyUI finds models in the folders of other programs as well. Nobody looks into those here, and one of them may need a
+    helper that lies in this one."""
+    options = read_json(Path(base) / "config.json").get("extra_server_args")
+    return os.path.lexists(root.parent / MORE_FOLDERS) or "--extra-model" in str(options)
 
 
 def _stranger(root: Path, entries: list) -> bool:
@@ -157,6 +227,8 @@ def _stranger(root: Path, entries: list) -> bool:
                 folders.clear()
                 continue
             seen.add(_name(here))
+            if any(not os.path.exists(path := os.path.join(here, name)) and _name(path) not in known for name in (*folders, *files)):
+                return True
             if any(f.lower().endswith(LOADED) and not f.startswith(".") and _name(path := os.path.join(here, f)) not in known
                    and not (whole and _has_encoders(path, *(look(Path(path)) or (0, 0)))) for f in files):
                 return True
@@ -255,7 +327,8 @@ def _shown(spec: catalog.FileSpec) -> str:
     return spec.filename if spec.url else spec.loader_name
 
 
-def _says(entry: catalog.ModelEntry, others: list, goes: list, stays: list, root: Path, where: str) -> str:
+def _says(entry: catalog.ModelEntry, others: list, goes: list, stays: list, root: Path, where: str, here: Callable[[catalog.ModelEntry], bool],
+          coming: set[str]) -> str:
     whole = [f for f in goes if place(root, f).is_file()]
     halves = [p for f in goes if (p := downloads.part_path(place(root, f))).is_file()]
     names = [_shown(f) for f in whole if f.role != catalog.PREVIEW_ROLE]  # 5 MB for the preview are not worth a name
@@ -270,13 +343,13 @@ def _says(entry: catalog.ModelEntry, others: list, goes: list, stays: list, root
     else:
         first += f" You can download {it} again later."
     lines = [first]
-    if lost := [model_display_name(e.name) for e in others if _only_with(entry, e, others, root)]:
+    if lost := [model_display_name(e.name) for e in others if _only_with(entry, e, others, root, coming)]:
         if len(lost) > 3:
             lost = [*lost[:2], f"{len(lost) - 2} other models"]
         lines.append(f"{_and(lost)} {'needs' if len(lost) == 1 else 'need'} this model, and will not work without it.")
     for helper in (e for e in others if e.id in entry.requires_models and not e.runnable
                    and catalog.removable(e, catalog.install_status(e, root, None))):
-        if not any(helper.id in e.requires_models and _lies_here(root, e) for e in others):
+        if not any(helper.id in e.requires_models and here(e) for e in others):
             lines.append(f"Its helper file, {model_display_name(helper.name)} ({catalog.human_size(helper.total_size)}), stays in the list. "
                          "No other model here needs it, so you can uninstall it next.")
     if left := [f for f in stays if f.role != catalog.PREVIEW_ROLE and place(root, f).is_file()]:
@@ -286,11 +359,12 @@ def _says(entry: catalog.ModelEntry, others: list, goes: list, stays: list, root
     return "\n\n".join(lines)
 
 
-def _only_with(entry: catalog.ModelEntry, other: catalog.ModelEntry, others: list, root: Path) -> bool:
-    """``other`` is here, and runs with ``entry`` beside it, but with no other model that is here."""
+def _only_with(entry: catalog.ModelEntry, other: catalog.ModelEntry, others: list, root: Path, coming: set[str]) -> bool:
+    """``other`` is here or on its way, and runs with ``entry`` beside it, but with no other model that is."""
     return any(entry.id in [e.id for e in catalog.stand_ins(other, dep, [*others, entry])]
-               and catalog.installed_stand_in(other, dep, others, root) is None for dep in other.requires_models
-               ) and catalog.install_status(other, root, None).installed
+               and catalog.installed_stand_in(other, dep, others, root) is None
+               and not any(e.id in coming for e in catalog.stand_ins(other, dep, others)) for dep in other.requires_models
+               ) and (other.id in coming or catalog.install_status(other, root, None).installed)
 
 
 def _and(names: list[str]) -> str:

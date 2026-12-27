@@ -11,6 +11,7 @@ from . import (
     canvas_reach,
     canvas_say,
     canvas_start,
+    canvas_update,
     generate_size,
     layer_scope,
     names,
@@ -1059,12 +1060,15 @@ def settings(card):
         there = entry == "generation" and card.bar.service.app_for(card.ws.mode).settings.remote_fibo
         return hint("settings." + entry).but(GENERATION_THERE if there else None)
 
+    update, is_new = canvas_update.row_words(card.bar)
     for text, target in (("Computer", "engine"), ("Cloud services", "cloud"), ("Manage models", "models"),
-                         ("Generation", "generation"), ("Toolbar placement", "layout"),
+                         ("Generation", "generation"), ("Toolbar placement", "layout"), (update, "update"),
                          (HELP_TITLE, "help")):
         row = cw.button(card.body, text + "   ›", lambda k=target: card.ws.panel(k), tone="flat",
                         side="top", fill="x", padx=9, pady=2)
         row.configure(width=25, anchor="w")
+        if target == "update" and is_new:
+            row.configure(fg=cw.MINT)
         ui.tip(row, lambda _event, entry="computer" if target == "engine" else target: about(entry))
     from . import canvas_results
 

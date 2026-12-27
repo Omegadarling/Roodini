@@ -13,7 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Downloads that need a Hugging Face login work again after an update from a version that kept the key in the settings file.
 - Roodini's own ComfyUI takes another port when 8188 is in use, and its first start says that it takes some minutes.
 - A model download no longer replaces a file of your own that has the same name: Roodini says so and leaves the file alone. Before it deletes a model file of your own, it says that it cannot get it back.
-- Deleting a model leaves text encoders and VAE files alone that were in your ComfyUI before, such as `clip_l`, `t5xxl` or `ae`. They used to go with it. The question names the files that go and those that stay.
+- Deleting a model leaves text encoders and VAE files alone that were in your ComfyUI before, such as `clip_l`, `t5xxl` or `ae`. They used to go with it. The question names the files that go and those that stay. If your ComfyUI also finds models in other folders (`extra_model_paths.yaml`), such files always stay.
+- When the drive with your models is not connected, deleting a model deletes nothing and says so. It could end as if all had gone well, or leave a large helper file behind.
+- After **I already have ComfyUI**, your own model files are in the list at once. Two files with the same name in different folders are both there. On Linux and macOS a name may have a backslash.
+- With a ComfyUI on Windows, a model in a subfolder of `checkpoints`, `unet` or `diffusion_models` works. ComfyUI refused it.
 
 - Reduce ComfyUI discovery round trips by sharing loader reads during a scan and checking independent model families concurrently. Refresh model availability before a render.
 - Speed up alpha compositing on partially transparent inputs when Pillow is available. Keep the existing fallback for installations without Pillow.

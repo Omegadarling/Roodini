@@ -142,6 +142,17 @@ class ScanTests(unittest.TestCase):
         again, _ = lm.scan(self.root, ENTRIES, self.base)
         self.assertEqual(sorted(e.id for e in again), sorted(e.id for e in found))
 
+    def test_two_files_of_the_same_name(self):
+        """The tools' lists go by the name, and each of them has to be there."""
+        for dest in ("checkpoints/mine.safetensors", "checkpoints/older/mine.safetensors", "checkpoints/another.safetensors"):
+            write_safetensors(self.root / dest, SDXL)
+        found, _skipped = lm.scan(self.root, ENTRIES, self.base)
+        self.assertEqual({e.files[0].dest: e.name for e in found}, {
+            "checkpoints/mine.safetensors": "checkpoints/mine.safetensors (SDXL, your file)",
+            "checkpoints/older/mine.safetensors": "checkpoints/older/mine.safetensors (SDXL, your file)",
+            "checkpoints/another.safetensors": "another (SDXL, your file)"})
+        self.assertEqual({e.id for e in found}, {lm.local_id(e.files[0].dest) for e in found}, "What was chosen stays chosen")
+
     def test_catalog_files_keep_their_own_entry(self):
         dream = cat.by_id(ENTRIES, "dreamshaper-8-inpainting").files[0]
         write_safetensors(self.root / dream.dest, SD15_INPAINT)

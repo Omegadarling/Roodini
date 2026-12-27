@@ -8,7 +8,7 @@ The cards are Canvas panels ("help" and "news", canvas_bar.builder). Going back 
 
 import sys
 
-from . import __version__, ui, versions
+from . import __version__, canvas_update, ui, versions
 from . import canvas_widgets as cw
 from .howto import hint
 from .scale import px
@@ -38,11 +38,15 @@ VERSION_LINE = "Roodini for PhotoCraft {version}"
 GO_BACK_PLAIN = "Go back to the previous version"
 GO_BACK = GO_BACK_PLAIN + " ({version})"
 NO_BACK = "No earlier version is kept on this computer."
+NO_BACK_YET = NO_BACK + " After the next update there is one."  # where Roodini can update itself
 CONFIRM = "Roodini starts {previous} the next time it starts. Your settings and models stay."
 # Going back across the rename: the version before it keeps its own settings, as they were before this update (live,
 # round 5: the 0.48 it starts reads OpenFill's folder, so what was changed in Roodini since is not there).
 CONFIRM_BEFORE_RENAME = ("Roodini starts {previous} the next time it starts, with the settings it had before this "
                          "update. Your settings and models here stay as they are.")
+# One installed version (updates.py): the one before the last update is kept, and takes its place again at once.
+CONFIRM_NOW = ("Roodini closes for a few seconds and is {previous} again. PhotoCraft and your pictures stay open. Your settings "
+               "and models stay.")
 CONFIRM_GO = "Go back"
 CANCEL = "Cancel"
 GONE_BACK = "Close PhotoCraft and open it again to use {previous}."
@@ -80,8 +84,13 @@ def build(card):
         cw.label(row, keys, color=cw.MINT).configure(width=max(len(k) for k, _ in SHORTCUTS) + 1, anchor="nw")
         cw.label(row, words, small=True).configure(wraplength=px(290), justify="left")
     cw.line(area)
-    version = _line(area, VERSION_LINE.format(version=__version__), color=cw.DIM, small=True, pady=(2, 4))
-    card.version_label = version
+    row = cw.frame(area, pady=(2, 4))
+    card.version_label = cw.label(row, VERSION_LINE.format(version=__version__), color=cw.DIM, small=True)
+    words, is_new = canvas_update.row_words(card.bar)
+    card.updates = cw.button(row, words + "   ›", lambda: card.ws.panel("update"), tone="flat", side="right")
+    if is_new:
+        card.updates.configure(fg=cw.MINT)
+    ui.tip(card.updates, hint("settings.update"))
     card.go_back = going_back(card, cw.frame(area))
 
 
@@ -95,6 +104,8 @@ def going_back(card, area):
     """The Go back row: a button, then the question, then what was done with Stay on <this version>. Returns a
     function that shows the current state (for tests)."""
     where = versions.layout()
+    updates = canvas_update.updates_of(card.bar)
+    one_before = updates.previous() if updates is not None and where is None else ""  # beside the one that is installed
     state = {"kept": versions.last_going_back(where) if where is not None and where.gone_back else None}
 
     def clear():
@@ -103,12 +114,13 @@ def going_back(card, area):
 
     def offer():
         clear()
-        previous = where.previous if where is not None else None
+        previous = where.previous if where is not None else one_before or None
         if previous is None:
+            why = NO_BACK_YET if updates is not None and updates.where is not None else NO_BACK
             b = cw.button(cw.frame(area), GO_BACK_PLAIN, lambda: None, tone="flat")
             ui.tip(b, hint("help.back"))
-            cw.enable(b, False, NO_BACK, card.ws.notice)
-            _line(area, NO_BACK, color=cw.DIM, small=True)
+            cw.enable(b, False, why, card.ws.notice)
+            _line(area, why, color=cw.DIM, small=True)
             return
         b = cw.button(cw.frame(area), GO_BACK.format(version=previous), ask, tone="flat")
         b.configure(anchor="w")
@@ -116,18 +128,28 @@ def going_back(card, area):
 
     def ask():
         clear()
-        _line(area, confirm_text(where), color=cw.WARN)
+        _line(area, CONFIRM_NOW.format(previous=one_before) if one_before else confirm_text(where), color=cw.WARN)
         row = cw.frame(area, pady=(4, 0))
         ui.tip(cw.button(row, CONFIRM_GO, go, tone="go"), hint("help.back"))
         cw.button(row, CANCEL, offer, tone="flat")
 
     def go():
         try:
+            if one_before:
+                why = canvas_update.not_now(card.ws)
+                if why:
+                    card.ws.notice(why)
+                    return
+                updates.go_back()
+                card.ws._good_news(canvas_update.CLOSING)
+                return
             state["kept"] = versions.go_back(where)
         except (OSError, ValueError) as exc:
             card.ws.notice(str(exc))
             offer()
             return
+        if updates is not None:
+            updates.left(where.running)
         done()
 
     def done():
@@ -145,6 +167,8 @@ def going_back(card, area):
             card.ws.notice(str(exc))
             return
         state["kept"] = None
+        if updates is not None:
+            updates.left("")
         where = versions.layout()
         card.ws._good_news(STAYED.format(running=where.running if where else __version__))
         offer()

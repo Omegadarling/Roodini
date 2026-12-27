@@ -284,6 +284,7 @@ NOTE = {  # one more line on the screen that shows: what a press has led to
     "offline": "Microsoft could not be reached. Please check the connection and try again.",
     "damaged": "A file for {names} was damaged. Roodini downloads it again.",
     "renamed": "Not deleted, only renamed: {files}. If that is not yours, you can delete it.",
+    "stayed": "“{name}” is still here. {reason}",
     "asleep": "This waits until the AI engine is running.",
     "nothing": "There is nothing to show yet.",
 }

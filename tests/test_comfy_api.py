@@ -140,6 +140,46 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "nope"})
 
 
+class OtherSeparators(unittest.TestCase):
+    def test_a_model_in_a_folder_of_its_own(self):
+        """ComfyUI on Windows lists it with a backslash, one on Linux with a slash, and each takes only what is in its list."""
+        def send(name, listed):
+            client, sent = ComfyClient("http://127.0.0.1:1"), []
+
+            def answer(_method, _path, body=None, timeout=None):
+                sent.append(body["prompt"]["4"]["inputs"]["ckpt_name"])
+                if sent[-1] == listed:
+                    return {"prompt_id": "p"}
+                said = {"type": "value_not_in_list", "extra_info": {"input_name": "ckpt_name", "received_value": sent[-1]}}
+                raise ComfyApiError(f"no {sent[-1]}", 400, {"4": {"errors": [said], "class_type": "CheckpointLoaderSimple"}})
+
+            graph = {"4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": name}}, "5": {"class_type": "VAEDecode", "inputs": {"samples": ["4", 0]}}}
+            with mock.patch.object(client, "_json", answer):
+                try:
+                    said = client.queue_prompt(graph)
+                except ComfyApiError as err:
+                    said = str(err)
+            self.assertEqual(graph["4"]["inputs"]["ckpt_name"], name, "the graph that was handed in stays as it is")
+            return said, sent
+
+        self.assertEqual(send("older/mine.safetensors", "older\\mine.safetensors"), ("p", ["older/mine.safetensors", "older\\mine.safetensors"]))
+        self.assertEqual(send("older\\mine.safetensors", "older/mine.safetensors")[0], "p")
+        self.assertEqual(send("older/mine.safetensors", "older/mine.safetensors"), ("p", ["older/mine.safetensors"]))
+        self.assertEqual(send("mine.safetensors", "another"), ("no mine.safetensors", ["mine.safetensors"]))
+        self.assertEqual(send("older/mine.safetensors", "another")[0], "no older/mine.safetensors", "the name it is asked for by")
+
+    def test_what_else_is_wrong_is_told_at_once(self):
+        client, sent = ComfyClient("http://127.0.0.1:1"), []
+
+        def answer(_method, _path, body=None, timeout=None):
+            sent.append(body)
+            raise ComfyApiError("bad", 400, {"4": {"errors": [{"type": "custom_validation_failed", "extra_info": {"input_name": "image"}}]}})
+
+        with mock.patch.object(client, "_json", answer), self.assertRaises(ComfyApiError):
+            client.queue_prompt({"4": {"class_type": "LoadImage", "inputs": {"image": "openfill/a.png"}}})
+        self.assertEqual(len(sent), 1)
+
+
 class ComfyClientTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

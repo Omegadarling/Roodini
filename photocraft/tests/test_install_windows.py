@@ -9,6 +9,7 @@ The shortcuts are real ones; everything lies in a temporary folder whose name Po
 import contextlib
 import ctypes
 import dataclasses
+import hashlib
 import importlib.util
 import io
 import json
@@ -412,7 +413,8 @@ class Uninstalls(Case):
         import roodini
 
         self.enter(patch.object(roodini, "engine_removal", module, create=True))
-        real, listed = catalog.load_merged, lambda e: dataclasses.replace(e, files=tuple(dataclasses.replace(f, size=SIZE) for f in e.files))
+        made_up = {"size": SIZE, "sha256": hashlib.sha256(bytes(SIZE)).hexdigest()}
+        real, listed = catalog.load_merged, lambda e: dataclasses.replace(e, files=tuple(dataclasses.replace(f, **made_up) for f in e.files))
         self.enter(patch.object(catalog, "load_merged", lambda *a, **k: [listed(e) for e in real(*a, **k)]))
         self.asked, self.answers = [], []
         self.enter(patch.object(ctypes, "windll", types.SimpleNamespace(user32=types.SimpleNamespace(MessageBoxW=self.message))))
@@ -490,14 +492,23 @@ class Uninstalls(Case):
     def test_the_engine_goes_and_the_persons_files_stay(self):
         self.full_install()
         noted = ("unet/RORem-unet.safetensors", "vae_approx/taesdxl_decoder.pth")
-        self.make_engine("checkpoints/my own.safetensors", "clip/clip_l.safetensors", *noted)
+        self.make_engine("checkpoints/my own.safetensors", "clip/clip_l.safetensors", "clip/RORem-clip-g.safetensors", *noted)
+        trained = self.engine / ENGINE_FOLDER / "ComfyUI/models/clip/RORem-clip-g.safetensors"
+        trained.write_bytes(bytes(SIZE - 1) + b"x")  # of the listed size, but not the listed one: somebody has worked on it
         for name in noted:  # Roodini has noted what it has loaded, and nothing of the clip_l beside it: that one was there before
             uninstall_plan.note(self.profile / "roodini", self.engine / ENGINE_FOLDER / "ComfyUI/models" / name)
-        self.answers = [6, 6]
-        self.assertEqual(install.uninstall_windows_dialog(), 0)
+        self.answers, real, begun = [6, 6], own_engine._parts, []
+
+        def reads(engine, app, certain=False):
+            begun.append(sys.modules["roodini.engine_removal"].begun(engine) > 0)
+            return real(engine, app, certain)
+
+        with patch.object(own_engine, "_parts", reads):
+            self.assertEqual(install.uninstall_windows_dialog(), 0)
+        self.assertTrue(begun[-1], "GIMP's Roodini starts the engine no more while its files are read")
         self.assertFalse((self.engine / ENGINE_FOLDER).exists())
         kept = sorted(path.name for path in self.engine.rglob("*") if path.is_file())
-        self.assertEqual(kept, ["clip_l.safetensors", "my own.safetensors"])
+        self.assertEqual(kept, ["RORem-clip-g.safetensors", "clip_l.safetensors", "my own.safetensors"])
         self.assertIn(f"What may be yours in the AI engine's folder is now in {self.engine / 'kept'}.", self.asked[-1][1])
         self.assertFalse((self.profile / "roodini" / WISH_FILE).exists())  # installed again, it asks again
         self.assertFalse(self.app.exists())
@@ -707,6 +718,8 @@ class Uninstalls(Case):
             time.sleep(0.1)
         self.assertEqual([path.name for path in self.home.iterdir()], ["app"])
         (self.home / "setup.gone-3").mkdir()
+        (self.home / install.UPDATE / "previous").mkdir(parents=True)
+        (self.home / install.UPDATED).write_text("{}")
         install.uninstall_windows()
         self.assertFalse(self.home.exists())
 
@@ -770,8 +783,42 @@ class Starts(Case):
             "After that it can be removed.")), done.stderr)
         self.assertTrue((self.app / install.BOOT).exists())
 
+    def test_whatever_of_the_core_is_damaged_it_removes_the_rest(self):
+        """A power cut leaves files that are cut off, empty or full of zeros. In 0.54.2 some of them stopped it, such as downloads.py."""
+        code = ("import runpy, sys, types, ctypes; real = ctypes.windll\n"
+                "def message(_window, text, title, flags):\n"
+                "    sys.stderr.write(title + ': ' + text + '\\n')\n"
+                "    return 6\n"
+                "ctypes.windll = types.SimpleNamespace(user32=types.SimpleNamespace(MessageBoxW=message), kernel32=real.kernel32)\n"
+                "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+        engine = self.local / "Roodini" / "ComfyUI"
+        cut, empty = lambda text: text[:700] + b"\ndef cut(", lambda _text: b""  # an empty file is Python: what it lacks is missed when it is used
+        for damage, damaged in ((cut, ["downloads.py"]), (cut, ["shared_files.py"]), (cut, None), (empty, ["engine_removal.py"]), (empty, ["server.py"])):
+            with self.subTest(damaged or "all of them"):
+                install.lay_down(sys.executable)
+                hers = engine / ENGINE_FOLDER / "ComfyUI/models/loras/mine.safetensors"
+                hers.parent.mkdir(parents=True, exist_ok=True)
+                hers.write_text("x")
+                photocraft = self.home / own_engine.places.PHOTOCRAFT / own_engine.places.PHOTOCRAFT_EXE  # the one Roodini has unpacked
+                photocraft.parent.mkdir()
+                photocraft.write_text("x")
+                for file in (self.app / "roodini").rglob("*.py"):
+                    if damaged is None or file.name in damaged:
+                        file.write_bytes(damage(file.read_bytes()))
+                done = subprocess.run([sys.executable, "-I", "-c", code, str(self.app / install.UNINSTALL_BOOT)], cwd=self.app, capture_output=True,
+                                      text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=0x08000000)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("The copy of PhotoCraft that Roodini unpacked goes with it.", done.stderr)
+                self.assertIn("The AI engine and its parts are still in", done.stderr)
+                self.assertEqual(((self.app / install.BOOT).exists(), photocraft.exists(), hers.exists()), (False, False, True))
+                end = time.monotonic() + 60  # in a virtual environment its folder goes a moment after it, and the next one would go with it
+                while self.home.exists() and time.monotonic() < end:
+                    time.sleep(0.1)
+                self.assertFalse(self.home.exists())
+
     def test_the_names_it_knows_without_the_core(self):
         self.assertEqual((own_engine.QUIT, own_engine.ENGINE_INSIDE), (QUIT, ENGINE_FOLDER))
+        self.assertEqual((pf.OWN_FOLDER, pf.EXE, pf.DATA_FOLDER), ("PhotoCraft", "photocraft.exe", "PhotoCraftData"))
 
 
 if __name__ == "__main__":

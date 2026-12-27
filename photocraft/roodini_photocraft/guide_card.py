@@ -390,5 +390,5 @@ class Keeper:
 
 
 def _works(wish: Any, part: str) -> bool:
-    """A model of this part is here and has proven itself."""
-    return any((wish.proven.get(m) or {}).get("ok") for m in PARTS[part] if m in wish.models)
+    """A model of this part has proven itself, and nobody has taken it off since."""
+    return any((wish.proven.get(m) or {}).get("ok") for m in PARTS[part] if m in wish.items())

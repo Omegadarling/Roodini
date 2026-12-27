@@ -241,6 +241,43 @@ class CanvasSettingsTests(unittest.TestCase):
             for child in self.card.body.winfo_children():
                 child.destroy()
 
+    def test_a_model_and_its_add_on_are_one_press(self):
+        """FLUX.1 Fill needs an add-on. In 0.54.2 its row said Install first, and Download only when that was over."""
+        usual = {"id": "m", "name": "Example", "runnable": True, "capabilities": ["fill"], "missing_nodes": ["ComfyUI-GGUF"]}
+        for row, offered in (({"installed": False}, "Download"), ({"installed": False, "partial": ["unet/a"]}, "Resume"),
+                             ({"installed": True, "missing_models": ["part"]}, "Download"), ({"installed": True}, "Install"),
+                             ({"installed": True, "missing_nodes": []}, None), ({"installed": False, "statusText": "Installing extra parts"}, None)):
+            with self.subTest(row):
+                self.facts["rows"] = [{**usual, **row}]
+                ce.models(self.card)
+                if not row["installed"]:
+                    self.find("Available").invoke()
+                buttons = [b for b in self.all(tk.Button) if b.cget("text").strip() in ("Download", "Resume", "Install", "Stop")]
+                self.assertEqual([b.cget("text").strip() for b in buttons], [offered] if offered else [])
+                for button in buttons:
+                    self.service.reset_mock()
+                    with patch.object(ce.threading, "Thread") as thread:
+                        button.invoke()
+                        thread.call_args.kwargs["target"]()
+                    asked = self.service.app.queue_node_install if offered == "Install" else self.service.download
+                    asked.assert_called_once_with("m")
+            for child in self.card.body.winfo_children():
+                child.destroy()
+
+    def test_refresh_looks_for_files_of_ones_own(self):
+        """Beside the toolbars, because it reads something of each. Another computer's list is that computer's business."""
+        ce.models(self.card)
+        for here in (True, False):
+            self.service.app_for.return_value = self.service.app if here else Mock()
+            self.service.reset_mock()
+            self.bar.refresher.wake.set.reset_mock()
+            with patch.object(ce.threading, "Thread") as thread:
+                self.find("Refresh").invoke()
+                self.bar.refresher.wake.set.assert_not_called()
+                thread.call_args.kwargs["target"]()
+            self.assertEqual(self.service.rescan_models.call_count, int(here))
+            self.bar.refresher.wake.set.assert_called_once()
+
     def test_what_stopped_a_download_stands_under_its_name(self):
         """All of it: it says what to do, and there is no other place to read it."""
         said = ("Not downloaded: clip_l.safetensors is already in C:\\Users\\somebody\\Documents\\ComfyUI\\models\\text_encoders "

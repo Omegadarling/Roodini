@@ -123,6 +123,12 @@ def missing_previews(entry: ModelEntry, models_root: Path) -> list[FileSpec]:
     return out
 
 
+def slashes(dest: str) -> str:
+    """``dest`` with ``/`` between its folders. Outside Windows a backslash is a letter of a name like any other: a file of the
+    person's own may have one."""
+    return dest.replace("\\", "/") if os.sep == "\\" else dest
+
+
 @dataclass(frozen=True)
 class FileSpec:
     """One downloadable file of a catalog entry."""
@@ -139,17 +145,17 @@ class FileSpec:
     @property
     def filename(self) -> str:
         """Base name of ``dest``."""
-        return self.dest.replace("\\", "/").rsplit("/", 1)[-1]
+        return slashes(self.dest).rsplit("/", 1)[-1]
 
     @property
     def loader_name(self) -> str:
         """The name ComfyUI's loaders use: ``dest`` below its model folder (``/`` separators)."""
-        return self.dest.replace("\\", "/").partition("/")[2] or self.filename
+        return slashes(self.dest).partition("/")[2] or self.filename
 
     @property
     def subfolder(self) -> str:
         """Folder part of ``dest`` (empty when it has none)."""
-        parts = self.dest.replace("\\", "/").rsplit("/", 1)
+        parts = slashes(self.dest).rsplit("/", 1)
         return parts[0] if len(parts) == 2 else ""
 
 
@@ -690,7 +696,7 @@ def install_status(
     seen = None
     if server_files is not None:
         names = set(server_files)
-        names = {n.replace("\\", "/") for n in names}
+        names = {slashes(n) for n in names}
         seen = all(f.loader_name in names for f in entry.files if f.role in ("checkpoint", "unet"))
     return InstallStatus(not missing, missing, partial, missing_nodes, missing_models, seen)
 
@@ -1126,19 +1132,24 @@ def told_of(models_root: Path, history: Iterable[dict[str, Any]]) -> list[dict[s
 def last_problem(row: dict[str, Any], history: Iterable[dict[str, Any]] = (), current: dict[str, Any] | None = None,
                  pending: Iterable[str] = ()) -> str:
     """What stopped this model's last task (``history``: the worker's), for a list with no other place to say it: for a day,
-    and only while the model still lacks what the task was for. A part that other models need, such as the Fooocus patch, is a
-    task of its own: the models that are here and wait for it say it."""
+    and only while the model still lacks what the task was for. Its files and its add-ons are two matters: one press on Download
+    asks for both, and what became of the one says nothing about the other. A part that other models need, such as the Fooocus
+    patch, is a task of its own: the models that are here and wait for it say it."""
     parts = [str(part) for part in row.get("missing_models") or ()]
     if {row["id"], *parts} & {(current or {}).get("model_id"), *pending}:
         return ""
-    lacks = {"download": not row.get("installed") or parts, "install_nodes": row.get("missing_nodes"),
+    lacks = {"download": not row.get("installed") or parts, "install_nodes": row.get("installed") and row.get("missing_nodes"),
              "remove": row.get("installed") or row.get("removable")}
-    for wanted in (row["id"], *(parts if row.get("installed") or row.get("partial") else ())):
-        last = next((task for task in history if task.get("model_id") == wanted), {})
+    history = list(history)
+    matters = [(row["id"], ("download", "remove")), (row["id"], ("install_nodes",))]
+    matters += [(part, ("download", "remove")) for part in parts if row.get("installed") or row.get("partial")]
+    for wanted, kinds in matters:
+        last = next((task for task in history if task.get("model_id") == wanted and task.get("type") in kinds), {})
         kind = last.get("type")
         if wanted != row["id"] and kind != "download":
             continue
-        if last.get("state") == "error" and lacks.get(kind) and time.time() - (last.get("finished") or 0) <= 86400:
+        away = kind == "remove" and last.get("code") == "drive"  # then it looks as if it had been deleted
+        if last.get("state") == "error" and (lacks.get(kind) or away) and time.time() - (last.get("finished") or 0) <= 86400:
             return f"{NOT_DONE[kind]}: {textwrap.shorten(str(last.get('message') or 'unknown error'), 400, placeholder='…')}"
     return ""
 

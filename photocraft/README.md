@@ -466,7 +466,8 @@ Click the sliders button beside the computer’s name.
 | **Settings › Manage models** | [Get models](#help-models) or uninstall them, and choose which ones each tool lists |
 | **Settings › Generation** | On Roodini’s own engine: how long a model works on a picture (**Steps**), how closely it follows your words, and how the edges blend in. On [a ComfyUI of your own](#help-computers): the edge of an edit and options for FIBO, only for an Edit with a model you picked yourself. |
 | **Settings › Toolbar placement** | Nine places for the toolbar, the compact toolbar with icons only, and the way back to the default |
-| **Settings › Help and shortcuts** | What each tool does, the shortcuts, this guide and the version |
+| **Settings › Updates** | [A newer Roodini](#help-updates), and whether Roodini looks for one by itself. When there is one, this entry says **Update to** and its number. |
+| **Settings › Help and shortcuts** | What each tool does, the shortcuts, this guide, the version and the way back to the one before |
 | **Settings › Rate results** | Stars and notes for your own records. They stay on this computer. After a few ratings, Roodini shows the methods you like first. |
 | **Settings › Hints** | The small cards that say what a control does: with pictures, words only, or off |
 | **Settings › Interface size** | Larger or smaller toolbars and text, from the next start |
@@ -475,7 +476,7 @@ Click the sliders button beside the computer’s name.
 
 ## Models
 
-A model is a file that has learned one kind of work. **Settings › Manage models** lists them with their size: yours under **Installed**, the rest under **Available**. It does not say what fits your graphics card, so compare the last column with your card’s memory.
+A model is a file that has learned one kind of work. **Settings › Manage models** lists them with their size: yours under **Installed**, the rest under **Available**. **Download** gets a model with everything it needs. The list does not say what fits your graphics card, so compare the last column with your card’s memory.
 
 | Model | Good for | Download | Graphics memory |
 | --- | --- | --- | --- |
@@ -494,6 +495,7 @@ A model is a file that has learned one kind of work. **Settings › Manage model
 Each model has its own license. MAT and everything that runs on FLUX.1 Fill are not for commercial use. [The full list with every license](https://github.com/Omegadarling/Roodini/blob/main/docs/models.md#models-and-their-licenses)
 
 - **Fewer names in the lists.** Leave a model on **Global** to offer it wherever it works, or choose **Per mode** and tick the tools that should list it. **Per mode for all** does that for every installed model. Expand uses Edit’s list. **Automatic** uses only the models a tool lists.
+- **Model files of your own.** Put them into the folders of ComfyUI’s `models`, for example `checkpoints`, and click **Refresh**. Those for SD 1.5 inpainting and SDXL then stand under **Installed**, with the name of the file. One for FLUX.1 Fill stands under **Available** until **Download** has got the files it needs.
 - **To uninstall a model,** click the trash can beside it. Roodini asks first, and names the files that go and those that stay. Helper files such as `clip_l.safetensors` or `ae.safetensors` can stay: if they were there before Roodini 0.54.2, if Roodini in GIMP brought them, or if another model may need them. If nothing needs such files any more, you can delete them yourself. They lie in ComfyUI’s folder `models`: `clip_l` and `t5…` in `clip`, `qwen_2.5_vl…` in `text_encoders`, `ae` and `qwen_image_vae` in `vae`. **Settings › Computer › AI engine settings** shows where ComfyUI is; on Windows, `models` is often in the folder `ComfyUI` in there.
 - **FLUX.1 Fill needs a Hugging Face login.** Without it, **Download** says so and loads nothing. Hugging Face is the website most models come from. Make a free account, accept the license of [FLUX.1-schnell](https://huggingface.co/black-forest-labs/FLUX.1-schnell) for the two smaller versions or of [FLUX.1-Fill-dev](https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev) for the largest, and create a *read* token, a kind of password. Paste it into **Hugging Face key** under **Available**, click **Save**, then **Download**.
 - **Newer and larger models**, such as FLUX 3, Qwen Image 2.1, FIBO 2.0, MiniMax H3 and Ideogram 4.6, run on [a ComfyUI of your own](#help-computers). Most of them want a graphics card with 24 GB of memory. Qwen Image 2.1 and FIBO 2.0 are not for commercial use, FLUX 3 and Ideogram only for smaller companies, and MiniMax H3 may not be used in the USA, the EU, the UK and South Korea. [Which files go where, and every license](https://github.com/Omegadarling/Roodini/blob/main/docs/photocraft-models.md)
@@ -558,7 +560,7 @@ Before a paid run the card says who gets it and what is sent, in amber. A reques
 
 **Where keys are kept.** In Windows’ protected storage, the macOS Keychain or the Linux Secret Service. **Forget** deletes a key.
 
-**To be sure that nothing is sent:** click **Your computers only**, then **Save settings**.
+**To be sure that nothing is sent** to one of these companies, click **Your computers only**, then **Save settings**. The daily question for a newer Roodini has its own switch, under [Settings › Updates](#help-updates).
 
 <a id="cloud-providers-and-models"></a>
 
@@ -636,9 +638,10 @@ It works only where a tool’s list has **Automatic**. With the models Roodini d
 | Another computer is **not answering** | Is it on, with ComfyUI running? Was ComfyUI [started with `--listen`](#help-computers)? A VPN can block the way. Then click **Check** in **Settings › Computer**. |
 | *The graphics card … ran out of memory* | Select a smaller area, or ask for fewer results. Close other programs that use the card. |
 | *Your result is ready. Close the dialog to add it.* | A PhotoCraft dialog is open. Close it. |
+| *The update to … did not work* | You still have the version you had, and it works as before. The card says why. Try again later, or [install the new version by hand](#help-install). |
 | Roodini refuses an Indexed, Bitmap or Multichannel picture | Change the mode under **Image › Mode**, as the message says. |
 
-**The log.** **Settings › Computer › View logs** opens the folder. Before you send a log to anyone, check it for file names and your own words. Never send `config.json` or `keys.json`.
+**The log.** **Settings › Computer › View logs** opens the folder. What an update did is in `update.log`, one folder further up. Before you send a log to anyone, check it for file names and your own words. Never send `config.json` or `keys.json`.
 
 Still stuck? [Open an issue](https://github.com/Omegadarling/Roodini/issues).
 
@@ -690,8 +693,10 @@ Still stuck? [Open an issue](https://github.com/Omegadarling/Roodini/issues).
 
 ## Update, go back, uninstall
 
-- **Update:** close PhotoCraft, then download and open the new version, as under [Set it up](#help-install). It asks once. Your settings, keys, computers and models stay.
-- **Go back:** this installer keeps no earlier version. Install the earlier [release](https://github.com/Omegadarling/Roodini/releases) again. Those before 0.54.0 need a Python 3.10 or newer with Pillow on your computer.
+- **Update:** once a day Roodini asks GitHub which version is the newest, and sends nothing else. When there is a newer one, a card opens once and says what is new in it. After that you find it in **Settings › Updates**. **Update now** installs it, but not while a job runs or results wait for you, or while the ComfyUI that Roodini has started works on something else. Roodini closes for a few seconds, while PhotoCraft and your pictures stay open. Your settings, keys, computers and models stay, and so do the words in the prompt boxes. **Bring back**, **Recent** and your reference pictures start empty. If the new version does not work on your computer, you keep the one you have, and Roodini says why.
+- **Without being asked:** tick **Install them when I close PhotoCraft, without asking**. Roodini then downloads a new version while you work and installs it after you have closed PhotoCraft. If a model is still downloading at that moment, the update waits until you close PhotoCraft the next time. If a new version has not come in that way for a week, the card opens once after all. To hear nothing of new versions, untick **Look for new versions once a day**.
+- **Update** from 0.54 or older: these cannot update themselves yet. Close PhotoCraft, then download and open the new version, as under [Set it up](#help-install). It asks once. On Linux and macOS, unzip the new download and run `sh install.sh` in it again.
+- **Go back:** **Settings › Help and shortcuts › Go back to the previous version** brings back the one you had before the last update. The newer one is then no longer offered or installed by itself, but **Update now** still gets it. After you installed a version by hand there is none to go back to. Then install the earlier [release](https://github.com/Omegadarling/Roodini/releases) again. Those before 0.54.0 need a Python 3.10 or newer with Pillow on your computer.
 - **Uninstall:** open **Uninstall Roodini for PhotoCraft** from the Start menu or your applications. PhotoCraft, your settings and your keys stay. On Windows it asks whether to delete the AI engine and its parts too, and says how much room that makes. Say no if you also use Roodini in GIMP.
 - **Only the AI:** **Settings › Set up Roodini › Repair or remove › Take the AI off** makes the same room and keeps Roodini. You can set it up again at any time.
 

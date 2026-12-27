@@ -206,6 +206,7 @@ class CanvasTests(unittest.TestCase):
         self.tether.rect.return_value = (0, 0, 1920, 1080)
         with patch.object(scale, "screen_aware", return_value=False):  # sizes as at 100% on any screen: a Bar would make the process see a 125% screen's pixels
             self.bar = Bar(service, watcher, "", folder)
+        self.bar.root.winfo_pointerxy = lambda: (-9999, -9999)  # not where this computer's mouse lies: a card that comes under it takes no press at first
         self.canvas = self.bar.canvas_bars
         self.assertTrue(self.canvas.active)
 

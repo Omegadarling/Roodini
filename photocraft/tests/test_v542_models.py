@@ -17,8 +17,10 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 from roodini_photocraft import web  # noqa: E402
 from roodini_photocraft.service import Service  # noqa: E402
 
-from roodini import catalog  # noqa: E402
+from roodini import catalog, legacy, local_models  # noqa: E402
+from roodini.app import App  # noqa: E402
 from roodini.backend import BackendError, ModelMissing  # noqa: E402
+from roodini.config import ENGINE_FOLDER  # noqa: E402
 
 
 class ThePage(unittest.TestCase):
@@ -71,6 +73,54 @@ class ThePage(unittest.TestCase):
             for said, times in (({"idle_timeout_minutes": 5}, 0), ({"comfy_dir": "C:/AI"}, 1)):
                 self.assertEqual(self.ask("/api/settings", said), (200, {}))
                 self.assertEqual(self.service.rescan_models.call_count, times)
+
+
+class AnotherFolder(unittest.TestCase):
+    def test_a_slow_look_does_not_overwrite_a_newer_one(self):
+        """Refresh reads a slow drive. Meanwhile she chooses another ComfyUI, whose models are found at once."""
+        for look in ("Refresh", "the setup"):
+            with self.subTest(look):
+                app = App.__new__(App)
+                app.settings, app.catalog, app.plugin_dir = Mock(comfy_dir="slow", remote_fibo=False), [], None
+                app.paths, app.log = Mock(base="base"), Mock()
+                service = Service.__new__(Service)
+                service.app = app
+                read = []
+
+                def scan(root, entries, _base, read=read, app=app):
+                    read.append(Path(root))
+                    app.settings.comfy_dir = "new"  # chosen while the first one is read
+                    return [f"a model in {Path(root).parent.name}"], []
+
+                with (patch.object(local_models, "scan", scan), patch.object(catalog, "load_merged", return_value=[]),
+                      patch.object(catalog, "merge_entries", lambda entries, found: [*entries, *found])):
+                    service.rescan_models() if look == "Refresh" else app.look_for_own_files()
+                self.assertEqual((app.catalog, len(read)), (["a model in new"], 2))
+
+
+class OnePress(unittest.TestCase):
+    def test_download_gets_the_add_ons_too(self):
+        app = Mock()
+        app.queue_download.return_value = ["1-patch", "2-model"]
+        service = Service.__new__(Service)
+        service.app, service.setup = app, None
+        app.queue_node_install.return_value = "3-add-ons"
+        for folder, own in (("D:/AI/ComfyUI", False), (str(next(iter(legacy.managed_engine_dirs())) / ENGINE_FOLDER), True)):
+            app.settings.comfy_dir = folder
+            self.assertEqual(service.download("m"), ["1-patch", "2-model", "3-add-ons"])
+            app.queue_node_install.assert_called_with("m", opencv=own)  # into hers comes nothing that they can do without
+        app.queue_node_install.return_value = None
+        self.assertEqual(service.download("m"), ["1-patch", "2-model"], "They are there")
+        app.queue_node_install.side_effect = ModelMissing("ComfyUI was not found")
+        self.assertEqual(service.download("m"), ["1-patch", "2-model"], "It is only just being put in place")
+        app.queue_node_install.reset_mock(side_effect=True)
+        app.queue_download.side_effect = ModelMissing("There is not enough room")
+        with self.assertRaisesRegex(ModelMissing, "not enough room"):
+            service.download("m")
+        service.setup = Mock()
+        service.setup.want.return_value = True
+        self.assertEqual(service.download("m"), ["m"], "The setup has its own way")
+        app.queue_node_install.assert_not_called()
 
 
 class TheSettingsWindow(unittest.TestCase):

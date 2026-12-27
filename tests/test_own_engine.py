@@ -561,6 +561,7 @@ class TheTasks(OwnEngineCase):
         else:
             self.assertTrue(given["start_new_session"])
         self.assertNotIn("PYTHONPATH", given["env"])
+        self.assertEqual(given["cwd"], os.path.expanduser("~"))  # not the program's folder: an update has to move it
 
 
 class RoomForTheRest(OwnEngineCase):

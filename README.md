@@ -47,7 +47,7 @@ Roodini runs beside the editor and hands the work to [ComfyUI](https://github.co
 
 ## Install
 
-**For PhotoCraft,** [download Roodini for Windows](https://github.com/Omegadarling/Roodini/releases/latest/download/Roodini-for-PhotoCraft-Windows.zip), open the file and the folder in it, and double-click **Install Roodini for PhotoCraft**. It asks one question, gets everything else and opens by itself with [your first removal](photocraft/README.md#help-first-removal). [More about it, and Linux and macOS](photocraft/README.md#help-install).
+**For PhotoCraft,** [download Roodini for Windows](https://github.com/Omegadarling/Roodini/releases/latest/download/Roodini-for-PhotoCraft-Windows.zip), open the file and the folder in it, and double-click **Install Roodini for PhotoCraft**. It asks one question, gets everything else and opens by itself with [your first removal](photocraft/README.md#help-first-removal). [More about it, and Linux and macOS](photocraft/README.md#help-install). After that, Roodini [updates itself](photocraft/README.md#help-updates) with one click.
 
 **For GIMP 3,** see [Roodini for GIMP 3](docs/install.md#roodini-for-gimp-3).
 

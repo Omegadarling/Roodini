@@ -36,13 +36,13 @@ SIGNER = "Learning Machines Inc"
 REPO = "https://github.com/storytold/photocraft"
 PAGE = "https://getartcraft.com/apps/photocraft"  # where its makers send newcomers
 USER_AGENT = "Roodini"
-EXE = "photocraft.exe"
+EXE = places.PHOTOCRAFT_EXE
 # photocraft.exe's component in PhotoCraft's Windows installer (packaging: photocraft.wxs): the same in every version.
 COMPONENT = "{A6DE41B7-A80F-4C59-A17E-BB68065BF67E}"
 UPGRADE = "{D9660F32-2D0A-4ABE-B73D-17BE25F1542C}"  # and what all its versions share
 CHOSEN_FILE = "photocraft-path.txt"  # in the profile: the copy picked by hand ("Choose where it is")
-OWN_FOLDER = "PhotoCraft"  # in Roodini's program folder: the copy without an installer that Roodini unpacked
-PORTABLE, DATA_FOLDER = "portable.txt", "PhotoCraftData"  # beside photocraft.exe: "keep the settings here", and these
+OWN_FOLDER = places.PHOTOCRAFT  # in Roodini's program folder: the copy without an installer that Roodini unpacked
+PORTABLE, DATA_FOLDER = "portable.txt", places.PHOTOCRAFT_DATA  # beside photocraft.exe: "keep the settings here", and these
 # What Windows Installer ends with.
 DONE = (0, 3010, 1641)  # the last two: some files are replaced when Windows starts the next time
 CANCELLED, BUSY = 1602, 1618  # BUSY: another installation runs

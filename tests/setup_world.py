@@ -28,7 +28,7 @@ for _folder in (str(ROOT), str(ROOT / "gimp-roodini")):
         sys.path.insert(0, _folder)
 from roodini import catalog, comfy_setup, downloads, setup_state, supervisor  # noqa: E402
 from roodini.catalog import FileSpec, ModelEntry  # noqa: E402
-from roodini.config import ENGINE_FOLDER  # noqa: E402
+from roodini.config import ENGINE_FOLDER, engine_state  # noqa: E402
 from roodini.setup_state import ENGINE, Host, Looks, Wish  # noqa: E402
 from roodini.shared_files import hold, read_json, write_json  # noqa: E402
 
@@ -71,6 +71,7 @@ class Line:
         self.script: list[str] = []
         self.down = self.portal = False
         self.sent, self.seen, self.met = 0, [], {}
+        self.crawls_from = float("inf")  # once so many bytes were sent, the rest comes slowly: also a busy computer catches it on the way
         line = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -187,7 +188,7 @@ class Line:
             h.wfile.write(piece)
             at += len(piece)
             self.sent += len(piece)
-            ahead += 0.05 if kind == "trickle" else len(piece) / self.rate
+            ahead += 0.05 if kind == "trickle" else len(piece) / (self.rate if self.sent < self.crawls_from else MB / 8)
             if ahead > 0.005:  # shorter sleeps take longer than they say
                 time.sleep(ahead)
                 ahead = 0.0
@@ -352,8 +353,20 @@ class Stage:
                     time.sleep(0.02)  # the file is there a moment before the worker has said so
                 return items
             time.sleep(0.04)
-        log = (self.base / "roodini.log").read_text(encoding="utf-8")
-        self.case.fail(f"never got there: { {k: (i.state, i.why, i.detail) for k, i in items.items()} }\n{log[-3000:]}")
+        self.case.fail(f"never got there: { {k: (i.state, i.why, i.detail) for k, i in items.items()} }\n{self.log()}")
+
+    def log(self) -> str:
+        """The last words of the worker."""
+        return (self.base / "roodini.log").read_text(encoding="utf-8")[-3000:]
+
+    def engine_ready(self, limit: float = 150.0) -> None:
+        """Until GIMP's engine, which no wish names, is in its place. A busy computer can stand still for more than a minute, and every
+        test that runs just then takes so much longer."""
+        end = time.monotonic() + limit
+        while (step := engine_state(self.place).get("step")) != "done":
+            if time.monotonic() > end:
+                self.case.fail(f"the engine is still at {step!r}: {self.current()}\n{self.log()}")
+            time.sleep(0.05)
 
     def busy(self) -> bool:
         return bool(self.current() or list((self.base / "tasks").glob("*" + setup_state.RUNNING)))

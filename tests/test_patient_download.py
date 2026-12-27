@@ -3,6 +3,8 @@
 waits for, and ends only for what a person has to do. A server on 127.0.0.1, small files, no internet."""
 
 import hashlib
+import http.client
+import io
 import os
 import socket
 import ssl
@@ -17,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from roodini import downloads
@@ -497,8 +500,8 @@ class TheWay(unittest.TestCase):
         way = downloads._Way.to("https://huggingface.co/a/b")
         with mock.patch.object(downloads, "ask_windows", return_value=("http://proxy.test:8080/", True)) as ask:
             self.assertFalse(way.news())
-            way.ask(cert=False)
-            way.ask(cert=False)
+            way.ask(cert=None)
+            way.ask(cert=None)
             end = time.monotonic() + 5
             while not way.news() and time.monotonic() < end:
                 time.sleep(0.01)
@@ -546,7 +549,7 @@ class TheWay(unittest.TestCase):
     def test_a_plain_address_is_no_question_for_windows(self):
         way = downloads._Way.to("http://127.0.0.1:1/model")
         with mock.patch.object(downloads, "ask_windows") as ask:
-            way.ask(cert=False)
+            way.ask(cert=None)
         ask.assert_not_called()
 
     def test_what_windows_answers(self):
@@ -597,6 +600,53 @@ class TheWay(unittest.TestCase):
         self.assertEqual(ended.exception.code, "notfound")
         ask.assert_called_once()  # by the refused certificate: Windows may only have to fetch the root it is made from
         self.assertEqual(set(told), {"network"})
+
+    def test_a_root_is_missing_for_the_host_it_was_forwarded_to(self):
+        """The files of GitHub and Hugging Face lie on another host than their pages, and that one hangs on another root. A new
+        Windows has neither, and fetches each when it is asked about the very host that needs it."""
+        pages = {"pages.test": b"HTTP/1.1 302 Found\r\nLocation: https://files.test/x\r\nContent-Length: 0\r\n\r\n",
+                 "files.test": b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % SIZE + DATA}
+        has, asked = set(), []
+
+        class Connection:
+            sock, debuglevel = None, 0
+
+            def __init__(self, host, **_more):
+                self.host = host
+
+            def set_debuglevel(self, _level):
+                pass
+
+            def request(self, *_a, **_k):
+                if self.host not in has:
+                    raise ssl.SSLCertVerificationError(1, "unable to get local issuer certificate")
+
+            def getresponse(self):
+                answer = http.client.HTTPResponse(SimpleNamespace(makefile=lambda *_a: io.BytesIO(pages[self.host])))
+                answer.begin()
+                return answer
+
+            def close(self):
+                pass
+
+        def windows(root):
+            asked.append(root)
+            has.add(urlparse(root).netloc)
+            return "", True
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(downloads.http.client, "HTTPSConnection", Connection), \
+                mock.patch("urllib.request.getproxies", return_value={}), mock.patch.object(downloads, "_internet", return_value="yes"), \
+                mock.patch.object(downloads, "ask_windows", windows):
+            stop = time.monotonic() + 30
+            patient("https://pages.test/x", Path(folder) / "x", SIZE, SHA, pauses=(0.05,), cancel=lambda: time.monotonic() > stop)
+            self.assertEqual((Path(folder) / "x").read_bytes(), DATA)
+        self.assertEqual(asked, ["https://pages.test/", "https://files.test/"])
+        way, refused = downloads._Way.to("https://pages.test/"), ssl.SSLCertVerificationError(1, "again")
+        refused.host = "files.test"
+        with mock.patch.object(downloads, "ask_windows") as ask:
+            way.ask(cert=refused)  # each of them at most every ten minutes
+            way.ask(cert=None)
+        ask.assert_not_called()
 
 
 def hold_without_delete(path):

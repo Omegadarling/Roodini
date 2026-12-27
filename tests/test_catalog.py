@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
 import json
+import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -174,6 +176,10 @@ class StatusTests(unittest.TestCase):
             self.assertTrue(st.seen_by_server)
             st = cat.install_status(sd15, Path(tmp), None, server_files=[])
             self.assertFalse(st.seen_by_server)
+            main = sd15.files[0]
+            older = replace(sd15, files=(replace(main, dest=f"checkpoints/older/{main.filename}"), *sd15.files[1:]))
+            listed = os.path.join("older", main.filename)  # as ComfyUI on this system calls it
+            self.assertTrue(cat.install_status(older, Path(tmp), None, server_files=[listed]).seen_by_server)
 
 
 class ModelSpecTests(unittest.TestCase):

@@ -984,9 +984,12 @@ class TaskWorker:
         return {downloads.safe_relative_path(f.dest) if f.url else f.dest: f for f in entry.files}
 
     def _checked_models_root(self, task: dict[str, Any]) -> Path:
-        root = Path(task["models_root"])
-        expected = catalog.default_models_root(self._comfy_dir())
+        root, comfy_dir = Path(task["models_root"]), self._comfy_dir()
+        expected = catalog.default_models_root(comfy_dir)
         if not same_path(root, expected):
+            if comfy_dir and not Path(comfy_dir).exists() and root.is_relative_to(comfy_dir):  # its drive is away, and so nobody knows its layout
+                raise downloads.DownloadError("drive", f"Nothing was changed: {comfy_dir} cannot be reached. If it is on another drive, "
+                                              "connect that drive, then try again.")
             raise self._another_folder(root, expected)
         return root
 
@@ -1006,7 +1009,7 @@ class TaskWorker:
         known = self._catalog_files(task)
         out = []
         for f in task["files"]:
-            spec = known.get(str(f["dest"]).replace("\\", "/"))
+            spec = known.get(catalog.slashes(str(f["dest"])))
             if spec is None or spec.url != f.get("url"):
                 raise ValueError(f"{f.get('dest')!r} from {f.get('url')!r} is not a catalog download")
             out.append((spec, uninstall_plan.place(root, spec)))
@@ -1088,7 +1091,7 @@ class TaskWorker:
         for spec, dest in files:  # what is in the way is said at once, not after gigabytes
             if not spec.url or not spec.size or spec.role == catalog.PREVIEW_ROLE:
                 continue
-            if away := next((p for p in (dest, *dest.parents) if os.path.lexists(p) and not p.exists()), None):
+            if away := downloads.leads_nowhere(dest):
                 raise downloads.in_the_way(away)  # a link of the person's, for the file or its folder, to a drive that is not there
             if dest.is_file() and setup_state.size_of(dest) != spec.size:
                 raise downloads.in_the_way(dest)
@@ -1448,18 +1451,30 @@ class TaskWorker:
 
     def _remove(self, task: dict[str, Any]) -> None:
         """Delete the files the task names, as far as they still go with their model: another one that needs them may have come
-        since, and a task of an older version names more (uninstall_plan). All of them or none: nothing would show what is left of
-        half a model."""
+        since, or wait for its download, and a task of an older version names more (uninstall_plan). All of them or none: nothing
+        would show what is left of half a model. ``unasked`` in the task: no question has named the files. A task of an older
+        version does not tell."""
         root, entries = self._checked_models_root(task), self._catalog()
-        entry = catalog.by_id(entries, str(task.get("model_id") or ""))
-        plan = uninstall_plan.plan(entry, entries, root, self.base, self._comfy_dir())
+        try:
+            entry = catalog.by_id(entries, str(task.get("model_id") or ""))
+        except catalog.CatalogError as err:  # a file of the person's own is on the list for as long as it is found
+            raise downloads.DownloadError("kept", (
+                f"Nothing was deleted: the file of this model is not in {root} right now. If that folder, or one in it, leads to another "
+                "drive, connect that drive, then uninstall the model again.")) from err
+        coming = [t.get("model_id") for _path, t in self._queued() if t.get("type") == "download"]
+        plan = uninstall_plan.plan(entry, entries, root, self.base, self._comfy_dir(), coming=coming)
         if not plan.goes:
-            raise downloads.DownloadError("kept", plan.says)
-        named, seen = {str(rel).replace("\\", "/") for rel in task["files"]}, task.get("seen") or {}
+            raise downloads.DownloadError("drive" if plan.away else "kept", plan.says)
+        named, seen = {catalog.slashes(str(rel)) for rel in task["files"]}, task.get("seen") or {}
         paths = {f: uninstall_plan.place(root, f) for f in entry.files}
         removed = [p for f, path in paths.items() if f.dest in plan.goes and f.dest in named
                    for p in (path, downloads.part_path(path)) if p.is_file()]
         self._set_current(task_id=task.get("id"), type="remove", model_id=entry.id, state="removing", started=time.time())
+        for path in (p for f, p in paths.items() if task.get("unasked", True) and p in removed and not uninstall_plan.loaded(self.base, p)
+                     and not uninstall_plan.is_the_listed(p, f, self.cancel_requested)):
+            raise downloads.DownloadError("kept", (
+                f"Nothing was deleted: {path} has the name and the size of a file that Roodini loads, but not its contents, so it may be "
+                "yours. If you do not need it, delete it there yourself."))
         self._wait_until_free(removed)
         removed = [p for p in removed if p.is_file()]  # somebody may have deleted one by hand meanwhile
         for f, path in paths.items():  # the question may have been open for long, and the task may have waited for days
@@ -1624,9 +1639,12 @@ def ask_backend_restart(state_path: Path, log: Logger, wait: float = 10.0) -> No
 
 
 def popen_detached(cmd: list[str], *, stderr: Any, env: dict[str, str], log: Callable[[str], None] | None = None) -> None:
-    """Start ``cmd`` so that it outlives this process, without a window."""
+    """Start ``cmd`` so that it outlives this process, without a window. It works in the home folder, not in the one this program
+    was started in: Windows moves no folder that somebody works in, and an update has to replace the program's."""
+    home = os.path.expanduser("~")
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": stderr, "close_fds": True, "env": env,
+        "cwd": home if os.path.isdir(home) else None,
     }
     if not IS_WINDOWS:
         subprocess.Popen(cmd, start_new_session=True, **kwargs)

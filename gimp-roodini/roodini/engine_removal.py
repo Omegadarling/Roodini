@@ -90,6 +90,18 @@ def part_files(entries: Iterable, comfy_dir: str | Path | None = None) -> set[st
     return out
 
 
+def begin(install_dir: str | Path) -> None:
+    """For whoever has something to do before :func:`take_off`, such as reading its files for minutes: from here on it is no engine any
+    more. No job starts it, and when this one is cut off, the next start goes on (:func:`begun`). Nothing happens while another Roodini
+    works there."""
+    lock = hold(Path(install_dir) / LOCK, 0.5) if Path(install_dir).is_dir() else None
+    if lock is not None:
+        try:
+            quietly(lambda: comfy_setup.set_engine(install_dir, folder=ENGINE_FOLDER, step="loading", off=time.time()))
+        finally:
+            lock.close()
+
+
 def begun(install_dir: str | Path) -> float:
     """When somebody last worked at taking this engine off, 0 when nobody did or it is over. A computer can be switched off in between.
     Whoever puts an engine there afterwards writes the file anew: then it is over, too."""

@@ -9,7 +9,6 @@ import unittest.mock
 from pathlib import Path
 
 from roodini import comfy_setup, downloads, engine_folder, engine_removal, setup_state
-from roodini.config import engine_state
 from roodini.setup_state import Wish
 from roodini.shared_files import read_json, write_json
 from tests import setup_world as sw
@@ -94,10 +93,7 @@ class AnOldTask(Case):
         s.host.leave()
         self.old_task(s)
         s.start()
-        end = time.monotonic() + 40
-        while engine_state(s.place).get("step") != "done" and time.monotonic() < end:
-            time.sleep(0.05)
-        self.assertEqual(engine_state(s.place).get("step"), "done")
+        s.engine_ready()
 
     def test_after_closing_the_question_it_goes_on(self):
         """The cross on the question is no answer: what was asked for in 0.53 is still wanted."""
@@ -105,10 +101,7 @@ class AnOldTask(Case):
         Wish(made=0.0, hidden=True).save(s.base)
         self.old_task(s)
         s.start()
-        end = time.monotonic() + 40
-        while engine_state(s.place).get("step") != "done" and time.monotonic() < end:
-            time.sleep(0.05)
-        self.assertEqual(engine_state(s.place).get("step"), "done")
+        s.engine_ready()
 
 
 def gimps_words():

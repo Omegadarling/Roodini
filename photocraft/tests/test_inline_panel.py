@@ -269,6 +269,19 @@ class InlinePanelTests(unittest.TestCase):
         bar._fill_models()
         self.assertEqual(bar.remove_line.cget("text"), SELECTION_HINT)
 
+    def test_a_file_of_the_artists_own_stays_the_choice_for_remove(self):
+        """Up to 0.54.2 the panel remembered it by the first part of its name."""
+        bar, mine = self.bar, "my dog (1) [v2] (SDXL, your file)"
+        self.service.app.settings.remote_fibo = False  # her own files are in the list of this computer
+        self.refresher.get()["models"]["fill"].append(("local-1", mine))
+        bar.tab.set("remove")
+        bar.remove_scene = ""  # the method is chosen by hand
+        for remembered in ("my dog", mine):
+            bar.prefs["removal"] = remembered
+            bar.model_choice.set("")  # as after a start
+            bar._fill_models()
+            self.assertEqual((bar.model_choice.get(), bar._model_ids[mine]), (mine, "local-1"), remembered)
+
     def test_grow_number_and_slider_fit_at_the_native_panel_width(self):
         view = self.bar.select_view_panel
         row = view.grow.master

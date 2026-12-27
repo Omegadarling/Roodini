@@ -214,6 +214,7 @@ class Setup:
         self._page, self._back = "", []
         self._question: _Question | None = None
         self._note, self._log = "", ()
+        self._stayed: dict[str, str] = {}  # why a part could not be deleted: said until the card is closed or something else is pressed
         self._shown = ""  # the screen a press came from
         # a press that did not work
         self._again: list[tuple[Callable[..., None], Callable[[], Any] | None]] = []
@@ -454,14 +455,29 @@ class Setup:
         self._pressed("get", model_id, "")
         return True
 
-    def leave_out(self, model_id: str) -> None:
-        """Manage models: Stop or Remove was pressed. The setup must not bring it back."""
-        self._change(lambda wish: wish.left_out.append(model_id) if model_id in wish.models and model_id not in wish.left_out else None)
+    def leave_out(self, model_id: str, removal: float = 0.0) -> None:
+        """Manage models: Stop or Remove was pressed. The setup must not bring it back. ``removal``: when its removal was asked for."""
+        self._change(lambda wish: self._goes(wish, model_id, removal))
+
+    def _goes(self, wish: Wish, model: str, removal: float) -> None:
+        """It is taken out. Should its files stay after all (``_did_not_go``), it comes back only when it was wanted until now: whoever
+        goes on without it may still delete it for the room."""
+        wanted = model in wish.items() or model in wish.leaving
+        wish.leaving.pop(model, None)
+        self._stayed.pop(model, None)
+        if removal and wanted:
+            wish.leaving[model] = removal
+        if model in wish.models and model not in wish.left_out:
+            wish.left_out.append(model)
 
     def keep(self, model_id: str) -> None:
         """Manage models: a removal was stopped before it began. A part that is whole belongs to the setup again. Half a download
         does not go on by itself: somebody has stopped it."""
-        self._change(lambda wish: wish.left_out.remove(model_id) if model_id in wish.left_out and model_id in wish.got else None)
+        def back(wish: Wish) -> None:
+            if wish.leaving.pop(model_id, 0) and model_id in wish.left_out and model_id in wish.got:
+                wish.left_out.remove(model_id)
+
+        self._change(back)
 
     def settle(self, timeout: float = 5.0) -> bool:
         """Wait until everything that was pressed is done and looked at. For tests, and for a window that is about to close."""
@@ -685,7 +701,7 @@ class Setup:
             bar, self._seen = "" if self._checking else setup_view.bar_line(told, look), look
             if ours:
                 self._follow(wish, look, items)
-                look.page, look.note, look.log = self._page, self._note, self._log  # what has happened may have turned the page
+                look.page, look.note, look.log = self._page, self._notes(), self._log  # what has happened may have turned the page
             if self._question is None and self.opened and any(i.part == ENGINE and i.state == "removed" for i in look.items):
                 self._question = self._new_question()  # somebody deleted the engine: only the question can bring it back
         if made and self._question is None:
@@ -710,8 +726,11 @@ class Setup:
     def _scene_look(self, ours: bool) -> setup_view.Look:
         s = self.scene
         return setup_view.Look(window=self.window, connected=s.connected, dialog=s.dialog, busy=s.busy, step=s.step, own_photo=s.own_photo, sample=s.sample, page=self._page,
-                               opened=self.opened or self.window, elsewhere=not ours, note=self._note, log=self._log, progress=self._progress, blanks=dict(s.blanks), drop=_not_here(),
+                               opened=self.opened or self.window, elsewhere=not ours, note=self._notes(), log=self._log, progress=self._progress, blanks=dict(s.blanks), drop=_not_here(),
                                asleep=s.asleep)
+
+    def _notes(self) -> str:
+        return " ".join([*self._stayed.values(), *([self._note] if self._note else [])])
 
     def _chose_another(self, wish: Wish) -> bool:
         """The person has named a ComfyUI of their own in Settings since, and it works: the tools use that one from then on. Not while a
@@ -854,6 +873,7 @@ class Setup:
 
     def _follow(self, wish: Wish, look: setup_view.Look, items: list[Item]) -> None:
         """What has happened since the last look, and what follows from it."""
+        self._did_not_go(wish)
         done = {i.key for i in items if i.state == "done"}
         if ENGINE in done and wish.engine_dir:
             if wish.previous and not self.scene.busy:
@@ -870,6 +890,26 @@ class Setup:
             self._do(lambda: self._press(ENGINE, herself=False))
         if self._checking is not None:
             self._check_goes_on(wish, engine, done)
+
+    def _did_not_go(self, wish: Wish) -> None:
+        """A part was taken off, here or in Manage models, and the worker could not delete it: another program holds its file, for
+        instance. It is still here, so it belongs to the setup again, and the card says why."""
+        if not wish.leaving:
+            return
+        comfy_dir = self._comfy_dir(wish)
+        history = catalog.told_of(catalog.default_models_root(comfy_dir), setup_state.worker_said(self.base)["history"])
+        for model, pressed in list(wish.leaving.items()):
+            said = next((task for task in history if task.get("type") == "remove" and task.get("model_id") == model), {})
+            if _number(said.get("finished")) <= pressed:
+                continue  # it still waits for its turn, and what is said there is about an earlier one
+            if said.get("state") in ("error", "cancelled"):
+                if not setup_state.there(wish, model, self._entries(), comfy_dir):
+                    continue  # its drive is not connected, or somebody has deleted it by hand
+                wish.left_out = [m for m in wish.left_out if m != model]
+                if said["state"] == "error" and model in PART_OF:  # else somebody has stopped it, and knows
+                    self._stayed[model] = w.NOTE["stayed"].format(name=w.ABILITY[PART_OF[model]], reason=said.get("message") or "").strip()
+            wish.leaving.pop(model, None)
+            self._note_down()
 
     def _use_the_new_engine(self, wish: Wish) -> None:
         """The engine that replaces another one has started: from now on the tools work on it."""
@@ -1387,7 +1427,7 @@ class Setup:
         root = catalog.default_models_root(self._comfy_dir(self.wish))
         for f in (f for f in entry.files if f.role != catalog.PREVIEW_ROLE):
             path = root / f.dest
-            if away := next((p for p in (path, *path.parents) if os.path.lexists(p) and not p.exists()), None):
+            if away := downloads.leads_nowhere(path):
                 return away
             if path.is_file() and not catalog.file_installed(root, f):
                 return path
@@ -1419,6 +1459,7 @@ class Setup:
         self._shown = shown
         if action != "details":
             self._log = ()
+            self._stayed.clear()
         self._note = ""
         if action == "folder":
             self._do_folder(part, ready)
@@ -1566,13 +1607,14 @@ class Setup:
             self.app._save_settings()
         same = own and _same_path(old.engine_dir, p.engine_dir)
         wish = Wish(way=q.way, engine_dir=p.engine_dir if own else "", build=p.build if own else "", models=list(p.models), not_planned=dict(p.not_planned),
-                    lesson=dict(old.lesson), once=list(old.once), proven=dict(old.proven) if same else {})
+                    lesson=dict(old.lesson), once=list(old.once),
+                    proven={k: said for k, said in old.proven.items() if k == ENGINE or setup_state.there(old, k, self._entries(), self._comfy_dir(old))} if same else {})
         if own:
             self._name_the_engine(wish)
             if self._engine(wish).get("cpu") and wish.build != "cpu":
                 self._want_a_test(wish)  # it works without the card so far
         elif not _same_path(self.app.settings.comfy_dir, self._found.path):
-            self.app.use_comfy_dir(self._found.path)
+            self._work_with(self._found.path)
             self.app.server.request_stop()  # the one that runs now is another one
         self._take_off_no_more(*wish.models)
         wish.made = time.time()  # not before: what is asked for later than this was asked for by itself (_after_its_test)
@@ -1589,6 +1631,12 @@ class Setup:
             self._save()
         if not self.scene.hold:
             self._items(self.host.ours)  # the first of the two looks that find everything missing
+
+    def _work_with(self, folder: str) -> None:
+        """The tools use this ComfyUI from now on. The person's own models in it are looked for beside everything else, because that
+        reads something of each."""
+        self.app.use_comfy_dir(folder)
+        self._aside(f"the models in {folder}", self.app.look_for_own_files, lambda _nothing: None)
 
     def _name_the_engine(self, wish: Wish) -> None:
         """The tools go on with the engine they have until its successor has started. Without one the new folder is named at once, so that
@@ -1668,12 +1716,16 @@ class Setup:
                     lesson=dict.fromkeys(LESSONS, "skipped"), once=[*old.once, *(p for p in there if p not in old.once)], hidden=True)
 
     def _take_off_no_more(self, *models: str) -> None:
-        """She has taken a part off and wants it again at once: a file that still lies there need not go. The same when all of it goes."""
+        """She has taken a part off and wants it again at once: a file that still lies there need not go, also when the worker is at it
+        already. It may read 6 GB before, or wait for a program that holds the file. The same when all of it goes."""
         for path in (self.base / "tasks").glob("*.json"):
             if not path.name.endswith(".running.json"):
                 task = read_json(path, tries=2)
                 if task.get("type") == "remove" and task.get("model_id") in models:
                     engine_removal.quietly(path.unlink)
+        now = setup_state.worker_said(self.base)["current"]
+        if now.get("type") == "remove" and now.get("model_id") in models:
+            engine_removal.quietly(lambda: (self.base / "tasks" / "cancel").write_text(str(time.time()), encoding="utf-8"))
 
     def _press(self, *keys: str, fresh: bool = False, herself: bool = True) -> None:
         """Whatever is wanted (again): by a button, or because what it waited for has come (``herself`` False: no card opens for it)."""
@@ -1755,8 +1807,8 @@ class Setup:
         wish, model = self._stored(), self._key(part)
         if model == ENGINE:
             self._turn_to("ways")
-        elif model not in wish.left_out:
-            wish.left_out.append(model)
+        else:
+            self._goes(wish, model, 0.0)
             self._save()
 
     def _do_remove(self, part: str) -> None:
@@ -1764,9 +1816,9 @@ class Setup:
         wish, model = self._stored(), self._key(part)
         if model == ENGINE or not self._ours(model):
             return
-        if model not in wish.left_out:
-            wish.left_out.append(model)
-        wish.proven.pop(model, None)
+        self._goes(wish, model, time.time())
+        if not (wish.proven.get(model) or {}).get("ok"):  # else it still works, should its files not go. One that comes again is tried again
+            wish.proven.pop(model, None)
         self._save()
         if not self.scene.busy:
             self.app.server.request_stop()  # the engine holds the file of a model it has loaded; the next job starts it again
@@ -1785,6 +1837,7 @@ class Setup:
 
     def _close(self) -> None:
         """A trouble that was closed does not open by itself again; a calm card that came by itself says once where it is to be found."""
+        self._stayed.clear()
         wish, shown, by_itself, fault = self.wish, self._shown, not self.opened, self._page == "fault"
         if fault and shown == "room" and wish and wish.made:
             fault = False  # the drive is as full for the setup as it was for the press: she has been told
@@ -1994,16 +2047,28 @@ class Setup:
         place = Path(self.wish.engine_dir)
         parts = uninstall_plan.with_the_engine(self._entries(), place / ENGINE_FOLDER, self.base)
 
-        def say(done: int, total: int) -> None:
-            self._progress = done / total if total else 1.0
+        read = 0.0  # the share of the bar for files that have to be read before
+
+        def reading(done: int, total: int) -> None:
+            nonlocal read
+            read = 0.8
+            self._progress = max(self._progress or 0.0, read * done / max(1, total))
+
+        def say(done: int, total: int) -> None:  # after a file that was held it begins again, and the bar does not
+            self._progress = max(self._progress or 0.0, read + (1 - read) * (done / total if total else 1.0))
 
         def work() -> engine_removal.Removed | bool:
+            nonlocal parts
             server = self.app.server
+            if not going_on:
+                engine_removal.begin(place)  # before the minutes it may take to read its files
             server.request_stop()
             end = time.monotonic() + 40
             while server.read_state() and time.monotonic() < end and not self._left:
                 time.sleep(0.2)
             server.send_worker_home()
+            # Nobody is asked about each file, so one that nobody has noted is read first: it may be the person's.
+            parts -= uninstall_plan.not_the_listed(self._entries(), place / ENGINE_FOLDER, self.base, parts, lambda: self._left, reading)
             while True:
                 try:
                     # Another Roodini may have put a new engine there since. Nobody has asked for that one to go.
@@ -2019,6 +2084,7 @@ class Setup:
 
     def _is_off(self, removed: engine_removal.Removed | bool | None) -> None:
         self._removing, self._progress, self._note = False, None, ""
+        self._stayed.clear()
         if removed is False:
             self.opened = False
             return
@@ -2033,7 +2099,7 @@ class Setup:
         self._question, self._more, self._ready, self._seen = None, (), None, None
         self._turn_to("gone")
         if old.previous and comfy_layout(old.previous) is not None:
-            self.app.use_comfy_dir(old.previous)
+            self._work_with(old.previous)
 
     @staticmethod
     def _gimp_too(engine_dir: str | Path) -> str:

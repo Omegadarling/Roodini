@@ -126,6 +126,15 @@ class Files(unittest.TestCase):
         with open(self.path, "rb+") as next_one:
             self.assertTrue(claim(next_one.fileno()))
 
+    def test_a_folder_that_knows_no_locks(self):
+        """The holder's number stands in the file then. What ``hold`` gives is used in the same way."""
+        with mock.patch.object(shared_files, "_claim", return_value=None):
+            mine = shared_files.hold(self.path, 0)
+            self.assertEqual((mine.closed, shared_files.held(self.path)), (False, True))
+            self.assertIsNone(shared_files.hold(self.path, 0))
+            mine.close()
+            self.assertEqual((mine.closed, shared_files.held(self.path)), (True, False))
+
     def test_a_file_that_is_being_replaced_is_not_taken_for_none(self):
         """Windows takes the old file away a little before the new one has its name: 4 of 160 runs of the test below, under
         load. Whoever took that for "nothing there" forgot what was being loaded."""

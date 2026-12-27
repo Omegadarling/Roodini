@@ -302,7 +302,8 @@ class ATransform(Case):
                 self.assertEqual((editor.tool, self.kept()["tool"]), (IDLE, "Lasso"))  # a crash now is mended too
                 editor.box = False
                 self.looks(editor, self.REST)
-                self.assertTrue(self.until(lambda lent=lent: not lent.use and self.kept() is None))  # the file goes last
+                # The file goes last. It is not read here: Windows deletes none that somebody has open, and the worker tries once.
+                self.assertTrue(self.until(lambda lent=lent: not lent.use and not (self.folder / FILE).exists()))
                 self.assertEqual((editor.tool, editor.lost), ("Lasso", False))
 
     def test_its_menus_are_asked_seldom(self):

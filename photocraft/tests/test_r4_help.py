@@ -247,7 +247,10 @@ class PublicInstaller(Folders):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
     def test_the_installers_copy_has_no_earlier_version(self):
+        kept = self.root / "home" / install.UPDATE / "previous" / "roodini"  # of an update before this version was installed by hand
+        kept.mkdir(parents=True)
         app = self.install()
+        self.assertFalse((self.root / "home" / install.UPDATE).exists())
         self.assertTrue((app / "roodini_photocraft" / "__init__.py").is_file())
         self.assertTrue((app / "CHANGELOG.md").is_file())
         self.assertFalse((app / versions.VERSIONS).exists())
@@ -429,8 +432,9 @@ class Readme(unittest.TestCase):
             self.assertIn(f"Settings › {entry}", self.text)
         self.assertIn("Ctrl+Alt+O", self.text)
 
-    def test_it_says_this_installer_keeps_no_earlier_version(self):
-        self.assertIn("keeps no earlier version", self.text)
+    def test_it_says_when_there_is_no_version_to_go_back_to(self):
+        self.assertIn("**Update now** installs it, but not while a job runs or results wait for you", self.text)
+        self.assertIn("After you installed a version by hand there is none to go back to.", self.text)
         self.assertIn("**Install Roodini for PhotoCraft**", self.text)
         self.assertIn("sh install.sh", (ROOT / "docs" / "install.md").read_text("utf-8"))  # Linux and macOS
 

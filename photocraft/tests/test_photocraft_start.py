@@ -346,6 +346,78 @@ class TheWindow(Case):
             self.assertEqual(start.wait_for_turn(self.profile, patience=0.1), (None, None))  # never for ever
             lock.close()
 
+    def test_the_first_one_is_up_when_the_second_gets_its_turn(self):
+        """It lets go of the turn a moment after it is up. The second one had the turn then, and there were two Roodinis."""
+        with patch.object(start, "running_companion", return_value={"pid": 1}):
+            self.assertEqual(start.wait_for_turn(self.profile), (None, {"pid": 1}))
+        lock = hold(self.profile / start.STARTING_LOCK, 0)
+        self.assertIsNotNone(lock)  # it has given the turn back
+        lock.close()
+
+    def test_a_start_in_the_middle_of_an_update_waits_for_it(self):
+        """The update needs the turn as well, and puts another version here. A start that came first would keep the old one."""
+        from roodini_photocraft import places
+
+        update, came = hold(self.profile / places.UPDATE_LOCK, 0), []
+        thread = threading.Thread(target=lambda: came.append(start.wait_for_turn(self.profile)))
+        with patch.object(start, "running_companion", return_value=None):
+            thread.start()
+            turn = hold(self.profile / start.STARTING_LOCK, 20)  # the update gets it
+            self.assertIsNotNone(turn)
+            thread.join(0.5)
+            self.assertEqual(came, [])
+            update.close()
+            turn.close()
+            thread.join(30)
+            self.assertEqual([running for _lock, running in came], [None])
+            self.assertIsNotNone(came[0][0])
+            came[0][0].close()
+            for name in (places.UPDATE_LOCK, places.HELPER_LOCK):  # the old Roodini has the one, the update's helper the other
+                update, began = hold(self.profile / name, 0), time.monotonic()
+                lock, _running = start.wait_for_turn(self.profile, patience=0.6)  # not for ever
+                self.assertGreater(time.monotonic() - began, 0.5, name)
+                self.assertIsNotNone(lock)
+                lock.close()
+                update.close()
+
+    def test_the_icon_s_folder_is_left(self):
+        """Whatever Roodini starts would work in there too, and Windows moves no folder that somebody works in."""
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        app, other = self.folder / "app", self.folder / "pictures"
+        for folder in (app / "roodini_photocraft", other):
+            folder.mkdir(parents=True)
+        for program, cwd, leaves in ((app, app, True), (app, app / "roodini_photocraft", True), (app, other, False), (other, other, False)):
+            with self.subTest(program=program.name, cwd=cwd.name), patch.object(start, "HERE", program / "roodini_photocraft"):
+                os.chdir(cwd)
+                args = argparse.Namespace(files=["a.png"])
+                start.leave_the_program(args)
+                self.assertEqual(os.path.samefile(os.getcwd(), Path.home() if leaves else cwd), True)
+                self.assertEqual(args.files, [str(Path(args.here) / "a.png")] if leaves else ["a.png"])
+                self.assertTrue(os.path.samefile(args.here, cwd))
+        os.chdir(here)
+
+    def test_a_folder_that_is_gone(self):
+        """Roodini is started in a terminal whose folder somebody has deleted."""
+        args = argparse.Namespace(files=[])
+        with patch.object(start.os, "getcwd", side_effect=FileNotFoundError(2, "No such file or directory")), \
+                patch.object(start.os, "chdir") as moved:
+            start.leave_the_program(args)
+        self.assertIsNone(args.here)
+        moved.assert_not_called()
+
+    def test_an_update_came_while_the_question_stood(self):
+        with patch.object(start, "tell", return_value=True), patch.object(start, "plain_photocraft_running", side_effect=[True, False]), \
+                patch.object(start, "running_companion", return_value=None), patch.object(start, "replaced", return_value=True), \
+                patch.object(start.subprocess, "Popen") as popen, patch.object(start, "start_photocraft") as launched:
+            args = self.namespace(turn=self.turn(), here=str(self.folder))
+            self.assertEqual(start._start(args, self.profile, self.exchange, ["photocraft"]), 0)
+        launched.assert_not_called()
+        self.assertEqual(popen.call_args.kwargs["cwd"], str(self.folder))
+        lock = self.turn()
+        self.assertIsNotNone(lock)
+        lock.close()
+
     def test_a_roodini_that_is_closing_is_not_handed_anything(self):
         """PhotoCraft was closed a moment ago and Roodini is started again. The old one still answers for up to a second: it took
         the pictures, and the person got a PhotoCraft without Roodini, or nothing."""

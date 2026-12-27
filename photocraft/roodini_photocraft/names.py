@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from roodini.local_models import YOURS
 from roodini.remote_models import (
     DEV_HERETIC_ID,
     DEV_ID,
@@ -155,8 +156,11 @@ def strip_places(name: str, places=()) -> str:
 
 def plain(name: str, places=()) -> str:
     """A name with its codes, its computer and its parenthesised details left out: "FLUX.1 Fill [dev] GGUF Q4_0 (+ T5
-    GGUF, CLIP-L, FLUX VAE)" -> "FLUX.1 Fill [dev]". Never empty: a name that is only codes stays as it is."""
+    GGUF, CLIP-L, FLUX VAE)" -> "FLUX.1 Fill [dev]". Never empty: a name that is only codes stays as it is. A file of the
+    artist's own is called what it is called, whatever its name looks like: "my dog (1) [v2]"."""
     text = strip_places(str(name or ""), places)
+    if text.endswith(YOURS):
+        return text.rpartition(" (")[0] or text
     text = re.sub(r"\s*\([^)]*\)", "", text).split(" - ")[0]
     text = CODES.sub("", text)
     parts = [" ".join(part.split()) for part in text.split("·")]

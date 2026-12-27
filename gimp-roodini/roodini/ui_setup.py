@@ -257,6 +257,7 @@ def ensure_comfy(app: App, message: str = "", parent: Gtk.Window | None = None) 
         if answer == RESP_USE_FOUND and found:
             try:
                 app.use_comfy_dir(str(found[0].path))
+                app.look_for_own_files()
                 return True
             except BackendError as err:
                 gi_message(parent, str(err))
@@ -267,6 +268,7 @@ def ensure_comfy(app: App, message: str = "", parent: Gtk.Window | None = None) 
                 continue
             try:
                 app.use_comfy_dir(picked)
+                app.look_for_own_files()
                 return True
             except BackendError as err:
                 gi_message(parent, ui_text.with_next_step(str(err)))

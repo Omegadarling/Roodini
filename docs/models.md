@@ -38,7 +38,8 @@ Generate.
 Sizes are in GiB, as the model manager shows them. Any model can also be
 picked for Remove. Your own SD 1.5 inpainting, SDXL and FLUX.1 Fill files in
 ComfyUI's model folders show up too, marked "your file", under their own
-licenses. Text encoders and VAE files that were in your ComfyUI before stay
+licenses. In PhotoCraft, **Refresh** in Manage models finds one that you have
+just put there. Text encoders and VAE files that were in your ComfyUI before stay
 when you delete a model.
 
 The ComfyUI node packs Roodini adds when a model needs them are

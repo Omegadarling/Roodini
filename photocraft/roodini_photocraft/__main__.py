@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -31,7 +32,7 @@ for candidate in (HERE.parent, HERE.parent.parent / "gimp-roodini", HERE.parent.
     if (candidate / "roodini" / "app.py").is_file() and str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
-from roodini_photocraft import brand, photocraft_files, profiles  # noqa: E402
+from roodini_photocraft import __version__, brand, photocraft_files, profiles  # noqa: E402
 from roodini_photocraft.bridge import PhotoCraftBridge, default_profile  # noqa: E402
 from roodini_photocraft.control import ControlClient, ControlError  # noqa: E402
 from roodini_photocraft.profiles import legacy_profile  # noqa: E402
@@ -424,8 +425,19 @@ def main(argv: list[str] | None = None) -> int:
     # The setup's window started this and says itself what happens.
     parser.add_argument("--from-setup", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    leave_the_program(args)
 
     profile = default_profile()
+    try:
+        return _come_up(args, profile)
+    except Exception as err:
+        if _undo_update(profile, err):
+            return 1
+        raise
+
+
+def _come_up(args: argparse.Namespace, profile: Path) -> int:
+    """The whole start, up to the end of Roodini: hand the files to one that runs, or be the one."""
     # OpenFill's folder (0.48 and earlier) while this is Roodini's default one: its companion may still run, and the
     # artist's settings in it are copied over once (profiles.prepare). Nothing is made in either folder before that.
     legacy = legacy_profile(profile)
@@ -449,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
             profile, moved = profiles.prepare(profile, legacy)
             core_settings(profile)
         except OSError as err:
-            return settings_not_copied(err)
+            return 1 if _undo_update(profile, err) else settings_not_copied(err)
         exchange = profile / "exchange"
         exchange.mkdir(parents=True, exist_ok=True)
         _keep_output(profile)
@@ -459,9 +471,18 @@ def main(argv: list[str] | None = None) -> int:
         if running:
             starting.close()
             return hand_over(running, args.files, command)
+        if replaced():
+            return start_anew(args)
         try:
-            return _start(args, profile, exchange, command, legacy=legacy if legacy != profile else None)
+            if _in_vain(profile):
+                return 1
+            code = _start(args, profile, exchange, command, legacy=legacy if legacy != profile else None)
+            if not getattr(args, "up", False):
+                _updates(profile).ends()
+            return code
         except Exception as err:
+            if _undo_update(profile, err):
+                return 1
             if setup_script() is None:
                 raise
             import traceback
@@ -475,10 +496,42 @@ def main(argv: list[str] | None = None) -> int:
         starting.close()
 
 
+def _updates(profile: Path) -> Any:
+    from roodini_photocraft import updates
+
+    return updates.Updates(profile, updates.place())
+
+
+def _in_vain(profile: Path) -> bool:
+    """The first starts of a new version ended without a word, so nobody could undo the update there. It is done here."""
+    return _updates(profile).begins() and _undo_update(profile, RuntimeError("it did so twice, without a word"))
+
+
+def _undo_update(profile: Path, err: Exception) -> bool:
+    """An update has just put this version in the place of another (updates.py), and it does not come up: that one comes back."""
+    import traceback
+
+    from roodini_photocraft import starting
+
+    try:
+        mine = _updates(profile)
+        if not mine.first_run or (running_companion(profile) or {}).get("pid", os.getpid()) != os.getpid():
+            return False  # nothing new, or it is up: only this start, a second one, went wrong
+        traceback.print_exception(err)
+        starting.close()
+        if not mine.undo(str(err) or repr(err)):
+            return False
+    except Exception:  # noqa: BLE001 - then what is wrong is said as at any other start
+        traceback.print_exc()
+        return False
+    threading.Thread(target=_end_soon, name="Roodini ends", daemon=True).start()
+    return True
+
+
 def wait_for_turn(profile: Path, patience: float = 120.0) -> tuple[IO[bytes] | None, dict | None]:
     """(the lock of the one that is starting, None), or (None, the companion of another start that came first)."""
-    from roodini.shared_files import hold
-    from roodini_photocraft import starting
+    from roodini.shared_files import held, hold
+    from roodini_photocraft import places, starting
 
     end, works = time.monotonic() + patience, None
     while True:
@@ -489,11 +542,63 @@ def wait_for_turn(profile: Path, patience: float = 120.0) -> tuple[IO[bytes] | N
         except OSError:
             return None, None
         if lock is not None or works is False or time.monotonic() > end:
-            return lock, None
+            running = running_companion(profile)  # the one before had the turn until it was up, and is up now
+            updating = (lock is not None and time.monotonic() < end
+                        and (held(profile / places.UPDATE_LOCK) or held(profile / places.HELPER_LOCK)))
+            if lock is not None and (running or updating):
+                lock.close()
+            if not updating or running:
+                return (None, running) if running else (lock, None)
+            starting.wait(0.3)  # an update is at work (updates.py). It needs the turn, and opens Roodini when it is done
+            continue
         running = running_companion(profile)
         if running:
             return None, running
         starting.wait(0.5)
+
+
+def leave_the_program(args: argparse.Namespace) -> None:
+    """The icon on Windows starts this in the program's own folder, and whatever this starts (the AI engine, ssh) would work in
+    there as well. Windows moves no folder that somebody works in, and an update has to (install.trade)."""
+    try:
+        args.here = os.getcwd()
+    except OSError:  # somebody has deleted the folder their terminal is in
+        args.here = None
+        return
+    program = HERE.parent
+    if program.name == "app" and Path(args.here).resolve().is_relative_to(program):
+        args.files = [os.path.abspath(name) for name in args.files]
+        os.chdir(Path.home())
+
+
+def start_anew(args: argparse.Namespace) -> int:
+    """An update has put another version here while this start waited (``replaced``): that one goes on."""
+    let_go(args)
+    print("Roodini was updated meanwhile; starting the new version.")
+    subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=getattr(args, "here", None), close_fds=True,
+                     start_new_session=sys.platform != "win32")
+    return 0
+
+
+def replaced() -> bool:
+    """An update has put another version in the place of this one while this start waited for its turn (updates.py). What is
+    loaded from now on would not fit what is loaded already, so nothing is loaded here to find that out. Nor would a start with a
+    damaged file get as far as the window that says so. Where several versions are kept, this one's own files are as they were,
+    but what has started it starts another one by now."""
+    from roodini_photocraft import places  # it is loaded already
+
+    try:
+        here = re.search(r"""__version__[^=\n]*=\s*["']([^"'\n]+)["']""", (HERE / "__init__.py").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if here is None or here[1] != __version__:
+        return here is not None
+    if HERE.parent.parent.name != places.KEPT:
+        return False
+    from roodini_photocraft import versions
+
+    where = versions.layout(HERE.parent)
+    return where is not None and where.leads_elsewhere(sys.argv[0])
 
 
 def _locks_work(folder: Path) -> bool:
@@ -653,6 +758,8 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
             args.turn, running = wait_for_turn(profile)
             if running:  # opened once more while the question stood there
                 return hand_over(running, args.files, command)
+            if replaced():
+                return start_anew(args)
         read_root = read_root_for(exchange)
         editor = start_photocraft(args, profile, command, token, read_root, exchange, connect_in_background, taken)
         if isinstance(editor, int):
@@ -660,12 +767,14 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         client = ControlClient(editor.port, token)
     process = editor.process if editor is not None else None
 
-    from roodini_photocraft import menu
+    from roodini_photocraft import menu, updates
     from roodini_photocraft.service import Service
     from roodini_photocraft.web import Api, serve
 
     bridge = PhotoCraftBridge(client, exchange, profile, read_root=read_root)
     service = Service(client, bridge)
+    service.updates = updates.Updates(profile, updates.place())
+    args.up = True
     api = Api(service)
     over = threading.Event()
     api.closing = lambda: over.is_set() or closing(editor, client.port)
@@ -707,6 +816,8 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         except Exception as err:  # noqa: BLE001 - no Tk or no display: use the page
             import traceback
 
+            if service.updates.first_run and service.updates.notes.get("bars"):
+                raise  # the version before this update had its toolbars here
             traceback.print_exc()
             print("no Roodini window (", err, "); using the page")
             bar = None
@@ -715,7 +826,8 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
     (profile / COMPANION_FILE).write_text(json.dumps({**session, "header": brand.KEY_HEADER}), encoding="utf-8")
     told_legacy = _tell_legacy(legacy, session)
     print(f"Roodini for PhotoCraft is running: {url}")
-    service.warm_up()
+    service.warm_up(anew=service.updates.first_run)
+    service.updates.watch()
     # It may wait some seconds for the small window to let go.
     threading.Thread(target=service.setup.start, name="Roodini setup start", daemon=True).start()
     if brand.env("NO_BROWSER"):
@@ -728,6 +840,8 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         args.turn.close()  # from here on a second start finds this one and hands its pictures over
 
     def alive() -> bool:
+        if service.updates.leaving:
+            return False  # PhotoCraft stays open, and the new version attaches to it
         if editor is not None and editor.process is not None:
             if editor.ended():
                 return False
@@ -742,7 +856,8 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         else:
             while alive():
                 time.sleep(1.0)
-        print("PhotoCraft was closed; Roodini stops too.")
+        service.updates.is_up()  # also when that was only a moment: it came to an end in good order
+        print("Roodini ends for its update." if service.updates.leaving else "PhotoCraft was closed; Roodini stops too.")
     except KeyboardInterrupt:
         pass
     finally:
@@ -756,13 +871,31 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
             pass
         if told_legacy:
             _untell_legacy(legacy)
-    if bar is not None and setup_script() is not None:
+    goes_on = not service.updates.leaving and _still_loads(service)
+    if bar is not None and setup_script() is not None and not service.updates.leaving:
         try:
-            if still_to_do(service):
-                open_setup("--still")
+            goes_on = (still_to_do(service) and open_setup("--still")) or goes_on
         except Exception as err:  # noqa: BLE001 - PhotoCraft is closed; the setup goes on at the next start
             print("the small window was not opened:", err)
+    # The setup's window, and whoever loads a model on, run from the files that would be replaced: then it waits for another day.
+    if not goes_on and service.updates.hand_over(bars=bar is not None):
+        threading.Thread(target=_end_soon, name="Roodini ends", daemon=True).start()
     return 0
+
+
+def _still_loads(service: Any) -> bool:
+    """A model is on its way. It comes to its end without PhotoCraft (the task worker)."""
+    try:
+        return bool(service.app.server.task_worker_alive())
+    except Exception as err:  # noqa: BLE001 - nothing that would keep Roodini from ending
+        print("nobody knows whether something still loads:", err)
+        return False
+
+
+def _end_soon(seconds: float = 10.0) -> None:
+    """An update waits for the end of this process, and no thread that is still busy with something may hold it up."""
+    time.sleep(seconds)
+    os._exit(0)
 
 
 def attach(port: int, token: Path, exchange: Path, legacy: Path | None) -> tuple[ControlClient, Path, str] | None:

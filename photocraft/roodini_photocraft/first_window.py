@@ -58,8 +58,8 @@ SAC_PAGE = "https://support.microsoft.com/en-us/topic/what-is-smart-app-control-
 OWN = {
     "older": w.s("A newer Roodini is here", "You have {old}. This download is {new}, which is older. Your settings, computers "
                  "and AI parts stay as they are.", main=w.OPEN_PC, more=[("start", "Go back to {new}")]),
-    "close_open": w.s("Please close PhotoCraft", "Roodini cannot be replaced while PhotoCraft is open. Save your work and close "
-                      "it. The rest goes on by itself, and PhotoCraft opens again.", more=[("later", "Not now")]),
+    "close_open": w.s("Please close PhotoCraft", "This download cannot replace Roodini while PhotoCraft is open. Save your work "
+                      "and close PhotoCraft. The rest goes on by itself, and PhotoCraft opens again.", more=[("later", "Not now")]),
     "pc_get": w.s("Roodini needs PhotoCraft", "Roodini works in PhotoCraft, a free photo editor, and it is not on this "
                   "computer. It comes from its makers and opens by itself.", main=("start", "Get PhotoCraft"),
                   more=[("find", "Choose where it is")]),

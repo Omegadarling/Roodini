@@ -70,7 +70,7 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "bar.computer": ("The computer that does the work", "{sentence} Click to choose another one.", "", "computers"),
     "bar.settings": (
         "Settings and help",
-        "The computer, models, paid services, the toolbar's place and size, shortcuts and the guide.", "", "settings"),
+        "The computer, models, paid services, the toolbar's place and size, updates, shortcuts and the guide.", "", "settings"),
     "bar.selected": (
         "How much is selected",
         "{size} pixels. Soft edges count in part. Click to correct the edge.", "", "selections"),
@@ -386,9 +386,25 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "layout.compact": ("Smaller toolbar", "Shows the tools as icons without words.", "", "toolbar"),
     "layout.remember": ("Remember positions", "Toolbars and cards come back where you left them.", "", "toolbar"),
     "layout.restore": ("Usual places", "Puts every toolbar and card back where it was at first.", "", "toolbar"),
+    "settings.update": (
+        "Updates",
+        "Whether there is a newer Roodini, and the one click that installs it.", "", "updates"),
+    "update.go": (
+        "Update now",
+        "Downloads the new version, tries it and opens it. If it does not work here, the version you have now comes back.",
+        "", "updates"),
+    "update.later": ("Later", "It stays in Settings.", "", "updates"),
+    "update.stop": ("Stop", "What is downloaded already is kept for the next time.", "", "updates"),
+    "update.look": ("Look now", "Asks GitHub which version of Roodini is the newest.", "", "updates"),
+    "update.daily": (
+        "Look once a day",
+        "Roodini asks GitHub which version is the newest. It sends nothing else.", "", "updates"),
+    "update.by_itself": (
+        "Install by itself",
+        "A new version is downloaded while you work, and installed after you close PhotoCraft.", "", "updates"),
     "help.back": (
         "Go back a version",
-        "Starts the version you had before, from the next start. Your settings and models stay.", "", "updates"),
+        "Brings back the version you had before. Your settings and models stay.", "", "updates"),
     "help.stay": ("Stay on this version", "Roodini then keeps the version you are using now.", "", "updates"),
 
     # Computers and the AI engine -------------------------------------------------------------------------------------
@@ -486,7 +502,9 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "models.all": (
         "Per mode for all",
         "Every installed model is then offered only in the tools you tick.", "", "models"),
-    "models.get": ("Get it", "Downloads the model. You can go on working meanwhile.", "", "models"),
+    "models.get": (
+        "Get it",
+        "Downloads the model, and the extra parts it needs in ComfyUI. You can go on working meanwhile.", "", "models"),
     "models.stop": ("Stop", "What is already here stays, so you can go on later.", "", "models"),
     "models.parts": ("Install its parts", "This model needs extra parts in ComfyUI. Roodini adds them.", "", "models"),
     "models.delete": (
@@ -501,7 +519,8 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Save the key",
         "Stores it on this computer, protected for you. It is sent only to Hugging Face.", "", "models"),
     "models.key.forget": ("Forget the key", "Deletes it from this computer.", "", "models"),
-    "models.refresh": ("Look again", "Reads the list once more.", "", "models"),
+    "models.refresh": (
+        "Look again", "Also finds model files you have put into ComfyUI's folders yourself.", "", "models"),
     "models.before": ("Earlier in the list", "Shows the models before these.", "", "models"),
     "models.after": ("Further down the list", "Shows the models after these.", "", "models"),
     "models.size": ("Larger or smaller", "Drag either bottom corner to resize this list.", "", "models"),

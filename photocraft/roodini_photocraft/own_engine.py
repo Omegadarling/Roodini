@@ -10,11 +10,12 @@ be loaded any more, is removed as well: the AI engine then stays, and the uninst
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from . import places, profiles
@@ -26,7 +27,9 @@ QUIT = "quit"
 ENGINE_INSIDE = "ComfyUI_windows_portable"
 TURN = "setup-work.lock"  # in the profile, held by the one window of the setup that changes something on this computer
 AT_WORK = "Roodini is still being set up or removed. Close its window, or wait a few minutes, then open this again."
-DAMAGED = (ImportError, SyntaxError, ValueError)  # a file of the core is gone, cut off, or full of zeros after a power cut
+# A file of the core is gone, cut off, or full of zeros after a power cut. One that ends between two functions, or is empty, is still
+# Python: then something is missing only when it is used.
+DAMAGED = (ImportError, SyntaxError, ValueError, AttributeError, NameError, TypeError)
 
 
 def settings() -> Path:
@@ -100,6 +103,7 @@ def send_worker_home(app: Path, wait: float = 40.0) -> bool:
         _find_core()
         from roodini.config import Paths, Settings
         from roodini.server import ServerManager
+        return ServerManager(Settings(), Paths(base)).send_worker_home(wait)
     except DAMAGED:  # nobody can say whether one runs; if so, it finds the note within a moment
         try:
             (base / "tasks" / QUIT).write_text("", encoding="utf-8")
@@ -107,7 +111,26 @@ def send_worker_home(app: Path, wait: float = 40.0) -> bool:
             return False
         time.sleep(3.0)
         return False
-    return ServerManager(Settings(), Paths(base)).send_worker_home(wait)
+
+
+@contextlib.contextmanager
+def no_update_meanwhile() -> Iterator[None]:
+    """An update that begins when PhotoCraft closes (updates.py), and somebody who installs or uninstalls by hand at that moment,
+    wait for each other."""
+    lock = None
+    try:
+        _find_core()
+        from roodini.shared_files import hold
+
+        profile = profiles.default_profile()
+        lock = hold(profile / places.UPDATE_LOCK, 60.0) if profile.is_dir() else None
+    except (OSError, *DAMAGED):  # this must also repair, and remove, a Roodini that is damaged
+        pass
+    try:
+        yield
+    finally:
+        if lock is not None:
+            lock.close()
 
 
 def let_worker_in(app: Path) -> None:
@@ -129,15 +152,13 @@ def forget_unfinished_setup(app: Path) -> None:
     try:
         _find_core()
         from roodini.setup_state import WISH_FILE, Wish, clear_queue
-    except DAMAGED:
-        return
-    wish = Wish.load(base)
-    if wish is None or not wish.made or wish.finished:
-        return
-    clear_queue(base)
-    try:
+
+        wish = Wish.load(base)
+        if wish is None or not wish.made or wish.finished:
+            return
+        clear_queue(base)
         (base / WISH_FILE).unlink(missing_ok=True)
-    except OSError:
+    except (*DAMAGED, OSError):
         pass
 
 
@@ -161,7 +182,10 @@ def usual_folder() -> Path | None:
 
 def _folder() -> Path | None:
     _find_core()
-    from roodini import legacy, server  # noqa: F401 - remove() needs that one: when a file of the core is gone, the engine stays
+    from roodini import (  # noqa: F401 - remove() needs that one: when a file of the core is gone, the engine stays
+        legacy,
+        server,
+    )
     from roodini.config import ENGINE_FOLDER, ENGINE_STATE_FILE
     from roodini.setup_state import Wish
 
@@ -178,15 +202,18 @@ def _folder() -> Path | None:
     return None
 
 
-def _parts(engine: Path, app: Path) -> set[str]:
+def _parts(engine: Path, app: Path, certain: bool = False) -> set[str]:
     """The files of the parts Roodini loads for its tools, as they are named in the engine's models folder, without those
     that another model in there needs as well, or that are the person's own. ``app``: the program, which has their list; without
-    it, or with a damaged one, no model is taken for one of them, and all stay."""
+    it, or with a damaged one, no model is taken for one of them, and all stay. ``certain``: before they go. Then a file that
+    nobody has noted is read, whether it is the listed one, which can take a minute."""
     try:
         from roodini import catalog, uninstall_plan
         from roodini.config import ENGINE_FOLDER
 
-        return uninstall_plan.with_the_engine(catalog.load_merged(plugin_dir=app, base=settings()), engine / ENGINE_FOLDER, settings())
+        entries, comfy_dir = catalog.load_merged(plugin_dir=app, base=settings()), engine / ENGINE_FOLDER
+        parts = uninstall_plan.with_the_engine(entries, comfy_dir, settings())
+        return parts - uninstall_plan.not_the_listed(entries, comfy_dir, settings(), parts) if certain else parts
     except (*DAMAGED, OSError):
         return set()
 
@@ -237,10 +264,17 @@ def gigabytes(number: int) -> str:
     return f"{number / 1024**3:.1f} GB" if number >= 1024**3 else f"{max(1, round(number / 1024**2))} MB"
 
 
-def remove(engine: Path, app: Path) -> str:
+def remove(engine: Path, app: Path) -> str | None:
     """Delete the AI engine in ``engine`` with its parts. What is the person's goes into a folder beside it first, which
-    this returns ("": there was nothing). OSError while another program uses the engine; the next try goes on where this
-    one stopped. ``app``: the program, which has to be there still."""
+    this returns ("": there was nothing). None: a part of the core that knows how is damaged, and the engine stays. OSError while
+    another program uses the engine; the next try goes on where this one stopped. ``app``: the program, which has to be there still."""
+    try:
+        return _remove(engine, app)
+    except DAMAGED:
+        return None
+
+
+def _remove(engine: Path, app: Path) -> str:
     from roodini import engine_removal
     from roodini.config import Paths, Settings
     from roodini.server import ServerManager
@@ -248,8 +282,9 @@ def remove(engine: Path, app: Path) -> str:
 
     send_worker_home(app)
     ServerManager(Settings(), Paths(settings())).request_stop()  # it stays on for a while after PhotoCraft was closed
+    engine_removal.begin(engine)  # Roodini in GIMP starts it no more, while its files are read
     try:
-        kept = engine_removal.take_off(engine, _parts(engine, app)).kept
+        kept = engine_removal.take_off(engine, _parts(engine, app, certain=True)).kept
     except engine_removal.Busy as err:
         raise OSError(f"{BUSY}\n\n({err})") from err
     try:

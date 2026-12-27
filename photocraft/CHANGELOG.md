@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-27
+
+Roodini updates itself from its own window. This release also brings the changes of 0.54.3 and 0.55.0, which were not published on their own.
+
+### 0.55.1
+
+- **Settings › Updates** shows whether there is a newer Roodini and what is new in it. **Update now** installs it in a few seconds, while PhotoCraft and your pictures stay open.
+- Once a day Roodini looks for a new version and tells you once, unless you turn that off in **Settings › Updates**. If you tick **Install them when I close PhotoCraft, without asking**, it needs no click at all.
+- Before anything is replaced, the new version is checked and tried on your computer. If it does not work there, or closes with an error at its first start, you have the version you had, and Roodini says why.
+- From the next update on, **Settings › Help and shortcuts › Go back to the previous version** works on every computer: it brings back the version you had before. What stood in the toolbars' prompt boxes is there again after both.
+- The browser page has the buttons and choices for this too, below its settings.
+- Opening Roodini twice in a row no longer gives two of them on the same PhotoCraft.
+- On a newly installed Windows, a download could wait without end for a certificate that Windows had not fetched yet. Roodini now asks Windows for the right one.
+
+## [0.54.3] - 2026-12-26
+
+Small repairs, most of them in Manage models and in the setup.
+
+### 0.54.3
+
+- **Download** in Manage models now also gets the add-on that a model needs in ComfyUI, for example the one for FLUX.1 Fill. The toolbars' list wanted **Install** first and **Download** after that.
+- **Refresh** in Manage models finds model files that you have put into ComfyUI's folders yourself. Until now only the next start did. After **I already have ComfyUI**, your own models are in the lists at once.
+- A model file of your own is shown with its own name. "my dog (1) [v2]" became "my dog []". Two files with the same name in different folders are both in the lists.
+- On Windows you can use a model file of your own that lies in a subfolder, such as `checkpoints/older`. ComfyUI refused it. On Linux and macOS its name may have a backslash.
+- When **Take it off** cannot delete a part because another program is using its file, the setup says so and keeps the part in its list. It used to say "not installed", although the part was still there.
+- **Take it off** and **Take the AI off** never delete a model of your own that has the name and size of one of Roodini's parts. Files that a Roodini before 0.54.2 has downloaded are compared with the original first, which can take a few minutes.
+- When the drive with your models is not connected, an uninstall deletes nothing and says so. It could end as if all had gone well, or leave a large helper file behind.
+- The question before an uninstall counts models that are still waiting for their download. It could say that no other model needs a helper file, although one was on its way.
+- If your ComfyUI also finds models in other folders (`extra_model_paths.yaml`), helper files such as clip_l stay when you uninstall a model, because a model in one of those folders may need them.
+- The uninstaller also removes a Roodini whose files are damaged, for example after a power cut. With some of them it stopped and said "Could not remove Roodini". If the uninstaller itself is damaged, it says what to do.
+
 ## [0.54.2] - 2026-12-25
 
 Uninstalling a model no longer takes files of yours along.

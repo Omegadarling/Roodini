@@ -18,8 +18,9 @@ BG, TEXT_COLOR, DIM = "#202124", "#e8eaed", "#9aa0a6"
 _current = None  # the open window's Tk root, or None
 
 
-def show() -> bool:
-    """Put the window up (centred on the main screen, never in front of a dialog's keyboard focus). True if it shows."""
+def show(text: str = TEXT, detail: str = DETAIL) -> bool:
+    """Put the window up (centred on the main screen, never in front of a dialog's keyboard focus). True if it shows. With
+    other words it stands for an update too (updates.main)."""
     global _current
     if _current is not None:
         return True
@@ -37,9 +38,9 @@ def show() -> bool:
         root.title(TITLE)
         root.overrideredirect(True)
         root.configure(bg=BG, highlightthickness=1, highlightbackground="#5f6368")
-        tk.Label(root, text=TEXT, bg=BG, fg=TEXT_COLOR, font=("Segoe UI", 12, "bold"), padx=22,
+        tk.Label(root, text=text, bg=BG, fg=TEXT_COLOR, font=("Segoe UI", 12, "bold"), padx=22,
                  pady=0).pack(anchor="w", pady=(16, 2))
-        tk.Label(root, text=DETAIL, bg=BG, fg=DIM, font=("Segoe UI", 9), padx=22).pack(anchor="w", pady=(0, 16))
+        tk.Label(root, text=detail, bg=BG, fg=DIM, font=("Segoe UI", 9), padx=22).pack(anchor="w", pady=(0, 16))
         root.update_idletasks()
         width, height = root.winfo_reqwidth(), root.winfo_reqheight()
         x = (root.winfo_screenwidth() - width) // 2

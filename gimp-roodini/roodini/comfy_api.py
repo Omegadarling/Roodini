@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import errno
 import json
 import socket
@@ -224,6 +225,19 @@ class ComfyExecutionError(ComfyApiError):
         return any(s in text for s in UNSUPPORTED_GPU_SIGNS)
 
 
+def _with_the_other_separator(graph: dict, node_errors: dict) -> dict | None:
+    """``graph`` with "/" and "\\\\" changed over in the names that this ComfyUI does not have. None: that is not what is wrong."""
+    again, changed = copy.deepcopy(graph), False
+    for node, said in (node_errors if isinstance(node_errors, dict) else {}).items():
+        for error in (said.get("errors") if isinstance(said, dict) else None) or ():
+            name = (error.get("extra_info") or {}).get("input_name")
+            inputs = again.get(node, {}).get("inputs", {})
+            value = inputs.get(name)
+            if error.get("type") == "value_not_in_list" and isinstance(value, str) and ("/" in value or "\\" in value):
+                inputs[name], changed = value.replace("/", "\\") if "/" in value else value.replace("\\", "/"), True
+    return again if changed else None
+
+
 class ComfyClient:
     """Minimal ComfyUI HTTP and websocket client (standard library only)."""
 
@@ -391,9 +405,20 @@ class ComfyClient:
         return f"{path} [{kind}]" if kind != "input" else path
 
     def queue_prompt(self, graph: dict) -> str:
-        """POST a workflow graph to /prompt; returns its prompt id."""
+        """POST a workflow graph to /prompt; returns its prompt id. A model in a folder of its own is "older/mine.safetensors"
+        in the graph. ComfyUI on Windows lists it with a backslash, and takes nothing that is not in its list: then the graph is
+        sent once more, with the name as that ComfyUI writes it."""
         payload = {"prompt": graph, "client_id": self.client_id}
-        info = self._json("POST", "/prompt", payload)
+        try:
+            info = self._json("POST", "/prompt", payload)
+        except ComfyApiError as err:
+            again = _with_the_other_separator(graph, err.node_errors)
+            if again is None:
+                raise
+            try:
+                info = self._json("POST", "/prompt", {**payload, "prompt": again})
+            except ComfyApiError:
+                raise err from None  # it is not there under that name either
         if "prompt_id" not in info:
             raise ComfyApiError(
                 f"/prompt did not return a prompt_id: {info}", payload=info, node_errors=info.get("node_errors")

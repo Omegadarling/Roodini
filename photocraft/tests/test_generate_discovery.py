@@ -363,6 +363,34 @@ class SdxlCheckpointTests(unittest.TestCase):
         self.assertEqual(entries["remote-sdxl-native"].capabilities, ("fill", "edit"))
 
 
+    def test_a_persons_own_list_for_a_computer_of_theirs(self):
+        import json
+        import tempfile
+
+        from roodini import remote_sdxl
+
+        record = {"source_id": "studio", "checkpoint": "mine.safetensors", "model_id": "remote-sdxl-mine", "name": "Mine (SDXL)",
+                  "input_channels": 4, "size": 1, "header_sha256": "0" * 64, "classification": "sdxl_base_standard_4ch",
+                  "embedded_clip_l": True, "embedded_clip_g": True, "embedded_vae": True, "sampling_profile": "generic-sdxl"}
+        _, _, node = engine()
+        client, _, _ = engine(CheckpointLoaderSimple=node("CheckpointLoaderSimple", ckpt_name=["mine.safetensors", "other.safetensors"]),
+                              VAEEncode=node("VAEEncode"), SetLatentNoiseMask=node("SetLatentNoiseMask"))
+        self.addCleanup(remote_sdxl.read_own, Path("nowhere"))
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / remote_sdxl.OWN_LIST
+            for text, found in ((json.dumps({"schema_version": 1, "checkpoints": [record]}), ["Mine (SDXL) · Studio"]),
+                                ("{", None), (json.dumps({"schema_version": 1, "checkpoints": [{**record, "input_channels": 5}]}), None)):
+                file.write_text(text, encoding="utf-8")
+                remote_sdxl.read_own(Path(folder))
+                if found is None:  # a damaged list counts as none
+                    with self.assertRaises(remote_sdxl.BackendUnavailable):
+                        discover_sdxl(client, "Studio")
+                else:
+                    self.assertEqual([entry.name for entry in discover_sdxl(client, "Studio")], found)
+                    with self.assertRaises(remote_sdxl.BackendUnavailable):
+                        discover_sdxl(client, "Another")
+
+
 class ModelRowTests(unittest.TestCase):
     def test_generate_lists_only_rows_that_are_ready_shown_and_start_from_text(self):
         def row(model, capabilities=("fill", "txt2img"), **more):

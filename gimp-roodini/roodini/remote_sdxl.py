@@ -3,6 +3,9 @@
 This is an allowlist of inspected full checkpoints, not filename-based model
 classification. Unknown files, refiners and LoRAs are never offered as editors.
 New records require a safetensors-header audit and sampling compatibility check.
+
+A person with checkpoints on computers of their own can have the same list in the settings folder (``OWN_LIST``), with the
+computer's name as Roodini shows it in ``source_id``.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ class VerifiedSDXL:
     header_sha256: str = ""
 
 
+OWN_LIST = "verified_sdxl.json"
+
+
 def _load_registry(path: Path | None = None) -> tuple[VerifiedSDXL, ...]:
     data = json.loads((path or Path(__file__).with_name("verified_sdxl.json")).read_text(encoding="utf-8"))
     if data.get("schema_version") != 1:
@@ -39,7 +45,7 @@ def _load_registry(path: Path | None = None) -> tuple[VerifiedSDXL, ...]:
         channels = item["input_channels"]
         if (
             key in seen
-            or item["source_id"] not in {source.id for source in SOURCES}
+            or (path is None and item["source_id"] not in {source.id for source in SOURCES})
             or channels not in (4, 9)
             or not item["classification"].startswith("sdxl_")
             or item.get("sampling_profile") != "generic-sdxl"
@@ -68,13 +74,24 @@ def _path(name: str) -> str:
 
 
 VERIFIED_SDXL = _load_registry()
+_own: tuple[VerifiedSDXL, ...] = ()
+
+
+def read_own(base: Path) -> None:
+    """The person's own list in the settings folder ``base``, if there is one. A damaged one counts as none."""
+    global _own
+    try:
+        _own = _load_registry(Path(base) / OWN_LIST)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        _own = ()
 
 
 def discover_sdxl(client: ComfyClient, source_label: str) -> list[ModelEntry]:
     source = next((item for item in SOURCES if item.label == source_label), None)
-    if source is None:
+    verified = [item for item in VERIFIED_SDXL if source is not None and item.source_id == source.id]
+    verified += [item for item in _own if item.source_id.casefold() == source_label.casefold()]
+    if source is None and not verified:
         raise BackendUnavailable(f"No verified SDXL inventory is registered for {source_label}.")
-    verified = [item for item in VERIFIED_SDXL if item.source_id == source.id]
     if not verified:
         return []
     info = client.object_info("CheckpointLoaderSimple")
@@ -107,7 +124,7 @@ def discover_sdxl(client: ComfyClient, source_label: str) -> list[ModelEntry]:
         entries.append(
             ModelEntry(
                 id=item.model_id,
-                name=f"{item.name} · {source.label}",
+                name=f"{item.name} · {source_label}",
                 tier="edit",
                 # An ordinary (four-channel) checkpoint also makes a picture from a prompt alone; an inpainting one
                 # only repaints.
@@ -119,7 +136,7 @@ def discover_sdxl(client: ComfyClient, source_label: str) -> list[ModelEntry]:
                 license_url="",
                 gated=False,
                 source_type="existing-checkpoint",
-                uploader="Existing model on " + source.label,
+                uploader="Existing model on " + source_label,
                 min_vram_gb=8,
                 requires_nodes=(),
                 requires_models=(),
@@ -130,6 +147,6 @@ def discover_sdxl(client: ComfyClient, source_label: str) -> list[ModelEntry]:
         )
     if not entries and missing_nodes:
         raise BackendUnavailable(
-            f"{source.label}'s SDXL editing nodes are unavailable: {', '.join(sorted(missing_nodes))}."
+            f"{source_label}'s SDXL editing nodes are unavailable: {', '.join(sorted(missing_nodes))}."
         )
     return entries

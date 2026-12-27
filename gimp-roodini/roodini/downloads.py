@@ -250,6 +250,11 @@ def _sha256_of(path: Path, cancel: CancelFn | None = None, checking: CheckFn | N
 HELD_FOR = 30.0  # seconds a finished file is given: a virus scanner reads new files, and holds them meanwhile
 
 
+def leads_nowhere(path: Path) -> Path | None:
+    """The link of the person's on the way to ``path`` whose drive is not there right now, None when there is no such link."""
+    return next((p for p in (path, *path.parents) if os.path.lexists(p) and not p.exists()), None)
+
+
 def in_the_way(dest: Path) -> DownloadError:
     if not dest.exists():  # a link of the person's, to a drive that is not there right now
         return DownloadError(
@@ -726,7 +731,13 @@ class _Https(HTTPSHandler):
             made._create_connection = _connect  # type: ignore[attr-defined]
             return made
 
-        return self.do_open(connection, req)
+        try:
+            return self.do_open(connection, req)
+        except URLError as err:
+            refused = _cause(err, ssl.SSLCertVerificationError)
+            if refused is not None:
+                refused.host = urlparse(req.full_url).netloc  # after a forward it is not the one that was asked first
+            raise
 
 
 class _Way:
@@ -740,7 +751,8 @@ class _Way:
     def __init__(self, root: str) -> None:
         self.root = root
         self.proxy, self.lenient = "", False
-        self._asked, self._answer, self._for_cert = 0.0, None, False
+        self._asked: dict[str, float] = {}  # which address Windows was asked about, and when
+        self._answer, self._for_cert = None, False
 
     @classmethod
     def to(cls, url: str) -> _Way:
@@ -767,14 +779,17 @@ class _Way:
         self.lenient = True
         return True
 
-    def ask(self, cert: bool) -> None:
-        """Let Windows look for another way, at most every ten minutes."""
-        now = time.monotonic()
-        if not self.root.startswith("https:") or (self._asked and now - self._asked < self.ASK_AGAIN):
+    def ask(self, cert: BaseException | None) -> None:
+        """Let Windows look for another way, at most every ten minutes for each host. ``cert``: a certificate was refused. The files of
+        GitHub and Hugging Face lie on other hosts than the one that is asked for them, and those hang on other roots: Windows
+        fetches one only when it is asked about the very host that needs it."""
+        now, host = time.monotonic(), getattr(cert, "host", "")
+        root = f"https://{host}/" if host else self.root
+        if not root.startswith("https:") or (root in self._asked and now - self._asked[root] < self.ASK_AGAIN):
             return
-        self._asked, self._for_cert = now, cert
+        self._asked[root], self._for_cert = now, cert is not None
         answer = self._answer = queue.Queue(1)
-        threading.Thread(target=lambda: answer.put(ask_windows(self.root)), name="ask", daemon=True).start()
+        threading.Thread(target=lambda: answer.put(ask_windows(root)), name="ask", daemon=True).start()
 
     def news(self) -> bool:
         """Windows has found one that is worth a try now."""
@@ -971,7 +986,7 @@ def patient(
                 raise err
             return "held"
         page = code == "auth" or bool(_cause(err, NotTheFile)) or bool(_SIGN_IN_RE.search(str(err)))
-        cert = bool(_cause(err, ssl.SSLCertVerificationError))
+        cert = _cause(err, ssl.SSLCertVerificationError)
         if way and cert and way.less_strict():
             return "again"
         if way and (page or cert or fails):

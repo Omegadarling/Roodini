@@ -267,7 +267,7 @@ class OnEverySystem(unittest.TestCase):
 
 class TheHints(unittest.TestCase):
     def test_the_whole_table(self):
-        self.assertEqual(len(howto.HINTS), 240)
+        self.assertEqual(len(howto.HINTS), 247)
         for name, row in howto.HINTS.items():
             with self.subTest(name):
                 self.assertEqual([type(part) for part in row], [str] * 4)

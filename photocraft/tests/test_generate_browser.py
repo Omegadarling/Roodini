@@ -423,6 +423,12 @@ const post=(path,body)=>{posts.push([path,body]);return results.shift()};
         )
         self.run_node(code)
 
+    def test_a_model_file_of_ones_own_keeps_its_name(self):
+        self.run_node(self.part("const short=", "const C=") + r"""
+for(const [name,shown] of [["my dog (1) [v2] (SDXL, your file)","my dog (1) [v2]"],["FLUX.1 Fill [dev] (fp8)","FLUX.1 Fill [dev]"],["LaMa","LaMa"],["",""]])
+  assert.equal(short(name),shown);
+""")
+
     def test_visibility_controls_and_updates_only_offer_supported_modes(self):
         code = (
             self.part("const esc=", "const short=")

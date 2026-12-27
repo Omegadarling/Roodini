@@ -205,5 +205,7 @@ list of the touched areas, and where the evidence is. Wrap the body at about
 - Add or update unit tests for every behaviour you change or fix.
 - For changes that affect what happens inside GIMP, include evidence from a
   batch run (see above) or describe how you tested it by hand.
-- Update `CHANGELOG.md` and, when user-visible, `README.md`.
+- Update `CHANGELOG.md` and, when user-visible, `README.md`. For PhotoCraft these are the two
+  in `photocraft/`. Roodini shows the first sentence of the first three points of a version
+  before and after an update, so each has to make sense alone.
 - Security problems: see `SECURITY.md` instead of opening a public issue.

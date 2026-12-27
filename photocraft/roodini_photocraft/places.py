@@ -16,6 +16,9 @@ macOS program and profile   ~/Library/Application Support/           .../OpenFil
 ==========================  =======================================  ==========================================
 
 The old folders are never moved or changed: they stay as they were, for an earlier version and for safety.
+
+A home that keeps several versions side by side (versions.py) may lie anywhere: whatever runs from it asks for it there, not by
+its name (``kept_home``), and it may name another folder for the settings (``noted_profile``).
 """
 
 from __future__ import annotations
@@ -27,6 +30,10 @@ TITLE = "Roodini for PhotoCraft"
 LEGACY_TITLES = ("OpenFill for PhotoCraft",)
 XDG = "roodini-photocraft"
 LEGACY_XDG = ("openfill-photocraft",)
+
+# The PhotoCraft without an installer that Roodini unpacks into its program folder, its program, and beside that the folder for its
+# settings (photocraft_files.py). Said here because the uninstaller asks for them, also of a Roodini that is damaged.
+PHOTOCRAFT, PHOTOCRAFT_EXE, PHOTOCRAFT_DATA = "PhotoCraft", "photocraft.exe", "PhotoCraftData"
 
 # A profile the artist chose with an environment variable stays where they put it: the new name first, then the old.
 PROFILE_ENV = ("ROODINI_PHOTOCRAFT_PROFILE", "OPENFILL_PHOTOCRAFT_PROFILE")
@@ -41,6 +48,29 @@ def env(*names: str) -> str:
     return ""
 
 
+KEPT = ".versions"  # in the home's app/: one folder for each version that is kept
+UPDATE_LOCK = "update.lock"  # in the profile: held while an update, or somebody by hand, changes what is installed
+HELPER_LOCK = "update-helper.lock"  # beside it: held by the helper of an update from its first moment on (updates.py)
+PROFILE_NOTE = "profile.txt"  # in such a home: the folder with the settings, where it is not the usual one
+
+
+def kept_home(runtime: Path | None = None) -> Path | None:
+    """The home this program runs from (or the one in ``runtime``) when several versions are kept there, else None."""
+    runtime = Path(__file__).resolve().parents[1] if runtime is None else Path(runtime)
+    inside = runtime.parent.name == KEPT and runtime.parent.parent.name == "app"
+    return runtime.parents[2] if inside else None
+
+
+def noted_profile(home: Path | None = None) -> Path | None:
+    """The folder with the settings that such a home names, None where it names none."""
+    home = home or kept_home()
+    try:
+        text = (home / PROFILE_NOTE).read_text(encoding="utf-8-sig").strip() if home is not None else ""
+    except (OSError, ValueError):
+        return None
+    return Path(text) if text and Path(text).is_absolute() else None
+
+
 def local_appdata() -> Path:
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
 
@@ -51,17 +81,20 @@ def roaming_appdata() -> Path:
 
 def windows_home() -> Path:
     """The program folder on Windows: app/ (the companion, the core and the model lists) and backups/."""
-    return local_appdata() / TITLE
+    return kept_home() or local_appdata() / TITLE
 
 
 def legacy_windows_homes(home: Path | None = None) -> list[Path]:
-    """The program folders OpenFill for PhotoCraft used, beside ``home`` (the new one by default)."""
-    parent = (home or windows_home()).parent
-    return [parent / name for name in LEGACY_TITLES]
+    """The program folders OpenFill for PhotoCraft used, beside ``home`` (the new one by default). One that keeps several versions
+    may lie anywhere: then also those in the usual place."""
+    parents = [(home or windows_home()).parent]
+    if home is None and local_appdata() not in parents:
+        parents.append(local_appdata())
+    return [parent / name for parent in parents for name in LEGACY_TITLES]
 
 
 def windows_profile() -> Path:
-    return roaming_appdata() / TITLE
+    return noted_profile() or roaming_appdata() / TITLE
 
 
 def legacy_windows_profiles() -> list[Path]:

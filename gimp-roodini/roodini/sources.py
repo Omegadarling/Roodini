@@ -95,12 +95,17 @@ def _saved_source(row) -> Source:
 
 
 def sources(saved=()) -> tuple[Source, ...]:
-    result = list(SOURCES)
+    """The local ComfyUI and the servers in the settings. One that has this computer's own name as its ID is the local
+    ComfyUI: it stands there with the name and the port its person gave it, not once more as "Local ComfyUI"."""
+    found = []
     for row in saved:
         try:
-            source = _saved_source(row)
+            found.append(_saved_source(row))
         except (TypeError, ValueError, AttributeError):
             continue
+    here = this_computer()
+    result = [] if any(source.id == here and source.ssh_alias is None for source in found) else list(SOURCES)
+    for source in found:
         if not any(
             item.id == source.id
             or item.label.casefold() == source.label.casefold()
