@@ -22,7 +22,7 @@ Roodini works in two editors. In [PhotoCraft](https://github.com/storytold/photo
 
 | Tool | What it does |
 | --- | --- |
-| **[Select](photocraft/README.md#help-select)** | What you point at lights up, and one click selects it. Or drag a box, type its name, or draw roughly around it. On Linux and macOS you click in a small preview instead. |
+| **[Select](photocraft/README.md#help-select)** | What you point at lights up, and one click selects it: the whole thing, or a part such as an arm or an eye. Or drag a box, type its name, or draw roughly around it. On Linux and macOS you click in a small preview instead. |
 | **[Remove](photocraft/README.md#help-remove)** | Takes a thing out and paints in what was behind it, with its shadow if you like. No words needed. |
 | **[Edit](photocraft/README.md#help-edit)** | Changes what you selected: *make the sofa dark green velvet*. |
 | **[Expand](photocraft/README.md#help-expand)** | Makes the picture larger and continues the scene. |
@@ -41,7 +41,7 @@ Roodini runs beside the editor and hands the work to [ComfyUI](https://github.co
 ## What you need
 
 - 64-bit Windows 10 or 11, Linux, or a Mac with Apple silicon
-- PhotoCraft, which Roodini gets for you on Windows (this version was checked with 0.24.6), or GIMP 3.2. [What was tried, and what not](docs/install.md#what-was-tried)
+- PhotoCraft, which Roodini gets for you on Windows (this version was checked with 0.24.6, and with 0.25.0 on Windows), or GIMP 3.2. [What was tried, and what not](docs/install.md#what-was-tried)
 - A graphics card with 8 GB of memory is a good start. The small models run on less.
 - 30 GB of free disk space for everything on Windows. Roodini downloads 15 GB, needs up to 18 GB for it and leaves Windows 10 GB. With less room it takes another drive, or leaves parts out and says which.
 

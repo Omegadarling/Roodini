@@ -21,7 +21,7 @@ from .local_removal import grow_support
 from .selection_advice import document_key, remember_area
 from .selection_cache import Cut
 from .tips import NO_PICTURE
-from .wevisone import DEFAULT_QUERY, HAZE, SUBJECT, SURE, WeVisOne
+from .wevisone import DEEPEST, DEFAULT_QUERY, HAZE, SURE, WeVisOne
 
 STALE = "The document or selection changed. Use the updated preview and try again."
 # A pick that ends after the picture or the selection changed (``Selection.run``): no preview is open by then.
@@ -63,6 +63,10 @@ NOT_READ = "Roodini could not read PhotoCraft's selection. Try again."
 OTHER_PICTURE = "Another picture is in front now, so nothing was selected."
 # A pick that would take the place of what the artist has selected since they clicked (``newer``).
 NEWER = "You selected something else meanwhile, so this pick was left out."
+# A click on a thing this large in the picture may have meant a part of it, so the bar says how to pick one.
+PARTED = 0.05
+# What a click takes at each step of the slider (wevisone.at_depth), as the words beside it say.
+TAKES = ("the whole thing", "a part of it", "a smaller part", "the smallest part")
 DEFAULT_GROW_PIXELS = 4
 MAX_GROW_PIXELS = 500
 # These editor history commands only change the selection, or keep a copy of it (Save Selection): the names that every
@@ -103,7 +107,9 @@ class Outcome:
     key: str  # the document key right after it
     empty: bool = False  # nothing is selected now
     reaches: bool = False  # exact: more than 10% of it lies outside the drawn shape
-    large: bool = False  # a lit click on 30% of the picture or more
+    large: bool = False  # a lit click on something that is PARTED of the picture or more
+    part: bool = False  # a click or a box that took a part of a thing (wevisone.at_depth)
+    no_part: bool = False  # one that was to, but there was none, so it took the whole thing
     words: str = ""
     matte: Image.Image | None = None  # the found object at the picture's size, for Service.parts
 
@@ -121,6 +127,11 @@ def valid_grow_pixels(value):
 
 def saved_grow_pixels(value):
     return value if valid_grow_pixels(value) else DEFAULT_GROW_PIXELS
+
+
+def saved_depth(value) -> int:
+    """How deep a click goes (``wevisone.at_depth``), as it was saved or sent: 0, the whole thing, for anything else."""
+    return value if type(value) is int and 0 <= value <= DEEPEST else 0
 
 
 def key_for(index, doc):
@@ -635,6 +646,8 @@ class Selection:
             raise ValueError("Choose a valid selection action.")
         if type(params.get("whole", True)) is not bool:
             raise ValueError("Attached parts must be on or off.")
+        if saved_depth(params.get("depth", 0)) != params.get("depth", 0):
+            raise ValueError("What a click takes is a step of the slider.")
         if self.key != params.get("key") or self.source is None:
             raise ValueError(STALE)
         query = params.get("query", "")
@@ -723,6 +736,8 @@ class Selection:
         # Words are for a search of the whole picture. A click or a box says by itself what is meant: words left in the
         # field, which every view sends along, never steer it.
         described = params["query"].strip() if action == "describe" else ""
+        depth = params.get("depth", 0) if action == "click" else 0
+        part = lit is not None and depth > 0 and params.get("noPart") is not True  # as the light knows it
         if action == "parts":
             mask = lit.image()
         elif action == "exact":
@@ -736,7 +751,11 @@ class Selection:
             point = params.get("point") if action == "click" else None
             box = params["box"] if action == "box" else None
             how = {"box": box} if lit is None else {"box": box, "lit": lit}
+            if depth and lit is None:
+                how["depth"] = depth
             mask = self.model.mask(app, self.source, described or DEFAULT_QUERY, point, progress, cancel, **how)
+            if lit is None:
+                part = getattr(self.model, "part", False) is True
         if lit is None:  # that took a while
             index, doc = still(client, anchor)
         size = (doc["width"], doc["height"])
@@ -751,7 +770,7 @@ class Selection:
         with_parts = missed = False
         # Subtract trims a part away: what the model counts as attached to that part is no part of the trim.
         if (params.get("whole", True) and operation in ("new", "add") and action in ("click", "box", "describe")
-                and self.source.size == size):
+                and self.source.size == size and not part):  # a part is meant without what it hangs on
             # The bin's wheel, the skier's skis, the umbrella in a hand: asked for, they come along.
             progress(0.7, "Looking for parts of the object the selection left out…")
             completed = self.model.whole(app, self.source, mask, described, cancel)
@@ -788,12 +807,16 @@ class Selection:
         finally:
             self.bridge._close(scratch)
         self.outcome = self._became(index, doc, updated, action, operation, reaches, lit, described, found)
+        asked = lit is not None or getattr(self.model, "unasked", False) is not True
+        self.outcome.part, self.outcome.no_part = part, depth > 0 and not part and asked
         message = {
             "new": "Object selected.",
             "add": "Added to the selection.",
             "subtract": "Subtracted from the selection.",
             "intersect": "Kept the overlap.",
         }[operation][:-1] + (", with its attached parts." if with_parts else ".")
+        if self.outcome.no_part:
+            message += " No smaller part was found there."  # the slim bar says it in its own words (canvas_select_bar)
         if missed:
             message += " The computer was too busy to look for attached parts."
         return message
@@ -807,7 +830,7 @@ class Selection:
         before, now = _history(doc), _history(updated)
         steps = history_steps(before, now) if before and now else None
         own = len(steps) == 1 if steps is not None else updated.get("revision") == doc.get("revision", 0) + 1
-        large = lit is not None and action == "click" and sum(lit.histogram()[128:]) >= SUBJECT * lit.width * lit.height
+        large = lit is not None and action == "click" and sum(lit.histogram()[128:]) >= PARTED * lit.width * lit.height
         looked = action in ("click", "box", "describe") and operation in ("new", "add")
         return Outcome(action, "replace" if operation == "new" else operation, key_for(index, updated) if own else "",
                        empty=updated.get("hasSelection") is False, reaches=reaches, large=large, words=words,

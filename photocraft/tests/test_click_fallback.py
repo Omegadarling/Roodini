@@ -57,6 +57,7 @@ def helper(instances, answers=None, named=None, people=NOBODY):
         return next(replies)
 
     model._instances = listed
+    model._part_lists = Mock(return_value=([], True))  # no parts anywhere (test_v56_depth)
     asked = []
 
     def fake_questions(client, name, cancel, seconds):

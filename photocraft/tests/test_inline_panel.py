@@ -305,7 +305,8 @@ class InlinePanelTests(unittest.TestCase):
         view._click(SimpleNamespace(x=left + width // 2, y=top + height // 4))
         self.service.start.assert_called_once_with(
             "select",
-            {"key": "canvas", "action": "click", "query": "", "operation": "add", "whole": True, "point": [0.5, 0.25]},
+            {"key": "canvas", "action": "click", "query": "", "operation": "add", "whole": True, "point": [0.5, 0.25],
+             "depth": 0},
         )
         bar.tab_buttons["remove"].invoke()
         self.assertFalse(view.winfo_manager())

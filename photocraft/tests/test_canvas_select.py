@@ -149,7 +149,8 @@ class SelectCards(unittest.TestCase):
         self.addCleanup(self.dispose)
         self.pc = {"documentKey": "k", "connected": True, "selection": [1, 1, 3, 2]}
         view = SimpleNamespace(query=tk.StringVar(self.root, "bicycle"), operation="add",
-                               whole=SimpleNamespace(var=tk.BooleanVar(self.root, True), get=lambda: True))
+                               whole=SimpleNamespace(var=tk.BooleanVar(self.root, True), get=lambda: True),
+                               depth=tk.IntVar(self.root, 0))
         self.service = service = Mock()
         service.busy.return_value = False
         service.layers = []
@@ -175,8 +176,8 @@ class SelectCards(unittest.TestCase):
         refresh = select.build(self.card)
         self.root.update_idletasks()
         self.assertLessEqual(self.card.body.winfo_reqwidth(), 725)
-        # Round 3 #19 adds one row: Select what is inside my selection, and Brush on the picture.
-        self.assertLessEqual(self.card.body.winfo_reqheight(), 160)
+        # Round 3 #19 adds one row: Select what is inside my selection, and Brush on the picture. 0.56 adds the slider's.
+        self.assertLessEqual(self.card.body.winfo_reqheight(), 185)
         refresh()
         select._submit(self.card, "describe", "k")
         self.service.start.assert_called_once_with("select", {

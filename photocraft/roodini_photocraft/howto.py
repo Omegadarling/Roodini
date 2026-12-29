@@ -140,6 +140,10 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Keep the overlap",
         "Only what the pick and the selection share stays. Quicker: hold Shift and Alt.",
         "select-overlap", "select-more"),
+    "select.depth": (
+        "How much a click takes",
+        "At the left the whole thing, such as a person. Each step to the right takes a smaller part: the head, then the "
+        "face, then an eye.", "select-part", "select-part"),
     "select.words": (
         "Say what to select",
         "Type it and press Enter: the red cup, all chairs, the second window from the left.",

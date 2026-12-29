@@ -43,6 +43,8 @@ class Pick:
     source: object = None
     picture: tuple = ()  # selection_advice.picture_key at the click
     tool: str = "select"  # "remove" for the small Make exact
+    depth: int = 0  # how deep a click goes into the thing it hits (wevisone.at_depth): the slider then
+    no_part: bool = False  # the light has looked there and found no part, so ``lit`` is the whole thing
 
 
 class Told(NamedTuple):
@@ -193,7 +195,7 @@ class PickQueue:
         serial = service.state.snapshot().get("serial", 0)
         params = {"action": pick.action, "operation": pick.operation, "picture": pick.picture, "query": pick.words,
                   "lit": pick.lit, "source": pick.source, "tool": pick.tool, "stopped": stop.is_set,
-                  "numbers": self._numbers}
+                  "numbers": self._numbers, "depth": pick.depth, "noPart": pick.no_part}
         if pick.target is not None:
             params["box" if pick.action == "box" else "point"] = list(pick.target)
 
@@ -279,6 +281,9 @@ class PickQueue:
     def _look_for_parts(self, pc):
         last, bar, now = self._last, self.ws.bar, time.monotonic()
         if last is None or self.busy or (last.matte is None and self.parts is None):
+            return
+        if last.part:
+            self._no_parts()  # a part was meant without what it hangs on
             return
         here = self._here(pc)
         if self.ws.mode != "select" or bar.service.busy() or (not here and now - self.told.at > NEWS):

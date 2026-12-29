@@ -154,8 +154,9 @@ class Lister:
     """A stand-in for WeVisOne: it lists ``mattes`` as the part of the picture it is shown has them. Asked again, it
     lists those of ``again``, one after the other, or raises them; the last one from then on."""
 
-    def __init__(self, mattes, busy=None, again=None):
-        self.mattes, self.busy, self.asked = mattes, busy, []
+    def __init__(self, mattes, busy=None, again=None, parts=()):
+        self.mattes, self.busy, self.asked, self.lists = mattes, busy, [], list(parts)
+        self.known = 0  # so many lists of parts have been asked for
         self.again = [mattes] if again is None else list(again)
 
     def picture(self):
@@ -194,6 +195,15 @@ class Lister:
         self.asked.append(("listed", box))
         return self._cuts(box)
 
+    def parts(self, _app, source, _progress, _cancel, more):
+        if more and self.known < len(self.lists):
+            self.asked.append(("parts", (0, 0, *source.size)))
+            self.known += 1
+            if isinstance(self.lists[self.known - 1], BaseException):
+                raise self.lists[self.known - 1]
+        known = [mask for one in self.lists[:self.known] if not isinstance(one, BaseException) for mask in one]
+        return [Cut(mask) for mask in self._masks(known, (0, 0, *source.size))], self.known == len(self.lists)
+
     def objects(self, _app, source, _cancel):
         self.asked.append(("objects", (0, 0, *source.size)))
         if self.busy:
@@ -201,9 +211,9 @@ class Lister:
         return self._cuts((0, 0, *source.size))
 
 
-def find(mattes, rough, busy=None, cancel=lambda: False, again=None):
-    model = Lister(list(mattes), busy, again)
-    said = []
+def find(mattes, rough, busy=None, cancel=lambda: False, again=None, parts=(), known=0):
+    model = Lister(list(mattes), busy, again, parts)
+    model.known, said = known, []
     app = SimpleNamespace(log=Mock())
     matte, reaches = exact.find(model, app, model.picture(), rough, lambda _part, text: said.append(text), cancel)
     return matte, reaches, model.asked, said

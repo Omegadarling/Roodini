@@ -443,7 +443,8 @@ class PickInTheCard(drafts.TkCase):
         super().setUp()
         self.pc = {"documentKey": "k", "connected": True, "selection": None}
         view = SimpleNamespace(query=tk.StringVar(self.root, ""), operation="replace",
-                               whole=SimpleNamespace(var=tk.BooleanVar(self.root, True), get=lambda: True))
+                               whole=SimpleNamespace(var=tk.BooleanVar(self.root, True), get=lambda: True),
+                               depth=tk.IntVar(self.root, 0))
         service = self.service = Mock()
         service.busy.return_value = False
         service.layers = []
@@ -598,6 +599,16 @@ class PickKeepsTheCardOnTheCanvas(CanvasFixture):
         self.sync()
         self.assertIsNone(self.ws.side)
         self.assertIsNone(self.ws._refiner)
+        self.assertIsNone(self.ws.told)
+
+    def test_what_a_pick_has_to_say_is_told_once_the_card_is_gone(self):
+        """On Linux and macOS a click is made in this card, and there is no slim bar to say it."""
+        said = "Object selected. No smaller part was found there."
+        self.open_pick()
+        self.service.busy.return_value = False
+        self.state.update(state="done", message=said, finished=5.0, serial=7)
+        self.sync()
+        self.assertEqual((self.ws.side, self.ws.told["text"]), (None, said))
 
 
 # (e) + More after an Automatic removal ---------------------------------------------------------------------------
@@ -905,6 +916,17 @@ class MenuAtStart(unittest.TestCase):
         unknown = ControlError("engine.execute: unknown command `plugin.install`")
         self.assertEqual(menu.install(self.client(unknown)), [])
         self.assertEqual(menu.install(self.client(None)), ["Roodini"])
+
+    def test_a_photocraft_that_takes_no_entry_is_not_asked_again_and_again(self):
+        """0.25, in its own words: that is for good, not for as long as a dialog is open."""
+        refusal = ("engine.execute: automation command `plugin.install` uses ambient filesystem paths and is disabled; "
+                   "use capability-scoped document methods")
+        self.assertEqual(menu.install(self.client(ControlError(refusal))), [])
+        stop, said = Mock(), []
+        stop.wait.return_value = False
+        self.assertEqual(menu.keep_installing(self.client(ControlError(self.MODAL), ControlError(refusal)), stop,
+                                              say=lambda *words: said.append(" ".join(words))), [])
+        self.assertEqual((stop.wait.call_count, said[-1]), (2, f"Filter > Plug-ins: {menu.NONE_ADDED}"))
 
     def test_it_tries_again_until_the_dialog_closes(self):
         client = self.client(ControlError(self.MODAL), ControlError(self.MODAL), None)

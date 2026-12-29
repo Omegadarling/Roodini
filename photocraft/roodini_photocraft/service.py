@@ -279,6 +279,15 @@ class Light(tuple):
     """(the source picture, its objects), as ``Service.things`` gives them."""
 
     picture: tuple | None = None  # selection_advice.picture_key of the picture they are of
+    # The parts of those objects, for the slider of Select's bar (wevisone.steps). They come list after list
+    # (``Service.deepen``) and one by one (``Service.deepen_at``); ``every``: all the lists have been asked for.
+    listed: tuple[Cut, ...] = ()
+    single: tuple[Cut, ...] = ()
+    every: bool = False
+
+    @property
+    def parts(self) -> tuple[Cut, ...]:
+        return self.listed + self.single
 
 
 class Busy(RuntimeError):
@@ -1041,8 +1050,31 @@ class Service:
         if cuts and found.size != cuts[0].size:
             found = found.resize(cuts[0].size, Image.Resampling.BILINEAR)
         cut = Cut(found if cuts else model_frame(found))
-        if cut.getextrema()[1] and not any(alike(cut, one) for one in cuts):
+        if told.part:  # never among the objects: a click that means the whole thing would take it from then on
+            if cut.getextrema()[1] and not any(alike(cut, one) for one in light.parts):
+                light.single += (cut,)
+        elif cut.getextrema()[1] and not any(alike(cut, one) for one in cuts):
             cuts.append(cut)  # the list that is kept for this picture too (WeVisOne.objects)
+
+    def deepen(self, cancel) -> None:
+        """One more list of the parts of the picture the light is of (``Light.parts``). No engine is started for it, and
+        nothing is read in PhotoCraft."""
+        light = self._light
+        if light is None or light.every:
+            return
+        cuts, every = self.selection.model.deeper(self.app_for("select"), light[0], cancel)
+        light.listed, light.every = tuple(cuts), every
+
+    def deepen_at(self, point, cancel) -> bool:
+        """Whether a part lies at ``point`` that no list has: it lights up from then on."""
+        light = self._light
+        if light is None:
+            return False
+        cut = self.selection.model.part_at(self.app_for("select"), light[0], point, cancel)
+        if cut is None or any(alike(cut, one) for one in (*light[1], *light.parts)):
+            return False
+        light.single += (cut,)
+        return True
 
     def glance(self, cancel) -> tuple[tuple[object, list[Cut]] | None, bool]:
         """What is known of the picture in front without reading it: (what ``things`` gives for it, or None; whether it
@@ -1325,7 +1357,7 @@ class Service:
             self.selection.validate(params, *([seen] if seen else []))
             params = {
                 k: params[k] for k in ("action", "key", "pixels", "query", "point", "box", "operation", "whole", "lit",
-                                       "source") if k in params
+                                       "source", "depth", "noPart") if k in params
             }
         if removing and "adviceKey" in params:
             key = params["adviceKey"]

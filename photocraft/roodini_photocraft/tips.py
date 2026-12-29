@@ -401,6 +401,8 @@ CONTROLS = {
                     "kite's string. Untick to pick one part on its own.",
     "select.query": "Describe the object in a few words, such as 'the cup on the left', then press Enter. "
                     "Use it when a click picks the wrong thing. A click or a box does not use the words.",
+    "select.depth": "How much a click takes: at the left the whole thing, such as a person; each step to the right a "
+                    "smaller part, such as the head, then the face, then an eye.",
     "select.grow": "How many pixels Grow widens the selection by. A wider selection clears outlines and shadows, "
                    "and Qwen removes better with one.",
     "select.grow_button": "Widen the current selection by this many pixels.",

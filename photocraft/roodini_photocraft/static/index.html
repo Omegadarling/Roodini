@@ -189,6 +189,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <button id="select-overlay" class="btn" data-tip="select.overlay" hidden>Show selection overlay</button>
       <div class="seg s12" id="select-ops" role="group" aria-label="Combine selection"><button data-op="replace" class="on" data-tip="select.replace">Replace</button><button data-op="add" data-tip="select.add">Add</button><button data-op="subtract" data-tip="select.subtract">Subtract</button></div>
       <label class="check" data-tip="select.whole"><input type="checkbox" id="select-whole" checked><span class="box"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span>With its attached parts</span></label>
+      <label class="field" data-tip="select.depth"><span class="label">A click takes <span id="select-takes">the whole thing</span></span><input id="select-depth" type="range" min="0" max="3" step="1" value="0"></label>
       <label class="field" data-tip="select.query"><span class="label">Describe an object (optional)</span><input id="select-query" type="text" maxlength="500" placeholder="e.g. the cup on the left"></label>
       <div class="row grow-row">
         <label for="select-px" data-tip="select.grow">Grow selection</label>
@@ -602,7 +603,7 @@ async function submitSelection(action,target){
   try{
     const params={action,key,operation:combine,query:$("select-query").value.trim(),whole:$("select-whole").checked};
     if(action==="grow")params.pixels=pixels;
-    if(action==="click")params.point=target;
+    if(action==="click"){params.point=target;params.depth=+$("select-depth").value}
     if(action==="box")params.box=target;
     await post("/api/select",params);
     await tick();
@@ -666,7 +667,18 @@ function syncSavedOptions(state,seq){
     const saved=state[name];
     if(typeof saved==="boolean"&&$(id).checked!==saved){$(id).checked=saved;optionShown(name)}
   }
+  if(Number.isInteger(state.selectDepth)&&+$("select-depth").value!==state.selectDepth&&document.activeElement!==$("select-depth")){
+    $("select-depth").value=state.selectDepth;depthShown()}
 }
+// Select's slider: how much a click takes (selection.TAKES), kept like the boxes.
+const TAKES=["the whole thing","a part of it","a smaller part","the smallest part"];
+function depthShown(){$("select-takes").textContent=TAKES[+$("select-depth").value]}
+$("select-depth").oninput=depthShown;
+$("select-depth").onchange=async()=>{
+  depthShown();optionSaves++;
+  try{await post("/api/options",{selectDepth:+$("select-depth").value})}catch(e){say(e.message,"bad")}
+  finally{optionSaves--;optionsSavedAt=stateSequence}
+};
 for(const [name,id] of Object.entries(OPTION_BOXES))$(id).onchange=async()=>{
   optionShown(name);optionSaves++;
   try{await post("/api/options",{[name]:$(id).checked})}catch(e){say(e.message,"bad")}

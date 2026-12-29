@@ -37,6 +37,7 @@ from .pick_queue import Pick, only_picks
 from .scale import px
 from .selection_advice import picture_key
 from .tips import NO_SELECTION
+from .wevisone import DEEPEST
 
 # Design pixels. As wide as the row of tools above it, and as the small Remove bar under a window of 800.
 WIDTH, SMALL = SIZES["operations"][0], COMPACT_REMOVE[0]
@@ -55,6 +56,7 @@ READY = "Click an object, or drag a box around it. Esc gives the picture back to
 KEYS = "Shift adds, Alt takes away, both together keep the overlap."
 LOOKING = "Looking at the picture. You can click already."
 UNLIT = "Nothing lights up here, but a click looks closer. That takes a few seconds."
+PARTING = "Looking for the parts. Those that are found light up already."
 DARK = "Nothing lights up until the AI engine runs. The first click starts it."
 OFF = "The picture is PhotoCraft's again. Press Pick to go on."
 NEVER = "Press Pick, then click an object in the picture."
@@ -68,9 +70,12 @@ DONE = {"replace": "", "add": "Added. ", "subtract": "Taken away. ", "intersect"
 EMPTY = "Nothing is left selected."
 REACHES = "Selected the whole object. It reaches outside your selection."
 ATTACHED = "It has more attached to it."
-LARGE = "To pick something on it, drag a box."
+LARGE = "For a part, move the slider right."
+NOW_THE_PART = "Now click the part you want."  # the slider was moved after that pick
+STILL_PARTING = "Looking for the parts…"  # after what a pick did there is no room for PARTING
+NO_PART = "No part there. Drag a box around it."
 MISSED = {"click": "Nothing found there. Drag a box around it, or type what it is.",
-          "box": "Nothing found in that box. Draw it around the whole object, or type what it is.",
+          "box": "Nothing found in that box. Draw it around all of what you want, or type what it is.",
           "describe": "“{words}” was not found. Try other words, or click it.",
           "exact": exact.NOTHING_INSIDE}
 UNDONE, STOPPED = "The last pick is taken back.", "Stopped."
@@ -298,7 +303,17 @@ def _done(ws, pc, found, parts) -> Say:
         text = DONE.get(found.operation, "") + _selected(ws, pc)
     if parts:
         return Say(f"{text} {ATTACHED}", "done", ("parts",))
-    return Say(f"{text} {LARGE}" if found.large else text, "done")
+    return Say(f"{text} {more}" if (more := _deeper(ws, found)) else text, "done")
+
+
+def _deeper(ws, found) -> str:
+    """What comes next for somebody who wanted a part of what was picked, or ""."""
+    pick, live = seen(ws).told.pick, getattr(ws, "live", None)
+    if pick is None or pick.action != "click" or live is None:
+        return ""
+    if live.depth > pick.depth and not found.part:
+        return STILL_PARTING if live.parting else NOW_THE_PART
+    return NO_PART if found.no_part else LARGE if found.large and live.depth < DEEPEST else ""
 
 
 def _measured(ws, pc):
@@ -372,6 +387,7 @@ def say(ws, pc, now) -> Say:
     if last is not None and memory.told.at < memory.since and (resting is not None or memory.told.kind != "done"):
         last = None
     found = last or resting or Say(DARK if live.dark else LOOKING if live.looking else
+                                   PARTING if getattr(live, "parting", False) is True else
                                    UNLIT if getattr(live, "unlit", False) is True else
                                    KEYS if pc.get("selection") else READY)
     return found._replace(buttons=undo + found.buttons)
@@ -536,6 +552,14 @@ def build(card):
     ui.tip(go, hint("select.find"))
     for key in ("<Return>", "<KP_Enter>"):
         entry.bind(key, find)
+
+    def moved():
+        """The slider was moved: the picture shows at the last click what one there takes now."""
+        if getattr(live(), "picking", False):
+            live().turned()
+        ws.sync()
+
+    canvas_select.takes(card, area, moved, small=small, pady=(7, 0))
 
     # The line, and beside it (on a small bar under it) what can be done. The three at the right always stand there.
     font = bar.fonts.body

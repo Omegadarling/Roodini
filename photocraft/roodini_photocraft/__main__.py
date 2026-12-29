@@ -394,7 +394,7 @@ def _start_editor_watch(client, watcher, *, background: bool) -> None:
             pass
         try:
             labels = menu.install(client)
-            print("Filter > Plug-ins:", ", ".join(labels) or "(this PhotoCraft has no plug-ins)")
+            print("Filter > Plug-ins:", ", ".join(labels) or menu.NONE_ADDED)
         except ControlError as err:  # menu.MenuNotReady: refused for now, as while a PhotoCraft dialog is open
             print("Filter > Plug-ins: not added yet:", err, "- trying again in the background")
             # Never in the way of the first look or the shortcut thread: the watch starts as before.

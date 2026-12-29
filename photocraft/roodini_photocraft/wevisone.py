@@ -59,6 +59,15 @@ PEOPLE = "all people"
 PEOPLE_WAIT = 10.0  # s for that question: behind other people's jobs the click goes on without it
 EDGE = 3  # pixels of a close-up: a matte that runs on past its edge fades out a pixel or two before it
 BOX_FIT = 0.5  # what was found fills less of a drawn box: it can be the bag of the person the box is round
+# A thin part, such as a stick, fills little of any box round it. It is meant where it comes this near to every side, as
+# a share of the box's longer one.
+BOX_GAP = 0.15
+# What was found fills this much of a drawn box or more, and does not stick out of it by more than this share of the
+# longer side: the box is round that, if only loosely. Less is something small in there, such as the logo on a shirt, and
+# what sticks out is more than was meant, such as the person in a coat: then the box may be round a part. Measured
+# 2026-12-29 with 100 boxes a third or a half too wide on every side: 8 things fill less than this and 70 less than
+# BOX_FIT, and there parts took the place of four right answers.
+LOOSE, STICKS = 0.25, 0.05
 # A click on a small thing that lies on the picture's main subject: the list holds the subject, not the earring
 # or the printed logo that was clicked. Measured 2026-11-25 (77 clicks): the
 # list's matte under the click was 74% of the picture for the earring and 55% for the logo, 52% for a whole apple
@@ -118,6 +127,7 @@ KNOCK = 0.5
 # At most 3 s for a computer that is off, well inside the courtesy's PATIENCE.
 FAR_KNOCK = 1.5
 FAR_KNOCKS = 2
+LOOKING_DEEPER = "Looking at the parts…"
 # What a refused connection says: Windows (WSAECONNREFUSED, 10061), Linux and macOS (ECONNREFUSED). Nothing listens at
 # the engine's address any more; a wait that ran out, or a connection cut halfway, says something else.
 REFUSED = ("winerror 10061", "econnrefused", "actively refused", "connection refused")
@@ -127,6 +137,28 @@ QUICK = 1.5
 # Seconds a tunnel opened for the question waits for the engine to answer before it is closed again
 # (comfy_connection.ensure_connection). ssh that cannot reach the computer gives up sooner, after its ConnectTimeout of 8 s.
 TUNNEL_WAIT = 15.0
+# How deep a click goes: the slider on Select's bar. At 0 it takes the whole thing, as it always did. Each step more takes
+# the next smaller part under the pointer: of a person the head, then the face, then an eye. The last takes the smallest.
+DEEPEST = 3
+# What the model is asked for them. Asked for "every separate part" of the things, or five other ways, it mostly gives the
+# whole thing back; given general words, it finds what fits each of them, whatever the picture shows: a stick can be an
+# arm. Measured 2026-12-29 on 95 parts of 28 pictures (photos, cartoons, drawings, renders), each clicked at its middle:
+# the list of things alone has 12 of them, the six general questions 6 to 17 of the first 60, these three lists 85, with
+# the question about the place itself (PART_HERE) 89. The first one brings most. On 26 pictures not used for choosing the
+# words: 52 of 58 parts, the list of things 18.
+PART_LISTS = ("heads. faces. hair. eyes. noses. mouths. ears. necks. arms. hands. legs. feet. tails. wings",
+              "wheels. handles. lids. doors. windows. lights. screens. buttons. poles. seats. backrests. frames",
+              "hats. shirts. trousers. skirts. shoes. accessories. prints. labels. straps")
+PART_HERE = "the part at <point><{x}><{y}></point>"
+PART_LENGTH = 2048  # tokens of an answer: a crowded picture has more than a hundred parts
+SMALLER = 0.8  # a part is a step of its own at this share of the one before it, or less: two lists draw one head twice
+# What is no part. The words also bring what lies behind the things: the wall is a "door", the sky a "window".
+BACKDROP = 3  # it runs into so many edges of the picture
+VAGUE, TORN = 0.3, 0.4  # so little of it is sure; so little of it hangs together
+CRUMB = 1 / 50000  # of the picture: a dot nobody can see
+# A loose piece of a part under this share of its largest one is a speck, such as a hair of the fur beside it. Of the 207
+# loose pieces of 1,315 parts 89 are smaller, and only 46 lie between this and a twentieth.
+SPECK = 1 / 200
 MODEL = re.compile(r"wevisone[_-]vl[_-]([24])b[_-](bf16|int8_convrot)\.safetensors", re.IGNORECASE)
 
 
@@ -189,7 +221,7 @@ def encoder(client):
     return max(choices)[2]  # pass the loader's exact path back, including its separators
 
 
-def workflow(name, source, query):
+def workflow(name, source, query, length=1024):
     return {
         "1": {"class_type": "LoadImage", "inputs": {"image": source}},
         "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": name, "type": "stable_diffusion"}},
@@ -201,7 +233,7 @@ def workflow(name, source, query):
                 "task": "segmentation",
                 "query": query,
                 "individual_masks": True,
-                "max_length": 1024,
+                "max_length": length,
             },
         },
         "4": {"class_type": "MaskToImage", "inputs": {"mask": ["3", 0]}},
@@ -407,6 +439,58 @@ def choose(masks, point) -> int | None:
         if (rank is None or (away, occupied) < rank) and not _stray_pixel(mask, xy, level, occupied):
             best, rank = number, (away, occupied)
     return best
+
+
+def _size(mask):
+    """How many pixels of ``mask`` count, as ``choose`` counts them."""
+    return sum(mask.histogram()[max(8, round(mask.getextrema()[1] * 0.5)) :])
+
+
+def steps(whole, parts, point) -> list:
+    """What a click at ``point`` can mean, one step after the other: first the whole thing, by ``choose`` among the
+    picture's objects (None where it has none there), then the parts under the point, each clearly smaller than the one
+    before. A thin part counts a little beside it too, as a thin object does."""
+    number = choose(whole, point)
+    found = [None if number is None else whole[number]]
+    under = [(_size(part), part) for part in parts if choose([part], point) is not None]
+    for size, part in sorted(under, key=lambda one: one[0], reverse=True):
+        if found[-1] is None or size <= SMALLER * _size(found[-1]):
+            found.append(part)
+    return found
+
+
+def at_depth(found, depth):
+    """Which of these ``steps`` a click takes at ``depth``: 0 is the whole thing, DEEPEST the smallest part. Where there
+    are not so many steps it is the last one; None where nothing is there."""
+    return found[-1] if depth >= DEEPEST else found[min(max(0, depth), len(found) - 1)]
+
+
+def is_part(matte) -> bool:
+    """Whether what came for the words of PART_LISTS can be a part of something: no wall, no sky, no haze, no shreds."""
+    counts, area = matte.histogram(), matte.width * matte.height
+    solid = sum(counts[SURE:])
+    if solid < max(4, CRUMB * area) or sum(counts[200:]) < VAGUE * sum(counts[40:]):
+        return False
+    core = matte.point([0] * SURE + [255] * (256 - SURE))
+    left, top, right, bottom = core.getbbox()
+    if (left <= 1) + (top <= 1) + (right >= matte.width - 1) + (bottom >= matte.height - 1) >= BACKDROP:
+        return False
+    return pieces(core, most=1)[0].histogram()[255] >= TORN * solid
+
+
+def without_specks(matte):
+    """A part without its specks (SPECK) and their soft edge. All else stays as it is."""
+    core = matte.point([0] * SURE + [255] * (256 - SURE))
+    found = [(piece.histogram()[255], piece) for piece in pieces(core)]
+    least = SPECK * max((size for size, _piece in found), default=0)
+    if all(size >= least for size, _piece in found):
+        return matte
+    kept = Image.new("L", matte.size)
+    for size, piece in found:
+        if size >= least:
+            kept = ImageChops.lighter(kept, piece)
+    specks = grow_support(ImageChops.subtract(core, kept), RIM)
+    return ImageChops.darker(matte, ImageChops.invert(ImageChops.subtract(specks, grow_support(kept, RIM))))
 
 
 def choose_matte(masks, point):
@@ -816,6 +900,24 @@ def _box_fit(matte, box):
     return common / ((right - left) * (bottom - top) + (x2 - x1) * (y2 - y1) - common)
 
 
+def _held(matte, box):
+    """Whether a drawn box is round this ``matte``, if only loosely (LOOSE)."""
+    found, drawn = _solid_box(matte), box_pixels(matte.size, box)
+    if found is None:
+        return False
+    out = max(drawn[0] - found[0], drawn[1] - found[1], found[2] - drawn[2], found[3] - drawn[3])
+    return _box_fit(matte, box) >= LOOSE and out <= STICKS * max(drawn[2] - drawn[0], drawn[3] - drawn[1])
+
+
+def _spans(matte, box):
+    """Whether a matte reaches from one end of a drawn box to the other, both ways, but for BOX_GAP."""
+    found, (left, top, right, bottom) = _solid_box(matte), box_pixels(matte.size, box)
+    if found is None:
+        return False
+    gap = BOX_GAP * max(right - left, bottom - top)
+    return all(abs(one - other) <= gap for one, other in zip(found, (left, top, right, bottom), strict=True))
+
+
 def _tight_box_matte(masks, rect):
     """A tight, unambiguous enclosure of one solid instance can use the cached full frame.
 
@@ -984,7 +1086,7 @@ def _through_tunnel(app, url, progress, cancel):
 class WeVisOne:
     """Use the configured edit server, or an optional dedicated loopback GPU for selection."""
 
-    _listed = _answers = None
+    _listed = _answers = _parts = None
     _asking = threading.Lock()  # held while the full list of a picture's objects is asked for (_one_list)
     _said = 0.05, ""  # what the engine says of that list now, for whoever waits for the same one
 
@@ -994,6 +1096,8 @@ class WeVisOne:
         self._asking = threading.Lock()
         self._answers = Answers(16 * 1024 * 1024, 24)
         self.parts_missed = False
+        self.part = False  # whether the last answer (``mask``) was a part of a thing, not the thing
+        self.unasked = False  # it is the whole thing because a question for its parts failed, not for want of a part
 
     def _questions(self, client, name, cancel, seconds):
         if self._answers is None:
@@ -1155,6 +1259,47 @@ class WeVisOne:
         started where a pick would start it. A close-up never takes the place of a whole picture's list."""
         return self._cuts(self._client(app, progress, cancel), model_frame(frame), progress, cancel, cache=False)
 
+    def deeper(self, app, source, cancel) -> tuple[list[Cut], bool]:
+        """(the parts of the things in ``source`` as far as they are known, whether that is all), for the light: one more
+        of PART_LISTS is asked for each time. It never starts an engine."""
+        client, _left = self._courtesy_client(app, cancel, PATIENCE)
+        return self._part_lists(client, encoder(client), model_frame(source), lambda *_: None, cancel, 1)
+
+    def part_at(self, app, source, point, cancel) -> Cut | None:
+        """The part that lies at ``point``, for the light, where the lists have none. It never starts an engine."""
+        client, _left = self._courtesy_client(app, cancel, PATIENCE)
+        return self._part_here(client, encoder(client), model_frame(source), point, cancel)
+
+    def _part_lists(self, client, name, frame, progress, cancel, more):
+        """(the parts on PART_LISTS as far as they are known, whether every list is), after asking for ``more`` lists."""
+        pixels, data = fingerprint(frame)
+        if self._parts is None:
+            self._parts = Answers(48 * 1024 * 1024, 6 * len(PART_LISTS))
+        found = []
+        for words in PART_LISTS:
+            key = (client.base_url, name, pixels, "parts", words)
+            cuts = self._parts.cuts(key)
+            if cuts is None and not more:
+                return found, False
+            if cuts is None:
+                more -= 1
+                with self._one_list(cancel, progress):
+                    cuts = self._parts.cuts(key)  # the light's question and a click's are the same one, as for the things
+                    if cuts is None:
+                        masks = self._ask(client, key, frame, data, progress, cancel, None, PART_LENGTH)
+                        cuts = [Cut(without_specks(mask)) for mask in masks if is_part(mask)]
+                        self._parts.keep(key, cuts)
+            found += cuts
+        return found, True
+
+    def _part_here(self, client, name, frame, point, cancel):
+        """The part at ``point``, asked for by the place itself, or None."""
+        _ask, segment = self._questions(client, name, cancel, 30.0)
+        x, y = (min(999, round(n * 1000)) for n in point)
+        masks = [without_specks(mask) for mask in segment(frame, PART_HERE.format(x=x, y=y)) if is_part(mask)]
+        number = choose(masks, point)
+        return None if number is None else Cut(masks[number])
+
     def _cuts(self, client, frame, progress, cancel, *, cache=True):
         """The list of objects of ``frame`` as the cut-outs that are kept of it, asked for where none are."""
         name = encoder(client)
@@ -1172,13 +1317,20 @@ class WeVisOne:
                 found = [Cut(mask) for mask in masks]
         return found
 
-    def mask(self, app, source, query, point, progress, cancel, *, box=None, lit=None):
+    def mask(self, app, source, query, point, progress, cancel, *, box=None, lit=None, depth=0):
         """The object a click at ``point``, a ``box`` or the words ``query`` mean, as a mask. ``lit``: the object that
-        was lit under the click, one of ``objects``: exactly that one, and no engine is asked."""
+        was lit under the click, one of ``objects``: exactly that one, and no engine is asked. ``depth``: how deep a
+        click goes into the thing it hits (``at_depth``). ``part`` then says whether a part was found, or the thing."""
+        self.part = self.unasked = False
         if lit is not None:
             return lit.clean()
         client = self._client(app, progress, cancel)
         name = encoder(client)
+        if depth > 0 and point is not None and query == DEFAULT_QUERY:
+            part = self._part(client, name, model_frame(source), point, depth, progress, cancel)
+            if part is not None:
+                self.part = True
+                return part
         if box is None:
             frame = model_frame(source)
             group = counted_position(query) if point is None else None
@@ -1228,7 +1380,9 @@ class WeVisOne:
                 return found
             if query != DEFAULT_QUERY:
                 return listed
-            return self._on_it(client, name, frame, point, listed, progress, cancel)
+            found = self._on_it(client, name, frame, point, listed, progress, cancel)
+            self.part = depth > 0 and found is not listed
+            return found
 
         found = self._in_box(client, name, source, query, box, progress, cancel)
         if query == DEFAULT_QUERY and (found is None or _box_fit(found, box) < BOX_FIT):
@@ -1236,10 +1390,66 @@ class WeVisOne:
             people = self._people(client, name, frame, progress, cancel)
             person = choose_box_matte(people, box_pixels(frame.size, box))
             if person is not None and (found is None or _box_fit(person, box) > _box_fit(found, box)):
-                return person
+                found = person
+            if found is None or not _held(found, box):
+                part = self._part_in_box(client, name, frame, box, found, progress, cancel,
+                                         ask=found is None or _box_fit(found, box) < BOX_FIT)
+                if part is not None:
+                    self.part = True
+                    return part
         if found is None:
             raise NothingFound("No object found in that box. Draw a box around the whole object or describe it.")
         return found
+
+    def _part(self, client, name, frame, point, depth, progress, cancel):
+        """The part a click at ``point`` takes at ``depth``, or None where nothing smaller than the whole thing is found
+        there. No more lists of parts are asked for than that takes; what is at the place itself is asked last."""
+        whole = self._instances(client, name, frame, DEFAULT_QUERY, progress, cancel)
+        parts, every = self._part_lists(client, name, frame, progress, cancel, 0)  # what is known already
+        found = steps(whole, parts, point)
+        try:
+            while len(found) <= depth and not every:
+                progress(0.3, LOOKING_DEEPER)
+                parts, every = self._part_lists(client, name, frame, progress, cancel, 1)
+                found = steps(whole, parts, point)
+            if len(found) < 2:
+                here = self._part_here(client, name, frame, point, cancel)
+                found = steps(whole, [] if here is None else [here], point)
+        except GenerationCancelled:
+            raise
+        except Exception:  # a part is a wish: the whole thing is known, so the click still selects something
+            if cancel() or found[0] is None:
+                raise
+            self.unasked = True
+        return clean_matte(at_depth(found, depth)) if len(found) > 1 else None
+
+    def _part_in_box(self, client, name, frame, box, found, progress, cancel, *, ask):
+        """The part of something that a drawn box is round, better than ``found`` is (what the things have there, or
+        None), or None. Without ``ask`` only among the parts that are known. Measured 2026-12-29 with a box round each of
+        95 parts: 82 of them are found so, and 27 without the lists."""
+        parts, every = self._part_lists(client, name, frame, progress, cancel, 0)
+        while True:
+            part = choose_box_matte(parts, box_pixels(frame.size, box))
+            if part is not None and (_box_fit(part, box) >= BOX_FIT or _spans(part, box)) and (
+                    found is None or _box_fit(part, box) > _box_fit(found, box)):
+                return part
+            if every or not ask:
+                return None
+            progress(0.3, LOOKING_DEEPER)
+            try:
+                parts, every = self._part_lists(client, name, frame, progress, cancel, 1)
+            except GenerationCancelled:
+                raise
+            except Exception:  # what the things have there stands, as without this question
+                if cancel():
+                    raise
+                return None
+
+    def parts(self, app, source, progress, cancel, more) -> tuple[list[Cut], bool]:
+        """(the parts of the things in ``source`` that are known, whether that is all), after asking for ``more`` of
+        PART_LISTS, for Make exact (exact.find): the engine is started where a pick would start it."""
+        client = self._client(app, progress, cancel)
+        return self._part_lists(client, encoder(client), model_frame(source), progress, cancel, more)
 
     def _in_box(self, client, name, source, query, box, progress, cancel):
         """What the model's list of objects has in a drawn box, or None."""
@@ -1459,7 +1669,7 @@ class WeVisOne:
             self._said = 0.05, ""
             lock.release()
 
-    def _ask(self, client, key, source, data, progress, cancel, answers):
+    def _ask(self, client, key, source, data, progress, cancel, answers, length=1024):
         """``_instances``, asked of the engine; what it answers is kept in ``answers`` under ``key``."""
         _url, name, _pixels, _kind, query = key
         data = data or png(source)
@@ -1468,7 +1678,7 @@ class WeVisOne:
         for attempt in (1, 2):
             if cancel():
                 raise GenerationCancelled("Selection cancelled.")
-            prompt_id = client.queue_prompt(workflow(name, path, query))
+            prompt_id = client.queue_prompt(workflow(name, path, query, length))
             try:
                 history = client.wait_for(
                     prompt_id,

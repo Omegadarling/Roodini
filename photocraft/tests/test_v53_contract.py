@@ -73,10 +73,15 @@ SIGNATURES = {
     "selection_cache.Cut.image": "(self) -> Image.Image",
     "selection_cache.Cut.clean": "(self) -> Image.Image",
     "wevisone.choose": "(masks, point) -> int | None",
+    "wevisone.steps": "(whole, parts, point) -> list",
+    "wevisone.WeVisOne.deeper": "(self, app, source, cancel) -> tuple[list[Cut], bool]",
+    "wevisone.WeVisOne.part_at": "(self, app, source, point, cancel) -> Cut | None",
     "wevisone.WeVisOne.objects": "(self, app, source, cancel) -> list[Cut]",
     "wevisone.WeVisOne.listed": "(self, app, frame, progress, cancel) -> list[Cut]",
     "service.Service.pick": "(self, params: dict, *, wait: float = 10.0) -> Outcome",
     "service.Service.things": "(self, cancel) -> tuple[object, list[Cut]]",
+    "service.Service.deepen": "(self, cancel) -> None",
+    "service.Service.deepen_at": "(self, point, cancel) -> bool",
     "service.Service.parts": "(self, outcome: Outcome, cancel) -> Parts | None",
     "lent_tool.LentTool.want": "(self, use: str, then=None) -> None",
     "lent_tool.LentTool.take": "(self, use: str) -> None",
@@ -103,6 +108,7 @@ SIGNATURES = {
     "canvas_live.possible": "(bar) -> bool",
     "canvas_live.LivePick.begin": "(self) -> None",
     "canvas_live.LivePick.toggle": "(self) -> None",
+    "canvas_live.LivePick.turned": "(self) -> None",
     "canvas_live.LivePick.set_mode": "(self, mode: str) -> None",
     "canvas_live.LivePick.escape": "(self) -> bool",
     "canvas_live.LivePick.update": "(self) -> bool",
@@ -126,16 +132,16 @@ ATTRIBUTES = {
     "lent_tool.LentTool": ("use", "refused"),
     "hands.Hands": ("point", "over"),
     "pick_queue.PickQueue": ("LIMIT", "running", "waiting", "told", "parts", "since", "busy", "next"),
-    "canvas_live.LivePick": ("on", "why", "mode", "looking", "dark", "unlit"),
+    "canvas_live.LivePick": ("on", "why", "mode", "looking", "dark", "unlit", "parting", "depth"),
 }
 NEEDED = object()
 # The records that go between the parts: each field and what it is when nobody says.
 RECORDS = {
     "selection.Outcome": {"action": NEEDED, "operation": NEEDED, "key": NEEDED, "empty": False, "reaches": False,
-                          "large": False, "words": "", "matte": None},
+                          "large": False, "part": False, "no_part": False, "words": "", "matte": None},
     "selection.Parts": {"extra": NEEDED, "whole": NEEDED},
     "pick_queue.Pick": {"action": NEEDED, "operation": "replace", "target": None, "words": "", "lit": None,
-                        "source": None, "picture": (), "tool": "select"},
+                        "source": None, "picture": (), "tool": "select", "depth": 0, "no_part": False},
     "pick_queue.Told": {"kind": NEEDED, "pick": None, "outcome": None, "text": "", "at": 0.0},
     "live_rules.Act": {"kind": NEEDED, "what": NEEDED, "at": NEEDED, "place": "", "alt": False, "ctrl": False,
                        "shift": False},
@@ -166,6 +172,7 @@ def picks(**changes):
 def live(**changes):
     """A stand-in for ``Workspace.live``: Pick was not on yet. Its methods are Mocks."""
     values = {"on": False, "why": "never", "mode": "replace", "looking": False, "dark": False, "unlit": False,
+              "parting": False, "depth": 0,
               "escape": Mock(return_value=False), "update": Mock(return_value=False), "begin": Mock()}
     return _stand_in("canvas_live.LivePick", values, **changes)
 
@@ -267,7 +274,7 @@ class OnEverySystem(unittest.TestCase):
 
 class TheHints(unittest.TestCase):
     def test_the_whole_table(self):
-        self.assertEqual(len(howto.HINTS), 247)
+        self.assertEqual(len(howto.HINTS), 248)
         for name, row in howto.HINTS.items():
             with self.subTest(name):
                 self.assertEqual([type(part) for part in row], [str] * 4)

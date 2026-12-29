@@ -22,7 +22,7 @@ WEB = "https://github.com/Omegadarling/Roodini/blob/main/"
 
 # What a help key or button may open. These stay when a heading is reworded.
 TOPICS = ("top", "how", "install", "first-removal", "first-edit", "first-picture", "toolbar", "selections", "select",
-          "select-more", "select-words", "select-exact", "select-paint", "select-edges", "remove", "remove-shadows",
+          "select-part", "select-more", "select-words", "select-exact", "select-paint", "select-edges", "remove", "remove-shadows",
           "remove-methods", "edit", "edit-words", "edit-whole", "expand", "generate", "results", "soft", "layers",
           "references", "settings", "models", "computers", "privacy", "cloud", "trouble", "shortcuts", "words",
           "limits", "updates")

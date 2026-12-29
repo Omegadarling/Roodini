@@ -1330,8 +1330,8 @@ class Bar:
         self.var_seg.set(n)
         self.prefs["variations"] = n
 
-    def _option_changed(self, name: str, value: bool) -> None:
-        """A checkbox both panels show was ticked or unticked: keep it for the browser view and the next
+    def _option_changed(self, name: str, value: bool | int) -> None:
+        """A checkbox or a slider both panels show was changed: keep it for the browser view and the next
         start too. This panel's own file still gets it, which is where a build before the sharing looks."""
         self.prefs[name] = value
         self.api.set_options({name: value})
@@ -1342,6 +1342,9 @@ class Bar:
             saved = self.api.option(name, box.get())
             if saved != box.get():
                 box.set(saved)
+        depth = self.select_view_panel.depth
+        if self.api.option("selectDepth", depth.get()) != depth.get():
+            depth.set(self.api.option("selectDepth", depth.get()))
         scope = getattr(self, "layer_and_below", None)
         if scope is not None and self.api.option(layer_scope.OPTION, bool(scope.get())) != bool(scope.get()):
             scope.set(self.api.option(layer_scope.OPTION, bool(scope.get())))

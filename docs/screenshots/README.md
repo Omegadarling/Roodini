@@ -22,8 +22,8 @@ cropped and numbered. *This computer* is the AI engine that Roodini’s setup ha
 The small pictures in `photocraft/roodini_photocraft/howto/` show how a control works, in Roodini’s
 hints and in the guide. They are drawings on photos, not screens.
 
-None of the photos show real people or places. The beach, the room, the kitchen and the bicycle in the
-small pictures were made with [Qwen-Image-2512](https://huggingface.co/Qwen/Qwen-Image-2512) and its
+None of the photos show real people or places. The beach, the room, the kitchen, the bicycle and the toy
+robot in the small pictures were made with [Qwen-Image-2512](https://huggingface.co/Qwen/Qwen-Image-2512) and its
 [Lightning adapter](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning), changes in the small
 pictures also with [Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509), and what is
 gone in them was removed with [RORem](https://huggingface.co/LetsThink/RORem). All the

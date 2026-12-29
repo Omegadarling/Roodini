@@ -167,7 +167,7 @@ class SharedOptionTests(unittest.TestCase):
     def test_a_change_in_one_panel_holds_in_the_other_and_after_a_restart(self):
         api = Api(self.service)
         self.assertEqual(api.post("/api/options", {"removeCast": False}),
-                         {"removeCast": False, "selectWhole": True, "layerAndBelow": True})
+                         {"removeCast": False, "selectWhole": True, "layerAndBelow": True, "selectDepth": 0})
         self.assertEqual(self.shown(api), (False, True))
         self.assertIs(api.option("removeCast"), False)  # what the native panel reads
         api.set_options({"selectWhole": False})
@@ -208,7 +208,7 @@ class SharedOptionTests(unittest.TestCase):
         (self.profile / OPTIONS_FILE).mkdir()  # the rename onto a folder fails
         api = Api(self.service)
         self.assertEqual(api.set_options({"removeCast": False}),
-                         {"removeCast": False, "selectWhole": True, "layerAndBelow": True})
+                         {"removeCast": False, "selectWhole": True, "layerAndBelow": True, "selectDepth": 0})
         self.assertEqual(self.shown(api), (False, True))
 
     def test_a_service_without_a_profile_keeps_them_for_the_session(self):
@@ -243,7 +243,9 @@ const assert=require('assert');
 const CAST={cast}, ALONE={alone};
 """
             + """const els={'remove-cast':{checked:true},'select-whole':{checked:true},'remove-text':{textContent:CAST},
- 'scope':{}};  // the layer-scope menu, whose handler is set beside the option boxes
+ 'scope':{},  // the layer-scope menu, whose handler is set beside the option boxes
+ 'select-depth':{value:'0'},'select-takes':{textContent:''}};
+const document={activeElement:null};
 const $=id=>els[id];
 let mode='remove', stateSequence=0, filled=0;
 const posted=[], said=[], waiting=[];
@@ -281,6 +283,15 @@ function fillSelect(){filled++}
  mode='select'; els['remove-cast'].checked=true; const quiet=els['remove-cast'].onchange();
  assert.equal(filled,3);  // the hint is only drawn in Remove
  waiting.shift().ok({}); await quiet;
+ // Select's slider: what it says, that it is saved, and that it follows the other panels unless the hand is on it
+ const slider=els['select-depth'], takes=els['select-takes'];
+ slider.value='2'; slider.oninput(); assert.equal(takes.textContent,'a smaller part');
+ posted.length=0; const moved=slider.onchange();
+ assert.deepEqual(posted,[['/api/options',{selectDepth:2}]]);
+ syncSavedOptions({selectDepth:0},++stateSequence); assert.equal(slider.value,'2');  // a look while it is on its way
+ waiting.shift().ok({}); await moved;
+ syncSavedOptions({selectDepth:1},++stateSequence); assert.equal(+slider.value,1); assert.equal(takes.textContent,'a part of it');
+ document.activeElement=slider; syncSavedOptions({selectDepth:3},++stateSequence); assert.equal(+slider.value,1);
 })().catch(error=>{console.error(error);process.exit(1)});
 """
         )

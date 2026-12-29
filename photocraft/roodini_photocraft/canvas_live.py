@@ -8,8 +8,9 @@ and where the picture lay; they go to the line of picks (``pick_queue``). The li
 that let every click through, directly above PhotoCraft's main window and below everything else that lies over it. Only
 a pen, of which Windows tells nobody else, presses on a window of Roodini's (``pen``).
 
-What is lit and what a click selects are chosen by one function (``wevisone.choose``), from the objects Select's model
-found in one look at the picture (``Service.things``)."""
+What is lit and what a click selects are chosen by one rule (``wevisone.steps``), from the objects Select's model found in
+one look at the picture (``Service.things``). Once the slider on the bar asks for parts (``depth``), the model is asked for
+those too, list after list (``Service.deepen``), and first for what lies under a pointer that rests where none is known."""
 
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ from collections import deque
 
 from PIL import Image, ImageChops, ImageFilter
 
+from roodini.backend import GenerationCancelled
+
 from . import canvas_pick as cp
 from . import canvas_start, quick_mask, ui
 from .control import ControlError
@@ -31,8 +34,9 @@ from .lent_tool import BRUSHES, MENUS
 from .live_rules import IDLE, SCROLL_BAR, SETTLE, Seen, Steady, Turn, mode_for, nearly, place, same_view, tool_words
 from .pick_queue import Pick, is_pick
 from .scale import px
+from .selection import saved_depth
 from .selection_advice import picture_key
-from .wevisone import EngineNotRunning, choose, clean_matte
+from .wevisone import EngineNotRunning, at_depth, clean_matte, steps
 
 PLAIN_REST = 1.0  # s the pointer rests where nothing lights up before the line says that a click helps there too
 LOOP = 1 / 3  # a path that ends so near to where it began, by its own width and height, went round something
@@ -49,6 +53,11 @@ AGAIN, SHORTLY = 30.0, 1.0  # s until the objects are asked for again: no engine
 RETRY = 0.25  # s until PhotoCraft is asked again which picture is in front: it had a dialog open, say
 SHOWN = 3.0  # s a press that missed stays marked, as long as the bar says why (canvas_select_bar.REFUSED)
 HELD_LOOK = 0.1  # s between two looks while something is lit and Shift or Alt is held
+PART_REST = 0.4  # s the pointer rests on a thing before the model is asked for the part at that place
+# Of the picture's width and height: so near to a place where the model has looked the light asks nothing again. A click,
+# which means something there, asks as soon as it is further away than the second.
+PLACE, SAME_PLACE = 0.02, 0.005
+TELLS = 2.5  # s after a move of the slider that the last click shows what it would take now
 BEGUN = 0.2  # s after which PhotoCraft can tell of a transform that a key or a click began
 MOVING = "The picture was still moving. Click again."
 
@@ -200,10 +209,11 @@ class LivePick:
     looking: bool  # the first look at the picture runs
     dark: bool  # no engine runs, so nothing lights up
     unlit: bool  # the pointer rests on something that does not light up: a click looks closer
+    parting: bool  # the parts are being looked for: what is known of them lights up already
 
     def __init__(self, ws):
         self.ws, self.bar = ws, ws.bar
-        self.why, self.looking, self.dark = "never", False, False
+        self.why, self.looking, self.dark, self.parting = "never", False, False, False
         self.turn, self.steady, self.hands = Turn(), Steady(), Hands()
         self.hands.heard = ws.bar.watcher.look_soon
         self.light = self.marks = None  # the two windows, made when Pick goes on for the first time
@@ -222,6 +232,7 @@ class LivePick:
         self._turned = self._strayed = float("-inf")
         self._known = self._read = None  # the document key the light was last held against; its picture is read
         self._again = self._retry = 0.0  # not before then are the objects asked for again; is it a known picture
+        self._parts_again = 0.0  # nor their parts, which never hold up the next picture
         self._ending = None  # ends the question that runs (_ask)
         self._answers = deque()  # of the threads: (what is to be done with it, its arguments)
         self._loading = False  # a pick is going into PhotoCraft now
@@ -231,6 +242,11 @@ class LivePick:
         self._menu = None  # _Menu, while PhotoCraft has the artist's own tool for its menu
         self._done = None  # _Picked, while its object stays dark
         self.unlit = False
+        self._places = []  # of the picture, where the model has looked for a part, for the light or for a click
+        self._lists_next = False  # a question about a place failed: an engine that is busy answers one for a list
+        self._aim = None  # (where the last click was, the key of its picture)
+        self._tells = float("-inf")  # until then the last click shows what it would take now (``turned``)
+        self._stack = None, [None]  # what lies at one place, step after step, as it was looked up last
         self._missed = None  # (where, when) of a press beside the picture, or of a pick that found nothing
         self._lost = None  # since when PhotoCraft does not tell where the picture is
         self._esc = False  # Esc is Roodini's now
@@ -257,6 +273,16 @@ class LivePick:
     def mode(self) -> str:
         """The mode of the button that is lit; Shift and Alt win over it."""
         return self.bar.select_view_panel.operation
+
+    @property
+    def depth(self) -> int:
+        """How deep a click goes into the thing it hits (``wevisone.at_depth``): the slider on the bar."""
+        given = getattr(self.bar.select_view_panel, "depth", None)
+        return saved_depth(given.get()) if given is not None else 0
+
+    def turned(self) -> None:
+        """The slider was moved. The pointer is on it, not on the picture, so the last click shows what it would take."""
+        self._tells, self._parts_again = time.monotonic() + TELLS, 0.0
 
     def toggle(self) -> None:
         """The Pick button."""
@@ -299,6 +325,9 @@ class LivePick:
             return  # nothing could light up, so PhotoCraft's own tool stays in the artist's hand
         if self.turn.on:
             self.turn.begin()  # it rested
+            if self._ending is not None:  # nobody takes the answer any more: it is of the round before
+                self._ending.set()
+            self._ending, self.looking, self.parting = None, False, False
         else:
             self._reset()
             self.turn.begin()
@@ -398,7 +427,7 @@ class LivePick:
         self.hands.stop()
         if self._ending is not None:
             self._ending.set()  # closing Select ends the look
-        self.looking = False
+        self.looking = self.parting = False
         self._want_escape(False)
         if self.shown:
             self.shown = False
@@ -432,7 +461,8 @@ class LivePick:
             return
         try:
             self._work(time.monotonic())
-            public = self.on, self.why, self.looking, self.dark, self.unlit, self.mode, id(self.ws.picks.told)
+            public = (self.on, self.why, self.looking, self.dark, self.unlit, self.parting, self.mode, self.depth,
+                      id(self.ws.picks.told))
             if public != self._public:
                 self._public = public
                 self.ws.sync()  # the bar shows it at once
@@ -569,9 +599,15 @@ class LivePick:
             self.ws.picks.refuse(cp.OUTSIDE)
             return
         kind, target = found
-        lit = self._thing(target) if kind == "click" else None
+        depth, lit, no_part = self.depth if kind == "click" else 0, None, False
+        if kind == "click":
+            self._aim = target, press.picture
+            lit = self._thing(target)
+            if depth and lit is not None and len(self._steps(target)) < 2:
+                no_part = self._searched(target)
+                lit = lit if no_part else None  # there may be a part still: the click looks for it
         self.ws.picks.add(Pick(kind, press.mode, target, lit=lit, source=None if lit is None else self.things[0],
-                               picture=press.picture or ()))
+                               picture=press.picture or (), depth=depth, no_part=no_part))
 
     def _going_in(self):
         state = self.bar.service.state
@@ -586,7 +622,9 @@ class LivePick:
         self._told = told
         if told is None or told.pick is None or told.kind in ("full", "refused"):
             return
-        self._again = 0.0  # an engine runs now, or the picture has been read
+        self._again = self._parts_again = 0.0  # an engine runs now, or the picture has been read
+        if told.kind == "done" and getattr(told.outcome, "no_part", False) is True:
+            self._places.append(told.pick.target)
         if told.kind == "done" and told.pick.action in ("click", "box"):
             self._done = _Picked(told, self.hands.point)
         elif told.kind == "nothing" and told.pick.target:
@@ -684,6 +722,8 @@ class LivePick:
     def _look_for_things(self, now, pc):
         """The objects of the picture, asked for once per picture and never twice at a time."""
         key = pc.get("documentKey") if pc.get("document") else None
+        if self.parting and not (self.depth and self._still(key)):
+            self._ending.set()  # another picture waits for its light, or nobody wants the parts any more
         if key is None or self._ending is not None or self.ws.picks.running is not None:
             return
         service = self.bar.service
@@ -693,6 +733,47 @@ class LivePick:
         elif self.things is None and now >= self._again and not quick_mask.on(pc) and self._may_read(now, pc):
             self.looking = True
             self._ask(service.things, self._found, key)
+        elif self.depth and self._fits() and now >= self._parts_again and not quick_mask.on(pc):
+            self._look_for_parts(now, service, key)
+
+    def _still(self, key):
+        """Whether the picture in front, with this document key, is as the light was held against it last: nothing has
+        changed but the selection, by a pick. Somebody can pick one thing after the other while the parts come."""
+        running, outcome = self.ws.picks.running, getattr(self.ws.picks.told, "outcome", None)
+        picked = running is not None or (outcome is not None and outcome.key == key)
+        return key == self._known or (picked and self._fits())
+
+    def _look_for_parts(self, now, service, key):
+        """The parts of the picture's objects: what lies under a pointer that rests on one where no part is known comes
+        first, else the next list."""
+        (where, at), every = self._spot, getattr(self.things, "every", True)
+        found = self._steps(at) if where == "picture" and at is not None else []
+        if (len(found) == 1 and found[0] is not None and not self._looked_at(at, PLACE)
+                and now - self.hands.moved >= PART_REST and (every or not self._lists_next)):
+            self.parting = True
+            self._ask(lambda cancel: service.deepen_at(at, cancel), lambda *told: self._deepened(*told, at=at), key)
+        elif not every:
+            self.parting = True
+            self._ask(service.deepen, self._deepened, key)
+
+    def _deepened(self, _key, _answer, error, at=None):
+        """The light has them already (``service.Light``). ``at``: the place that was asked about."""
+        self.parting = False
+        if error is None and at is not None:
+            self._places.append(at)
+        failed = error is not None and not isinstance(error, GenerationCancelled)
+        self._lists_next = failed and at is not None
+        if failed:
+            self._parts_again = time.monotonic() + AGAIN
+            if not isinstance(error, EngineNotRunning):
+                self.bar.service.app.log.info("no parts yet: %s", error)
+
+    def _looked_at(self, at, near):
+        return any(abs(at[0] - x) <= near and abs(at[1] - y) <= near for x, y in self._places)
+
+    def _searched(self, at):
+        """Whether the parts at a place are known as far as they can be, so that a click there need not look for one."""
+        return getattr(self.things, "every", True) and self._looked_at(at, SAME_PLACE)
 
     def _may_read(self, now, pc):
         """Whether the picture may be read in PhotoCraft now: the first time the pointer rests on it. For one with
@@ -717,7 +798,8 @@ class LivePick:
             try:
                 answer = question(over.is_set)
             except Exception as err:  # noqa: BLE001 - told below
-                error = err
+                # One that was ended is no failure, in whatever words the engine's client says so.
+                error = GenerationCancelled("Not wanted any more.") if over.is_set() else err
             self._answers.append((self._answered, (number, then, key, answer, error)))
 
         threading.Thread(target=work, daemon=True, name="Roodini look").start()
@@ -729,6 +811,8 @@ class LivePick:
 
     def _glanced(self, key, answer, error):
         if error is None:
+            if answer[0] is not self.things:
+                self._places = []  # of another picture
             self.things, self._read = answer
             self._known = key
         else:  # a dialog of PhotoCraft's, or the picture changed again
@@ -738,9 +822,12 @@ class LivePick:
         self.looking = False
         self.dark = isinstance(error, EngineNotRunning)
         if error is None:
-            self.things, self._read = answer, True
+            self.things, self._read, self._places, self._parts_again = answer, True, [], 0.0
             self._known = key if self._fits() else None  # else the artist went to another picture meanwhile
             return
+        self._later(error)
+
+    def _later(self, error):
         soon = isinstance(error, ControlError) or type(error) is ValueError  # PhotoCraft was busy, or it changed
         self._again = time.monotonic() + (SHORTLY if soon else AGAIN)
         if not self.dark:
@@ -751,7 +838,8 @@ class LivePick:
         where, at = self._spot
         if where != "picture" or at is None:
             self._done = None
-            return None
+            told = self._aim is not None and time.monotonic() < self._tells and self._aim[1] == picture_key(self._shown)
+            return self._thing(self._aim[0]) if told else None
         found, done = self._thing(at), self._done
         if done is not None:
             done.cut = done.cut or self._thing(done.at)  # nothing was lit there when it was picked
@@ -769,9 +857,19 @@ class LivePick:
         return self.things is not None and getattr(self.things, "picture", None) in (None, picture_key(self._shown))
 
     def _thing(self, at):
-        """The object at a place of the picture in front, None where nothing lights up."""
-        number = choose(self.things[1], at) if self._fits() else None
-        return None if number is None else self.things[1][number]
+        """What lights up at a place of the picture in front and what a click takes there: the whole thing or one of its
+        parts, as the slider says. None where nothing lights up."""
+        return at_depth(self._steps(at), self.depth)
+
+    def _steps(self, at):
+        """What lies at a place, from the whole thing to the smallest part that is known (``wevisone.steps``)."""
+        if not self._fits():
+            return [None]
+        things, parts = self.things[1], getattr(self.things, "parts", ()) if self.depth else ()
+        key = at, id(things), len(things), len(parts)
+        if self._stack[0] != key:
+            self._stack = key, steps(things, parts, at)
+        return self._stack[1]
 
     # drawing --------------------------------------------------------------------------------------------------------
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-29
+
+Select can take a part of a thing, not only the whole thing.
+
+### 0.56.0
+
+- **A click takes** is a new slider in **Select**. At the left, a click takes the whole thing, as before. Each step to the right takes a smaller part: of a person the head, then the face, then an eye. What lights up under the pointer is what the click selects. No new model is needed.
+- A box around a part, such as an arm or a wheel, now selects that part. It mostly said "Nothing found in that box".
+- **Make exact** finds a part too when you have drawn roughly around one.
+- After a click on something large, the line below says how to pick a part of it.
+- Roodini works with PhotoCraft 0.25. That version lets no add-on put an entry into **Filter › Plug-ins**; **Ctrl+Alt+O** and Joey bring the toolbar back as before.
+
 ## [0.55.1] - 2026-12-27
 
 Roodini updates itself from its own window. This release also brings the changes of 0.54.3 and 0.55.0, which were not published on their own.

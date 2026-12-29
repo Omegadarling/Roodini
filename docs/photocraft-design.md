@@ -55,7 +55,7 @@ After Keep and Discard the layer you worked on is chosen again. A result that co
 | Discard | `layer.delete`; `history.deleteState` after Expand |
 | Show another result | `layer.setProps`. Meanwhile `history.options` leaves the eyes of layers out of the History; your own choice there comes back right away. |
 | Hide and show the selection outline while results wait | `view.show.selectionEdges` |
-| **Filter › Plug-ins › Roodini** | `plugin.install`. The filter changes nothing. Roodini sees its History step, removes it and shows the toolbar. |
+| **Filter › Plug-ins › Roodini** | `plugin.install`. The filter changes nothing. Roodini sees its History step, removes it and shows the toolbar. PhotoCraft 0.25 has switched this command off for other programs, so there is no entry there. |
 
 Pictures travel as 8-bit PNG files, because the control channel offers no direct access to pixels yet ([storytold/photocraft#7779](https://github.com/storytold/photocraft/issues/7779)). On a 16-bit picture the new layer is therefore 8-bit. Your own layers stay as they are.
 

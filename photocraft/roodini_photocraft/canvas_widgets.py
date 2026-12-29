@@ -835,6 +835,75 @@ def check(parent, text, variable, command=None, **pack):
     return _place(b, pack)
 
 
+class Steps(tk.Canvas):
+    """A slider with a few places, 0 to ``last``, whose dots get smaller to the right. A click or a drag takes the
+    nearest place, an arrow key the next one, and so does the wheel after a click, until the pointer leaves: a wheel that
+    only passes over it is meant for something else. ``command`` is called after the artist has moved it."""
+
+    def __init__(self, parent, variable, last, command=None, *, wide=150, **pack):
+        super().__init__(parent, width=px(wide), height=px(24), bg=parent["bg"], bd=0, highlightthickness=1,
+                         highlightbackground=parent["bg"], highlightcolor=MINT, cursor="hand2", takefocus=1)
+        self.variable, self.last, self.command = variable, last, command
+        self._clicked = False  # and the pointer has not left it since. The bar never takes the keyboard from PhotoCraft
+        self.bind("<Leave>", self._left, add="+")
+        for key, step in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1)):
+            self.bind(key, lambda _event, step=step: self.move(self.at + step))
+        self.bind("<Home>", lambda _event: self.move(0))
+        self.bind("<End>", lambda _event: self.move(self.last))
+        self.bind("<MouseWheel>", lambda event: self._wheel(1 if event.delta > 0 else -1))
+        for key, step in (("<Button-4>", 1), ("<Button-5>", -1)):  # the wheel on Linux
+            self.bind(key, lambda _event, step=step: self._wheel(step))
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<Configure>", self._paint)
+        ui.follow(self, variable, self._paint)
+        _place(self, pack)
+
+    @property
+    def at(self):
+        value = self.variable.get()
+        return min(self.last, max(0, value)) if type(value) is int else 0
+
+    def _x(self, place):
+        """Where on the canvas a place lies."""
+        end = px(10)
+        return end + (self.winfo_width() - 2 * end) * place / self.last
+
+    def move(self, place):
+        place = min(self.last, max(0, place))
+        if place != self.at:
+            self.variable.set(place)
+            if self.command is not None:
+                self.command()
+        return "break"
+
+    def _wheel(self, step):
+        return self.move(self.at + step) if self._clicked else None
+
+    def _left(self, _event):
+        self._clicked = False
+
+    def _press(self, event):
+        self._clicked = True
+        self.focus_set()
+        return self._drag(event)
+
+    def _drag(self, event):
+        return self.move(min(range(self.last + 1), key=lambda place: abs(self._x(place) - event.x)))
+
+    def _paint(self, *_event):
+        self.delete("all")
+        middle, here = self.winfo_height() // 2, self._x(self.at)
+        self.create_line(self._x(0), middle, self._x(self.last), middle, fill=LINE, width=px(3))
+        self.create_line(self._x(0), middle, here, middle, fill=MINT, width=px(3))
+        for place in range(self.last + 1):
+            r = px(5) - round(px(3) * place / self.last)
+            colour = MINT if place <= self.at else LINE
+            self.create_oval(self._x(place) - r, middle - r, self._x(place) + r, middle + r, fill=colour, outline=colour)
+        r = px(7)
+        self.create_oval(here - r, middle - r, here + r, middle + r, fill=TEXT, outline=MINT, width=px(2))
+
+
 def line(parent):
     rule = tk.Frame(parent, height=max(1, px(1)), bg=LINE)
     rule.pack(fill="x", padx=px(12), pady=px(4))

@@ -7,7 +7,7 @@ The short steps are in the guides: [PhotoCraft](../photocraft/README.md#help-ins
 - **Local models** run in ComfyUI. On Windows, Roodini can [download it for you](#what-download-comfyui-does-windows). On Linux and macOS, set it up once. If you already have ComfyUI, point Roodini at it.
 - **Graphics memory** depends on the model. Allow 8 GB or more for SDXL and FLUX. LaMa (Remove) and the SD 1.5 models run on less. Without a supported card, ComfyUI can use the processor, which takes minutes per fill. See [AMD graphics cards](#amd-graphics-cards) for Radeon setup.
 - **Disk space** for local models varies from about 0.2 GB for LaMa to 27 GB for the full FLUX.1 Fill model. Check the [model list](models.md#models-and-their-licenses) before downloading.
-- **For PhotoCraft:** 64-bit Windows 10 (version 1803 or newer) or 11, Linux, or a Mac with Apple silicon. This version was checked with PhotoCraft 0.24.6 ([on which computers](#what-was-tried)). On Windows you need nothing else: Roodini gets PhotoCraft and brings its own Python along. Elsewhere it uses the system's Python 3.10 or newer if that has Tk and Pillow 10.3 or newer, and can bring one along if not. Without Tk, Roodini opens as a [page in your browser](#use-comfyuis-python).
+- **For PhotoCraft:** 64-bit Windows 10 (version 1803 or newer) or 11, Linux, or a Mac with Apple silicon. This version was checked with PhotoCraft 0.24.6, and with 0.25.0 on Windows ([on which computers](#what-was-tried)). On Windows you need nothing else: Roodini gets PhotoCraft and brings its own Python along. Elsewhere it uses the system's Python 3.10 or newer if that has Tk and Pillow 10.3 or newer, and can bring one along if not. Without Tk, Roodini opens as a [page in your browser](#use-comfyuis-python).
 - **For GIMP:** GIMP 3.2 or newer on Windows, Linux or macOS. Roodini uses GIMP's own Python and needs no extra packages.
 
 In PhotoCraft, **Settings › Manage models** on Roodini’s toolbar gets models and shows how large each one is. In GIMP, open **Filters > Roodini > Generative Fill Settings > Models**.
@@ -16,8 +16,9 @@ For [cloud services in PhotoCraft](../photocraft/README.md#help-cloud) or [model
 
 ### What was tried
 
-Roodini for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named. The second point was tried with version 0.54.0, the others with 0.55:
+Roodini for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named. The third point was tried with version 0.54.0, the first with 0.56, the others with 0.55:
 
+- **Windows 11 with PhotoCraft 0.25.0:** Select with its slider, a box, Make exact and Paint; Remove, Edit, Generate and Expand, with Keep, Discard, Bring back and Undo. The AI ran on another computer.
 - **Updating by itself,** on Windows 11, on a Mac with Apple silicon, and on Ubuntu 24.04 with PhotoCraft 0.23.1 on a virtual screen: **Update now**, going back, an update when PhotoCraft closes, and a broken new version, after which the old one came back by itself. The new versions were made up for this and came from the same computer. Finding a version on the real GitHub and downloading it was tried too.
 - **Windows 11 with NVIDIA cards:** everything else, from the setup on an empty computer to the update from 0.51.2 with the download and the uninstaller.
 - **A Mac with Apple silicon:** installing, opening every tool and card, removing a small thing without AI, uninstalling. Not with AI models there.

@@ -177,7 +177,8 @@ class PickOnThePicture(drafts.TkCase):
         self.pc = {"documentKey": "k", "connected": True, "selection": None, "view": lake_view(),
                    "document": {"index": 1, "name": "Lake.pcraft", "width": 4000, "height": 3000}}
         view = SimpleNamespace(query=tk.StringVar(self.root, ""), operation="replace",
-                               whole=SimpleNamespace(var=tk.BooleanVar(self.root, True), get=lambda: True))
+                               whole=SimpleNamespace(var=tk.BooleanVar(self.root, True), get=lambda: True),
+                               depth=tk.IntVar(self.root, 0))
         service = self.service = Mock()
         service.busy.return_value = False
         service.layers = []

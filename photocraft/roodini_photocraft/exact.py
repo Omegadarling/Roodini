@@ -9,7 +9,8 @@ edge that was drawn.
 
 The objects come from the model's list (``WeVisOne.listed``) of a close-up in the picture's own pixels. The whole
 picture's list (``WeVisOne.objects``) tells where the close-up cuts an object off, or shows nothing that counts. Of a
-piece of which that finds little the model is asked again, in other words and closer up (``_again``)."""
+piece of which that finds little the model is asked again, in other words and closer up (``_again``). A piece that lies on
+one of the picture's things can mean a part of it, an arm or a wheel (``_in_parts``)."""
 
 from __future__ import annotations
 
@@ -46,6 +47,14 @@ CLOSE = 0.75  # a close-up of this share of the picture or more is the whole pic
 WEAK, THINGS, AROUND = 0.25, "all distinct people, animals and objects", (0.5, 0.1)
 MORE = 1.1  # it finds more only when it covers this much more; otherwise the two agree, and that is that
 LOOKS, SECONDS = 4, 15.0  # at most so many questions for one selection, and so long for the answer to one
+ON = 0.05  # of a piece lies on the picture's things: then it may be round a part of one. A thin stick fills little of it
+# A piece is drawn round a part when so much of the part lies inside and no edge of the piece is far from it: at most this
+# share of the piece's own length there, and beside a long part (LONG times as long as wide), which fills little of what is
+# drawn round it, this share of the part's length. So an outline over the upper half of a person is not drawn round the
+# head, nor one round the chest and one arm round the arm. Measured 2026-12-29 with the parts of 28 pictures: outlines a
+# tenth too small meant the right one for 74 of 95 parts and a wrong one for 3, and a fifth too wide for 69 and 6. Of 1,006
+# that were drawn over some of a thing 32 took a part of it.
+PART_INSIDE, PART_ENDS, PART_SIDES, LONG = 0.7, 0.3, 0.35, 1.5
 HALF = [0] * 128 + [255] * 128
 
 
@@ -178,6 +187,59 @@ def _again(model, app, source, look, piece, more, cancel):
     return again, _meant(again, _moved(piece, look, again), complete=True)
 
 
+def _near(its, box):
+    """Whether no edge of a piece in ``box`` is far from something in ``its`` box (PART_ENDS, PART_SIDES)."""
+    size = its[2] - its[0], its[3] - its[1]
+    gaps, along = [PART_ENDS * (box[2] - box[0]), PART_ENDS * (box[3] - box[1])], 0 if size[0] >= size[1] else 1
+    if size[along] >= LONG * size[1 - along]:
+        gaps[1 - along] = PART_SIDES * size[along]
+    return all(abs(its[i] - box[i]) <= gaps[i % 2] for i in range(4))
+
+
+def _drawn_round(look, piece) -> Meant:
+    """The one part in ``look`` that ``piece`` was drawn round, or brushed over: of several the one that fills it most."""
+    box, whole, best = piece.getbbox(), area(piece), Meant([])
+    if box is None:
+        return best
+    for i, core in enumerate(look.cores):
+        its, size = core.getbbox(), area(core)
+        inside = area(ImageChops.darker(core, piece)) if its is not None else 0
+        covers = inside / whole
+        brushed = covers >= COVERS and inside >= INSIDE * size
+        if covers > max(best.covers, LEAST) and (brushed or (inside >= PART_INSIDE * size and _near(its, box))):
+            best = Meant([i], size - inside > OUT * size, covers)
+    return best
+
+
+def _in_parts(model, app, source, look, piece, whole, progress, cancel):
+    """(a look at the parts of the picture's things, the one that ``piece``, drawn in ``look``, is round), where it lies
+    on one of those things; else None. No more lists of parts are asked for than that takes, and when a question fails
+    the piece stays as it was drawn."""
+    here, cover = _moved(piece, look, whole), Image.new("L", whole.frame)
+    for core in whole.cores:
+        cover = ImageChops.lighter(cover, core)
+    if not area(here) or area(ImageChops.darker(here, cover)) < ON * area(here):
+        return None
+    every, more = False, 0  # what is known already comes first
+    while not every:
+        try:
+            cuts, every = model.parts(app, source, progress, cancel, more)
+        except GenerationCancelled:
+            raise
+        except Exception as err:
+            if cancel():
+                raise GenerationCancelled("Selection cancelled.") from err
+            app.log.info("exact: no parts (%s)", err)
+            return None
+        if cuts:
+            parts = _look((0, 0, *source.size), cuts, source)
+            found = _drawn_round(parts, _moved(piece, look, parts))
+            if found.taken:
+                return parts, found
+        more = 1
+    return None
+
+
 def _add(result, part, mask):
     """Add ``mask``, drawn for this ``part`` of the picture at any size, to ``result``, a mask of the picture."""
     size = part[2] - part[0], part[3] - part[1]
@@ -251,6 +313,8 @@ def find(model, app, source, rough, progress, cancel) -> tuple[Image.Image, bool
                 where, best = again
             elif best.taken:
                 break  # two looks agree
+        if not best.taken:
+            where, best = _in_parts(model, app, source, look, piece, whole, progress, cancel) or (where, best)
         if best.taken:
             _add(result, where.part, _objects(where, best.taken))
             found, reaches = ImageChops.lighter(found, piece), reaches or best.reaches

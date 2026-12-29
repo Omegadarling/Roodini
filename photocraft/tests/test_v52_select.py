@@ -1115,7 +1115,7 @@ class SelectOfferTests(SelectOfferCase):
         self.tick()
         self.root.update_idletasks()
         self.assertLessEqual(self.card.body.winfo_reqwidth(), 725)
-        self.assertLessEqual(self.card.body.winfo_reqheight(), 200)
+        self.assertLessEqual(self.card.body.winfo_reqheight(), 225)
         self.miss(outcome.SELECT_NO_MODEL, actions=["models"], detail="SelectModelMissing: no file")
         self.root.update_idletasks()
         self.assertLessEqual(self.side.body.winfo_reqwidth(), 340)

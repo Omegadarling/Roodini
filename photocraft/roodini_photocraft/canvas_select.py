@@ -15,9 +15,10 @@ from .bridge import helper_tab
 from .howto import hint
 from .local_removal import _dilate
 from .scale import px
-from .selection import PICK_STALE, PICTURE_CHANGED, STALE, active, key_for
+from .selection import PICK_STALE, PICTURE_CHANGED, STALE, TAKES, active, key_for, saved_depth
 from .selection_advice import picture_key
 from .tips import NO_PICTURE
+from .wevisone import DEEPEST
 
 VIEWS = ("Overlay", "Matte", "Split")
 ui.ICONS.setdefault("canvas-point", [("path", "M3 3L21 11L13 13L11 21Z")])
@@ -91,6 +92,8 @@ def _request(bar, action, key, target=None, operation=None):
     params = {"key": key, "action": action, "operation": operation, "query": query, "whole": view.whole.get()}
     if action in ("box", "click"):
         params["point" if action == "click" else "box"] = target
+    if action == "click":
+        params["depth"] = saved_depth(view.depth.get())
     return params
 
 
@@ -189,6 +192,24 @@ def _brush(card, action="add"):
         (good if callable(good) else ws.notice)(BRUSH_ON)
 
 
+def takes(card, parent, moved=None, *, small=False, **pack):
+    """The slider that says how much a click takes, from the whole thing to the smallest part, with its words beside
+    it: on the slim bar and on Select's card. ``moved`` is called when the artist has moved it."""
+    depth, row = card.bar.select_view_panel.depth, cw.frame(parent, **pack)
+    before = cw.label(row, "A click takes", color=cw.DIM)
+    slider = cw.Steps(row, depth, DEEPEST, moved, wide=120 if small else 170, padx=(5, 5))
+    words = cw.label(row, "")
+
+    def say(*_changed):
+        words.configure(text=TAKES[saved_depth(depth.get())])
+
+    ui.follow(words, depth, say)
+    say()
+    for widget in (before, slider, words):
+        ui.tip(widget, hint("select.depth"))
+    return slider
+
+
 def _slim(ws):
     """Whether Select shows as the slim bar of the new Select (Workspace.slim); stand-ins of the workspace lack it."""
     slim = getattr(ws, "slim", None)
@@ -232,6 +253,7 @@ def build(card):
         choices[op] = cw.button(row, op.title(), pick, expand=True, fill="x", padx=1)
         about = hint("select." + op)
         ui.tip(choices[op], about.but(about.split(" Quicker:")[0]))  # the preview knows no Shift and no Alt
+    takes(card, area, small=small, pady=(6, 0))
     cw.line(area).configure(width=px(270 if small else 630))
     row = cw.frame(area)
     whole = cw.check(row, "Include attached parts", view.whole.var)

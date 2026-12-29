@@ -132,11 +132,14 @@ class Answers:
     def put(self, key, text, mattes):
         # Each returned matte is L. Do not pin an empty result or let an unusually
         # long response or large list evict earlier, reusable answers.
-        if not (text.strip() or any(m.getextrema()[1] >= 8 for m in mattes)):
-            return
-        kept = tuple(Cut(m) for m in mattes)
+        if text.strip() or any(m.getextrema()[1] >= 8 for m in mattes):
+            self.keep(key, [Cut(m) for m in mattes], text)
+
+    def keep(self, key, cuts, text=""):
+        """Keep an answer as it is, cut-outs already, also an empty one: that there is nothing is an answer too."""
+        kept = tuple(cuts)
         cost = 4 * len(text) + sum(cut.pixels.width * cut.pixels.height for cut in kept)
-        if not cost or cost > self.limit:
+        if cost > self.limit:
             return
         with self._lock:
             old = self._entries.pop(key, None)

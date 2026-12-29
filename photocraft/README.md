@@ -154,6 +154,8 @@ Click **Select** in Roodini’s toolbar. **Pick** is lit now, and your picture a
 
 ![A box dragged around a bowl of lemons, close to its edges.](roodini_photocraft/howto/select-box.jpg)
 
+A click takes the whole thing. For an arm, a wheel or an eye, [move the slider](#help-select-part).
+
 The line below says how much is selected. If a pick went wrong, **Undo** takes it back. You can go on clicking while Roodini works: up to three picks wait their turn.
 
 While **Pick** is lit, PhotoCraft’s own tool rests: its options bar says that the tool has no options, and the button with the three dots is lit. Shortcuts, menus, the wheel and the Space bar work as always, and the right button opens the menu of your own tool. A tablet pen should pick too, with its side button as the right button; that was not tried with a real pen yet. Press **Esc** or **Pick** and your tool is back. Or choose any tool in PhotoCraft: it works at once, and Pick goes off. After you open PhotoCraft, Pick is off until you press it.
@@ -163,6 +165,18 @@ Sometimes the line says that the object has more attached to it, such as a leash
 To light things up, Roodini reads the picture as soon as the pointer rests on it. If the picture has several layers, PhotoCraft shows a copy of it in front for a moment.
 
 Select needs its own model, WeVisOne-VL. The setup gets it with the others; until then the card says when it is there, and **Get it first** has it downloaded next. If you have never used the setup, Select offers the model with its size. **Settings › Manage models** has it too.
+
+<a id="help-select-part"></a>
+
+### Take a part, not the whole thing
+
+![One place on a toy robot, with the slider at three places. First the whole robot lights up, then its face, then one eye.](roodini_photocraft/howto/select-part.jpg)
+
+**A click takes** is a slider. At the left, a click takes the whole thing, such as a person or a robot. Each step to the right takes a smaller part: the head, then the face, then an eye. What lights up under the pointer is what the click will select.
+
+In a new picture Roodini has to find the parts first. That takes a few seconds, and those it has found light up already. If a part does not light up, rest the pointer on it for a moment, or just click: Roodini then looks at that very place. If there is none, the click selects the whole thing, and Roodini says so. Then drag a box around the part, or [type what it is](#help-select-words).
+
+The slider stays where you put it, also in the next picture. It counts for clicks only: a box and your words say for themselves what you mean.
 
 <a id="help-select-more"></a>
 
@@ -224,6 +238,7 @@ There Select is a card with a small preview. On Windows you see it only where no
 - **By words (1).** Type what it is and press **Enter**.
 - **By a click (2).** Press the arrow. The **Refine mask** card (6) opens. Click the object in its preview, then press **Select object**.
 - **By a box (3).** Press the box button and drag a box around the object there. This is the best way for small or overlapping things.
+- **A click takes** is the same slider as on Windows: [the whole thing, or a part of it](#help-select-part). Here nothing lights up, so the first click on a part takes a few seconds longer.
 - **Replace**, **Add** and **Subtract** (4) stay as you set them. For a second object choose **Add** and pick again. Shift and Alt do this in PhotoCraft’s tools, but not here.
 - **Include attached parts** also takes what belongs to the object: a leash, a kite’s string, a bin’s wheels. Untick it to pick only one part; that is quicker, too.
 - **Select what is inside my selection** (5) does what **Make exact** does on Windows.
@@ -659,7 +674,7 @@ Still stuck? [Open an issue](https://github.com/Omegadarling/Roodini/issues).
 | **Shift** or **Alt** with a click in Select | On Windows: add it, or take it away. Both together keep the overlap. |
 | **Ctrl+Z** in PhotoCraft (**Cmd+Z** on a Mac) | Take back the last step, also one of Roodini’s |
 
-**Filter › Plug-ins › Roodini** in PhotoCraft also brings the toolbar back.
+In PhotoCraft 0.24, **Filter › Plug-ins › Roodini** also brings the toolbar back. PhotoCraft 0.25 lets no add-on put an entry there.
 
 <a id="help-words"></a>
 
@@ -700,7 +715,7 @@ Still stuck? [Open an issue](https://github.com/Omegadarling/Roodini/issues).
 - **Uninstall:** open **Uninstall Roodini for PhotoCraft** from the Start menu or your applications. PhotoCraft, your settings and your keys stay. On Windows it asks whether to delete the AI engine and its parts too, and says how much room that makes. Say no if you also use Roodini in GIMP.
 - **Only the AI:** **Settings › Set up Roodini › Repair or remove › Take the AI off** makes the same room and keeps Roodini. You can set it up again at any time.
 
-After an update of PhotoCraft there is nothing to do. This guide was checked with PhotoCraft 0.24.6.
+After an update of PhotoCraft there is nothing to do. This guide was checked with PhotoCraft 0.24.6 and 0.25.0.
 
 <a id="how-it-works"></a><a id="existing-server-models"></a><a id="flux-3-image-klein"></a><a id="qwen-image-21"></a><a id="fibo-20"></a><a id="minimax-h3-image"></a><a id="ideogram-46-dev"></a><a id="moss-anypaint"></a><a id="moss-image"></a><a id="sdxl"></a>
 

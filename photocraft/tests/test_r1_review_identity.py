@@ -145,7 +145,7 @@ class RefineCase(TkCase):
             return self.watcher.snapshot()
 
         view = SimpleNamespace(operation="replace", query=tk.StringVar(self.root, ""),
-                               whole=SimpleNamespace(get=lambda: True))
+                               whole=SimpleNamespace(get=lambda: True), depth=tk.IntVar(self.root, 0))
         bar = SimpleNamespace(service=self.service, watcher=SimpleNamespace(snapshot=snapshot),
                               fonts=ui.fonts(self.root), call_soon=lambda fn, *args: fn(*args),
                               select_view_panel=view)

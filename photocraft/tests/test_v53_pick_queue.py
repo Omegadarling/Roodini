@@ -763,7 +763,8 @@ class TheService(Case):
         self.svc.pick(self.params())
         found = self.svc.pick(self.params(lit=Cut(large), source=self.svc.selection.source))
         self.assertTrue(found.large)
-        self.assertFalse(self.svc.pick(self.params(lit=Cut(CUP), source=self.svc.selection.source)).large)
+        small = v52.soft("rectangle", (150, 110, 190, 150))  # too small to have parts worth a click
+        self.assertFalse(self.svc.pick(self.params(lit=Cut(small), source=self.svc.selection.source)).large)
 
     def test_a_drawn_selection_is_read_for_make_exact(self):
         self.picture.selection = CUP.copy()

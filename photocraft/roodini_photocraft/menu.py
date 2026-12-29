@@ -152,15 +152,17 @@ class MenuNotReady(ControlError):
     """PhotoCraft has plug-ins but refused to add Roodini's entry for now, as while one of its dialogs is open."""
 
 
-# What a PhotoCraft without plug-ins answers to plugin.install. Any other refusal is tried again (keep_installing).
-NO_PLUGINS = ("unknown command", "unknown method")
+# What a PhotoCraft without plug-ins answers to plugin.install, and one that takes none from another program: 0.25
+# switched the command off for automation. Any other refusal is tried again (keep_installing).
+NO_PLUGINS = ("unknown command", "unknown method", "ambient filesystem paths and is disabled")
+NONE_ADDED = "(this PhotoCraft takes no entry from an add-on)"
 # Seconds between the tries after a refusal at start; the last one from then on.
 RETRY_DELAYS = (2, 3, 5, 10)
 
 
 def install(client: ControlClient) -> list[str]:
     """Add Roodini's entries to Filter > Plug-ins (plug-ins last as long as the PhotoCraft
-    process). The labels installed; empty when this PhotoCraft has no plug-ins. MenuNotReady
+    process). The labels installed; empty when this PhotoCraft takes none (NO_PLUGINS). MenuNotReady
     when PhotoCraft refused for another reason, as while a dialog is open."""
     for plugin_id in old_plugin_ids():
         try:
@@ -175,7 +177,7 @@ def install(client: ControlClient) -> list[str]:
             done.append(label)
         except ControlError as err:
             if any(words in str(err).casefold() for words in NO_PLUGINS):
-                break  # this PhotoCraft has no plug-ins
+                break  # and none of the others
             raise MenuNotReady(str(err)) from err
     return done
 
@@ -206,8 +208,7 @@ def keep_installing(client: ControlClient, stop: threading.Event, say: Callable[
                 told = str(err)
                 say("Filter > Plug-ins: not added yet:", told)
             continue
-        shown = ", ".join(labels) or "(this PhotoCraft has no plug-ins)"
-        say("Filter > Plug-ins:", f"{shown} (added on try {tries})")
+        say("Filter > Plug-ins:", f"{', '.join(labels)} (added on try {tries})" if labels else NONE_ADDED)
         return labels
 
 

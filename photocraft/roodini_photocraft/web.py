@@ -30,6 +30,7 @@ from .references import MAX_UPLOAD
 from .selection import saved_grow_pixels
 from .selection_advice import area_label
 from .service import Service
+from .wevisone import DEEPEST
 
 STATIC = Path(__file__).with_name("static")
 
@@ -70,6 +71,8 @@ EDITABLE = {
 # is the layer choice of Edit, Remove, Expand and Generate on a layer (layer_scope.OPTION): on is "This layer and what
 # is below it", off "Whole picture".
 PANEL_OPTIONS = ("removeCast", "selectWhole", layer_scope.OPTION)
+# Select's slider, how much a click takes: 0, the whole thing, until it is moved, up to its last place.
+PANEL_STEPS = {"selectDepth": DEEPEST}
 # The browser view's tools under the names layer_scope.view knows them by.
 SCOPE_MODES = {"edit": "fill", "fill": "fill", "remove": "remove", "expand": "expand", "generate": "generate"}
 OPTIONS_FILE = "panel-options.json"  # in the profile, beside selection-settings.json
@@ -89,6 +92,13 @@ def _hint4(value: Any) -> str:
     """At most the last four characters of a key, and only when the key is long enough to keep the rest unknown."""
     return value[-4:] if isinstance(value, str) and len(value) >= 4 else ""
 
+
+def _is_option(name: str, value: Any) -> bool:
+    """Whether ``value`` can be the shared option ``name``: on or off, or a place of the slider."""
+    return type(value) is bool if name in PANEL_OPTIONS else (
+        name in PANEL_STEPS and type(value) is int and 0 <= value <= PANEL_STEPS[name])
+
+
 class Api:
     def __init__(self, service: Service) -> None:
         self.service = service
@@ -105,28 +115,27 @@ class Api:
 
     # the options both panels share ----------------------------------------------------
 
-    def _saved_options(self) -> dict[str, bool]:
+    def _saved_options(self) -> dict[str, bool | int]:
         """The choices saved so far. One that only the native panel's own file holds still counts, so a
         box unticked there before both panels shared it stays unticked in the browser view too."""
         if self._options_path is None:
             return {}
-        found: dict[str, bool] = {}
+        found: dict[str, bool | int] = {}
         for path in (self._options_path.with_name(NATIVE_FILE), self._options_path):  # the shared file wins
             stored = read_json(path)
             if isinstance(stored, dict):
-                found.update({name: stored[name] for name in PANEL_OPTIONS if type(stored.get(name)) is bool})
+                found.update({name: stored[name] for name in (*PANEL_OPTIONS, *PANEL_STEPS)
+                              if _is_option(name, stored.get(name))})
         return found
 
-    def option(self, name: str, default: bool = True) -> bool:
-        """Whether a shared checkbox is ticked; ``default`` while neither panel has saved it."""
+    def option(self, name: str, default: bool | int = True) -> bool | int:
+        """Whether a shared checkbox is ticked, or where the slider stands; ``default`` while neither panel has saved it."""
         return self.options.get(name, default)
 
-    def set_options(self, values: dict[str, Any]) -> dict[str, bool]:
-        """Keep what a panel's checkbox was set to, for both panels and for the next start."""
-        if not isinstance(values, dict) or not values or any(
-            name not in PANEL_OPTIONS or type(value) is not bool for name, value in values.items()
-        ):
-            raise ValueError("Each option must be on or off.")
+    def set_options(self, values: dict[str, Any]) -> dict[str, bool | int]:
+        """Keep what a panel's checkbox or slider was set to, for both panels and for the next start."""
+        if not isinstance(values, dict) or not values or not all(_is_option(*one) for one in values.items()):
+            raise ValueError("Each option must be on or off, or a place of its slider.")
         with self._preferences_lock:
             options = {**self.options, **values}
             if options != self.options:
@@ -136,7 +145,7 @@ class Api:
                         write_json(self._options_path, options)
                     except OSError:
                         pass  # it still holds for both panels until the companion closes
-        return {name: self.option(name) for name in PANEL_OPTIONS}
+        return {**{name: self.option(name) for name in PANEL_OPTIONS}, **{name: self.option(name, 0) for name in PANEL_STEPS}}
 
     # GET ------------------------------------------------------------------------------
 
@@ -179,6 +188,7 @@ class Api:
             ),
             "removeCast": self.option("removeCast"),
             "selectWhole": self.option("selectWhole"),
+            "selectDepth": self.option("selectDepth", 0),
             "layerAndBelow": on_layer,
             "layerScope": scope,
             "activeModel": "" if selecting else app.active_model_id(),

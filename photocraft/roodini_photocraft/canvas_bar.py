@@ -773,8 +773,8 @@ class Workspace:
         self._done_key = key
         if pick or st["state"] == "idle":  # idle: nothing ran since Roodini started
             return
-        if own_pick and st.get("kind") == "select":
-            return  # the Refine card says under its preview what went wrong
+        if own_pick and st.get("kind") == "select" and st["state"] != "done":
+            return  # the Refine card says under its preview what went wrong; once a pick worked that card is gone
         self.told = canvas_say.after(st, self.mode)
 
     def _review_ended(self, st):

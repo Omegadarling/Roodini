@@ -230,7 +230,8 @@ LINES = {
     "9 nothing left": (dict(pc={"selection": None}, picks=dict(told=done(operation="subtract", empty=True))),
                        ("Nothing is left selected.", "done", UNDO)),
     "9 a large one": (dict(picks=dict(told=done(large=True))),
-                      ("Selected: 4.6% of the picture. To pick something on it, drag a box.", "done", UNDO)),
+                      ("Selected: 4.6% of the picture. For a part, move the slider right.", "done",
+                       UNDO)),
     "9 with more attached": (dict(picks=dict(told=done(large=True), parts=SimpleNamespace(extra=1, whole=2))),
                              ("Selected: 4.6% of the picture. It has more attached to it.", "done", PARTS)),
     "9 made exact": (dict(picks=dict(told=done("exact"))), ("Selected: 4.6% of the picture.", "done", UNDO)),
@@ -240,7 +241,7 @@ LINES = {
                               ("Nothing found there. Drag a box around it, or type what it is.", "warn", ())),
     "9 a box that missed": (
         dict(picks=dict(told=ended("nothing", "box"))),
-        ("Nothing found in that box. Draw it around the whole object, or type what it is.", "warn", ())),
+        ("Nothing found in that box. Draw it around all of what you want, or type what it is.", "warn", ())),
     "9 words that missed": (dict(picks=dict(told=ended("nothing", "describe", words=CUP))),
                             ("“the red cup” was not found. Try other words, or click it.", "warn", ())),
     "9 Make exact that missed": (dict(picks=dict(told=ended("nothing", "exact"))), (exact.NOTHING_INSIDE, "warn", ())),
