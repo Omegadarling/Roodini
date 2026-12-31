@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the drive with your models is not connected, deleting a model deletes nothing and says so. It could end as if all had gone well, or leave a large helper file behind.
 - After **I already have ComfyUI**, your own model files are in the list at once. Two files with the same name in different folders are both there. On Linux and macOS a name may have a backslash.
 - With a ComfyUI on Windows, a model in a subfolder of `checkpoints`, `unet` or `diffusion_models` works. ComfyUI refused it.
+- On a busy computer a ComfyUI that runs no longer counts as switched off because a call to it took longer than half a second.
 
 - Reduce ComfyUI discovery round trips by sharing loader reads during a scan and checking independent model families concurrently. Refresh model availability before a render.
 - Speed up alpha compositing on partially transparent inputs when Pillow is available. Keep the existing fallback for installations without Pillow.

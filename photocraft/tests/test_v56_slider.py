@@ -30,6 +30,7 @@ from PIL import Image  # noqa: E402
 from roodini_photocraft import canvas_live, canvas_select, canvas_select_bar, ui, web  # noqa: E402
 from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 from roodini_photocraft.selection import TAKES  # noqa: E402
+from roodini_photocraft.selection_advice import picture_key  # noqa: E402
 from roodini_photocraft.selection_cache import Cut  # noqa: E402
 from roodini_photocraft.service import Light  # noqa: E402
 from roodini_photocraft.wevisone import DEEPEST, EngineNotRunning, WeVisOne  # noqa: E402
@@ -223,6 +224,45 @@ class TheLight(Live):
         self.looks(2, documentKey="k9")
         self.comes_back(thread)
         self.assertLess(self.until(self.service.things), 2)
+
+    def test_a_look_that_has_seen_another_picture_does_not_count(self):
+        """The artist went to another picture and straight back while the light looked. It had seen the other one, and this one
+        stayed dark until something in it changed."""
+        other = Light(("another", [BOWL]))
+        other.picture = "another one"
+        looks = [(other, True)]
+        self.service.glance.side_effect = lambda _cancel: looks.pop() if looks else (self.light, True)
+        self.begin()
+        self.point_at(ON_CUP)
+        self.assertEqual((looks, self.shown()), ([], [CUP]))
+
+    def test_nor_one_that_comes_while_the_other_picture_is_in_front(self):
+        """With a pick on its way nobody looks at that one either. Back at the first, everything seemed to be known."""
+        a = {"name": "a.png", "path": "C:/art/a.png", "index": 0, "width": 600, "height": 400}
+        b, other, held = {**a, "name": "b.png", "path": "C:/art/b.png"}, Light(("another", [BOWL])), []
+        for light, picture in ((other, b), (self.light, a)):
+            self.watcher.look(document=picture)
+            light.picture = picture_key(self.watcher.now)
+        self.service.glance.side_effect = lambda _cancel: (self.light if self.watcher.now["document"] is a else other, True)
+        self.begin(document=a, documentKey="a1")
+        self.click(ON_CUP)
+        self.looks(1, document=a, documentKey="a1")
+        self.done()
+        with patch.object(canvas_live.threading, "Thread", lambda target, **_more: SimpleNamespace(start=lambda: held.append(target))):
+            self.looks(1, document=a, documentKey="a2")  # something small has changed, and the light looks again
+            self.picks.running = self.made[0]  # the next click is on its way
+            self.looks(2, document=b, documentKey="b1")
+        held.pop()()
+        self.tick()
+        self.assertIs(self.live.things, other)
+        self.looks(1, document=a, documentKey="a2")
+        self.picks.running = None
+        for _ in range(4):
+            self.looks(2, document=a, documentKey="a2")
+        self.point_at(ON_BOWL)
+        self.looks(2, document=a, documentKey="a2")
+        self.assertIs(self.live.things, self.light)
+        self.assertEqual(self.shown(), [BOWL])
 
     def test_after_a_deselect_the_parts_go_on(self):
         """It is the same picture still, and the question that ended for it is no failure either."""

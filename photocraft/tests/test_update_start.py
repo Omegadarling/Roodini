@@ -7,6 +7,7 @@ import argparse
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -35,10 +36,14 @@ class Bar:
 
     then = staticmethod(lambda _service: None)
 
-    def __init__(self, svc, *_args, **_more):
+    editors = ()  # the PhotoCraft whose window it looks for, and the one whose keys it hears on a Mac
+
+    def __init__(self, svc, *_args, editor_pid=None, **_more):
         self.service, self.call_soon, self.root = svc, Mock(), Mock()
+        type(self).editors = (editor_pid,)
 
     def run(self, alive, editor_pid=None):
+        type(self).editors += (editor_pid,)
         type(self).then(self.service)
         end = time.monotonic() + 30
         while alive():
@@ -81,20 +86,30 @@ class Case(unittest.TestCase):
 class Failing(Case):
     """An update has put this version in its place, and now it does not come up."""
 
-    def main(self, undone=True):
+    def main(self, undone=True, *words):
         with patch.object(start, "_start", side_effect=ValueError("a broken file")), patch.object(updates.Updates, "undo", return_value=undone) as undo, \
                 patch.object(start, "setup_script", return_value=Path("Roodini setup.pyw")):
-            return start.main(["--no-bar"]), undo.call_args
+            return start.main(["--no-bar", *words]), undo.call_args
 
     def test_the_one_before_comes_back(self):
+        for words, clicked in (((), True), ((start.JOIN,), False)):  # the update has opened it: whoever closes PhotoCraft now waits for nothing
+            self.updated()
+            self.ended.reset_mock()
+            page = self.profile / start.COMPANION_FILE
+            page.write_text("{}", encoding="utf-8")
+            code, asked = self.main(True, *words)
+            self.assertEqual((code, asked.args, asked.kwargs, self.opened), (1, ("a broken file",), {"clicked": clicked}, []))
+            self.assertFalse(page.exists())  # the one before would hand over to this one, which only ends
+            for _ in range(100):  # nothing that still runs in here may keep the other one waiting
+                if self.ended.called:
+                    break
+                time.sleep(0.02)
+            (seconds, holds), _more = self.ended.call_args
+            self.assertLess(seconds, 5)
+            self.assertIsInstance(holds, updates.Updates)  # its lock goes with this process, and not before
         self.updated()
-        code, asked = self.main()
-        self.assertEqual((code, asked.args, self.opened), (1, ("a broken file",), []))
-        for _ in range(100):  # nothing that still runs in here may keep the other one waiting
-            if self.ended.called:
-                break
-            time.sleep(0.02)
-        self.ended.assert_called_once_with()
+        (self.profile / start.COMPANION_FILE).mkdir()  # nobody can delete that file at this moment
+        self.assertEqual(self.main()[0], 1)
 
     def test_at_any_other_start_the_setup_says_what_is_wrong(self):
         for last in ({}, {"ran": True}, {"ok": False}, {"to": "0.0.1"}):
@@ -125,6 +140,48 @@ class Failing(Case):
                             start.main(["--no-bar"])
                     self.assertEqual([call.args for call in undo.call_args_list], [(str(wrong),)] if undone else [])
                     self.assertEqual(tell.called, not undone and isinstance(wrong, OSError))
+
+    def test_somebody_else_has_undone_it_already(self):
+        """The update's helper, or another start: this one ends, and says nothing of its own."""
+        def fails(*_a, **_k):
+            self.updated(ok=False, at=time.time())  # while this one still starts
+            raise ValueError("a broken file")
+
+        for words, anew in (([], 1), ([start.JOIN], 0)):  # whoever has clicked gets the one before
+            self.updated()
+            with patch.object(start, "_start", side_effect=fails), patch.object(updates.Updates, "undo") as undo, \
+                    patch.object(start.subprocess, "Popen") as popen:
+                self.assertEqual(start.main(["--no-bar", *words]), 1)
+            undo.assert_not_called()
+            self.assertEqual((popen.call_count, self.opened), (anew, []))
+
+    def test_undone_while_a_start_waited_for_its_turn(self):
+        """Its own files are as they were, where several versions are kept. It ran the version on that had just gone."""
+        lock = Mock()
+
+        def wait(_profile):
+            self.updated(ok=False, at=time.time())
+            return lock, None
+
+        with patch.object(start, "wait_for_turn", wait), patch.object(start, "_start") as began, patch.object(start.subprocess, "Popen") as popen:
+            self.assertEqual(start.main(["--no-bar"]), 0)
+            began.assert_not_called()
+            popen.assert_called_once()
+            lock.close.assert_called()
+        self.updated(ok=False, at=start.BEGAN - 1)  # that was before, and somebody has installed it again by hand
+        with patch.object(start, "_start", return_value=0) as began:
+            self.assertEqual(start.main(["--no-bar"]), 0)
+        began.assert_called_once()
+
+    def test_a_start_without_its_turn_is_not_counted(self):
+        """The one that has it is still there, behind a dialog of PhotoCraft's. After two impatient clicks a good version went."""
+        self.updated(tries=2)
+        with patch.object(start, "wait_for_turn", return_value=(None, None)), patch.object(start, "_start", return_value=0) as began, \
+                patch.object(updates.Updates, "undo") as undo, patch.object(updates.Updates, "ends"):
+            self.assertEqual(start.main(["--no-bar"]), 0)
+        undo.assert_not_called()
+        began.assert_called_once()
+        self.assertEqual(self.notes()["last"]["tries"], 2)
 
     def test_starts_that_end_without_a_word(self):
         """It crashes, or hangs until somebody ends it: nothing of that can be caught."""
@@ -197,6 +254,20 @@ class FromStartToEnd(Case):
         self.service.leave_view.assert_called_once_with()  # the artist's own tool and selection outline are back
         self.service.warm_up.assert_called_once_with(anew=False)
         self.assertFalse((self.profile / start.COMPANION_FILE).exists())
+
+    def test_the_toolbars_stay_with_the_photocraft_it_has_joined(self):
+        """There may be two windows of that name."""
+        process = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(process.wait, 60)
+        self.addCleanup(process.kill)
+        self.client.alive = Mock(side_effect=AssertionError("it is asked for that"))  # and it is seen to end without a word to it
+        with patch.object(start, "_photocraft_at", return_value=process.pid):
+            self.assertEqual(self.run_it(lambda _service: process.kill()), 0)
+        self.assertEqual(Bar.editors, (process.pid, process.pid))
+        with patch.object(start, "_photocraft_at", return_value=0):  # nobody can tell: by its name, as before
+            self.client.alive = lambda: self.photocraft
+            self.run_it(lambda _service: setattr(self, "photocraft", False))
+        self.assertEqual(Bar.editors, (None, None))
 
     def test_photocraft_is_closed(self):
         def close(_service):

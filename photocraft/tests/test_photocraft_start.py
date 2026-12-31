@@ -8,6 +8,7 @@ PhotoCraft is a small stand-in: a program that listens, answers and fails as the
 
 import argparse
 import contextlib
+import errno
 import gc
 import io
 import json
@@ -20,6 +21,7 @@ import tempfile
 import threading
 import time
 import unittest
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -110,7 +112,7 @@ class Case(unittest.TestCase):
         self.program = self.folder / "photocraft.py"
         self.program.write_text(PHOTOCRAFT, encoding="utf-8")
         self.addCleanup(self._end)
-        self.told, self.opened, self.launched = [], [], []
+        self.told, self.opened, self.launched, self.servers = [], [], [], {}
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         self.enter = stack.enter_context
@@ -118,6 +120,7 @@ class Case(unittest.TestCase):
         self.enter(patch.object(start, "open_setup", lambda *args: self.opened.append(args) or self.window))
         self.enter(patch.object(start, "RESTARTS_ITSELF", 3.0))
         self.enter(patch.object(starting, "wait", lambda _seconds: time.sleep(0.02)))
+        self.shown = self.enter(patch.object(starting, "show"))
         self.enter(patch("sys.stdout", new=io.StringIO()))
         self.window = True  # the setup's window is there
         self.port = self.unused()
@@ -140,6 +143,31 @@ class Case(unittest.TestCase):
 
     def says(self):
         return json.loads((self.profile / start.START_FILE).read_text(encoding="utf-8"))
+
+    def namespace(self, **more):
+        return argparse.Namespace(**{"port": self.port, "files": [], "from_setup": False, "no_bar": False, **more})
+
+    def somebody(self, answer, first=()):
+        """The port of a program that answers every call with this, and the ``first`` ones with those. b"": it hangs up."""
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        self.servers[server.getsockname()[1]] = server
+        answers = list(first)
+
+        def serve():
+            with contextlib.suppress(OSError):
+                while True:
+                    link, _ = server.accept()
+                    says = answers.pop(0) if answers else answer
+                    link.settimeout(5)
+                    with contextlib.suppress(OSError):
+                        if says:
+                            link.recv(4096)  # whoever hangs up on something unread takes its own answer along
+                        link.sendall(says)
+                    link.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return server.getsockname()[1]
 
     def begin(self, *plan, from_setup=False, taken=False):
         """What start_photocraft returns with a PhotoCraft that does ``plan``, one word for each start."""
@@ -279,28 +307,463 @@ class Starts(Case):
 
     def test_another_program_at_the_port_is_not_taken_for_it(self):
         self.token.write_text("secret", encoding="utf-8")
-        for answer in (b"", b"220 a mail server\r\n", b'{"id": "auth", "ok": false}\n', b"[]\n"):
+        for answer in (b"220 a mail server\r\n", b'{"id": "auth", "ok": false}\n', b"[]\n", b"\xff\xfe\n", b""):
             with self.subTest(answer):
-                server = socket.create_server(("127.0.0.1", 0))
-                self.addCleanup(server.close)
+                port = self.somebody(answer)
+                for legacy in (None, self.legacy()):
+                    if answer:
+                        self.assertIsNone(start.attach(port, self.token, self.exchange, legacy))
+                    else:  # it may be a PhotoCraft with something else to do
+                        with self.assertRaises(start.NoWord):
+                            start.attach(port, self.token, self.exchange, legacy)
 
-                def serve(server=server, answer=answer):
-                    with contextlib.suppress(OSError):
-                        while True:
-                            link, _ = server.accept()
-                            link.sendall(answer)
-                            link.close()
 
-                threading.Thread(target=serve, daemon=True).start()
-                self.assertIsNone(start.attach(server.getsockname()[1], self.token, self.exchange, None))
-                self.assertIsNone(start.attach(server.getsockname()[1], self.token, self.exchange, self.legacy()))
+class TheOpenOne(Case):
+    """A PhotoCraft that is open already: after an update of Roodini, or when Roodini ended before it. It holds the person's pictures,
+    so Roodini goes into that one. On a busy computer it opened a second one beside it, empty."""
+
+    def setUp(self):
+        super().setUp()
+        self.token.write_text("secret", encoding="utf-8")
+        self.launched_ones = self.enter(patch.object(start, "start_photocraft", return_value=2))
+        self.enter(patch.object(start, "plain_photocraft_running", return_value=False))
+        self.enter(patch.object(start, "running_companion", return_value=None))
+        self.enter(patch.object(start, "PhotoCraftBridge", self.goes_into))
+        self.answers = []
+        self.enter(patch.object(start, "tell", lambda _title, text, ask=False: self.told.append(text) or bool(ask and self.answers.pop(0))))
+
+    @staticmethod
+    def goes_into(client, *_args, **_more):
+        raise Joined(client.port)
+
+    def left_at(self, port):
+        """The Roodini before this one had its PhotoCraft there."""
+        start.report(self.profile, "there", port=port)
+
+    def begins(self, **more):
+        """(the port of the PhotoCraft this start goes into, None), or (None, its exit code)."""
+        args = self.namespace(**more)
+        try:
+            return None, start._start(args, self.profile, self.exchange, ["photocraft"])
+        except Joined as err:
+            return err.args[0], None
+        finally:
+            if getattr(args, "turn", None):
+                args.turn.close()
+
+    def photocraft(self, says=b'{"id": "auth", "ok": true, "result": {"authenticated": true}}\n', first=()):
+        """One that accepts the token and then says no more: it is busy with something of the person's."""
+        return self.somebody(says, first)
+
+    @contextlib.contextmanager
+    def busy(self, calls=1):
+        """On this computer the first calls of a new program take longer than half a second, as a firewall makes them."""
+        real, slow = start.socket.socket, [calls]
+
+        class Slow(real):
+            def connect_ex(self, address):
+                if slow[0] and (self.gettimeout() or 9) < 1:
+                    slow[0] -= 1
+                    return errno.EWOULDBLOCK
+                return super().connect_ex(address)
+
+        with patch.object(start.socket, "socket", Slow):
+            yield
+
+    def test_a_first_call_that_takes_long(self):
+        port = self.photocraft()
+        with self.busy(1):
+            self.assertFalse(start.port_open(port, start.QUICK))
+            self.assertTrue(start.port_open(port))
+        with self.busy(9):
+            self.assertTrue(start.port_open(port))
+            self.left_at(port)
+            self.assertEqual(self.begins(), (port, None))
+        self.launched_ones.assert_not_called()
+
+    def test_a_port_that_nobody_answers_at(self):
+        self.assertFalse(start.port_open(self.port))
+        with socket.socket() as other:  # Windows keeps it for itself, or somebody has just gone from there
+            other.bind(("127.0.0.1", self.port))
+            self.assertFalse(start.can_listen(self.port))
+            if sys.platform != "darwin":  # it leaves such a call without any answer
+                self.assertFalse(start.port_open(self.port))
+
+    def test_no_call_comes_through(self):
+        """Whoever has the port may be PhotoCraft, however long a call to it takes."""
+        port = self.photocraft()
+        with patch.object(start.socket.socket, "connect_ex", return_value=errno.EWOULDBLOCK):
+            self.assertTrue(start.port_open(port))
+            self.assertFalse(start.port_open(port, start.QUICK))
+        from roodini import supervisor
+
+        # Windows refuses the next call when 128 of them wait at a program that hangs. A second PhotoCraft opened after eleven minutes.
+        with patch.object(start.socket.socket, "connect_ex", return_value=errno.ECONNREFUSED):
+            for its in (77, 0):
+                with patch.object(supervisor, "listener", return_value=its) as asked:
+                    self.assertEqual(start.port_open(port), its != 0)
+                asked.assert_called_once_with(port)
+                self.assertFalse(start.port_open(self.port))  # nobody has this one
+
+    def test_the_port_of_the_last_one_comes_first(self):
+        """There can be two. The one the person had Roodini in is the one that the last start names."""
+        usual, last = self.photocraft(), self.photocraft()
+        self.left_at(last)
+        self.assertEqual(self.begins(port=usual), (last, None))
+        self.left_at(self.unused())  # closed since
+        self.assertEqual(self.begins(port=usual), (usual, None))
+        self.assertEqual(self.begins(port=usual, join=True), (None, 0))  # an update has left one there, and nowhere else
+
+    def test_one_that_is_busy_beside_a_program_that_says_nothing(self):
+        usual, last = self.somebody(b""), self.photocraft(first=(b"", b""))
+        self.left_at(last)
+        with patch.object(start, "_photocraft_at", lambda port, _command: 77 if port == last else 0):
+            self.assertEqual(self.begins(port=usual), (last, None))
+        self.launched_ones.assert_not_called()
+
+    def test_the_small_window_goes_on_drawing_meanwhile(self):
+        port = self.photocraft()
+        self.left_at(port)
+        with patch.object(starting, "meanwhile", side_effect=starting.meanwhile) as drawn:
+            self.assertEqual(self.begins(), (port, None))
+        self.assertEqual([call.args[0].__name__ for call in drawn.call_args_list], ["port_open", "attach"])
+        window, came = Mock(), threading.Event()
+        window.update.side_effect = came.set
+        with patch.object(starting, "_current", window):
+            self.assertEqual(starting.meanwhile(lambda a, b: came.wait(20) and a + b, 1, 2), 3)
+            with self.assertRaisesRegex(KeyError, "gone"):
+                starting.meanwhile({}.__getitem__, "gone")
+
+    def test_only_a_quick_look_while_photocraft_starts(self):
+        """It is asked again in a moment. A longer one takes the port for an instant, which may be the one that PhotoCraft needs."""
+        editor = start.Editor(Mock(returncode=0), 4711, self.profile / "photocraft.log", 0)
+        with patch.object(start, "port_open", return_value=True) as looked:
+            self.assertFalse(editor.ended())
+            editor.process = Mock(returncode=None, **{"poll.return_value": None})
+            self.assertTrue(start._wait_for(editor, self.token, self.profile, self.namespace(), 0))
+        self.assertEqual([call.args for call in looked.call_args_list], [(4711, start.QUICK)] * 2)
+
+    def test_one_that_is_busy_is_ours_all_the_same(self):
+        """It accepts the token, and answers nothing else for now: it saves a large picture, or asks where to."""
+        port = self.photocraft()
+        self.left_at(port)
+        began = time.monotonic()
+        client, exchange, whose = start.attach(port, self.token, self.exchange, None)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual((client.port, exchange, whose), (port, self.exchange, ""))
+        self.assertGreater(client.timeout, 60)  # what is asked later may take its time
+
+    def test_one_that_says_nothing_yet_is_waited_for(self):
+        for join in (True, False):
+            port = self.photocraft(first=(b"", b"", b""))
+            self.left_at(port)
+            with self.subTest(join=join), patch.object(start, "_photocraft_at", return_value=0 if join else 77):
+                self.assertEqual(self.begins(join=join), (port, None))
+        self.launched_ones.assert_not_called()
+        self.assertEqual(self.told, [])
+
+    def test_one_that_says_nothing_for_a_minute(self):
+        port = self.photocraft(b"")
+        self.left_at(port)
+        for join, its in ((True, 0), (False, 77)):
+            self.answers[:] = [True, True, False]  # they try twice more, and give up
+            with self.subTest(join=join), patch.object(start, "SLOW", 0.05), patch.object(start, "_photocraft_at", return_value=its), \
+                    patch.object(starting, "show") as shown, patch.object(start, "_updates") as mine:
+                self.assertEqual(self.begins(join=join, no_bar=not join), (None, 1))
+            self.assertEqual({call.args for call in shown.call_args_list}, {starting.WAITS} if join else set())  # it does not start one
+            self.assertGreaterEqual(shown.call_count, 5 if join else 0)  # when it is silent, and after each OK
+            self.assertEqual(mine.return_value.ends.call_count, 3)  # who stands there and asks has not ended without a word
+            self.assertEqual(self.told, [start.SILENT] * 3)
+            self.assertEqual((self.says()["state"], self.says()["port"]), ("silent", port))
+            self.told.clear()
+        self.launched_ones.assert_not_called()
+        self.assertEqual(self.opened, [])
+
+    def test_they_close_it_while_that_question_stands(self):
+        port, gone = self.photocraft(b""), []
+        self.left_at(port)
+
+        def closes(*_a, **_k):
+            with contextlib.suppress(OSError):  # on Linux it goes on listening while somebody waits in accept()
+                self.servers[port].shutdown(socket.SHUT_RDWR)
+            self.servers[port].close()
+            gone.append(True)
+            return True
+
+        with patch.object(start, "SLOW", 0.05), patch.object(start, "_photocraft_at", return_value=77), patch.object(start, "tell", closes):
+            self.assertEqual(self.begins(), (None, 2))  # and now a new one is opened
+        self.assertEqual(gone, [True])
+        self.launched_ones.assert_called_once()
+
+    def test_the_setup_s_window_says_it_itself(self):
+        port = self.photocraft(first=(b"",) * 6)
+        self.left_at(port)
+        seen = []
+        with patch.object(start, "SLOW", 0.0), patch.object(start, "_photocraft_at", return_value=77), \
+                patch.object(start, "report", side_effect=lambda _p, state, **more: seen.append((state, more))):
+            self.assertEqual(self.begins(from_setup=True), (port, None))
+        self.assertEqual((seen, self.told), ([("slow", {"port": port, "photocraft": 77})], []))  # its "Start it again" ends that one
+        self.shown.assert_not_called()  # it has a window of its own
+
+    def test_another_program_that_says_nothing(self):
+        """Nobody knows it, and no update has left a PhotoCraft there. Roodini opens one beside it, as ever."""
+        port = self.somebody(b"")
+        with patch.object(start, "_photocraft_at", return_value=0):
+            self.assertEqual(self.begins(port=port), (None, 2))
+        self.assertIs(self.launched_ones.call_args.args[-1], True)  # and not on that port
+
+    def test_an_update_opens_no_photocraft(self):
+        """The person has closed it meanwhile."""
+        self.left_at(self.unused())
+        self.assertEqual(self.begins(join=True), (None, 0))
+        self.launched_ones.assert_not_called()
+        self.assertEqual((self.told, self.opened), ([], []))
+        self.assertEqual(self.begins(), (None, 2))  # their own click does
+        self.launched_ones.assert_called_once()
+
+    def test_an_update_finds_somebody_else_there(self):
+        self.left_at(self.somebody(b'{"id": "auth", "ok": false}\n'))
+        free = []
+
+        def tell(_title, text, ask=False):
+            self.told.append((text, ask))
+            lock = hold(self.profile / start.STARTING_LOCK, 0)
+            free.append(lock is not None)
+            if lock is not None:
+                lock.close()
+
+        with patch.object(start, "tell", tell):
+            self.assertEqual(self.begins(join=True, turn=hold(self.profile / start.STARTING_LOCK, 0)), (None, 2))
+        self.launched_ones.assert_not_called()
+        self.assertEqual((self.told, self.says()["state"], free), ([(start.NOT_OURS, False)], "silent", [True]))  # nobody waits for that answer
+
+    def test_a_start_that_has_not_waited_for_ever(self):
+        """The one that had the turn is up by now. This one went into the same PhotoCraft, with toolbars of its own."""
+        port, there = self.photocraft(), {"pid": 1}
+        self.left_at(port)
+        with patch.object(start, "wait_for_turn", return_value=(None, there)) as waited, patch.object(start, "hand_over", return_value=0) as handed:
+            self.assertEqual(self.begins(files=["a.png"]), (None, 0))
+            handed.assert_called_once_with(there, ["a.png"], ["photocraft"])
+            turn = Mock()
+            self.assertEqual(self.begins(turn=turn), (port, None))  # one that has it asks nobody
+        waited.assert_called_once()
+        with patch.object(start, "wait_for_turn", return_value=(None, None)):  # a folder that knows no locks
+            self.assertEqual(self.begins(), (port, None))
+
+    def test_it_is_watched_by_its_process(self):
+        """No word to PhotoCraft is needed for that: one that was busy was taken for closed, and the toolbars stood still meanwhile."""
+        port = self.photocraft()
+        process = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(process.wait, 60)
+        self.addCleanup(process.kill)
+        self.left_at(port)
+        with patch.object(start, "_photocraft_at", return_value=process.pid), patch.object(start, "Editor", side_effect=start.Editor) as made:
+            self.assertEqual(self.begins(), (port, None))
+        editor = start.Editor(*made.call_args.args)
+        self.assertEqual((editor.process.pid, editor.port), (process.pid, port))
+        self.assertFalse(editor.ended() or start.closing(editor, port))
+        process.kill()
+        process.wait(60)
+        self.assertTrue(editor.ended() and start.closing(editor, port))
+
+    @unittest.skipUnless(sys.platform in ("win32", "linux"), "macOS asks lsof (test_canvas_mac_shortcut)")
+    def test_whose_port_it_is(self):
+        port = self.photocraft()
+        self.assertEqual(start._photocraft_at(port, None), 0)  # this program is no PhotoCraft
+        with patch("roodini.supervisor.process_name", return_value="photocraft.exe"):
+            self.assertEqual(start._photocraft_at(port, None), os.getpid())
+            self.assertEqual(start._photocraft_at(self.unused(), None), 0)
+            with patch("roodini.supervisor.pid_alive", return_value=False):  # nobody may look at it: then it is asked, as before
+                self.assertEqual(start._photocraft_at(port, None), 0)
+
+    def test_a_new_photocraft_on_a_busy_computer(self):
+        """Its own word counts where no call comes through in time."""
+        self.enter(patch.object(start, "start_photocraft", REAL_START))
+        with patch.object(start, "port_open", return_value=False), patch.object(start, "SLOW", 20.0):
+            self.assertIsInstance(self.begin(), start.Editor)
+        self.assertEqual((self.opened, self.told), ([], []))
+
+    def test_the_words_of_a_start_after_an_update(self):
+        for join, words in ((True, starting.AGAIN), (False, ())):
+            with patch.object(start, "default_profile", return_value=self.profile), patch.object(start, "core_settings"), \
+                    patch.object(start, "find_photocraft", return_value=["photocraft"]), patch.object(start, "_keep_output"), \
+                    patch.object(start, "legacy_profile", return_value=None), patch.object(start, "_in_vain", return_value=False), \
+                    patch.object(start, "_updates", return_value=Mock(**{"undone.return_value": False})), \
+                    patch.object(starting, "show") as shown, patch.object(start, "_start", return_value=0) as began:
+                self.left_at(4711)
+                self.assertEqual(start.main([start.JOIN] if join else []), 0)
+            shown.assert_called_once_with(*words)
+            self.assertIs(began.call_args.args[0].join, join)
+            said = self.says()  # the update knows it by its process from the first moment on
+            self.assertEqual((said["state"], said["port"], said["pid"]), ("joins" if join else "there", 4711, os.getpid()))
+
+
+class Joined(Exception):
+    """A start has gone into the PhotoCraft on this port; nothing after that belongs to these tests."""
+
+
+REAL_START = start.start_photocraft
+
+
+class OnAMac(unittest.TestCase):
+    """What only macOS does, with stand-ins for it."""
+
+    def test_the_helper_of_an_update_leaves_the_dock(self):
+        """It has shown a window, and looks on for a while without any: an icon that answers nobody stood there meanwhile."""
+        with patch.object(starting.ctypes, "CDLL") as services:
+            for system, asked in (("win32", 0), ("linux", 0), ("darwin", 1)):
+                with patch.object(starting.sys, "platform", system):
+                    starting.leave_the_dock()
+                self.assertEqual(services.call_count, asked)
+            itself, kind = services.return_value.TransformProcessType.call_args.args
+            self.assertEqual((itself._obj.high, itself._obj.low, kind), (0, 2, 4))  # this process, which may still show a message
+            services.side_effect = OSError("not there")
+            with patch.object(starting.sys, "platform", "darwin"), contextlib.redirect_stdout(io.StringIO()):
+                starting.leave_the_dock()
+
+    def test_a_closed_window_leaves_the_screen(self):
+        """macOS takes it away only while its program looks at events. The helper has nothing more to look at, and "Updating
+        Roodini…" stood there until it ended; beside a message it stood too."""
+        for system, alone, looks in (("win32", True, False), ("linux", True, False), ("darwin", False, False), ("darwin", True, True)):
+            root = Mock()
+            with self.subTest(system, alone=alone), patch.object(starting.sys, "platform", system), patch.object(starting, "_current", root):
+                began = time.monotonic()
+                starting.close(alone=alone)
+                self.assertEqual(root.tk.dooneevent.called, looks)
+                self.assertEqual({call.args for call in root.tk.dooneevent.call_args_list}, {(2,)} if looks else set())  # it never waits
+                self.assertEqual(time.monotonic() - began >= 0.4, looks)
+                root.destroy.assert_called_once_with()
+        with patch.object(starting, "close") as closed, patch("tkinter.Tk", side_effect=RuntimeError("no display")), \
+                contextlib.redirect_stderr(io.StringIO()), patch.object(start.sys, "platform", "linux"):
+            start.tell("Roodini", "something")
+        closed.assert_called_once_with(alone=True)
+
+    def test_quit_ends_it_in_good_order(self):
+        """Tk tells only the first Tk of a program, and that one was the small window's: Quit did nothing."""
+        from roodini_photocraft import bar, mac_menu, mac_shortcut
+
+        self.addCleanup(gc.enable)
+        small = Mock()
+        for system, first, hears in (("win32", None, None), ("darwin", None, "toolbars"), ("darwin", small, "small")):
+            with self.subTest(system, first=first):
+                it = Mock(_mac_shortcut=None)
+                with patch.object(bar.sys, "platform", system), patch.object(starting, "_first", first), \
+                        patch.object(mac_menu, "install"), patch.object(mac_shortcut, "MacShortcut"):
+                    it.root.mainloop.side_effect = lambda root=it.root, first=first: (first or root).createcommand.call_args and [
+                        (first or root).createcommand.call_args.args[1]() for _twice in range(2)]
+                    self.assertEqual(bar.Bar.run(it, lambda: True), hears is not None)
+                roots = {"toolbars": it.root, "small": small}
+                self.assertEqual([name for name, root in roots.items() if root.createcommand.called], [hears] if hears else [])
+                if hears is None:
+                    continue
+                self.assertEqual(roots[hears].createcommand.call_args.args[0], "::tk::mac::Quit")
+                it.root.destroy.assert_not_called()  # not in the middle of macOS' own question
+                self.assertEqual(it.root.after.call_count, 2)  # the look for PhotoCraft, and one end for two of them
+                it.root.after.call_args.args[1]()
+                it._keep_for_update.assert_called_once_with()
+                it.root.destroy.assert_called_once_with()
+
+    def test_the_first_tk_of_a_mac_is_kept(self):
+        import tkinter
+
+        for system, kept in (("win32", False), ("linux", False), ("darwin", True)):
+            one, two = Mock(), Mock()
+            for root in (one, two):
+                root.winfo_reqwidth.return_value = root.winfo_reqheight.return_value = 10
+                root.winfo_screenwidth.return_value = root.winfo_screenheight.return_value = 1000
+            with self.subTest(system), patch.object(starting.sys, "platform", system), patch.object(starting, "_first", None), \
+                    patch.object(tkinter, "Tk", side_effect=[one, two]), patch.object(tkinter, "Label"), \
+                    patch("roodini_photocraft.scale.screen_aware"):
+                for root in (one, two):
+                    self.assertTrue(starting.show())
+                    starting.close()
+                    root.destroy.assert_called_once_with()
+                    self.assertIs(starting._first, one if kept else None)
+
+
+class TheQuestion(unittest.TestCase):
+    """What Roodini asks before its toolbars are there, with Tk itself."""
+
+    def setUp(self):
+        from roodini_photocraft import bar, scale, ui
+
+        if not bar.tk_available():
+            self.skipTest("no display")
+        self.ui, self.scale, self.asked = ui, scale, []
+        self.addCleanup(ui.forget)
+        self.addCleanup(scale.set_scale, scale.set_scale(1.0))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        ui.forget()
+
+        def show(dialog):
+            dialog.update()
+            texts = [button.itemcget(item, "text") for button in dialog.buttons.values() for item in button.find_all() if button.type(item) == "text"]
+            self.asked.append((dialog.winfo_reqwidth(), sorted(texts), [b.winfo_reqheight() for b in dialog.buttons.values()]))
+            dialog.destroy()
+            return "OK"
+
+        self.enterContext(patch.object(ui.Dialog, "show", show))
+        if sys.platform == "win32":  # its own box comes when Roodini's cannot be drawn, and would wait here for somebody
+            import ctypes
+
+            box = self.enterContext(patch.object(ctypes.windll.user32, "MessageBoxW", return_value=0))
+            self.addCleanup(lambda: self.assertFalse(box.called))
+
+    def test_the_toolbars_come_after_it(self):
+        """The letters and pictures of the question went with its own Tk, and were given to the toolbars all the same. So whoever
+        pressed OK got none, and an update that had asked was undone."""
+        import tkinter as tk
+
+        for _ in range(2):  # the second one was not Roodini's own any more
+            self.assertTrue(start.tell("Roodini", "PhotoCraft is open.\n\nPress OK.", ask=True))
+        self.assertEqual(len(self.asked), 2)
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        self.ui.text(root, "Select").pack()
+        tk.Label(root, image=self.ui.icon("close", "#ffffff", 16)).pack()
+        self.ui.Button(root, "Run").pack()
+        root.update()
+
+    def test_a_message_after_the_toolbars(self):
+        """They have gone with their Tk, and Roodini could not be opened again (updates.hand_over). On Linux and macOS nobody was told."""
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.withdraw()
+        self.ui.text(root, "Select").pack()
+        self.ui.icon("close", "#ffffff", 16)
+        root.destroy()
+        self.assertTrue(start.tell("Roodini", "Roodini could not open again by itself.", ask=True))
+        self.assertEqual(len(self.asked), 1)
+
+    def test_its_tk_is_gone_at_once(self):
+        """Later it would be collected on whatever thread comes along, and Python 3.12 ends the whole program for that."""
+        import tkinter as tk
+
+        made = []
+
+        class Noted(tk.Tk):
+            def __init__(self, *args, **more):
+                super().__init__(*args, **more)
+                made.append(weakref.ref(self))
+
+        gc.disable()  # else it could come along just now
+        self.addCleanup(gc.enable)
+        with patch.object(tk, "Tk", Noted):
+            self.assertTrue(start.tell("Roodini", start.SILENT, ask=True))
+        self.assertEqual([ref() for ref in made], [None])
+
+    def test_it_is_as_large_as_the_screen_wants_it(self):
+        for size in (1.0, 1.25, 2.0):
+            with self.subTest(size), patch.object(self.scale, "screen_scale", return_value=size):
+                self.assertTrue(start.tell("Roodini", start.SILENT, ask=True))
+                px = round(380 * size)
+                self.assertEqual(self.asked.pop(), (px, ["Cancel", "OK"], [round(32 * size)] * 2))  # and no word is cut
 
 
 class TheWindow(Case):
     """start.json, and when the setup's window opens."""
-
-    def namespace(self, **more):
-        return argparse.Namespace(**{"port": self.port, "files": [], "from_setup": False, "no_bar": False, **more})
 
     def test_without_photocraft(self):
         with patch.object(start, "connect_in_background", create=True):

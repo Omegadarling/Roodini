@@ -376,13 +376,12 @@ class Handover(Folders):
 
     def test_a_photocraft_openfill_started_is_reached_with_its_own_token_and_folder(self):
         with patch.object(start, "ControlClient") as made:
-            made.return_value.call.return_value = {}
             client, exchange = start.attach_legacy(1, self.old)
         made.assert_called_once_with(1, self.old / "control.token")
         self.assertIs(client, made.return_value)
         self.assertEqual(exchange, self.old / "exchange")
         with patch.object(start, "ControlClient") as made:
-            made.return_value.call.side_effect = ControlError("refused")
+            made.return_value._connect.side_effect = ControlError("refused")
             self.assertIsNone(start.attach_legacy(1, self.old))
         self.assertIsNone(start.attach_legacy(1, None))
         self.assertIsNone(start.attach_legacy(1, self.home))  # no token there

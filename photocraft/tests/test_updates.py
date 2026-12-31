@@ -7,6 +7,7 @@ The person, the installed copy and GitHub are made up: a home in a temporary fol
 GitHub does. The new version is this program with another number, and the helper is the real one, a process of its own."""
 
 import contextlib
+import dataclasses
 import hashlib
 import http.server
 import io
@@ -36,6 +37,7 @@ APP = ROOT / "src" if (ROOT / "src").is_dir() else ROOT
 CORE = APP if (APP / "roodini").is_dir() else ROOT.parent / "gimp-roodini"
 sys.path[:0] = [str(APP), str(CORE)]
 
+import roodini_photocraft.__main__ as main  # noqa: E402
 from roodini_photocraft import (  # noqa: E402
     __version__,
     bridge,
@@ -905,16 +907,18 @@ class Installs(Case):
         mine.leave()
         self.assertEqual(self.hand_over(mine), 0, self.log())
         with self.as_the_new_one():
-            new = updates.Updates(self.profile, updates.place(app))
-            self.assertTrue(new.first_run)
-            begun = []
-            with patch.object(updates.subprocess, "Popen", lambda args, **_more: begun.append(args) or GONE):
-                self.assertTrue(new.undo("Łucja's screen is odd"))
-            new._held.close()
+            for clicked, opens in ((False, "again"), (True, "always")):  # nobody opens what the person has closed
+                new = updates.Updates(self.profile, updates.place(app))
+                self.assertTrue(new.first_run)
+                begun = []
+                with patch.object(updates.subprocess, "Popen", lambda args, begun=begun, **_more: begun.append(args) or GONE):
+                    self.assertTrue(new.undo("Łucja's screen is odd", clicked=clicked))
+                new._held.close()
+                self.assertEqual(begun[0][begun[0].index("--open") + 1], opens)
             words = begun[0][begun[0].index("back"):]
             with patch.object(updates, "open_again") as opened, patch.object(updates.starting, "show") as shown:
                 self.assertEqual(updates.main(words), 0)
-            opened.assert_called_once_with(app, self.profile, always=True)  # whoever opened Roodini waits for it
+            opened.assert_called_once_with(app, self.profile, always=True, join=False)  # whoever opened Roodini waits for it
             shown.assert_called_once()
         self.assertEqual(install.installed_version(app), __version__)
         old = updates.Updates(self.profile, updates.place(app))
@@ -926,6 +930,54 @@ class Installs(Case):
         old.choose(auto=True)
         self.wait(old)
         self.assertEqual((old.newest.version, old.tells, old.at_the_end()), (NEW, "", ""))  # it is not tried again by itself
+
+    def starts_like_this(self, root, code):
+        """The program in ``root`` only notes that it was started, and ends with ``code``."""
+        main = root / "roodini_photocraft" / "__main__.py"
+        main.write_text(main.read_text(encoding="utf-8").replace('\nif __name__ == "__main__":', f"""
+
+def main(argv=None):
+    with open({str(self.root / "starts.jsonl")!r}, "a", encoding="utf-8") as f:
+        f.write(json.dumps([__version__, sys.argv[1:]]) + "\\n")
+    os._exit({code})  # nobody hears why
+
+
+if __name__ == "__main__":"""), encoding="utf-8")
+
+    def test_a_version_that_ends_without_a_word(self):
+        """As when Windows ends a program that has crashed. Nobody clicks for anything: it is opened once more, and then the one
+        before comes back into the PhotoCraft that is still open."""
+        file = self.root / "starts.jsonl"
+        broken = release(self.root, change=lambda root: self.starts_like_this(root, 9))
+        write_json(self.profile / "start.json", {"state": "there", "port": self.github.server_address[1], "at": 1.0, "pid": 1})
+        _home, live = self.kept()
+        for where in (self.installed(), updates.place(live)):
+            with self.subTest(kept=where.layout is not None):
+                old = where.app if where.layout is None else live
+                self.starts_like_this(old, 0)
+                mine = self.ready(where, data=broken)
+                self.assertTrue(mine.leave())
+                self.assertEqual(self.hand_over(mine), 0, self.log())
+                end = time.monotonic() + 60
+                while (not file.exists() or len(file.read_text().splitlines()) < 3) and time.monotonic() < end:
+                    time.sleep(0.05)
+                *new, (back, words) = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual((new, back, words[:-1]), ([[NEW, ["--join"]]] * 2, __version__, ["--port"]), self.log())
+                self.assertNotEqual(int(words[-1]), self.github.server_address[1])
+                notes = read_json(where.home / install.UPDATED)
+                self.assertEqual((notes["last"]["ok"], notes["last"]["to"], notes["left"]), (False, NEW, NEW))
+                self.assertEqual(notes["last"]["why"], "The new version closed again while it was starting: it did so twice, and gave no reason.")
+                if where.layout is None:
+                    self.assertEqual(install.installed_version(where.app), __version__)
+                else:
+                    self.assertEqual(versions.layout(live).starts, __version__)
+                while [p.name for p in where.folder.iterdir()] and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.assertEqual([p.name for p in where.folder.iterdir()], [])  # whoever is the last tidies up
+                self.assertNotIn("Traceback", self.log())
+                file.unlink()
+                (self.profile / updates.LOG).unlink()
+                (self.profile / updates.NOTES).unlink()
 
     def test_a_version_that_does_not_come_up_and_no_helper_either(self):
         """Opened again, it would go round in a circle."""
@@ -975,6 +1027,8 @@ class Installs(Case):
             self.assertEqual((again.leaving, again.previous()), ("", __version__))
 
     def test_a_kept_version_that_does_not_come_up(self):
+        write_json(self.profile / "start.json", {"state": "joins", "port": 4711})
+        self.enter(patch.object(main, "free_port", lambda first: first))
         home, live = self.kept()
         launcher = live.parents[1] / versions.LAUNCHER
         before = launcher.read_bytes()
@@ -985,15 +1039,87 @@ class Installs(Case):
         with self.as_the_new_one():
             new = updates.Updates(self.profile, updates.place(live.with_name(NEW)))
             begun = []
-            with patch.object(updates.subprocess, "Popen", lambda args, **_more: begun.append(args) or GONE):
-                self.assertTrue(new.undo("no such thing"))
-        self.assertEqual(launcher.read_bytes(), before)
-        self.assertEqual(begun, [[sys.executable, str(launcher)]])
+            with patch.object(updates.versions, "go_back", side_effect=PermissionError(13, "somebody has it")), self.assertRaises(PermissionError):
+                new.undo("no such thing")  # a message says so then, and the next start does not wait behind it
+            self.assertFalse(held(self.profile / updates.LEAVING))
+            self.assertEqual((launcher.read_bytes() == before, new.first_run), (False, True))
+            notes, icon = self.notes(), [sys.executable, str(launcher)]
+            for clicked, is_open, opens in ((False, False, []),  # PhotoCraft was closed, and nobody waits for it
+                                            (True, False, [icon]), (False, True, [[*icon, "--port", "4712"]])):
+                if launcher.read_bytes() == before:  # it is there again
+                    time.sleep(1.1)  # what is kept for going back is named after the second
+                    versions.switch_to(versions.layout(live), NEW)
+                    time.sleep(1.1)
+                    write_json(home / install.UPDATED, notes)
+                    begun.clear()
+                new = updates.Updates(self.profile, updates.place(live.with_name(NEW)))
+                def starts(args, **_more):
+                    self.assertFalse(held(self.profile / updates.LEAVING))  # should it not start, a message says so, and stands there
+                    begun.append(args)
+                    return GONE
+
+                with patch.object(updates.subprocess, "Popen", starts), \
+                        patch.object(main, "port_open", lambda port, is_open=is_open: is_open and port == 4711):
+                    self.assertTrue(new.undo("no such thing", clicked=clicked))
+                self.assertEqual((begun, launcher.read_bytes() == before), (opens, True))
+        self.assertFalse(held(self.profile / updates.LEAVING))  # the one before is not kept waiting
         notes = self.notes()
         self.assertEqual((notes["last"]["what"], notes["last"]["from"], notes["last"]["to"], notes["last"]["ok"], notes["left"]),
                          ("update", __version__, NEW, False, NEW))
         self.assertTrue(updates.Updates(self.profile, updates.place(live)).has_failed())
         self.assertEqual(json.loads((home / versions.RECEIPT).read_text(encoding="utf-8"))["version"], __version__)
+
+    def notes_of(self, where):
+        return json.loads((where.home / install.UPDATED).read_text(encoding="utf-8"))
+
+    def test_two_bring_the_one_before_back(self):
+        """The helper that looks on, and the person's own click. One of them did it, and the other ran the bad version on."""
+        _home, live = self.kept()
+        launcher = live.parents[1] / versions.LAUNCHER
+        before = launcher.read_bytes()
+        for where in (updates.place(live), self.installed()):
+            with self.subTest(kept=where.layout is not None):
+                mine = self.ready(where)
+                mine.leave()
+                self.assertEqual(self.hand_over(mine), 0, self.log())
+                with self.as_the_new_one():
+                    place = updates.Place(where.app, versions.layout(live.with_name(NEW)) if where.layout else None)
+                    one, other = updates.Updates(self.profile, place), updates.Updates(self.profile, place)
+                    self.assertTrue(one.first_run and other.first_run)
+                    lock = hold(self.profile / updates.LEAVING, 0)
+                    with patch.object(updates.subprocess, "Popen") as popen:
+                        self.assertTrue(other.undo("while the first is at it"))
+                        lock.close()
+                        lock = hold(self.profile / updates.HELPS, 0)
+                        self.assertTrue(other.undo("the first has ended, and its helper has just begun"))
+                        self.assertFalse(held(self.profile / updates.LEAVING))
+                        lock.close()
+                        popen.assert_not_called()
+                        self.assertTrue(one.first_run and not one.undone(0.0))
+                        last = {**one.notes["last"], "ok": False, "at": time.time()}
+                        write_json(where.home / install.UPDATED, {"last": last})  # and now it is done
+                        self.assertTrue(other.undo("a moment later"))
+                        popen.assert_not_called()
+                    self.assertFalse(held(self.profile / updates.LEAVING))
+                    again = updates.Updates(self.profile, place)
+                    self.assertEqual((again.undone(last["at"] - 1), again.undone(last["at"] + 1)), (True, False))
+                    again.notes["last"] = {**last, "at": time.time() + 900}  # the clock was wrong then: one start opened the next for ever
+                    self.assertFalse(again.undone(0.0))
+                    one.notes["last"] = {**last, "ok": True}
+                    one.is_up()  # it was up all the time, and knows nothing of it
+                    self.assertEqual(self.notes_of(where)["last"], last)
+                    write_json(where.home / install.UPDATED, {"last": {**last, "ok": True}})
+                    one = updates.Updates(self.profile, updates.Place(where.app, dataclasses.replace(place.layout, previous=None) if place.layout else None))
+                    if place.layout is None:
+                        for begins in (False, True):  # the helper: it waits for the end of this one, whose files it moves
+                            with patch.object(one, "hand_over", return_value=begins):
+                                self.assertEqual(one.undo("it does not come up"), begins)
+                            self.assertEqual(held(self.profile / updates.LEAVING), begins)
+                        one._held.close()
+                        shutil.rmtree(where.folder / updates.PREVIOUS)
+                    self.assertFalse(one.undo("nothing is kept"))  # and nobody waits for it
+                    self.assertFalse(held(self.profile / updates.LEAVING))
+        self.assertNotEqual(launcher.read_bytes(), before)
 
     def test_a_helper_that_does_not_start(self):
         """The toolbars are gone by then: this version opens again, and says why. No memory left, or a virus scanner."""
@@ -1005,7 +1131,11 @@ class Installs(Case):
                 self.assertTrue(mine.leave())
                 with patch.object(updates.subprocess, "Popen", start), patch.object(updates, "_open") as opened:
                     self.assertFalse(mine.hand_over(bars=True))
-                opened.assert_called_once_with(mine.where.app)
+                opened.assert_called_once()
+                self.assertEqual(opened.call_args.args, (mine.where.app,))
+                for is_open, running in ((True, None), (False, None), (True, {"pid": 7})):  # closed, or opened by hand, between two tries
+                    with patch.object(updates, "_still_open", return_value=is_open), patch.object(main, "running_companion", return_value=running):
+                        self.assertEqual(opened.call_args.kwargs["still"](), is_open and running is None)
                 self.assertFalse(held(self.profile / updates.LEAVING))  # the one that opens does not wait for ever
                 old = updates.Updates(self.profile, mine.where)
                 self.assertEqual((old.has_failed(), old.notes["last"]["to"], old.phase, old.notes.get("left")), (True, NEW, "ready", None))
@@ -1179,7 +1309,7 @@ class Installs(Case):
             tell.reset_mock()
             self.assertEqual(updates.main(words), 0)
             tell.assert_not_called()
-            opened.assert_called_once_with(app, self.profile, always=True)
+            opened.assert_called_once_with(app, self.profile, always=True, join=False)
         self.assertEqual(install.installed_version(app), __version__)
 
     def test_a_folder_that_knows_no_locks(self):
@@ -1599,7 +1729,244 @@ class KeptHome(unittest.TestCase):
             self.assertNotEqual(profiles.default_profile(), settings)
 
 
+class WatchesOver(Case):
+    """The helper, once it has opened the new version: the update is done when that one has stayed."""
+
+    def setUp(self):
+        super().setUp()
+        self.app, self.since, self.opened_at = self.root / "home" / "app", time.time(), []
+        self.app.mkdir(parents=True)
+        self.updated()
+        self.assertGreaterEqual(updates.LOOK * updates.LOOKS, 180)  # seconds: a slow computer, and PhotoCraft may be busy
+        self.enter(patch.object(updates, "LOOK", 0.005))
+        self.enter(patch.object(updates, "LOOKS", 400))
+        self.running = self.enter(patch("roodini_photocraft.__main__.running_companion", return_value=None))
+        self.said = self.enter(contextlib.redirect_stdout(io.StringIO()))
+
+    def updated(self, **more):
+        write_json(self.app.parent / install.UPDATED, {"last": {"what": "update", "from": "0.1.0", "to": __version__, "ok": True, "why": "", **more}})
+
+    def says(self, state, pid=None, at=None):
+        write_json(self.profile / "start.json", {"state": state, "at": at or time.time() + 5, "pid": pid or os.getpid(), "port": 4711})
+
+    def process(self, code, *more, args=("python",)):
+        """One that has ended with ``code``, or runs still (None). ``more``: what happens at each look before that."""
+        todo = list(more)
+
+        def poll():
+            if todo:
+                todo.pop(0)()
+                return None
+            return code
+
+        return SimpleNamespace(poll=poll, args=args)
+
+    def stays(self, process):
+        return updates._stays(self.app, self.profile, process, self.since)
+
+    def gone(self):
+        """The number of a process that has ended."""
+        process = subprocess.Popen([sys.executable, "-c", ""])
+        process.wait(60)
+        return process.pid
+
+    def test_one_that_is_up(self):
+        self.says("there", self.gone(), at=self.since - 60)  # the old one's, which has ended for this
+        self.assertTrue(self.stays(self.process(None, lambda: None, lambda: None, lambda: self.says("joins"))))  # it runs, and that is all
+        self.assertIn("still starting", self.said.getvalue())
+        self.says("there", at=self.since + 3)
+        looks = iter(range(20))
+        with patch.object(updates.time, "sleep", lambda _seconds: next(looks, None) is None and self.updated(ran=True)):
+            self.assertTrue(self.stays(self.process(None)))
+        self.assertIsNone(next(looks, None))  # not before that
+        self.assertIn(f"{__version__} is in the PhotoCraft on port 4711, after 3.0 s", self.said.getvalue())
+        self.assertIn("it stays", self.said.getvalue())
+
+    def test_one_that_ends_without_a_word(self):
+        self.assertFalse(self.stays(self.process(9)))
+        self.assertFalse(self.stays(self.process(9, lambda: None, lambda: self.updated(tries=1))))
+        for state in ("joins", "there"):  # by then its process is known, and Windows' starter of a virtual environment does not count
+            self.says(state, self.gone())
+            self.assertFalse(self.stays(self.process(None)), state)
+
+    def test_one_that_ends_in_good_order(self):
+        """The person has closed PhotoCraft again, or pressed Cancel."""
+        self.assertTrue(self.stays(self.process(0, lambda: self.updated(tries=0))))
+        self.says("there", self.gone())
+        self.updated(ran=True)
+        self.assertTrue(self.stays(self.process(0)))
+
+    def test_what_it_wrote_down_before_it_ended_counts(self):
+        """It ends between two looks of the helper."""
+        self.says("there", 4242)
+
+        def ends(_pid):
+            self.updated(ran=True)
+            return False
+
+        with patch.object(updates, "pid_alive", ends):
+            self.assertTrue(self.stays(self.process(None)))
+
+    def test_one_that_says_itself_what_is_wrong(self):
+        self.updated(tries=1)
+        self.says("failed", self.gone())
+        self.assertTrue(self.stays(self.process(2)))
+
+    def test_one_that_goes_again(self):
+        """It has brought the version before back, or the person went back at once: another helper is at work, or was."""
+        for more in ({"ok": False}, {"to": "0.1.0"}):
+            self.updated(**more)
+            self.assertTrue(self.stays(self.process(1)), more)
+        self.updated()
+        for name in (updates.LEAVING, updates.HELPS):
+            lock = hold(self.profile / name, 0)
+            self.assertTrue(self.stays(self.process(1)), name)
+            lock.close()
+        self.assertFalse(self.stays(self.process(1)))
+
+    def test_a_moment_in_which_nobody_can_read_its_notes(self):
+        looks = iter([{}, {}, {"last": None}])
+        real = updates.read_json
+        with patch.object(updates, "read_json", lambda path: next(looks, None) or real(path) if path.name == install.UPDATED else real(path)):
+            self.assertFalse(self.stays(self.process(9)))
+        self.assertNotIn("leaves", self.said.getvalue())
+
+    def test_another_start_was_quicker(self):
+        """The person has clicked the icon meanwhile. That one is up, and this one has only handed over to it."""
+        looks = iter(range(5))
+
+        def there(_profile):
+            if next(looks, None) is None:
+                self.updated(ran=True)
+            return {"pid": 1}
+
+        self.running.side_effect = there
+        self.assertTrue(self.stays(self.process(0)))
+        self.assertIn("it stays", self.said.getvalue())
+
+    def test_macos_starts_it_itself(self):
+        """What was started here has only asked macOS for it, and ends at once."""
+        asked = self.process(0, args=(updates.MAC_OPEN, "-n"))
+        self.assertTrue(self.stays(asked))
+        self.assertIn("still starting", self.said.getvalue())
+        with patch.object(updates, "LOOK", 0.2), patch.object(updates.time, "sleep"):
+            self.assertFalse(self.stays(asked))  # a minute, and nothing has come
+        self.says("joins", self.gone())
+        self.assertFalse(self.stays(asked))
+
+    def test_windows_shuts_down(self):
+        with patch.object(updates, "_session_ends", return_value=True):
+            self.assertTrue(self.stays(self.process(1)))
+
+    def watch(self, *stay, opens=True, undone=True, first_run=True, still_open=True):
+        """(how often it was opened again, why it was undone, what the person was told)."""
+        self.enter(patch.object(updates, "_still_open", return_value=still_open))
+        again = SimpleNamespace(args=["again"]) if opens else None
+        with patch.object(updates, "_stays", side_effect=stay) as looked, patch.object(updates, "open_again", return_value=again) as opened, \
+                patch.object(updates.Updates, "undo", **({"side_effect": undone} if isinstance(undone, OSError) else {"return_value": undone})) as undo, \
+                patch.object(updates.Updates, "first_run", first_run), patch("roodini_photocraft.__main__.tell") as tell:
+            updates.watch_over(self.app, self.profile, self.process(None), self.since)
+        for call in opened.call_args_list:
+            self.assertEqual((call.args, call.kwargs), ((self.app, self.profile), {"join": True}))
+        if len(stay) == 2 and opens:
+            self.assertGreaterEqual(looked.call_args.args[3], self.since)
+            self.assertIs(looked.call_args.args[2], again)
+        self.assertEqual([call.kwargs for call in undo.call_args_list], [{"clicked": False}] * undo.call_count)  # nobody waits for it
+        return opened.call_count, [call.args[0] for call in undo.call_args_list], [call.args[1] for call in tell.call_args_list]
+
+    def test_what_it_does_about_it(self):
+        self.assertEqual(self.watch(True), (0, [], []))
+        self.assertEqual(self.watch(False, True), (1, [], []))
+        self.assertEqual(self.watch(False, opens=False), (1, [], []))  # PhotoCraft is closed by now: at the next start it goes on
+        self.assertEqual(self.watch(False, False, still_open=False), (1, [], []))  # else the one before would open it again
+        self.assertEqual(self.watch(False, False), (1, [updates.TWICE], []))
+        for undone in (False, OSError(28, "No space left on device")):  # there is none to go back to, or no room for that
+            count, why, (told,) = self.watch(False, False, undone=undone)
+            self.assertEqual((count, why), (1, [updates.TWICE]))
+            self.assertIn("could not be brought back", told)
+            self.assertIn(updates.TWICE, told)
+        self.assertEqual(self.watch(False, False, undone=False, first_run=False), (1, [updates.TWICE], []))  # it is up after all
+
+    def main(self, what="update", code=0, watch=None, begun=GONE):
+        words = [what, "--app", str(self.app), "--old", "0.1.0", "--profile", str(self.profile), "--open", "again"]
+        with patch.object(updates, "change", return_value=code) as changed, patch.object(updates, "open_again", return_value=begun) as opened, \
+                patch.object(updates, "watch_over", side_effect=watch) as watched, patch.object(updates.starting, "show"), \
+                patch.object(updates.starting, "meanwhile", side_effect=updates.starting.meanwhile) as drawn, \
+                patch.object(updates.starting, "close") as closed, \
+                patch.object(updates.starting, "leave_the_dock") as leaves, contextlib.redirect_stderr(io.StringIO()):
+            order = Mock()
+            for name, one in (("closed", closed), ("opened", opened), ("leaves", leaves), ("watched", watched)):
+                order.attach_mock(one, name)
+            opened.side_effect = lambda *_a, **_k: self.opened_at.append(time.time()) or time.sleep(0.05) or begun
+            self.assertEqual(updates.main(words), code)
+        self.assertIs(drawn.call_args.args[0], changed)  # its window goes on drawing meanwhile
+        self.assertIn([call[0] for call in order.mock_calls], (["closed", "opened"], ["closed", "opened", "leaves", "watched"]))
+        closed.assert_called_once_with(alone=True)
+        return opened.call_args.kwargs["join"], watched.call_args
+
+    def test_only_a_new_version_is_told_to_join(self):
+        """The one that was there before may be older than that word, and would not start."""
+        join, watched = self.main()
+        self.assertTrue(join)
+        self.assertEqual(watched.args[:3], (self.app, self.profile, GONE))
+        self.assertLessEqual(watched.args[3], self.opened_at[-1])  # whatever the new one notes from its first moment on counts
+        self.assertGreater(watched.args[3], self.since - 1)
+        for more in ({"code": 1}, {"what": "back"}):
+            self.assertEqual(self.main(**more), (False, None), more)
+        self.assertEqual(self.main(begun=None), (True, None))  # PhotoCraft was closed
+
+    def test_what_it_leaves_behind(self):
+        folder = self.app.parent / updates.FOLDER
+        for name in (updates.PREVIOUS, "roodini-photocraft-99.1.0"):
+            (folder / name).mkdir(parents=True)
+        (folder / "cut.zip.part").write_text("", encoding="utf-8")
+
+        def loads_one(*_args):
+            (folder / "roodini-photocraft-99.2.0").mkdir()  # the new version has found a newer one meanwhile
+            raise ZeroDivisionError("nobody thought of that")
+
+        self.main(watch=loads_one)
+        self.assertEqual({p.name for p in folder.iterdir()}, {updates.PREVIOUS, "roodini-photocraft-99.2.0"})
+        lock = hold(self.profile / updates.LEAVING, 0)  # the next helper runs from there
+        self.main()
+        self.assertEqual({p.name for p in folder.iterdir()}, {updates.PREVIOUS, "roodini-photocraft-99.2.0"})
+        lock.close()
+        self.main()
+        self.assertEqual({p.name for p in folder.iterdir()}, {updates.PREVIOUS})
+
+
 class OpensAgain(Case):
+    def test_with_a_word_for_it(self):
+        app, port = self.installed().app, self.github.server_address[1]
+        write_json(self.profile / "start.json", {"state": "there", "port": port})
+        with patch.object(updates.subprocess, "Popen") as popen:
+            self.assertIs(updates.open_again(app, self.profile, join=True), popen.return_value)
+            self.assertEqual(popen.call_args.args[0], [*updates.start_command(app), main.JOIN])
+            with patch.object(updates, "_say") as said, patch.object(updates, "OPEN_LATER", (0.01, 0.01)):
+                popen.reset_mock()
+                popen.side_effect = [OSError(12, "Cannot allocate memory"), GONE]  # a virus scanner was in the way for a moment
+                self.assertIs(updates.open_again(app, self.profile, join=True), GONE)
+                said.assert_not_called()
+                popen.side_effect = OSError(12, "Cannot allocate memory")
+                self.assertIsNone(updates.open_again(app, self.profile, join=True))
+                self.assertEqual(popen.call_count, 5)
+                self.assertIn("Cannot allocate memory", said.call_args.args[0])  # the toolbars are gone, and nothing said why
+                with patch.object(updates, "_still_open", side_effect=[True, False]):
+                    self.assertIsNone(updates.open_again(app, self.profile, join=True))  # PhotoCraft is closed meanwhile
+                self.assertEqual(popen.call_count, 6)
+                for by_hand, tries in ((1, 1), (3, 3)):  # the person has opened Roodini after the first try, or after the last one
+                    with patch.object(main, "running_companion", side_effect=[None] * (by_hand - 1) + [{"pid": 7}]):
+                        popen.reset_mock()
+                        self.assertIsNone(updates.open_again(app, self.profile, join=True))
+                    self.assertEqual(popen.call_count, tries)
+                said.assert_called_once()
+        with patch.object(sys, "platform", "darwin"), patch.object(install, "owns_mac_app", return_value=True):
+            self.assertEqual(updates.start_command(self.root, main.JOIN), [updates.MAC_OPEN, "-n", str(install.mac_app()), "--args", main.JOIN])
+        if sys.platform == "linux":
+            command = install.write_command(app, sys.executable)
+            self.assertEqual(updates.start_command(app, main.JOIN), [str(command), main.JOIN])
+            command.unlink()
+
     def test_only_while_its_photocraft_is_open(self):
         app = self.installed().app
         started = []
@@ -1612,10 +1979,16 @@ class OpensAgain(Case):
             self.github.server_close()
             updates.open_again(app, self.profile)
             self.assertEqual(len(started), 1)
+            updates.open_again(app, self.profile, always=True)  # it opens PhotoCraft itself, on the usual port
+            write_json(self.profile / "start.json", {"state": "none"})
             updates.open_again(app, self.profile, always=True)
-        self.assertEqual(len(started), 2)
+        self.assertEqual(started[1:], [updates.start_command(app)] * 2)
+        # Up to 0.56.0 the first call of a start has half a second. On a busy computer that was not enough for the one to PhotoCraft.
+        *command, word, other = started[0]
+        self.assertEqual((command, word), (updates.start_command(app), "--port"))
+        self.assertGreater(int(other), port)
         if sys.platform == "win32":
-            self.assertEqual(started[0], [sys.executable, str(app / install.BOOT)])
+            self.assertEqual(command, [sys.executable, str(app / install.BOOT)])
         with patch.object(updates.subprocess, "Popen") as popen:
             updates._open(app)
         with patch.object(sys, "platform", "darwin"), patch.object(install, "owns_mac_app", return_value=True):
@@ -1641,7 +2014,7 @@ class OpensAgain(Case):
         with patch.object(updates, "change", side_effect=ZeroDivisionError("nobody thought of that")), patch.object(updates, "open_again") as opened, \
                 patch.object(updates.starting, "show"), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(updates.main(words), 1)
-        opened.assert_called_once_with(app, self.profile, always=False)
+        opened.assert_called_once_with(app, self.profile, always=False, join=False)  # the old version, which may not know that word
 
     def test_the_new_version_knows_what_it_is_when_the_computer_goes_off(self):
         app, seen = self.installed().app, []
@@ -1676,8 +2049,6 @@ class OpensAgain(Case):
         self.assertFalse((self.root / "not made yet").exists())
 
     def test_a_start_that_waited_while_the_version_was_replaced(self):
-        from roodini_photocraft import __main__ as main
-
         self.assertFalse(main.replaced())
         here = self.root / "replaced" / "roodini_photocraft"
         here.mkdir(parents=True)
@@ -1690,9 +2061,18 @@ class OpensAgain(Case):
                     patch.object(main.subprocess, "Popen") as popen, patch.object(sys, "orig_argv", ["python", "Roodini.pyw", "a.png"]), \
                     patch.object(main, "_keep_output"), patch.object(main, "default_profile", return_value=self.profile), \
                     patch.object(main, "legacy_profile", return_value=None):
+                self.assertEqual(main.main(["--no-bar", "--join"]), 0)
+                popen.assert_not_called()  # whoever has replaced it opens it, and the other one may not know that word
                 self.assertEqual(main.main(["--no-bar", "a.png"]), 0)
+                self.assertEqual(popen.call_args.args[0], [sys.executable, "Roodini.pyw", "a.png"])
+                # Somebody went back to 0.56.0 and clicked while it was at it: that one opened a second PhotoCraft (for_an_earlier_one).
+                port = self.github.server_address[1]
+                write_json(self.profile / "start.json", {"state": "there", "port": port})
+                self.assertEqual(main.main(["--no-bar", "a.png"]), 0)
+                *words, word, other = popen.call_args.args[0]
+                self.assertEqual((words, word), ([sys.executable, "Roodini.pyw", "a.png"], "--port"))
+                self.assertGreater(int(other), port)
             start.assert_not_called()
-            self.assertEqual(popen.call_args.args[0], [sys.executable, "Roodini.pyw", "a.png"])
         (here / "__init__.py").unlink()
         with patch.object(main, "HERE", here):
             self.assertFalse(main.replaced())
@@ -1702,24 +2082,29 @@ class OpensAgain(Case):
         with a damaged file has to get as far as the window that says so."""
         app = self.installed().app
         code = """if True:
-            import sys; from pathlib import Path
+            import errno, sys; from pathlib import Path; from types import SimpleNamespace; from unittest.mock import patch
             sys.path[:0] = [sys.argv[1]]; import roodini_photocraft.__main__ as main
-            here, loaded = Path(sys.argv[1], "roodini_photocraft"), {name.rpartition(".")[2] for name in sys.modules}
-            others = [file for file in here.glob("*.py") if file.stem not in loaded | {"__init__", "__main__"}]
+            turn, _running = main.wait_for_turn(Path(sys.argv[2]))
+            others = [file for name in ("roodini_photocraft", "roodini") for file in Path(sys.argv[1], name).glob("*.py")
+                      if file.stem not in ("__init__", "__main__") and f"{name}.{file.stem}" not in sys.modules]
             for file in others:
                 file.write_bytes(bytes(200))
             said = [main.replaced()]
-            init = here / "__init__.py"
+            init = Path(sys.argv[1], "roodini_photocraft", "__init__.py")
             init.write_text(init.read_text(encoding="utf-8").replace(main.__version__, "99.1.0"), encoding="utf-8")
-            print(len(others) > 20, *said, main.replaced())"""
-        said = subprocess.run([sys.executable, "-B", "-c", code, str(app)], capture_output=True, timeout=120, cwd=self.root)
-        self.assertEqual(said.stdout.decode().split(), ["True", "False", "True"], said.stderr.decode("utf-8", "replace")[-900:])
+            with patch.object(main.socket.socket, "connect_ex", return_value=errno.ECONNREFUSED):
+                said.append(main.port_open(int(sys.argv[3])))
+            words = []; main.subprocess.Popen = lambda args, **_more: words.append(args[-2])
+            print(len(others) > 40, *said, main.replaced(), main.start_anew(SimpleNamespace(turn=turn), Path(sys.argv[2])), *words)"""
+        port = self.github.server_address[1]
+        write_json(self.profile / "start.json", {"state": "there", "port": port})
+        said = subprocess.run([sys.executable, "-B", "-c", code, str(app), str(self.profile), str(port)], capture_output=True, timeout=120, cwd=self.root)
+        self.assertEqual(said.stdout.decode().splitlines()[-1].split(), ["True", "False", "False", "True", "0", "--port"],
+                         said.stderr.decode("utf-8", "replace")[-900:])
 
     def test_the_same_where_several_versions_are_kept(self):
         """The waiting one's own files are as they were. It would run, although the new version is the installed one, and its Go back
         would lead to the version before both."""
-        from roodini_photocraft import __main__ as main
-
         app = self.root / "home" / "app"
         kept = {version: app / versions.VERSIONS / version for version in ("0.1.0", __version__, NEW)}
         for version, folder in kept.items():

@@ -391,6 +391,9 @@ class SplashTests(unittest.TestCase):
         self.assertEqual(texts, [starting.TEXT, starting.DETAIL])
         self.assertTrue(starting.show())  # one at a time
         self.assertIs(starting._current, root)
+        self.assertTrue(starting.show(*starting.WAITS))  # PhotoCraft is open, and does not answer
+        self.assertIs(starting._current, root)
+        self.assertEqual([w.cget("text") for w in root.winfo_children()], list(starting.WAITS))
         starting.wait(0.05)
         starting.close()
         starting.close()

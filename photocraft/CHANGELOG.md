@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.56.1] - 2026-12-30
+
+An update comes back in the PhotoCraft you have open.
+
+### 0.56.1
+
+- **After an update** Roodini comes back in the PhotoCraft that is open, with your pictures. On a busy computer it did not see that one and opened a second, empty one beside it.
+- If a new version closes twice by itself after **Update now**, you get back the version you had, without a click, and Roodini tells you.
+- New since 0.55.1: a slider in **Select**, "**A click takes**", selects a part of a thing, such as a face or an arm.
+- If PhotoCraft is open without Roodini, on Windows or Linux, Roodini asks you to close it and press **OK**. After that the toolbars did not come. Now they do.
+- When PhotoCraft is open and does not answer, Roodini waits for it, and after a minute it says so. It no longer opens another one.
+- On a Mac, quitting Roodini (**Cmd+Q**, or **Quit** at **PhotoCraft with Roodini** in the Dock) did nothing. Now it closes Roodini, and PhotoCraft stays open. Open **PhotoCraft with Roodini** again to have the toolbar back.
+- On a busy computer Roodini no longer thinks that the AI engine is switched off while it runs.
+- On Windows, in **Select**, things light up again after you have gone to another picture and straight back. Sometimes nothing did.
+
 ## [0.56.0] - 2026-12-29
 
 Select can take a part of a thing, not only the whole thing.

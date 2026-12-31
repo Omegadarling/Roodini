@@ -650,6 +650,25 @@ class WhosePort(unittest.TestCase):
         with mock.patch.object(supervisor, "IS_WINDOWS", False):
             self.assertEqual(supervisor.ports_of(sys.executable), [])
 
+    @unittest.skipIf(sys.platform == "darwin", "macOS has no such table")
+    def test_who_listens_on_a_port(self):
+        with setup_world.socket.socket() as mine:
+            mine.bind(("127.0.0.1", 0))
+            port = mine.getsockname()[1]
+            self.assertEqual(supervisor.listener(port), 0)
+            mine.listen(1)
+            self.assertEqual(supervisor.listener(port), os.getpid())
+            with setup_world.socket.create_connection(("127.0.0.1", port)):
+                self.assertEqual(supervisor.listener(port), os.getpid())
+        self.assertEqual(supervisor.listener(port), 0)
+
+    def test_no_table_names_nobody(self):
+        with mock.patch.object(supervisor, "IS_WINDOWS", False), mock.patch.object(supervisor.Path, "read_text", side_effect=FileNotFoundError(2, "gone")):
+            self.assertEqual(supervisor.listener(7878), 0)
+        rows = [(supervisor.ANY, 7878, 5), (supervisor.LOOPBACK, 7878, 7), (supervisor.LOOPBACK, 7879, 9)]
+        with mock.patch.object(supervisor, "IS_WINDOWS", True), mock.patch.object(supervisor, "_listeners", return_value=rows):
+            self.assertEqual([supervisor.listener(port) for port in (7878, 7879, 7880)], [7, 9, 0])  # Windows lets both have it
+
 
 class AddOnsForHerOwn(WorkerCase):
     """An add-on for a ComfyUI of the person's own comes over the same lines as everything else."""

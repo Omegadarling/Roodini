@@ -11,6 +11,8 @@ and brings the bar back.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import json
 import os
 import re
@@ -34,7 +36,7 @@ for candidate in (HERE.parent, HERE.parent.parent / "gimp-roodini", HERE.parent.
 
 from roodini_photocraft import __version__, brand, photocraft_files, profiles  # noqa: E402
 from roodini_photocraft.bridge import PhotoCraftBridge, default_profile  # noqa: E402
-from roodini_photocraft.control import ControlClient, ControlError  # noqa: E402
+from roodini_photocraft.control import ControlClient, ControlError, NotReached  # noqa: E402
 from roodini_photocraft.profiles import legacy_profile  # noqa: E402
 
 FLATPAK_ID = "ai.storyteller.photocraft"
@@ -49,6 +51,9 @@ SLOW = 60.0  # seconds without an answer from PhotoCraft
 RESTARTS_ITSELF = 15.0
 WINDOW_IS_UP = "control server listening on"
 AT_ITS_START = 300.0  # seconds, for a slow computer: later than that whoever closed it has closed it
+QUICK, PATIENT = 0.5, 10.0  # seconds for an answer on a port of this computer: for who asks again in a moment, and for who does not
+JOIN = "--join"  # a start for an update (updates.py): into the PhotoCraft that is open, and it never opens one
+BEGAN = time.time()  # this program
 
 
 def find_photocraft(explicit: str | None) -> list[str] | None:
@@ -116,22 +121,38 @@ def plain_photocraft_running() -> bool:
         return False
 
 
-def port_open(port: int) -> bool:
+def port_open(port: int, patience: float = PATIENT) -> bool:
+    """Somebody listens on this port. A new program's first call can take its time: where a firewall looks at each program, a busy
+    computer needs over half a second for it. Roodini then took the port of the open PhotoCraft for one where nobody answers, and
+    opened a second PhotoCraft. So a port that somebody has counts, unless a call there is refused; a free one is known at once.
+    Windows refuses a call too when 128 of them wait at a program that hangs, but then its table still has that one. The table is
+    only asked where that is loaded already: a start that waited for an update may load nothing (``start_anew``).
+    ``patience``: QUICK for who asks again in a moment."""
+    taken = patience > QUICK and _bound(port) == errno.EADDRINUSE  # not one that Windows keeps for itself
     with socket.socket() as s:
-        s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+        s.settimeout(patience if taken else QUICK)
+        said = s.connect_ex(("127.0.0.1", port))
+    if taken and said == errno.ECONNREFUSED:
+        table = sys.modules.get("roodini.supervisor")
+        return table is not None and table.listener(port) != 0
+    return said == 0 or taken
 
 
-def can_listen(port: int) -> bool:
-    """PhotoCraft may listen on this port. Windows keeps some for itself."""
+def _bound(port: int) -> int:
+    """0 when this program could listen on the port, else the system's number for why not."""
     with socket.socket() as s:
         try:
             if sys.platform != "win32":  # as PhotoCraft does it: a port it left a moment ago is free
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False
+            return 0
+        except OSError as err:
+            return err.errno or -1
+
+
+def can_listen(port: int) -> bool:
+    """PhotoCraft may listen on this port. Windows keeps some for itself."""
+    return _bound(port) == 0
 
 
 def free_port(first: int, count: int = 40) -> int:
@@ -140,7 +161,7 @@ def free_port(first: int, count: int = 40) -> int:
     row for its virtual machines."""
     for port in range(first, min(first + count, 65536)):
         with socket.socket() as probe:
-            probe.settimeout(0.5)
+            probe.settimeout(QUICK)
             if can_listen(port) and probe.connect_ex(("127.0.0.1", port)) != 0:
                 return port
     with socket.socket() as picked:
@@ -301,8 +322,8 @@ def open_setup(*args: str) -> bool:
 
 
 def report(profile: Path, state: str, **more: Any) -> None:
-    """Note how this start stands (``START_FILE``): starting, slow, there, or why it ended: quits, none (there is no
-    PhotoCraft), open (without Roodini), failed (Roodini itself)."""
+    """Note how this start stands (``START_FILE``): joins (after an update), starting, slow, there, silent (PhotoCraft is open and
+    does not answer), or why it ended: quits, none (there is no PhotoCraft), open (without Roodini), failed (Roodini itself)."""
     from roodini.shared_files import write_json
 
     try:
@@ -355,23 +376,27 @@ def tell(title: str, text: str, ask: bool = False) -> bool:
     """A message box when there is no terminal to print to (started from the app menu)."""
     from roodini_photocraft import starting
 
-    starting.close()  # the start's own window never stands beside a message
+    starting.close(alone=True)  # the start's own window never stands beside a message
     print(f"{title}: {text}", file=sys.stderr)
     if sys.stderr and sys.stderr.isatty() and not ask:
         return False
     try:
         import tkinter as tk
 
-        from roodini_photocraft import ui
+        from roodini_photocraft import scale, ui
 
+        ui.forget()  # the toolbars' own, when they were here before (updates.hand_over)
         root = tk.Tk(className=brand.NAME)
         root.withdraw()
+        scale.setup(root, {})
         try:
             if ask:
                 return ui.ask(root, text, "OK", "warn")
             ui.message(root, text, "info")
         finally:
             root.destroy()
+            del root
+            ui.forget()
     except Exception:  # noqa: BLE001 - no Tk (ComfyUI's embedded Python on Windows)
         if sys.platform == "win32":
             import ctypes
@@ -424,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-browser", action="store_true", help=argparse.SUPPRESS)  # older name, no effect
     # The setup's window started this and says itself what happens.
     parser.add_argument("--from-setup", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(JOIN, action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     leave_the_program(args)
 
@@ -431,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _come_up(args, profile)
     except Exception as err:
-        if _undo_update(profile, err):
+        if _undo_update(args, profile, err):
             return 1
         raise
 
@@ -447,8 +473,10 @@ def _come_up(args: argparse.Namespace, profile: Path) -> int:
 
     from roodini_photocraft import starting
 
+    if _joins(args):  # the update looks on (updates.watch_over), and knows this start by its process from here on
+        report(profile, "joins", port=_last_port(profile) or args.port)
     if not args.no_bar and not args.from_setup:
-        starting.show()  # at once: PhotoCraft and the toolbars take some seconds
+        starting.show(*(starting.AGAIN if _joins(args) else ()))  # at once: PhotoCraft and the toolbars take some seconds
     try:
         command = find_photocraft(args.photocraft)
         # Never a second companion: Roodini's, or OpenFill's still running from its own folder, takes the files.
@@ -461,7 +489,7 @@ def _come_up(args: argparse.Namespace, profile: Path) -> int:
             profile, moved = profiles.prepare(profile, legacy)
             core_settings(profile)
         except OSError as err:
-            return 1 if _undo_update(profile, err) else settings_not_copied(err)
+            return 1 if _undo_update(args, profile, err) else settings_not_copied(err)
         exchange = profile / "exchange"
         exchange.mkdir(parents=True, exist_ok=True)
         _keep_output(profile)
@@ -472,16 +500,18 @@ def _come_up(args: argparse.Namespace, profile: Path) -> int:
             starting.close()
             return hand_over(running, args.files, command)
         if replaced():
-            return start_anew(args)
+            return start_anew(args, profile)
         try:
-            if _in_vain(profile):
+            if _updates(profile).undone(BEGAN):  # at this moment: kept versions change places without waiting for anybody's turn
+                return start_anew(args, profile)
+            if args.turn and _in_vain(args, profile):  # without its turn it does not know whether the one before has ended
                 return 1
             code = _start(args, profile, exchange, command, legacy=legacy if legacy != profile else None)
             if not getattr(args, "up", False):
                 _updates(profile).ends()
             return code
         except Exception as err:
-            if _undo_update(profile, err):
+            if _undo_update(args, profile, err):
                 return 1
             if setup_script() is None:
                 raise
@@ -502,12 +532,14 @@ def _updates(profile: Path) -> Any:
     return updates.Updates(profile, updates.place())
 
 
-def _in_vain(profile: Path) -> bool:
+def _in_vain(args: argparse.Namespace, profile: Path) -> bool:
     """The first starts of a new version ended without a word, so nobody could undo the update there. It is done here."""
-    return _updates(profile).begins() and _undo_update(profile, RuntimeError("it did so twice, without a word"))
+    from roodini_photocraft.updates import TWICE
+
+    return _updates(profile).begins() and _undo_update(args, profile, RuntimeError(TWICE))
 
 
-def _undo_update(profile: Path, err: Exception) -> bool:
+def _undo_update(args: argparse.Namespace, profile: Path, err: Exception) -> bool:
     """An update has just put this version in the place of another (updates.py), and it does not come up: that one comes back."""
     import traceback
 
@@ -515,16 +547,21 @@ def _undo_update(profile: Path, err: Exception) -> bool:
 
     try:
         mine = _updates(profile)
-        if not mine.first_run or (running_companion(profile) or {}).get("pid", os.getpid()) != os.getpid():
-            return False  # nothing new, or it is up: only this start, a second one, went wrong
-        traceback.print_exception(err)
-        starting.close()
-        if not mine.undo(str(err) or repr(err)):
-            return False
+        if mine.undone(BEGAN):  # the update's helper, or another start, was quicker
+            start_anew(args, profile)
+        else:
+            if not mine.first_run or (running_companion(profile) or {}).get("pid", os.getpid()) != os.getpid():
+                return False  # nothing new, or it is up: only this start, a second one, went wrong
+            traceback.print_exception(err)
+            starting.close()
+            with contextlib.suppress(OSError):
+                (profile / COMPANION_FILE).unlink()  # it may take a moment to end, and nobody is to hand over to it meanwhile
+            if not mine.undo(str(err) or repr(err), clicked=not _joins(args)):
+                return False
     except Exception:  # noqa: BLE001 - then what is wrong is said as at any other start
         traceback.print_exc()
         return False
-    threading.Thread(target=_end_soon, name="Roodini ends", daemon=True).start()
+    threading.Thread(target=_end_soon, args=(2.0, mine), name="Roodini ends", daemon=True).start()
     return True
 
 
@@ -571,13 +608,22 @@ def leave_the_program(args: argparse.Namespace) -> None:
         os.chdir(Path.home())
 
 
-def start_anew(args: argparse.Namespace) -> int:
-    """An update has put another version here while this start waited (``replaced``): that one goes on."""
+def start_anew(args: argparse.Namespace, profile: Path) -> int:
+    """Another version has come here while this start waited (``replaced``): that one goes on. Whoever has put it here opens it for
+    a start that nobody has clicked for. Nothing is loaded here, for it would be the other one's."""
     let_go(args)
-    print("Roodini was updated meanwhile; starting the new version.")
-    subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=getattr(args, "here", None), close_fds=True,
-                     start_new_session=sys.platform != "win32")
+    print("Another version of Roodini is installed by now", "and opened from there." if _joins(args) else "and goes on.")
+    if not _joins(args):
+        subprocess.Popen([sys.executable, *sys.orig_argv[1:], *for_an_earlier_one(profile)], cwd=getattr(args, "here", None),
+                         close_fds=True, start_new_session=sys.platform != "win32")
     return 0
+
+
+def for_an_earlier_one(profile: Path) -> list[str]:
+    """Up to 0.56.0 a start gives up its first call after half a second, and on a busy computer that one takes longer. So it gets
+    another port to look at first: its second call is the one to the PhotoCraft that is open (``START_FILE``), and a quick one."""
+    port = _last_port(profile)
+    return ["--port", str(free_port(port + 1))] if port and port_open(port) else []
 
 
 def replaced() -> bool:
@@ -723,23 +769,45 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         if startup_settings.remote_fibo:
             threading.Thread(target=first_connection, name="Roodini first connection", daemon=True).start()
 
+    def has_its_turn() -> int | None:
+        """None: nobody else has come first, and this start goes on. Otherwise its exit code."""
+        args.turn, running = wait_for_turn(profile)
+        if running:
+            return hand_over(running, args.files, command)
+        return start_anew(args, profile) if replaced() else None
+
+    def asked(text: str) -> int | None:
+        """The person reads ``text`` and presses OK: None, and this start goes on. Otherwise its exit code."""
+        let_go(args)
+        _updates(profile).ends()  # it stands there and asks, and that is no end without a word (Updates.begins)
+        return has_its_turn() if tell(brand.NAME, text, ask=True) else 1
+
     token = profile / "control.token"
-    editor = attached = None
-    taken = False  # another program answers at PhotoCraft's usual port
-    for port in dict.fromkeys((args.port, _last_port(profile) or args.port)):
-        if attached is None and port_open(port):
-            attached = attach(port, token, exchange, legacy)
-            taken = taken or port == args.port
+    found = _open_already(args, profile, token, exchange, legacy, command, asked)
+    if isinstance(found, int):
+        return found
+    attached, taken = found
+    if not getattr(args, "turn", None):  # it did not wait for ever (wait_for_turn). Whoever had the turn may be up by now
+        code = has_its_turn()
+        if code is not None:
+            return code
+    editor = None
     if attached is not None:
         client, exchange, whose = attached
         read_root = read_root_for(exchange)
-        print(f"Attached to the PhotoCraft on port {client.port}{whose}.")
+        its = _photocraft_at(client.port, command)
+        print(f"Attached to the PhotoCraft on port {client.port}{whose}{f', process {its}' if its else ''}.")
+        if its:  # from here on it is watched like one that was launched here, without a word to it
+            editor = Editor(Running(its), client.port, profile / "photocraft.log", 0)
         connect_in_background()
         for name in args.files:
             try:
                 client.call("app.open", path=os.path.relpath(Path(name).resolve(), read_root).replace(os.sep, "/"))
             except (ControlError, ValueError) as err:
                 print(f"could not open {name}: {err}")
+    elif _joins(args):
+        print("There is no PhotoCraft to join any more.")
+        return 0  # whoever closed it meanwhile did not want to see it again
     else:
         if command is None:
             return not_started(profile, args, "none", "PhotoCraft was not found. Install it from "
@@ -747,19 +815,10 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         if args.from_setup and plain_photocraft_running():
             return not_started(profile, args, "open", "")  # that window waits until it is closed
         while plain_photocraft_running():
-            let_go(args)
-            if not tell(
-                "Roodini",
-                "PhotoCraft is already open without Roodini.\n\nSave your work and close PhotoCraft, then press OK "
-                "to open it again with Roodini.",
-                ask=True,
-            ):
-                return 1
-            args.turn, running = wait_for_turn(profile)
-            if running:  # opened once more while the question stood there
-                return hand_over(running, args.files, command)
-            if replaced():
-                return start_anew(args)
+            code = asked("PhotoCraft is already open without Roodini.\n\nSave your work and close PhotoCraft, then press OK "
+                         "to open it again with Roodini.")
+            if code is not None:
+                return code
         read_root = read_root_for(exchange)
         editor = start_photocraft(args, profile, command, token, read_root, exchange, connect_in_background, taken)
         if isinstance(editor, int):
@@ -804,10 +863,6 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
             from roodini_photocraft.bar import Bar
 
             editor_pid = process.pid if process is not None else None
-            if editor_pid is None and sys.platform == "darwin":
-                from roodini_photocraft.mac_shortcut import attached_editor_pid
-
-                editor_pid = attached_editor_pid(client.port, command)
             starting.close()  # the toolbars' own window comes now
             bar = holder["bar"] = Bar(service, watcher, url, profile, api=api, editor_pid=editor_pid)
             service.ui_call = bar.call_soon  # a garbage collection after a large run runs on the Tk thread
@@ -850,14 +905,16 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
             return True
         return client.alive()
 
+    quits = False
     try:
         if bar is not None:
-            bar.run(alive, editor_pid=editor_pid)
+            quits = bar.run(alive, editor_pid=editor_pid)
         else:
             while alive():
                 time.sleep(1.0)
         service.updates.is_up()  # also when that was only a moment: it came to an end in good order
-        print("Roodini ends for its update." if service.updates.leaving else "PhotoCraft was closed; Roodini stops too.")
+        print("Roodini ends for its update." if service.updates.leaving
+              else "Roodini was closed; PhotoCraft stays open." if quits else "PhotoCraft was closed; Roodini stops too.")
     except KeyboardInterrupt:
         pass
     finally:
@@ -892,15 +949,112 @@ def _still_loads(service: Any) -> bool:
         return False
 
 
-def _end_soon(seconds: float = 10.0) -> None:
-    """An update waits for the end of this process, and no thread that is still busy with something may hold it up."""
+def _end_soon(seconds: float = 10.0, _holds: Any = None) -> None:
+    """An update waits for the end of this process, and no thread that is still busy with something may hold it up. ``_holds``: what
+    holds a lock until then."""
     time.sleep(seconds)
     os._exit(0)
 
 
+def _joins(args: argparse.Namespace) -> bool:
+    return getattr(args, "join", False)
+
+
+SILENT = ("PhotoCraft is open, but it does not answer Roodini.\n\nYour pictures are still in it. If PhotoCraft asks you something, "
+          "answer that first. Then press OK to try again.\n\nIf PhotoCraft does not react to a click either, give it a few more minutes: "
+          "the computer may be very busy. If it still does nothing, end it and open Roodini again. What you have not saved is lost then.")
+NOT_OURS = ("Roodini could not connect to the PhotoCraft that is open.\n\nSave your work and close PhotoCraft, then open Roodini "
+            "again.")
+
+
+def _open_already(args: argparse.Namespace, profile: Path, token: Path, exchange: Path, legacy: Path | None, command: list[str] | None,
+                  asked: Callable[[str], int | None]) -> tuple[tuple[ControlClient, Path, str] | None, bool] | int:
+    """(the PhotoCraft of ours that is open, as ``attach`` has it, or None; whether another program has PhotoCraft's usual port), or
+    the exit code when this start ends here. A PhotoCraft that is there and says nothing is busy, and waited for: a second one beside
+    it would have none of its pictures."""
+    from roodini_photocraft import starting
+
+    end, heard = time.monotonic() + SLOW, ""
+    while True:
+        left = _last_port(profile) or args.port
+        its, silent, taken, other = 0, False, False, False
+        for port in (left,) if _joins(args) else dict.fromkeys((left, args.port)):
+            began = time.monotonic()
+            if not starting.meanwhile(port_open, port):
+                continue
+            try:
+                found = starting.meanwhile(attach, port, token, exchange, legacy)
+                if found is not None:
+                    print(f"Port {port}: PhotoCraft answered after {time.monotonic() - began:.1f} s.")
+                    return found, False
+                other = True
+            except NoWord as err:
+                its = _photocraft_at(port, command)
+                if not heard:  # once, for the log: it is asked again every half second
+                    heard = f"PhotoCraft (process {its})" if its else "somebody"
+                    print(f"Port {port}: {heard} is there and said nothing for {time.monotonic() - began:.1f} s: {err}")
+                silent = bool(its) or _joins(args)
+                if silent:
+                    if not args.no_bar and not args.from_setup:
+                        starting.show(*starting.WAITS)
+                    break
+            taken = taken or port == args.port
+        if not silent:
+            if other and _joins(args):
+                report(profile, "silent", port=left)
+                let_go(args)
+                tell(brand.NAME, NOT_OURS)
+                return 2
+            return None, taken
+        if time.monotonic() > end:
+            report(profile, "slow" if args.from_setup else "silent", port=left, photocraft=its)
+            end = float("inf")
+            if not args.from_setup:  # that window says it itself, and this start goes on waiting
+                code = asked(SILENT)
+                if code is not None:
+                    return code
+                end = time.monotonic() + SLOW
+                if not args.no_bar:
+                    starting.show(*starting.WAITS)
+        starting.wait(0.5)
+
+
+def _photocraft_at(port: int, command: list[str] | None) -> int:
+    """The process of the PhotoCraft that listens on ``port``; 0 when it is another program, or nobody can tell."""
+    from roodini.supervisor import listener, pid_alive, process_name
+
+    if sys.platform == "darwin":
+        from roodini_photocraft.mac_shortcut import attached_editor_pid
+
+        pid = attached_editor_pid(port, command) or 0
+    else:
+        pid = listener(port)
+        if "photocraft" not in (process_name(pid) or ""):
+            return 0
+    return pid if pid_alive(pid) else 0
+
+
+class Running:
+    """A PhotoCraft that this start has not launched, by its process: as much of a Popen as ``Editor`` asks for."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid, self.returncode = pid, None
+
+    def poll(self) -> int | None:
+        from roodini.supervisor import pid_alive
+
+        if self.returncode is None and not pid_alive(self.pid):
+            self.returncode = 1  # nobody can say with what it ended, and it does not start itself again by now
+        return self.returncode
+
+
+class NoWord(Exception):
+    """Somebody has the port and says nothing: a PhotoCraft that is busy, or another program."""
+
+
 def attach(port: int, token: Path, exchange: Path, legacy: Path | None) -> tuple[ControlClient, Path, str] | None:
     """A PhotoCraft of ours that listens on ``port`` already: its client, the folder it may write to, and whose it is for the
-    log. None when another program does."""
+    log. None when another program does, ``NoWord`` when nobody says anything."""
     client = _known(port, token)
     if client is not None:
         return client, exchange, ""
@@ -910,27 +1064,29 @@ def attach(port: int, token: Path, exchange: Path, legacy: Path | None) -> tuple
 
 
 def _known(port: int, token: Path) -> ControlClient | None:
-    """The client of a PhotoCraft that listens on ``port`` and accepts ``token``. Another program may answer anything there,
-    or take the call and never say a word."""
+    """The client of a PhotoCraft that listens on ``port`` and accepts ``token``, None when another program answers there, whatever
+    it says. ``NoWord`` when nobody takes the call, or takes it and never says a word. PhotoCraft accepts the token also while it is
+    busy with something else, and whoever does that is ours."""
     client = ControlClient(port, token)
-    patience, client.timeout = client.timeout, 10.0
+    patience, client.timeout = client.timeout, PATIENT
     try:
         client._connect()
-        client.close()
-        client.timeout = patience  # PhotoCraft itself may take its time
-        client.call("ui.inspect")
         return client
-    except (ControlError, OSError, ValueError, AttributeError):
-        client.close()
+    except (NotReached, OSError) as err:
+        raise NoWord(str(err) or type(err).__name__) from err
+    except (ControlError, ValueError, AttributeError):
         return None
+    finally:
+        client.close()
+        client.timeout = patience  # for its later answers
 
 
 class Editor:
-    """The PhotoCraft this start launched. ``process`` is None once it has started itself again (``RESTARTS_ITSELF``):
+    """The PhotoCraft this start launched, or joined. ``process`` is None once it has started itself again (``RESTARTS_ITSELF``):
     from then on it is known by its port."""
 
-    def __init__(self, process: subprocess.Popen, port: int, log: Path, since: int) -> None:
-        self.process: subprocess.Popen | None = process
+    def __init__(self, process: subprocess.Popen | Running, port: int, log: Path, since: int) -> None:
+        self.process: subprocess.Popen | Running | None = process
         self.port, self.log, self.since = port, log, since
         self._began, self._over = time.monotonic(), 0.0
 
@@ -950,7 +1106,7 @@ class Editor:
         if self.process.returncode != 0:
             return True
         was_up = WINDOW_IS_UP in self.said()  # read first: the other one may write it while the port is looked at
-        if port_open(self.port):
+        if port_open(self.port, QUICK):
             self.process = None
             return False
         if was_up or time.monotonic() - self._began > AT_ITS_START:
@@ -998,7 +1154,8 @@ def _wait_for(editor: Editor, token: Path, profile: Path, args: argparse.Namespa
     while True:
         if editor.ended():
             return False
-        if port_open(editor.port) and token.is_file():
+        # On a busy computer a call may take longer than anybody waits here. Then PhotoCraft's own word for it does.
+        if token.is_file() and (port_open(editor.port, QUICK) or WINDOW_IS_UP in editor.said()):
             return True
         if not told and time.monotonic() > end:
             told = True

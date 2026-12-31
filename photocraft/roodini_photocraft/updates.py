@@ -9,7 +9,9 @@ get     The small zip is loaded beside the program, its SHA-256 compared with th
         Python that runs this. Until here nothing of the installed version is touched.
 leave   This Roodini ends. A helper, the new version's own code (``main``), waits for that, puts the new version in its place
         (install.put_in_place, or versions.switch_to where several versions are kept), loads it once to see that all of it is
-        there, and opens it. PhotoCraft stays open: the new Roodini attaches to it, as after a crash.
+        there, and opens it. PhotoCraft stays open: the new Roodini joins it, and is told never to open another one
+        (__main__.JOIN). The helper stays until the new one has been up for a while, for a program that ends without a word cannot
+        say so itself: it is opened once more then, and after that the version before comes back (``watch_over``).
 
 The installed version is never a mixture: whole folders change places, or nothing does. Whatever goes wrong, the version that
 was there stays or comes back and says why, also when the new one does not come up at its first start (``Updates.undo``) or its
@@ -47,6 +49,7 @@ from urllib.parse import urljoin, urlsplit
 
 from roodini import downloads
 from roodini.shared_files import held, hold, read_json, write_json
+from roodini.supervisor import pid_alive
 
 from . import __version__, brand, install, own_engine, places, starting, versions
 from . import photocraft_files as pf
@@ -71,6 +74,9 @@ LONG = 7 * 86400.0  # seconds after which a version that was to come by itself, 
 FIRST = 20.0  # seconds after the start: PhotoCraft and the toolbars come first
 LARGEST = 400 * 1024 * 1024  # bytes of an unpacked release (today's has 12 MB): nothing that calls itself one fills a drive
 NEEDED = ("roodini_photocraft/__init__.py", "roodini_photocraft/updates.py")
+MAC_OPEN = "/usr/bin/open"
+LOOK, LOOKS = 0.25, 1200  # the helper looks every quarter of a second whether the new version stays, for five minutes at most
+OPEN_LATER = 1.0, 3.0, 10.0  # seconds until it is tried again to open it: memory can be short for a moment
 # Not taken out of a zip: the starter of the download, which loads programs, so that a virus scanner may well take it away and leave
 # a version that is never whole; and whatever a later zip may call like the two notes in here.
 LEFT_OUT = ("Install Roodini for PhotoCraft.cmd", CONTENTS, READY)
@@ -84,9 +90,12 @@ IN_USE = "Another program holds Roodini's files. Start the computer anew, then t
 SLOW = "It took longer than three minutes to try it on this computer."
 NO_HELPER = "The program that puts it in place did not start ({why})."
 NOT_UP = "The new version closed again while it was starting: {why}"
+TWICE = "it did so twice, and gave no reason."
 NOT_BACK = ("The new version of Roodini does not start on this computer, and the one before it could not be brought back.\n\n{why}"
-            "\n\nIt is tried again the next time you open Roodini.")
+            "\n\nOpen Roodini once more: it tries again to bring back the version you had. If that does not help, install Roodini again from "
+            "github.com/Omegadarling/Roodini. Your settings stay.")
 NOT_CLOSED = "Roodini did not close, so nothing was changed."
+NOT_OPENED = "Roodini could not open again by itself ({why}).\n\nPhotoCraft and your pictures are as they were. Open Roodini the way you always do."
 SHUTS_DOWN = "Windows was shutting down, so the update waits for the next time."
 OPENED_AGAIN = "Roodini was opened again meanwhile, so nothing was changed."
 LATER = (NOT_CLOSED, SHUTS_DOWN, OPENED_AGAIN, IN_USE, SLOW)  # nothing is wrong with the new version
@@ -361,6 +370,7 @@ class Updates:
         self.leaving = ""  # "update" or "back": this Roodini ends for it (__main__)
         self._goes: Newest | None = None  # what is put in place when it has ended
         self._undone = ""  # why this version, which an update has just put here, goes again
+        self._clicked = False  # and the person has just opened it, and waits for one
         self._looked: float | None = None  # when this run has last asked GitHub
         self._tired = False  # this computer was too slow to try the new version: not again by itself in this run
         self._thread: threading.Thread | None = None
@@ -450,6 +460,12 @@ class Updates:
         last = self.notes.get("last") or {}
         return last.get("ok") is True and last.get("to") == __version__ and not last.get("ran")
 
+    def undone(self, since: float) -> bool:
+        """An update has put this version here, and after ``since`` the one before it came back."""
+        last = self.notes.get("last") or {}
+        at = last.get("at") if isinstance(last.get("at"), (int, float)) else 0.0
+        return last.get("what") == "update" and last.get("to") == __version__ and last.get("ok") is False and since <= at <= time.time()
+
     def begins(self) -> bool:
         """A start begins. True when it is a first run and two before it have ended without a word: they crashed, or hung until
         somebody ended them. Nothing of that can be caught, so it is counted."""
@@ -467,6 +483,8 @@ class Updates:
 
     def is_up(self) -> None:
         """This version has started and stayed: from now on whatever goes wrong is no matter of the update."""
+        with self.lock:  # as they are by now: whoever has undone the update meanwhile is right
+            self.notes |= read_json(self.where.home / install.UPDATED) if self.where is not None else {}
         change: dict[str, Any] = {"last": {**self.notes["last"], "ran": True}} if self.first_run else {}
         if newer(__version__, str(self.notes.get("ran") or "0.0.0")):
             change["ran"] = __version__
@@ -715,7 +733,7 @@ class Updates:
         args = [str(Path(sys.executable)), "-B", "-c", _HELPER, str(code), what, "--app", str(self.where.app), "--old", __version__,
                 "--profile", str(self.profile)]
         if self.leaving:
-            args += ["--open", "always" if self._undone else "again"]
+            args += ["--open", "always" if self._clicked else "again"]
         if self._undone:
             args += ["--why", self._undone]
         if not self._alone():
@@ -740,7 +758,7 @@ class Updates:
         if self.leaving and not self._undone:  # the toolbars are gone already: this version opens again, and says why
             to = self._goes.version if what == "update" else self.previous()
             self._note(last={"what": what, "from": __version__, "to": to, "ok": False, "why": why, "at": time.time()})
-            _open(self.where.app)
+            _open(self.where.app, still=lambda: _wanted_yet(self.profile))
         return False
 
     # and back -------------------------------------------------------------------------------------
@@ -771,22 +789,34 @@ class Updates:
             self.leaving = "back"
         return True
 
-    def undo(self, why: str) -> bool:
-        """An update has put this version here, and it does not come up: the one before it comes back, opens, and says so. False:
-        it has been up before, no update brought it, or nothing is kept to go back to."""
+    def undo(self, why: str, clicked: bool = True) -> bool:
+        """An update has put this version here, and it does not come up: the one before it comes back, opens, and says so.
+        ``clicked``: the person has just opened Roodini, and waits for it; else it opens only while PhotoCraft is still open.
+        False: it has been up before, no update brought it, or nothing is kept to go back to."""
         if self.where is None or not self.first_run or self.notes["last"].get("what") != "update":
             return False
-        self._undone = NOT_UP.format(why=why)
-        layout = self.where.layout
-        if layout is None:
-            return self.go_back() and self.hand_over()
-        if not layout.previous:
-            return False
-        versions.go_back(layout)
-        self._note(last={"what": "update", "from": layout.previous, "to": __version__, "ok": False, "why": self._undone, "at": time.time()},
-                   left=__version__)
-        _open(self.where.app)  # it waits for its turn until this one has ended (__main__.wait_for_turn)
-        return True
+        if not self._alone():
+            return True  # the helper, or another start, is at it already
+        goes = False  # whether the helper is to have what this one holds
+        try:
+            self.notes |= read_json(self.where.home / install.UPDATED)
+            if not self.first_run or held(self.profile / HELPS):
+                return True  # it was done a moment ago, or somebody's helper has begun with it and waits for this one
+            self._undone, self._clicked, layout = NOT_UP.format(why=why), clicked, self.where.layout
+            if layout is None:
+                goes = self.go_back() and self.hand_over()
+                return goes
+            if not layout.previous:
+                return False
+            versions.go_back(layout)
+            self._note(last={"what": "update", "from": layout.previous, "to": __version__, "ok": False, "why": self._undone, "at": time.time()},
+                       left=__version__)
+            self._held.close()  # nobody waits behind a message
+            open_again(self.where.app, self.profile, always=clicked)  # it waits until this one has ended (__main__.wait_for_turn)
+            return True
+        finally:
+            if not goes:
+                self._held.close()  # nobody waits for this one any more
 
     def left(self, version: str = __version__) -> None:
         """The person goes back from ``version`` ("": they stay after all): it is not offered again, nor put in place by itself.
@@ -819,44 +849,41 @@ def main(argv: list[str] | None = None) -> int:
         starting.show("Updating Roodini…" if args.what == "update" else "Going back to the version before…",
                       "PhotoCraft and your pictures stay open. The toolbars are back in a few seconds.")
     try:
-        code = _aside(lambda: change(args))
+        code = starting.meanwhile(change, args)
     except Exception:  # noqa: BLE001 - whatever it was, Roodini opens again
         traceback.print_exc()
         code = 1
     finally:
-        starting.close()
+        starting.close(alone=True)
         if here is not None:
             here.close()  # now a start has its turn, the one below too
     print("done" if code == 0 else f"ended with {code}", flush=True)
+    left = list((args.app.parent / FOLDER).glob("*"))  # nothing that comes from now on is this helper's
     if args.why and code in (1, 2):  # the one that does not come up is still there: opened again, it would go round in a circle
-        from .__main__ import tell
-
-        tell(brand.NAME, NOT_BACK.format(why=args.said or f"What happened is in {args.profile / LOG}."))
+        _say(NOT_BACK.format(why=args.said or f"What happened is in {args.profile / LOG}."))
     elif args.open and code != 3:
-        open_again(args.app, args.profile, always=args.open == "always")
-    if code != 3:
-        tidy(args.app.parent / FOLDER)
+        since, is_new = time.time(), code == 0 and args.what == "update"
+        begun = open_again(args.app, args.profile, always=args.open == "always", join=is_new)
+        if is_new and begun is not None:
+            starting.leave_the_dock()  # it shows nothing from now on
+            try:
+                watch_over(args.app, args.profile, begun, since)
+            except Exception:  # noqa: BLE001 - it is opened, and that was the update
+                traceback.print_exc()
+    if code != 3 and not _others_at_work(args.profile):  # the next helper runs from there, and tidies up itself
+        tidy(left)
     return code
 
 
-def _aside(work: Callable[[], Any]) -> Any:
-    """``work`` on another thread, while the small window goes on drawing."""
-    found: list[Any] = []
+def _say(text: str) -> None:
+    from .__main__ import tell
 
-    def do() -> None:
-        try:
-            found.append((True, work()))
-        except BaseException as err:  # noqa: BLE001 - raised again below
-            found.append((False, err))
+    tell(brand.NAME, text)
 
-    thread = threading.Thread(target=do, name="update")
-    thread.start()
-    while thread.is_alive():
-        starting.wait(0.1)
-    good, answer = found[0]
-    if not good:
-        raise answer
-    return answer
+
+def _others_at_work(profile: Path) -> bool:
+    """A Roodini leaves for an update, or for the version before, or another helper is at it."""
+    return held(profile / LEAVING) or held(profile / HELPS)
 
 
 def change(args: argparse.Namespace) -> int:
@@ -1000,46 +1027,127 @@ def _keep(folder: Path, as_: Path) -> None:
         print("the version before is not kept:", err)
 
 
-def open_again(app: Path, profile: Path, always: bool = False) -> None:
+def open_again(app: Path, profile: Path, always: bool = False, join: bool = False) -> subprocess.Popen | None:
     """Open the installed Roodini as its icon does, when its PhotoCraft is still open. Whoever closed that meanwhile did not
-    want to see it again. ``always``: the person has just opened Roodini, and waits for it."""
-    from .__main__ import START_FILE, port_open
+    want to see it again. ``always``: the person has just opened Roodini, and waits for it. ``join``: it is this very version, and
+    goes into the PhotoCraft that is open, or nowhere. An earlier one may not know that word."""
+    from .__main__ import JOIN, for_an_earlier_one
 
-    port = read_json(profile / START_FILE).get("port")
-    if not always and (not isinstance(port, int) or not 0 < port < 65536 or not port_open(port)):
-        print("PhotoCraft was closed meanwhile", flush=True)
-        return
-    _open(app)
+    if not always and not _still_open(profile):
+        return None
+    return _open(app, *([JOIN] if join else for_an_earlier_one(profile)), still=lambda: _wanted_yet(profile, always))
 
 
-def _open(app: Path) -> None:
+def _wanted_yet(profile: Path, always: bool = False) -> bool:
+    """Nobody has opened Roodini by hand meanwhile, and its PhotoCraft is still open."""
+    from .__main__ import running_companion
+
+    return running_companion(profile) is None and (always or _still_open(profile))
+
+
+def _still_open(profile: Path) -> bool:
+    """The PhotoCraft that Roodini has left open is there."""
+    from .__main__ import _last_port, port_open
+
+    port = _last_port(profile)
+    if port and port_open(port):
+        return True
+    print("PhotoCraft was closed meanwhile", flush=True)
+    return False
+
+
+def _open(app: Path, *words: str, still: Callable[[], bool] = lambda: True) -> subprocess.Popen | None:
+    """``still``: whether it is wanted yet, asked before each further try and before the message."""
     # On Windows an output that goes nowhere looks like a terminal: this start would keep no companion.log and show no message.
     nowhere: dict[str, Any] = {} if sys.platform == "win32" else dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+    for later in (*OPEN_LATER, None):
+        try:
+            return subprocess.Popen(start_command(app, *words), cwd=Path.home(), close_fds=True, start_new_session=sys.platform != "win32",
+                                    creationflags=install.NO_WINDOW, **nowhere)
+        except OSError as err:
+            print("Roodini was not opened again:", err, flush=True)
+            if later is None:
+                if still():
+                    _say(NOT_OPENED.format(why=_words(err)))
+                break
+            time.sleep(later)
+        if not still():
+            break
+    return None
+
+
+def watch_over(app: Path, profile: Path, begun: Any, since: float) -> None:
+    """The new version is open (``begun``, ``since`` then), and the update is done when it has stayed. One that ends without a word is
+    opened once more, and when it does so again, the version before comes back, as after an error that it can catch itself. The
+    person need not find out that anything is wrong, nor click for any of it."""
+    if _stays(app, profile, begun, since):
+        return
+    since, begun = time.time(), open_again(app, profile, join=True)
+    if begun is None or _stays(app, profile, begun, since) or not _still_open(profile):
+        return  # where PhotoCraft is closed by now, the next start brings the version before back (``Updates.begins``)
+    mine = Updates(profile, Place(app, versions.layout(app / versions.VERSIONS / __version__)))
     try:
-        subprocess.Popen(start_command(app), cwd=Path.home(), close_fds=True, start_new_session=sys.platform != "win32",
-                         creationflags=install.NO_WINDOW, **nowhere)
-    except OSError as err:
-        print("Roodini was not opened again:", err, flush=True)
+        back = mine.undo(TWICE, clicked=False)
+    except OSError as err:  # a full drive, for example
+        print("the version before does not come back:", err, flush=True)
+        back = False
+    if not back and mine.first_run:
+        _say(NOT_BACK.format(why=NOT_UP.format(why=TWICE)))
 
 
-def start_command(app: Path) -> list[str]:
-    """What the icon or the menu entry of the installed Roodini starts."""
+def _stays(app: Path, profile: Path, begun: Any, since: float) -> bool:
+    """False: the version that was opened has ended without a word. True: it has been up for a while (``Updates.is_up``), has ended in
+    good order, or said itself what is wrong."""
+    from .__main__ import START_FILE, running_companion
+
+    port, by_macos = None, begun.args[0] == MAC_OPEN  # then Roodini is not the process that was started here
+    for looks in range(LOOKS):  # counted, not timed: while the computer sleeps nothing starts either
+        time.sleep(LOOK)
+        said = read_json(profile / START_FILE)
+        if isinstance(said.get("at"), (int, float)) and said["at"] >= since and isinstance(said.get("pid"), int):
+            alive = pid_alive(said["pid"])
+        else:  # it has not come as far as to say so
+            alive, said = begun.poll() is None or (by_macos and looks * LOOK < 60.0), {}
+        if port is None and said.get("state") == "there":
+            port = said.get("port")
+            print(f"{__version__} is in the PhotoCraft on port {port}, after {said['at'] - since:.1f} s", flush=True)
+        last = read_json(app.parent / install.UPDATED).get("last")  # read after that look: whoever has ended by then has written it
+        if not isinstance(last, dict) or not last:
+            continue  # nobody can read it at this moment
+        if last.get("ok") is not True or last.get("to") != __version__ or _others_at_work(profile):
+            print("it leaves again", flush=True)
+            return True
+        if last.get("ran") or last.get("tries") == 0:  # 0: ``ends``
+            print("it stays" if last.get("ran") else "it ended in good order", flush=True)
+            return True
+        if not alive and _session_ends():  # Windows shuts down, and ends every program
+            return True
+        if not alive and running_companion(profile) is None:  # else another start was quicker, and that one is looked at
+            state = read_json(profile / START_FILE).get("state") if said else None
+            print(f"it ended ({state or 'it had not begun yet'})", flush=True)
+            return state == "failed"
+    print("it is still starting", flush=True)
+    return True
+
+
+def start_command(app: Path, *words: str) -> list[str]:
+    """What the icon or the menu entry of the installed Roodini starts, with ``words`` for it."""
     layout = next((name for name in (versions.LAUNCHER, *versions.LEGACY_LAUNCHERS) if (app / name).is_file()), None)
     if layout is not None:  # Windows, and wherever several versions are kept
-        return [sys.executable, str(app / layout)]
+        return [sys.executable, str(app / layout), *words]
     if sys.platform == "darwin" and install.owns_mac_app(install.mac_app()):
         # macOS gives the app, not Python, the leave to use the network. A new one (-n): the Roodini that ends may still count as open,
         # and would only come to the front.
-        return ["/usr/bin/open", "-n", str(install.mac_app())]
+        return [MAC_OPEN, "-n", str(install.mac_app()), *(("--args", *words) if words else ())]
     command = install.bin_dir() / install.COMMAND
     if sys.platform != "darwin" and install._our_command(command):
-        return [str(command)]
-    return [sys.executable, "-c", _FROM + "from roodini_photocraft.__main__ import main; raise SystemExit(main(sys.argv[1:]))", str(app)]
+        return [str(command), *words]
+    return [sys.executable, "-c", _FROM + "from roodini_photocraft.__main__ import main; raise SystemExit(main(sys.argv[1:]))", str(app), *words]
 
 
-def tidy(folder: Path) -> None:
-    """Only the version for going back stays."""
-    for left in folder.glob("*"):
+def tidy(there: list[Path]) -> None:
+    """Of what lies in ``FOLDER`` only the version for going back stays."""
+    for left in there:
         if left.name != PREVIOUS:
             if left.is_dir():
                 shutil.rmtree(left, ignore_errors=True)

@@ -14,6 +14,7 @@ smooth; Tk only places them.
 from __future__ import annotations
 
 import contextlib
+import gc
 import io
 import itertools
 import math
@@ -116,6 +117,15 @@ def fonts(root: tk.Misc) -> Fonts:
     if FONTS is None or str(FONTS.body.cget("family")) == "":
         FONTS = Fonts(root)
     return FONTS
+
+
+def forget() -> None:
+    """The Tk of a question has gone (__main__.tell). Its letters and pictures serve no other one: the toolbars asked for them, and
+    did not come. What is left of it is collected here, on its own thread."""
+    global FONTS
+    FONTS = None
+    _cache.clear()
+    gc.collect()
 
 
 def ellipsize(text: str, font: tkfont.Font, width: int) -> str:
@@ -2226,35 +2236,36 @@ class Dialog(tk.Toplevel):
             self.iconphoto(False, photo(app_icon_image(32)))
         except tk.TclError:
             pass
+        px, inside = scale.px, scale.px(self.WIDTH) - 2  # as large as the toolbars are on this screen
         box = frame(self)  # inside a 1 px LINE border
         box.pack(padx=1, pady=1)
         head = frame(box)
         head.pack(fill="x")
-        head.configure(height=40, width=self.WIDTH - 2)
+        head.configure(height=px(40), width=inside)
         head.pack_propagate(False)
-        logo = tk.Label(head, image=app_icon(16, BG), bg=BG, bd=0, highlightthickness=0)
-        logo.pack(side="left", padx=(16, 0))
+        logo = tk.Label(head, image=app_icon(px(16), BG), bg=BG, bd=0, highlightthickness=0)
+        logo.pack(side="left", padx=(px(16), 0))
         name = text(head, title, f.bold)
-        name.pack(side="left", padx=(10, 0))
-        IconButton(head, "close", lambda: self._done(None)).pack(side="right", padx=(0, 6))
+        name.pack(side="left", padx=(px(10), 0))
+        IconButton(head, "close", lambda: self._done(None)).pack(side="right", padx=(0, px(6)))
         drag_handle((head, logo, name), self)
         divider(box).pack(fill="x")
         body = frame(box)
-        body.pack(fill="x", padx=16, pady=16)
+        body.pack(fill="x", padx=px(16), pady=px(16))
         color = {"warn": WARN, "error": BAD}.get(kind, ACCENT)
-        mark = tk.Label(body, image=icon({"ask": "warn"}.get(kind, kind), color, 20, BG), bg=BG, bd=0)
+        mark = tk.Label(body, image=icon({"ask": "warn"}.get(kind, kind), color, px(20), BG), bg=BG, bd=0)
         mark.pack(side="left", anchor="n", pady=(1, 0))
         paras = frame(body)
-        paras.pack(side="left", fill="x", padx=(12, 0))
+        paras.pack(side="left", fill="x", padx=(px(12), 0))
         for i, para in enumerate(p for p in message.split("\n\n") if p.strip()):
-            text(paras, para.strip(), f.body, wrap=self.WIDTH - 2 - 32 - 32).pack(anchor="w", pady=(10 if i else 0, 0))
+            text(paras, para.strip(), f.body, wrap=inside - 2 * px(32)).pack(anchor="w", pady=(px(10) if i else 0, 0))
         row = frame(box)
-        row.pack(fill="x", padx=16, pady=(0, 16))
+        row.pack(fill="x", padx=px(16), pady=(0, px(16)))
         self.buttons: dict[str, Button] = {}
         for label in reversed(buttons):
             kind_ = "accent" if label == buttons[-1] else "secondary"
-            b = Button(row, label, lambda v=label: self._done(v), kind_, width=96)
-            b.pack(side="right", padx=(8, 0) if label != buttons[-1] else 0)
+            b = Button(row, label, lambda v=label: self._done(v), kind_, width=px(96), height=px(32))
+            b.pack(side="right", padx=(0, px(8)) if label != buttons[-1] else 0)
             self.buttons[label] = b
         self.protocol("WM_DELETE_WINDOW", lambda: self._done(None))
         self.bind("<Return>", lambda _e: self._done(buttons[-1]))

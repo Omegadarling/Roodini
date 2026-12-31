@@ -311,11 +311,15 @@ class CourtesyEngineTests(unittest.TestCase):
         self.assertTrue(issubclass(EngineBusy, BackendUnavailable))
 
     def test_a_port_is_taken_only_while_something_listens_on_it(self):
+        # One that no system gives to a call of some other program, which would have it for a moment.
+        port = next(port for port in range(24456, 24999) if not wevisone.somebody_has(port))
         with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
+            listener.bind(("127.0.0.1", port))
             listener.listen(1)
-            port = listener.getsockname()[1]
             self.assertTrue(wevisone._taken(f"http://127.0.0.1:{port}"))
+            with patch.object(wevisone.socket, "create_connection", side_effect=TimeoutError("timed out")):  # a busy computer
+                self.assertTrue(wevisone._taken(f"http://127.0.0.1:{port}"))
+                self.assertFalse(wevisone._taken(f"http://192.0.2.1:{port}"))   # nobody can tell that of another one
         self.assertFalse(wevisone._taken(f"http://127.0.0.1:{port}"))
         self.assertTrue(wevisone._taken("not a url"))   # cannot tell: ask the server as before
 
@@ -404,7 +408,8 @@ class CourtesyEngineTests(unittest.TestCase):
         for url in ("http://192.168.1.20:8188", "http://studio:8188", "https://engine.example:443"):
             with self.subTest(url=url):
                 self.assertEqual(self.knock(url, [TimeoutError("timed out"), None]), (True, [far, far]))
-                self.assertEqual(self.knock(url, [TimeoutError("timed out")] * 2), (False, [far, far]))
+                with patch.object(wevisone, "somebody_has", return_value=True):  # on this computer, and that says nothing of the other
+                    self.assertEqual(self.knock(url, [TimeoutError("timed out")] * 2), (False, [far, far]))
                 # A refusal is the computer's answer that nothing listens there: no second knock.
                 self.assertEqual(self.knock(url, [ConnectionRefusedError(10061, "refused")]), (False, [far]))
         self.assertGreater(far, wevisone.KNOCK)
@@ -413,9 +418,12 @@ class CourtesyEngineTests(unittest.TestCase):
     def test_this_computer_is_knocked_on_once_and_briefly_as_before(self):
         for url in ("http://127.0.0.1:8188", "http://127.4.5.6:8188", "http://localhost:8188", "http://LocalHost:8188",
                     "http://[::1]:8188"):
-            with self.subTest(url=url):
-                self.assertEqual(self.knock(url, [TimeoutError("timed out"), None]), (False, [wevisone.KNOCK]))
-                self.assertEqual(self.knock(url, [None]), (True, [wevisone.KNOCK]))
+            # On a busy computer a knock can take longer than anybody waits here. Then it counts whether somebody has the port.
+            for has, taken in ((False, False), (True, True)):
+                with self.subTest(url=url, has=has), patch.object(wevisone, "somebody_has", return_value=has) as asked:
+                    self.assertEqual(self.knock(url, [TimeoutError("timed out"), None]), (taken, [wevisone.KNOCK]))
+                    asked.assert_called_once_with(8188)
+                    self.assertEqual(self.knock(url, [None]), (True, [wevisone.KNOCK]))
 
 
 class TunnelTests(unittest.TestCase):

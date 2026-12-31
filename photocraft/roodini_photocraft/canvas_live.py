@@ -814,7 +814,8 @@ class LivePick:
             if answer[0] is not self.things:
                 self._places = []  # of another picture
             self.things, self._read = answer
-            self._known = key
+            here = key == self.bar.watcher.snapshot().get("documentKey") and (self.things is None or self._fits())
+            self._known = key if here else None  # else the artist went to another picture meanwhile
         else:  # a dialog of PhotoCraft's, or the picture changed again
             self._known, self._retry = None, time.monotonic() + RETRY
 

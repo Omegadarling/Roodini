@@ -199,11 +199,8 @@ def _program_of(pid: int) -> Path | None:
         k32.CloseHandle(handle)
 
 
-def ports_of(program: str | Path) -> list[int]:
-    """The ports of this computer on which a process that runs from the file ``program`` listens (IPv4); [] where nobody can
-    tell, which is everywhere but on Windows."""
-    if not IS_WINDOWS:
-        return []
+def _listeners() -> list[tuple[int, int, int]]:
+    """(address, port, process) of everything that listens on this computer (IPv4, Windows). The address as Windows has it."""
     listeners = ctypes.windll.iphlpapi.GetExtendedTcpTable  # type: ignore[attr-defined]
     size, said, table = ctypes.c_uint32(0), 122, None
     for _ in range(5):  # 122: the table needs more room, and size says how much. It can grow in between
@@ -211,13 +208,46 @@ def ports_of(program: str | Path) -> list[int]:
         said = listeners(table, ctypes.byref(size), False, 2, 3, 0)  # AF_INET, those that listen, with their processes
         if said != 122:
             break
+    rows = (table[1 + 6 * i : 7 + 6 * i] for i in range(table[0] if said == 0 else 0))
+    return [(here, socket.ntohs(port & 0xFFFF), pid) for _state, here, port, _there, _to, pid in rows]
+
+
+def ports_of(program: str | Path) -> list[int]:
+    """The ports of this computer on which a process that runs from the file ``program`` listens (IPv4); [] where nobody can
+    tell, which is everywhere but on Windows."""
+    if not IS_WINDOWS:
+        return []
     out, name = [], Path(program).name.lower()
-    for i in range(table[0] if said == 0 else 0):
-        _state, _here, port, _there, _to, pid = table[1 + 6 * i : 7 + 6 * i]
+    for _here, port, pid in _listeners():
         runs = _program_of(pid) if pid else None
         if runs is not None and runs.name.lower() == name and same_path(runs, program):
-            out.append(socket.ntohs(port & 0xFFFF))
+            out.append(port)
     return sorted(set(out))
+
+
+LOOPBACK, ANY = int.from_bytes(socket.inet_aton("127.0.0.1"), sys.byteorder), 0  # as the systems' own tables have them
+
+
+def listener(port: int) -> int:
+    """The process that a call to ``port`` on 127.0.0.1 reaches; 0 for nobody, and where nobody can tell (macOS). The system's
+    own table says it, so nobody is called for that."""
+    if IS_WINDOWS:
+        there = {here: pid for here, its, pid in _listeners() if its == port}
+        return there.get(LOOPBACK) or there.get(ANY) or 0
+    try:
+        rows = [line.split() for line in Path("/proc/net/tcp").read_text(encoding="ascii").splitlines()[1:]]
+        its = {f"{address:08X}:{port:04X}" for address in (LOOPBACK, ANY)}
+        sockets = {f"socket:[{row[9]}]" for row in rows if row[1] in its and row[3] == "0A"}  # 0A: it listens
+        pids = sorted(int(folder.name) for folder in Path("/proc").iterdir() if folder.name.isdigit()) if sockets else []
+    except (OSError, IndexError):
+        return 0
+    for pid in pids:
+        try:
+            if any(os.readlink(file) in sockets for file in Path(f"/proc/{pid}/fd").iterdir()):
+                return pid
+        except OSError:
+            continue  # somebody else's process, or one that has just ended
+    return 0
 
 
 def process_name(pid: int) -> str | None:

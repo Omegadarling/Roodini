@@ -9,6 +9,7 @@ import copy
 import errno
 import json
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -27,7 +28,9 @@ ProgressCallback = Callable[[float, str], None]
 
 # A server on this machine accepts a TCP connection within milliseconds even while it is busy (the
 # kernel completes the handshake). On Windows a refused loopback connection is only reported after
-# about 2 s of SYN retries, so the health check first probes the port with this short timeout.
+# about 2 s of SYN retries, so the health check first probes the port with this short timeout. A
+# firewall that looks at each connection can take longer than that on a busy computer: then it counts
+# whether somebody has the port (``somebody_has``).
 LOOPBACK_PROBE_TIMEOUT = 0.5
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 _straight: Any = None  # made at its first use: it reads Windows' certificates, which takes longer than the rest of this file
@@ -238,6 +241,23 @@ def _with_the_other_separator(graph: dict, node_errors: dict) -> dict | None:
     return again if changed else None
 
 
+def somebody_has(port: int) -> bool:
+    """Somebody listens on this port of this computer, for itself or for others too. Known at once, without a call. On macOS and
+    Linux it may also be a port that somebody has just left, or a call's; then whoever asks there hears it."""
+    if sys.platform == "win32":  # its own table knows. Trying it does not tell who listens for others too
+        from .supervisor import listener
+
+        return listener(port) != 0
+    with socket.socket() as probe:
+        try:
+            if sys.platform != "darwin":  # there it would hide who listens for others too
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+            return False
+        except OSError:
+            return True
+
+
 class ComfyClient:
     """Minimal ComfyUI HTTP and websocket client (standard library only)."""
 
@@ -333,7 +353,9 @@ class ComfyClient:
         try:
             with socket.create_connection((host, port), timeout=LOOPBACK_PROBE_TIMEOUT):
                 return True
-        except OSError:
+        except OSError as err:
+            if isinstance(err, TimeoutError) and somebody_has(port):
+                return True  # whoever asks next gives the answer its own time
             self.last_failure = "refused"  # nothing listens there (Windows reports a refusal only after ~2 s)
             _seen(self.base_url, False, "refused", started)
             return False

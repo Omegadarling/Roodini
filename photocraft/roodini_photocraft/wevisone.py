@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 from roodini.backend import BackendUnavailable, GenerationCancelled
-from roodini.comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError
+from roodini.comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError, somebody_has
 from roodini.sources import get_source
 
 from . import brand
@@ -986,7 +986,7 @@ def _taken(url):
             return False   # the computer answered that nothing listens there: a second knock changes nothing
         except OSError:
             continue   # no answer in time: the request may have been lost on the way
-    return False
+    return near and somebody_has(port)   # a busy computer may take longer than a knock
 
 
 def refused(err):

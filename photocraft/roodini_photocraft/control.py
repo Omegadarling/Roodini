@@ -29,6 +29,10 @@ class ControlError(RuntimeError):
     """PhotoCraft refused a request or could not be reached."""
 
 
+class NotReached(ControlError):
+    """No connection to PhotoCraft came about."""
+
+
 class _NotRun(Exception):
     """PhotoCraft dropped the request before running it (safe to send again)."""
 
@@ -64,7 +68,7 @@ class ControlClient:
         try:
             self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         except OSError as err:
-            raise ControlError(
+            raise NotReached(
                 f"PhotoCraft is not answering on {self.host}:{self.port}. Start it with the Roodini launcher."
             ) from err
         self._file = self._sock.makefile("rwb")

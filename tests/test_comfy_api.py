@@ -3,6 +3,8 @@
 
 import json
 import os
+import socket
+import sys
 import threading
 import time
 import unittest
@@ -10,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 from urllib.request import Request
 
-from roodini import comfy_api
+from roodini import comfy_api, supervisor
 from roodini.backend import InpaintRequest, ModelMissing, ModelSpec, OutOfMemory, Sampling, WorkflowRejected
 from roodini.backends.comfy import ComfyBackend
 from roodini.comfy_api import ComfyApiError, ComfyClient, ComfyExecutionError
@@ -308,8 +310,49 @@ class ComfyClientTests(unittest.TestCase):
     def test_unreachable_server(self):
         client = ComfyClient("http://127.0.0.1:1", timeout=1)
         self.assertFalse(client.is_alive())
+
+    def test_a_call_that_takes_longer_than_the_first_look(self):
+        """On a busy computer whose firewall looks at each connection. A server that is there counted as switched off."""
+        real, looks = comfy_api.socket.create_connection, []
+
+        def slow(address, timeout=None, *more, **others):
+            if timeout == comfy_api.LOOPBACK_PROBE_TIMEOUT:
+                looks.append(address)
+                raise TimeoutError("timed out")
+            return real(address, timeout, *more, **others)
+
+        with mock.patch.object(comfy_api.socket, "create_connection", slow):
+            self.assertTrue(self.client.is_alive())
+            # One that no system gives to a call of some other program, which would have it for a moment.
+            port = next(port for port in range(23456, 23999) if not comfy_api.somebody_has(port))
+            client = ComfyClient(f"http://127.0.0.1:{port}")
+            with mock.patch.object(client, "_request", side_effect=AssertionError("asked")):  # Windows says no only after two seconds
+                self.assertFalse(client.is_alive())
+            self.assertEqual(client.last_failure, "refused")
+        self.assertEqual(len(looks), 2)
         with self.assertRaises(ComfyApiError):
             client.system_stats()
+
+
+class WhoHasAPort(unittest.TestCase):
+    """An engine that other computers use listens on every address, and trying the port did not show that one everywhere."""
+
+    @unittest.skipIf(sys.platform == "win32", "its firewall would ask about this program")
+    def test_whoever_listens_for_itself_or_for_others_too(self):
+        for address in ("127.0.0.1", "0.0.0.0"):
+            with self.subTest(address), socket.socket() as engine:
+                engine.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as ComfyUI does it
+                engine.bind((address, 0))
+                if sys.platform != "darwin":  # there the port is taken already, and its firewall would ask too
+                    engine.listen()
+                self.assertTrue(comfy_api.somebody_has(engine.getsockname()[1]))
+        self.assertFalse(all(comfy_api.somebody_has(port) for port in range(23456, 23466)))
+
+    def test_windows_has_a_table_of_its_own(self):
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(supervisor, "listener", side_effect=[77, 0]) as asked, \
+                mock.patch.object(socket, "socket", side_effect=AssertionError("tried")):
+            self.assertEqual([comfy_api.somebody_has(8188), comfy_api.somebody_has(8188)], [True, False])
+        asked.assert_called_with(8188)
 
 
 class ComfyBackendTests(unittest.TestCase):

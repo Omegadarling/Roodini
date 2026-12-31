@@ -2330,23 +2330,33 @@ class Bar:
         except Exception as err:  # noqa: BLE001 - nothing that would keep Roodini from closing
             print("the prompt boxes were not kept:", err)
 
-    def run(self, alive, *, editor_pid=None) -> None:
-        """Tk's loop until ``alive()`` turns false (PhotoCraft closed)."""
+    def run(self, alive, *, editor_pid=None) -> bool:
+        """Tk's loop until ``alive()`` turns false (PhotoCraft closed), or until the person quits Roodini on a Mac: then True."""
         gc.disable()  # from here on ``_tidy`` alone collects
+        quits: list[bool] = []
+
+        def ends() -> None:
+            self._keep_for_update()
+            self._save_prefs()
+            self.root.destroy()
 
         def check() -> None:
             if not alive():
-                self._keep_for_update()
-                self._save_prefs()
-                self.root.destroy()
+                ends()
                 return
             self.root.after(1000, check)
 
+        def quit_() -> None:
+            if not quits:
+                quits.append(True)
+                self.root.after(1, ends)
+
         self.root.after(1000, check)
         if sys.platform == "darwin":
-            from . import mac_menu
+            from . import mac_menu, starting
             from .mac_shortcut import MacShortcut
 
+            starting.on_quit(self.root, quit_)  # as when PhotoCraft closes, not Tk's own end on the spot
             try:
                 self.mac_menu = mac_menu.install(self)
             except tk.TclError:
@@ -2364,6 +2374,7 @@ class Bar:
                 self._mac_shortcut.close()
                 self._mac_shortcut = None
         self._save_prefs()
+        return bool(quits)
 
 
 def thumb_caption(index: int, label: str, width: int) -> str:

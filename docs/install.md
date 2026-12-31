@@ -16,10 +16,10 @@ For [cloud services in PhotoCraft](../photocraft/README.md#help-cloud) or [model
 
 ### What was tried
 
-Roodini for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named. The third point was tried with version 0.54.0, the first with 0.56, the others with 0.55:
+Roodini for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named. The third point was tried with version 0.54.0, the first with 0.56, the second with 0.56.1, the others with 0.55:
 
 - **Windows 11 with PhotoCraft 0.25.0:** Select with its slider, a box, Make exact and Paint; Remove, Edit, Generate and Expand, with Keep, Discard, Bring back and Undo. The AI ran on another computer.
-- **Updating by itself,** on Windows 11, on a Mac with Apple silicon, and on Ubuntu 24.04 with PhotoCraft 0.23.1 on a virtual screen: **Update now**, going back, an update when PhotoCraft closes, and a broken new version, after which the old one came back by itself. The new versions were made up for this and came from the same computer. Finding a version on the real GitHub and downloading it was tried too.
+- **Updating by itself,** on Windows 11 with PhotoCraft 0.25.0, on a Mac with Apple silicon, and on Ubuntu 24.04 with PhotoCraft 0.23.1 on a virtual screen: **Update now**, going back, an update when PhotoCraft closes, and a broken new version, after which the old one came back by itself. 0.55.1 and 0.56.0 were updated to 0.56.1, and 0.56.1 to versions made up for this. The files lay on the computer itself, not on GitHub. Finding a version on the real GitHub and downloading it was tried with earlier versions.
 - **Windows 11 with NVIDIA cards:** everything else, from the setup on an empty computer to the update from 0.51.2 with the download and the uninstaller.
 - **A Mac with Apple silicon:** installing, opening every tool and card, removing a small thing without AI, uninstalling. Not with AI models there.
 - **Linux,** Ubuntu 24.04 on an ARM processor with PhotoCraft 0.23.1, on a virtual screen: installing, opening every tool and card, selecting by words, removing and editing with a ComfyUI on the same computer, uninstalling. Not on a desktop such as GNOME or KDE.
@@ -62,7 +62,7 @@ From then on, open **PhotoCraft with Roodini** in the Start menu or on the deskt
 | `%LOCALAPPDATA%\Roodini\ComfyUI` | The AI engine and its models, unless you chose another place |
 | `%APPDATA%\Roodini for PhotoCraft` | Your settings and Roodini's logs |
 
-**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: do the same two steps with the new download. It asks once and keeps your settings, computers, models and the AI engine. If PhotoCraft is open, it asks you to close it first.
+**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. If that button is not there yet, click **Look for a new version** first. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: do the same two steps with the new download. It asks once and keeps your settings, computers, models and the AI engine. If PhotoCraft is open, it asks you to close it first.
 
 #### If something is in the way
 
@@ -91,7 +91,7 @@ Download `roodini-photocraft-*.zip` from [Releases](https://github.com/Omegadarl
 
 The installer gives PhotoCraft's menu entry to Roodini (a copy in `~/.local/share/applications` that starts PhotoCraft through Roodini). To keep them apart, run `sh install.sh --separate-icon` and use **PhotoCraft with Roodini**.
 
-**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: close PhotoCraft, unzip the new download and run `sh install.sh` in it, with `--separate-icon` if you used that before. Your settings, computers and models stay.
+**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. If that button is not there yet, click **Look for a new version** first. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: close PhotoCraft, unzip the new download and run `sh install.sh` in it, with `--separate-icon` if you used that before. Your settings, computers and models stay.
 
 On Linux the toolbar does not follow PhotoCraft’s window, and **Ctrl+Alt+O** works only after a click on Roodini. While PhotoCraft runs, open pictures from outside your home folder with its **File › Open**: the file manager gives them a second PhotoCraft without Roodini.
 
@@ -220,7 +220,7 @@ Version 0.55 was tried on a Mac [without AI models](#what-was-tried). The last o
 5. Open `~/Applications/PhotoCraft with Roodini.app`. Its card **Set up Roodini** finds `~/ComfyUI` and gets the models once you say so. If ComfyUI is in another folder, choose **Other ways** there, then **I already have ComfyUI**, and pick it.
 6. Open an image and try [your first removal](../photocraft/README.md#help-first-removal).
 
-**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: close PhotoCraft, unzip the new download and run `sh install.sh` in it. Your settings, computers and models stay.
+**To update,** open **Settings › Updates** on Roodini's toolbar and click **Update now**. If that button is not there yet, click **Look for a new version** first. [What it does](../photocraft/README.md#help-updates). Versions up to 0.54 have no such button: close PhotoCraft, unzip the new download and run `sh install.sh` in it. Your settings, computers and models stay.
 
 On macOS the toolbar does not follow PhotoCraft when you move or minimize it, and Select’s arrow works in the small preview, not on the picture. Install does not replace PhotoCraft or change file associations. To remove Roodini, close its PhotoCraft session and open `~/Applications/Uninstall Roodini for PhotoCraft.app`, or run `sh install.sh --uninstall` from the source/archive folder. Settings, PhotoCraft and ComfyUI models stay in place.
 

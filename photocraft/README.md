@@ -630,7 +630,7 @@ It works only where a tool’s list has **Automatic**. With the models Roodini d
 
 | What you see | What to do |
 | --- | --- |
-| No toolbar over PhotoCraft | PhotoCraft was opened from its own icon, or by double-clicking a photo. Save, close it and open **PhotoCraft with Roodini**. On Linux, open PhotoCraft from the app menu instead. |
+| No toolbar over PhotoCraft | PhotoCraft was opened from its own icon, or by double-clicking a photo. Save, close it and open **PhotoCraft with Roodini**. On Linux, open PhotoCraft from the app menu instead. On a Mac you may have quit Roodini, for example with **Cmd+Q** after a click on its toolbar: then leave PhotoCraft open, and open **PhotoCraft with Roodini** again. |
 | Only the small kangaroo | The toolbar is hidden, or the window is very small. Click Joey, press **Ctrl+Alt+O** or enlarge the window. |
 | **A selection has no dotted line** | It is switched off. Click **Show it** in Roodini’s message about it, or tick **View › Show › Selection Edges** in PhotoCraft’s menu. Roodini hides the line while results wait; if PhotoCraft was closed meanwhile, Roodini shows it again the next time you open a picture. |
 | The installation stops | Do what the window says, or look under [If something is in the way](https://github.com/Omegadarling/Roodini/blob/main/docs/install.md#if-something-is-in-the-way). On Linux, see [step 1 there](https://github.com/Omegadarling/Roodini/blob/main/docs/install.md#linux); on a Mac, [step 2 there](https://github.com/Omegadarling/Roodini/blob/main/docs/install.md#photocraft-on-macos). |
@@ -653,7 +653,9 @@ It works only where a tool’s list has **Automatic**. With the models Roodini d
 | Another computer is **not answering** | Is it on, with ComfyUI running? Was ComfyUI [started with `--listen`](#help-computers)? A VPN can block the way. Then click **Check** in **Settings › Computer**. |
 | *The graphics card … ran out of memory* | Select a smaller area, or ask for fewer results. Close other programs that use the card. |
 | *Your result is ready. Close the dialog to add it.* | A PhotoCraft dialog is open. Close it. |
+| *PhotoCraft is open, but it does not answer Roodini.* | PhotoCraft is busy, or a question of its own waits for you. Answer that, then click **OK**. If PhotoCraft does not react to a click either, give it a few more minutes: the computer may be very busy. If it still does nothing, end it, then open Roodini again. What you have not saved is lost then. |
 | *The update to … did not work* | You still have the version you had, and it works as before. The card says why. Try again later, or [install the new version by hand](#help-install). |
+| *The new version of Roodini does not start on this computer…* | Open Roodini once more: it tries again to bring back the version you had. If that does not help, [install Roodini again](#help-install). Your settings, computers and models stay. |
 | Roodini refuses an Indexed, Bitmap or Multichannel picture | Change the mode under **Image › Mode**, as the message says. |
 
 **The log.** **Settings › Computer › View logs** opens the folder. What an update did is in `update.log`, one folder further up. Before you send a log to anyone, check it for file names and your own words. Never send `config.json` or `keys.json`.
@@ -673,6 +675,7 @@ Still stuck? [Open an issue](https://github.com/Omegadarling/Roodini/issues).
 | **F1** | Open this guide at the right place, while a hint shows. On macOS and Linux, click Roodini first. |
 | **Shift** or **Alt** with a click in Select | On Windows: add it, or take it away. Both together keep the overlap. |
 | **Ctrl+Z** in PhotoCraft (**Cmd+Z** on a Mac) | Take back the last step, also one of Roodini’s |
+| **Cmd+Q** on a Mac, after a click on Roodini | Close Roodini, and stop a job that runs. PhotoCraft stays open, and results you have not kept stay in the picture as layers. |
 
 In PhotoCraft 0.24, **Filter › Plug-ins › Roodini** also brings the toolbar back. PhotoCraft 0.25 lets no add-on put an entry there.
 
@@ -708,7 +711,7 @@ In PhotoCraft 0.24, **Filter › Plug-ins › Roodini** also brings the toolbar 
 
 ## Update, go back, uninstall
 
-- **Update:** once a day Roodini asks GitHub which version is the newest, and sends nothing else. When there is a newer one, a card opens once and says what is new in it. After that you find it in **Settings › Updates**. **Update now** installs it, but not while a job runs or results wait for you, or while the ComfyUI that Roodini has started works on something else. Roodini closes for a few seconds, while PhotoCraft and your pictures stay open. Your settings, keys, computers and models stay, and so do the words in the prompt boxes. **Bring back**, **Recent** and your reference pictures start empty. If the new version does not work on your computer, you keep the one you have, and Roodini says why.
+- **Update:** once a day Roodini asks GitHub which version is the newest, and sends nothing else. When there is a newer one, a card opens once and says what is new in it. After that you find it in **Settings › Updates**, where **Look for a new version** asks right away. **Update now** installs it, but not while a job runs or results wait for you, or while the ComfyUI that Roodini has started works on something else. Roodini closes for a few seconds and comes back in the same PhotoCraft, where your pictures have stayed open. Your settings, keys, computers and models stay, and so do the words in the prompt boxes. **Bring back**, **Recent** and your reference pictures start empty. If the new version does not work on your computer, you keep the one you have, and Roodini says why.
 - **Without being asked:** tick **Install them when I close PhotoCraft, without asking**. Roodini then downloads a new version while you work and installs it after you have closed PhotoCraft. If a model is still downloading at that moment, the update waits until you close PhotoCraft the next time. If a new version has not come in that way for a week, the card opens once after all. To hear nothing of new versions, untick **Look for new versions once a day**.
 - **Update** from 0.54 or older: these cannot update themselves yet. Close PhotoCraft, then download and open the new version, as under [Set it up](#help-install). It asks once. On Linux and macOS, unzip the new download and run `sh install.sh` in it again.
 - **Go back:** **Settings › Help and shortcuts › Go back to the previous version** brings back the one you had before the last update. The newer one is then no longer offered or installed by itself, but **Update now** still gets it. After you installed a version by hand there is none to go back to. Then install the earlier [release](https://github.com/Omegadarling/Roodini/releases) again. Those before 0.54.0 need a Python 3.10 or newer with Pillow on your computer.
