@@ -442,10 +442,8 @@ class ReferenceView(tk.Frame):
                 help_text = f"{count} of {limit} references for Generate. "
                 if count > limit:
                     help_text += "Remove extra images or switch models."
-                elif syntax:
-                    help_text += f"Refer to them in order, starting with {syntax.replace('N', '1')}."
-                else:
-                    help_text += "Describe how to use each image in order."
+                elif count:
+                    help_text += f"Call {'it by its' if count == 1 else 'them by their'} number: {self.sentence()}."
             else:
                 help_text = ("Choose a model that takes references or clear this list to generate."
                              if count else "Choose a model that takes references to attach images.")
@@ -489,7 +487,23 @@ class ReferenceView(tk.Frame):
     def token(self, index):
         if self.syntax:
             return self.syntax.replace("N", str(index + (1 if self.mode == "generate" else 2)))
-        return f"Reference {index + 1}"
+        return f"{'Image' if self.mode == 'generate' else 'Reference'} {index + 1}"
+
+    def sentence(self, short=False) -> str:
+        """An example of how to name the pictures of the list in the words, as the model knows them: "the cat from image 1 in front of
+        the castle from image 2"."""
+        one, two = (name if self.syntax else name.lower() for name in (self.token(0), self.token(1)))
+        if self.mode != "generate":
+            return f"the hat from {one} on her head"
+        if len(self.current_rows()) < 2:
+            return f"the cat from {one} on a beach"
+        return f"the cat from {one}, the castle from {two}" if short else f"the cat from {one} in front of the castle from {two}"
+
+    def small(self, reference_id) -> bytes:
+        """The small picture of one of them, a PNG; b"" where there is none."""
+        service = self.bar.service
+        kept = service.generate_references if self.mode == "generate" else service.references
+        return next((item.small for item in kept.items() if item.id == reference_id), b"")
 
     def current_rows(self):
         service = self.bar.service

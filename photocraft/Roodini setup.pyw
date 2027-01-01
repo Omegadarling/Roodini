@@ -12,7 +12,24 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def one_moment(words):
+    """A small window at once, over the folder. The rest takes seconds to load, more of them where a virus scanner reads every new file,
+    and the starter's black window has gone by then. first_window takes it away."""
+    if "--still" in words:  # nobody waits for that one
+        return
+    try:
+        from roodini_photocraft import in_front, starting
+
+        in_front.taskbar_button()
+        starting.show(*starting.MOMENT, above=True)
+    except Exception:  # whatever is wrong, the start itself says it
+        traceback.print_exc()
+
+
 def say(text):
+    small = sys.modules.get("roodini_photocraft.starting")
+    if small is not None:
+        small.close()
     try:
         print(text)
     except (OSError, ValueError):  # a terminal that has not the letters of somebody's folder
@@ -43,6 +60,7 @@ def main():
     for folder in (os.path.join(os.path.dirname(HERE), "gimp-roodini"), HERE):
         if os.path.isdir(folder):
             sys.path.insert(0, folder)
+    one_moment(sys.argv[1:])
     try:
         from roodini_photocraft.first_window import start
     except ValueError as err:  # a file full of zeros, after a power cut; newer Pythons call that a SyntaxError

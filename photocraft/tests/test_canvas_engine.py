@@ -89,6 +89,7 @@ class EngineCardTests(unittest.TestCase):
     def test_cloud_no_silent_consent(self):
         ce.cloud(self.card)
         self.measure()
+        self.assertIn(ce.PRICES, [x.cget("text") for x in widgets(self.card.body) if isinstance(x, tk.Label)])
         self.find("Use cloud services", tk.Checkbutton).invoke()
         self.find("OpenAI", tk.Checkbutton).invoke()
         self.service.configure_cloud.assert_not_called()

@@ -63,13 +63,43 @@ class Attached(queue.Case):
         self.rest()
         self.assertEqual([look[:2] for look in self.looks], [(True, "")])
         self.assertEqual(self.selected(), CUP.tobytes())  # nothing is added by itself
-        extra, whole = self.picks.parts
+        extra, whole, name = self.picks.parts
+        self.assertEqual(name, "")
         self.assertEqual(whole.image().tobytes(), BOTH.point(lambda v: 0 if v < 6 else v).tobytes())
         self.assertEqual(extra.getpixel((340, 160)), 255)
         self.assertEqual(extra.getpixel((210, 170)), 0)
         self.assertIsNone(self.picks._last.matte)  # as large as the picture, and not needed any more
         self.rest(0.2)
         self.assertEqual(len(self.looks), 1)  # asked once
+
+    def test_it_is_named(self):
+        """0.57: "It has more attached to it. Add it" added somebody's shoe to a garden hose."""
+        for said, words, name in (("the spoon", "", "the spoon"), ("the spoon", "the cup", "the spoon"),
+                                  ("the cup", "the red Cup", ""), ("", "", "")):  # the rest of the thing itself
+            with self.subTest(said=said, words=words):
+                self.model.name_of.reset_mock()
+                self.model.name_of.return_value = said
+                self.picks.add(Pick("describe", words=words) if words else Pick("click", "replace", (0.4, 0.4)))
+                self.over()
+                self.rest()
+                self.assertEqual(self.picks.parts.name, name)
+                asked = self.model.name_of.call_args.args[2].convert("L")
+                self.assertEqual((asked.getpixel((340, 160)), asked.getpixel((210, 170))), (255, 0))  # of what is added
+
+    def test_the_offer_does_not_wait_for_the_name(self):
+        held = threading.Event()
+        self.addCleanup(held.set)
+        self.model.name_of = Mock(side_effect=lambda *_: held.wait(queue.LONG) and "the spoon")
+        self.picked()
+        self.rest()
+        self.assertEqual(self.picks.parts.name, "")
+        held.set()
+        self.until(lambda: self.picks.parts.name)
+        self.assertEqual(self.picks.parts.name, "the spoon")
+        self.model.name_of.side_effect = OSError("busy")
+        self.picked()
+        self.rest()
+        self.assertEqual(self.picks.parts.name, "")
 
     def test_only_after_a_click_a_box_or_words_in_new_and_add(self):
         self.picture.selection = v52.soft("rectangle", (20, 20, 100, 100))

@@ -748,11 +748,11 @@ class Addresses(unittest.TestCase):
 class RORemsName(unittest.TestCase):
     """RORem is the free model for people and other large things: its list name says so everywhere."""
 
-    def test_every_list_says_people_and_objects(self):
-        for model_id, mode, shown in ((ROREM_ID, "remove", "RORem · people and objects"),
-                                      ("rorem-sdxl", "remove", "RORem · people and objects"),
-                                      ("rorem-sdxl", "", "RORem · people and objects"),
-                                      (ROREM_ID, "fill", "RORem · removes people and objects")):
+    def test_every_list_says_people_and_things(self):
+        for model_id, mode, shown in ((ROREM_ID, "remove", "People and things (RORem)"),
+                                      ("rorem-sdxl", "remove", "People and things (RORem)"),
+                                      ("rorem-sdxl", "", "People and things (RORem)"),
+                                      (ROREM_ID, "fill", "Removes people and things (RORem)")):
             with self.subTest(model_id=model_id, mode=mode):
                 self.assertEqual(names.model("RORem (SDXL)", model_id, mode), shown)
 
@@ -761,7 +761,7 @@ class RORemsName(unittest.TestCase):
             for text in table.values():
                 self.assertNotRegex(text, "RORem.*small")
         both = names.menu({"RORem (SDXL)": ROREM_ID, "LaMa (Big-LaMa)": LAMA_ID}, "remove")
-        self.assertEqual(list(both.values()), ["RORem · people and objects", "LaMa · wires and patterns, fast"])
+        self.assertEqual(list(both.values()), ["People and things (RORem)", "Thin and small things, fast (LaMa)"])
 
 
 class ACheckThatWorks(unittest.TestCase):

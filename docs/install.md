@@ -7,7 +7,7 @@ The short steps are in the guides: [PhotoCraft](../photocraft/README.md#help-ins
 - **Local models** run in ComfyUI. On Windows, Roodini can [download it for you](#what-download-comfyui-does-windows). On Linux and macOS, set it up once. If you already have ComfyUI, point Roodini at it.
 - **Graphics memory** depends on the model. Allow 8 GB or more for SDXL and FLUX. LaMa (Remove) and the SD 1.5 models run on less. Without a supported card, ComfyUI can use the processor, which takes minutes per fill. See [AMD graphics cards](#amd-graphics-cards) for Radeon setup.
 - **Disk space** for local models varies from about 0.2 GB for LaMa to 27 GB for the full FLUX.1 Fill model. Check the [model list](models.md#models-and-their-licenses) before downloading.
-- **For PhotoCraft:** 64-bit Windows 10 (version 1803 or newer) or 11, Linux, or a Mac with Apple silicon. This version was checked with PhotoCraft 0.24.6, and with 0.25.0 on Windows ([on which computers](#what-was-tried)). On Windows you need nothing else: Roodini gets PhotoCraft and brings its own Python along. Elsewhere it uses the system's Python 3.10 or newer if that has Tk and Pillow 10.3 or newer, and can bring one along if not. Without Tk, Roodini opens as a [page in your browser](#use-comfyuis-python).
+- **For PhotoCraft:** 64-bit Windows 10 (version 1803 or newer) or 11, Linux, or a Mac with Apple silicon. This version was checked with PhotoCraft 0.24.6, and with 0.25.0 on Windows ([on which computers](#what-was-tried)). The brush in **Remove** and a plain color behind a thing need PhotoCraft 0.24 or newer. On Windows you need nothing else: Roodini gets PhotoCraft and brings its own Python along. Elsewhere it uses the system's Python 3.10 or newer if that has Tk and Pillow 10.3 or newer, and can bring one along if not. Without Tk, Roodini opens as a [page in your browser](#use-comfyuis-python).
 - **For GIMP:** GIMP 3.2 or newer on Windows, Linux or macOS. Roodini uses GIMP's own Python and needs no extra packages.
 
 In PhotoCraft, **Settings › Manage models** on Roodini’s toolbar gets models and shows how large each one is. In GIMP, open **Filters > Roodini > Generative Fill Settings > Models**.
@@ -16,13 +16,15 @@ For [cloud services in PhotoCraft](../photocraft/README.md#help-cloud) or [model
 
 ### What was tried
 
-Roodini for PhotoCraft, in December 2026, with PhotoCraft 0.24.6 unless another is named. The third point was tried with version 0.54.0, the first with 0.56, the second with 0.56.1, the others with 0.55:
+Version 0.57.0 went through all automatic tests on Windows 11, Linux and macOS. 0.56.1 and 0.55.1 were updated to it on all three, and a broken later version was taken back by itself. It was tried by hand on Windows 11 with PhotoCraft 0.25.0, and opened with every tool and card on Linux and on a Mac. Simulated beginners used unfinished versions of it on Windows 11.
+
+What follows was tried with earlier versions, in December 2026, with PhotoCraft 0.24.6 unless another is named. The third point was tried with version 0.54.0, the first with 0.56, the second with 0.56.1, the others with 0.55:
 
 - **Windows 11 with PhotoCraft 0.25.0:** Select with its slider, a box, Make exact and Paint; Remove, Edit, Generate and Expand, with Keep, Discard, Bring back and Undo. The AI ran on another computer.
 - **Updating by itself,** on Windows 11 with PhotoCraft 0.25.0, on a Mac with Apple silicon, and on Ubuntu 24.04 with PhotoCraft 0.23.1 on a virtual screen: **Update now**, going back, an update when PhotoCraft closes, and a broken new version, after which the old one came back by itself. 0.55.1 and 0.56.0 were updated to 0.56.1, and 0.56.1 to versions made up for this. The files lay on the computer itself, not on GitHub. Finding a version on the real GitHub and downloading it was tried with earlier versions.
 - **Windows 11 with NVIDIA cards:** everything else, from the setup on an empty computer to the update from 0.51.2 with the download and the uninstaller.
 - **A Mac with Apple silicon:** installing, opening every tool and card, removing a small thing without AI, uninstalling. Not with AI models there.
-- **Linux,** Ubuntu 24.04 on an ARM processor with PhotoCraft 0.23.1, on a virtual screen: installing, opening every tool and card, selecting by words, removing and editing with a ComfyUI on the same computer, uninstalling. Not on a desktop such as GNOME or KDE.
+- **Linux,** Ubuntu 24.04 on an ARM processor with PhotoCraft 0.23.1, on a virtual screen: installing, opening every tool and card, selecting by words, removing and editing with a ComfyUI on the same computer, uninstalling. Without the brush in Remove and the plain color behind a thing, which that PhotoCraft does not have. Not on a desktop such as GNOME or KDE.
 - **Not tried:** Windows 10, Windows on ARM, AMD and Intel cards, a tablet pen.
 
 In GIMP, Roodini was last tried in October 2026.
@@ -159,13 +161,13 @@ For scripts, use the `python-fu-roodini-*` procedures. Roodini also registers th
 ### Windows
 
 1. Install [GIMP 3.2](https://www.gimp.org/downloads/). Open it once, then close it.
-2. On the [project page](https://github.com/Omegadarling/Roodini), choose **Code**, then **Download ZIP**. Unzip it and double-click `Install Roodini.cmd`.
+2. On the [project page](https://github.com/Omegadarling/Roodini), choose **Code**, then **Download ZIP**. Unzip it and double-click `Install Roodini for GIMP.cmd`.
 3. Restart GIMP and run `Filters > Roodini > Generative Fill...`. If ComfyUI isn't found, **Download ComfyUI** sets it up for you, or **I already have ComfyUI** lets you pick an existing install.
 4. When the model manager opens, get LaMa (0.2 GB) and DreamShaper 8 Inpainting (2 GB).
 
 ### Manual install on Windows
 
-`Install Roodini.cmd` is a thin wrapper around `install.ps1`, which you can read. It copies the plug-in, looks for an existing ComfyUI (portable build, ComfyUI Desktop, Stability Matrix, Pinokio), and has `-Uninstall`, `-Link` and headless model downloads. From a clone, close GIMP and run:
+`Install Roodini for GIMP.cmd` is a thin wrapper around `install.ps1`, which you can read. It copies the plug-in, looks for an existing ComfyUI (portable build, ComfyUI Desktop, Stability Matrix, Pinokio), and has `-Uninstall`, `-Link` and headless model downloads. From a clone, close GIMP and run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
@@ -201,7 +203,7 @@ Tested end to end in October 2026 on a MacBook Air M3 (16 GB, macOS 14.7) with G
    venv/bin/pip install -r requirements.txt opencv-python-headless
    ```
 
-   Without OpenCV (`opencv-python-headless`) Generative Expand paints the new border from a flat colour. If you leave it out, Roodini installs it into this venv the first time a fill needs it, and tells you.
+   Without OpenCV (`opencv-python-headless`) Generative Expand paints the new border from a flat color. If you leave it out, Roodini installs it into this venv the first time a fill needs it, and tells you.
 3. On the [project page](https://github.com/Omegadarling/Roodini), choose **Code**, then **Download ZIP**. Unzip it and run `sh install.sh` in that folder. It finds `~/ComfyUI` by itself (otherwise add `--comfy-dir <folder>`).
 4. Restart GIMP and run `Filters > Roodini > Generative Fill...`; get LaMa and DreamShaper 8 Inpainting when the model manager opens.
 
@@ -243,7 +245,7 @@ For a normal portable or manual installation:
 1. Find the folder you use to start ComfyUI. Select needs ComfyUI 0.45 or newer, so update an older one first. A portable installation contains both `python_embeded` and `ComfyUI`: pick the **outer** folder, not the `ComfyUI` folder inside it. A manual installation contains `main.py` and a `venv` or `.venv` folder.
 2. In PhotoCraft's setup, choose **Other ways**, then **I already have ComfyUI**, and pick that folder. Roodini names the one it finds, in your home folder or Downloads, for example, or one that Stability Matrix or Pinokio manages. It uses none that you did not choose. To change it later, open **Settings › Computer › AI engine settings**, click **Browse** and then **Save settings**. In GIMP, use **I already have ComfyUI** on the setup screen or change the ComfyUI folder in Generative Fill Settings.
 3. Keep its Python environment and models in place.
-4. Open **Manage models** (PhotoCraft) or **Models** (GIMP). Supported files appear there. Roodini recognises SD 1.5 inpainting, SDXL and FLUX.1 Fill files; not every model that ComfyUI runs is supported. For FLUX 3, Qwen Image 2.1, FIBO and other newer models in PhotoCraft, start ComfyUI yourself and [connect to it](../photocraft/README.md#help-computers) instead of picking its folder.
+4. Open **Manage models** (PhotoCraft) or **Models** (GIMP). Supported files appear there. Roodini recognizes SD 1.5 inpainting, SDXL and FLUX.1 Fill files; not every model that ComfyUI runs is supported. For FLUX 3, Qwen Image 2.1, FIBO and other newer models in PhotoCraft, start ComfyUI yourself and [connect to it](../photocraft/README.md#help-computers) instead of picking its folder.
 5. Pick an installed model and try a small selection. A model may need extra files or nodes, which Models will show.
 
 Choosing a folder saves its location. Later, generation and model installation can add Roodini's node pack, other required nodes or Python packages to that engine. When you uninstall a model, only the model itself goes, and the helper files that Roodini downloaded for it. For an engine managed by another app, use the guidance below first. Models stored only through `extra_model_paths.yaml` are not all discovered by Roodini's local scanner yet. While ComfyUI has such a file, helper files with common names, such as `clip_l`, stay when you uninstall a model: one of those models may need them.

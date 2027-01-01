@@ -678,7 +678,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(parts), 2)
         (rough,) = outpaint.plan(outpaint.find(*canvas), outpaint.ONE_MEGAPIXEL, draft=True, sized=FIBO)  # one piece
         app = FakeApp()
-        _svc, image, layers = self.outpaint(app, 2, canvas=canvas)
+        svc, image, layers = self.outpaint(app, 2, canvas=canvas)
+        self.assertEqual((svc.state.parts.total, len(svc.state.parts.ends)), (5, 1 + 5))  # what the card reckons the time by
         self.assertEqual([layer.label for layer in layers], ["Wide · FIBO Turbo", "Close · FIBO Turbo"])
         first, second = (part.context for part in parts)
         self.assertEqual(
@@ -774,7 +775,8 @@ class JobTests(unittest.TestCase):
         # The harness's canvas is small (280 x 200), so one view serves: a fill a result, and no word of views.
         self.assertEqual(svc.calls, [(TURBO_ID, 1)] * 2)
         self.assertEqual(svc.state.variation_labels, ["FIBO Turbo", "FIBO Turbo"])
-        self.assertEqual(svc.state.variations, ["Generative Fill: outpaint (1)", "Generative Fill: outpaint (2)"])
+        self.assertEqual(svc.state.variations, ["Generative Fill: outpaint · FIBO Turbo (1)",
+                                                "Generative Fill: outpaint · FIBO Turbo (2)"])
         self.assertEqual(
             svc.state.notices,
             ["The selection is empty canvas, so FIBO Turbo carried the picture on into it. " + outpaint.STEER],

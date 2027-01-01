@@ -210,7 +210,7 @@ def request(client, key, job):
         canvas.paste(cm.pixels(job.picture, job.size), place)
         pictures.append(cm.data_uri(canvas.resize(sent, Image.Resampling.LANCZOS) if sent != size else canvas))
         if size != job.size:
-            client.notes.append(f"OpenRouter draws {ratio} pictures: Roodini sent the picture with grey margins to "
+            client.notes.append(f"OpenRouter draws {ratio} pictures: Roodini sent the picture with gray margins to "
                                 "that shape and cut them off the result.")
         if job.task == "edit":
             # The selection in the model's own colours; the margins are kept, as everything outside it.

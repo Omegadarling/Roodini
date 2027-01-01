@@ -24,18 +24,19 @@ NEVER = re.compile(r"\b(GPU|VRAM|nodes?|checksum|hash|archive|unpack\w*|extract\
 # The longest a blank becomes, as good as one can know it.
 FILL = dict(
     so_far=" The 9.8 GB you have are kept.", get="15.3 GB", time="an hour and a half", first="2 minutes", drive="C", free="214 GB", n="18.8 GB", files="63,200", count="38,400", done="9.8 GB",
-    left="about 20 minutes left", soon="about 20 minutes", percent="64%", version="0.24.6", host="release-assets.githubusercontent.com", have="566.14",
+    left="about 20 minutes left", left_for_all="about 20 minutes left for all of it", people=w.FOR_PEOPLE, soon="about 20 minutes", percent="64%", version="0.24.6", host="release-assets.githubusercontent.com", have="566.14",
     need="580.88", size="6.5 GB", old="0.51.3", new="0.53.0", name=w.ABILITY["people"], reason=w.REASON["memory"], others=w.OTHERS, keep=w.KEEP["laptop"],
     path="D:\\AI\\ComfyUI_windows_portable", card="GeForce RTX 4060 Laptop", folder="C:\\Roodini\\ComfyUI", seconds="40", letter="ł", at="14:05",
-    device="your GeForce RTX 4060", memory="8.0 GB", names="removing people, selecting things and changes to your photos",
+    device="your GeForce RTX 4060", memory="8.0 GB", names="removing people and large things, selecting things and changes to your photos",
     file="big-lama.pt", brand="AMD", can=max(w.KIND.values(), key=len), pc=w.WITH_PC, amber=w.LINE["driver"], no=w.PLACE_NO["letters"], tool="Generate",
     does=w.TOOLS[1][1], works=w.WORKS["some"], click=w.CLICK_A_LINE, says=w.THEIRS["good"], step=w.STEP["photocraft"], title=w.S["file_held"].title, code="1603",
-    way=w.WAY["computer"][0], kept=w.KEPT_HERE, full="C", unread=w.DRIVER_UNREAD, gimp=w.GIMP_TOO)
+    way=w.WAY["computer"][0], kept=w.KEPT_HERE, full="C", unread=w.DRIVER_UNREAD, gimp=w.GIMP_TOO,
+    load="13.7 GB", besides=w.BESIDES, all=w.REMOVE_SHORT, settings="AppData\\Roaming\\Roodini for PhotoCraft", program="AppData\\Local\\Roodini for PhotoCraft")
 TABLES = {name: getattr(w, name) for name in ("KIND", "LINE", "PLACE_NO", "THEIRS", "WAY_THEN", "ONCE", "REASON", "KEEP", "FOOT", "WORKS", "HINT", "NOTE", "STATE", "STEP")}
 TABLES.update(TOOLS=dict(w.TOOLS), CONSOLE=w.CONSOLE_FAILS, WAY={k: t for k, (_name, t) in w.WAY.items()})
-SINGLE = {name: getattr(w, name) for name in ("PITCH", "WITH_PC", "NEW_PC", "WITHOUT_AI", "SHADOW", "KEPT_HERE", "THEIRS_UNFOUND", "HERE_BLOCKED", "CONSOLE", "PAGE_BLOCKED",
-                                             "DRIVER_UNREAD", "GIMP_TOO", "THEIRS_TOO_OLD")}
-SINGLE.update(LATER=w.LATER[0], BETTER=w.BETTER[0])
+SINGLE = {name: getattr(w, name) for name in ("PITCH", "WITH_PC", "NEW_PC", "WITHOUT_AI", "WITHOUT_AI_LARGE", "SHADOW", "KEPT_HERE", "THEIRS_UNFOUND", "HERE_BLOCKED", "CONSOLE", "PAGE_BLOCKED",
+                                             "DRIVER_UNREAD", "GIMP_TOO", "THEIRS_TOO_OLD", "FOR_PEOPLE", "OWN_FIRST", "SMALL_FIRST", "BETTER_LATER", "BESIDES", "REMOVE_ALL", "REMOVE_SHORT")}
+SINGLE.update(LATER=w.LATER[0], BETTER=w.BETTER[0], BETTER_SOON=w.BETTER_SOON[0], BETTER_SOON_HINT=w.BETTER_SOON[1], READY_NOW=w.READY_NOW[0], READY_NOW_HINT=w.READY_NOW[1])
 
 
 def buttons(screen):
@@ -44,7 +45,7 @@ def buttons(screen):
 
 def texts():
     """(where it stands, the text) of everything longer than a button."""
-    yield from ((key, line) for key, x in w.S.items() for line in x.lines)
+    yield from ((key, line) for key, x in w.S.items() for line in (*x.lines, *x.below))
     yield from ((f"{name}.{key}", text) for name, table in TABLES.items() for key, text in table.items())
     yield from SINGLE.items()
 

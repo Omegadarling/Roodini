@@ -299,6 +299,20 @@ class Mouse(DrawCase):
         made = self.draw(running())
         self.assertEqual(made._tip(self.at(self.spot(made, "more", "pause"))), w.HINT["pause"])
         self.assertEqual(made._tip(SimpleNamespace(x=2, y=2)), "")
+        made = self.draw(plain("service"))
+        self.assertEqual(made._tip(self.at(self.spot(made, "more", "off"))), f"Deletes the AI engine and its parts, which frees {FILL['n']}. Roodini asks once more before it does.")
+
+    def test_what_gets_installed_begins_in_plain_words(self):
+        """"ComfyUI, inpaint nodes, LaMa, Hugging Face. That is Greek to me": the three sentences she wanted stood between folders."""
+        made = self.draw(plain("what"), WINDOW)
+        texts = [(spec[2], spec[3], spec[4]) for spec in made._specs if spec[0] == "text"]
+        table = next(y for y, words, _font in texts if words.startswith("PhotoCraft, the photo editor"))
+        before = " ".join(words for y, words, _font in texts if y < table)
+        for word in ("free", "no account", "other programs alone", "take it off again"):
+            self.assertIn(word, before)
+        self.assertNotRegex(before, r"AppData|ComfyUI|address|\\")
+        self.assertLessEqual(before.count("."), 3 + before.count(" GB") * 1)
+        self.assertEqual({font for y, words, font in texts if "address named" in words}, {"tiny"})
         self.assertEqual(made._tip_area(2, 2), None)
 
 
@@ -309,6 +323,9 @@ class Keyboard(DrawCase):
         made._enter()
         self.assertEqual(self.pressed, [])
         made._came = 0.0
+        made._enter()  # that one still, held down
+        self.assertEqual(self.pressed, [])
+        ui.enter_is_up(made.cv._root())
         made._enter()
         self.assertEqual(self.pressed, [("start", "")])
         made.press()  # whoever calls it has decided already
@@ -347,6 +364,18 @@ class Keyboard(DrawCase):
         made._choose(1)
         made._enter()
         self.assertEqual(self.pressed, [("use", "D")])
+
+    def test_without_a_choice_the_arrows_go_on_as_tab_does(self):
+        made, tabbed = self.draw(plain("ready")), self.draw(plain("ready"))
+        for step in (1, 1, -1):
+            made._choose(step)
+            tabbed._go(step)
+            self.assertEqual((made._at, made._ring), (tabbed._at, True))
+        for key, step in (("Left", -1), ("Right", 1)):
+            with patch.object(made, "_go") as go:
+                name = next(line.split("[", 1)[1].split()[0] for line in made.cv.bind(f"<{key}>").splitlines() if "[" in line)
+                made.cv.tk.call(name, *["2"] * 19)
+                go.assert_called_once_with(step)
 
     def test_escape_is_back_or_the_cross(self):
         for key, action in (("ways", "back"), ("service", "back"), ("ready", "close"), ("sky.paint", "close")):

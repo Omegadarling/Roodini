@@ -1321,9 +1321,7 @@ function removalChoices(){const inst=usable(),rem=inst.filter(r=>(r.capabilities
 function fillSelect(){const s=$("model");let opts;
   if(mode==="select"){selectButtons();return}
   if(mode==="remove"){opts=removalChoices();showRemovalGuide(opts)}
-  else{const inst=usable(),cap=mode==="generate"?"txt2img":mode;opts=inst.filter(r=>(r.capabilities||[]).includes(cap)).map(r=>[r.name,r.id]);
-    // Fill also offers the removal models: with an empty prompt they remove (LaMa and MAT ignore a prompt, erasers use their own)
-    if(mode==="fill"&&!remoteFibo)inst.filter(r=>(r.capabilities||[]).includes("remove")&&!(r.capabilities||[]).includes("fill")).forEach(r=>opts.push([r.name,r.id]));
+  else{const inst=usable(),cap=mode==="generate"?"txt2img":mode;opts=inst.filter(r=>(r.capabilities||[]).includes(cap)).map(r=>[r.name,r.id]);  // never the removal models: they ignore what is written
     if(mode==="generate"&&opts.length&&typeof generateTips!=="undefined"&&generateTips["roodini-auto-generate"])
       opts.unshift(["Automatic","roodini-auto-generate"]);
     if(mode==="fill"&&autoEdit)opts.unshift(["Automatic",AUTO_EDIT])}
@@ -1613,7 +1611,7 @@ async function tick(){
     if(j.state!=="running")$("preview").hidden=true;
     else if(j.previewSeq!==lastSeq){lastSeq=j.previewSeq;const r=await fetch("/api/preview?t="+j.previewSeq,{headers:H});if(r.status===200){$("preview").src=URL.createObjectURL(await r.blob());$("preview").hidden=false}else $("preview").hidden=true}}
   // The job's notes, the most important first (canvas_say.ordered): a warning icon only for what to check.
-  const rank={fail:0,warn:1,done:2,info:3},notes=Array.isArray(j.notes)?j.notes.map((n,i)=>[n,i]).sort((a,b)=>(rank[a[0].level]??4)-(rank[b[0].level]??4)||a[1]-b[1]).map(p=>p[0]):(j.notices||[]).map(text=>({text,level:"warn"}));
+  const rank={fail:0,which:1,warn:2,done:3,info:4},notes=Array.isArray(j.notes)?j.notes.map((n,i)=>[n,i]).sort((a,b)=>(rank[a[0].level]??4)-(rank[b[0].level]??4)||a[1]-b[1]).map(p=>p[0]):(j.notices||[]).map(text=>({text,level:"warn"}));
   $("notices").innerHTML=notes.map(n=>n.level==="warn"||n.level==="fail"?`<div class="context" style="color:${C.warn}">${svg("warn",C.warn,14)}<span>${esc(n.text)}</span></div>`:`<div class="context small"><span>${esc(n.text)}</span></div>`).join("");
 }
 

@@ -211,6 +211,23 @@ class RuleTests(unittest.TestCase):
         # A bump of the same size that stops a few pixels out is the edge of a matte.
         self.assertEqual(whole.parts(chosen, [matte(BODY, (226, 186, 258, 196))]), (True, None))
 
+    def test_a_flower_has_its_stem(self):
+        """"The fallen tulip lying on the table" was the red head alone, and nothing offered the stem. It is as large as the head."""
+        size = (800, 600)
+        head, stem, other = disc((400, 300, 480, 380), size), matte((250, 330, 402, 356), size=size), matte((600, 20, 620, 200), size=size)
+        photo = Image.new("RGB", size, (120, 130, 120))
+        for words, stems, offered in (("the fallen tulip", stem, True), ("the fallen tulip", None, False), ("the tulips", stem, False),
+                                      ("the apple", stem, False), ("the daisy", matte((0, 320, 402, 599), size=size), False)):
+            with self.subTest(words, stems=stems is not None):
+                name = words.removeprefix("the ")
+                asked = {question(name): [head], whole.STEM.format(name=name): [] if stems is None else [stems, other]}
+                ask, segment, _asked, questions = model(asked)
+                result = whole.complete(photo, head, ask, segment, described=words)
+                self.assertEqual(result is not None, offered)
+                if offered:
+                    self.assertEqual((result.getpixel((270, 340)), result.getpixel((610, 100))), (255, 0))
+        self.assertNotIn(whole.STEM.format(name="apple"), questions)
+
     def test_the_rest_of_a_string_the_selection_mostly_holds_is_taken(self):
         found = whole.strand(matte(BODY, (189, 200, 191, 270)), [matte(STRING)])
         self.assertEqual((found.getpixel((190, 288)), found.getpixel((190, 140))), (255, 0))

@@ -11,6 +11,19 @@ from statistics import median
 
 from .control import ControlError
 
+# The steps of PhotoCraft's History that leave another selection than there was before, under the names of 0.25 and of
+# earlier versions.
+SELECTING = frozenset({
+    "Rectangular Marquee", "Elliptical Marquee", "Single Row Marquee", "Single Column Marquee", "Lasso", "Polygonal Lasso",
+    "Magnetic Lasso", "Quick Selection", "Object Selection", "Magic Wand", "Selection Brush", "Select Subject", "Select Sky",
+    "Focus Area", "Color Range", "Grow", "Similar", "Select and Mask", "Load Selection", "Load Transparency",
+    "Load Layer Mask", "Make Selection", "Type Mask", "Selection Change", "Add to Selection", "Subtract from Selection",
+    "Intersect with Selection", "Expand Selection", "Contract Selection", "Border", "Border Selection", "Smooth",
+    "Smooth Selection", "Feather", "Feather Selection", "Inverse", "Select Inverse", "Reselect", "Transform Selection",
+    "Free Transform Selection", "Move Selection", "Enter Quick Mask", "Exit Quick Mask",
+})
+AFRESH = ("Open", "Deselect", "Select All", "Select Canvas")  # nothing or everything is selected then
+
 
 def document_key(index, name, revision, width, height, bounds, active_layer=None):
     """Identify the view used for a click, including documents without a selection."""
@@ -59,6 +72,9 @@ def _selected(index, doc):
     )
 
 
+ALL = "100.0%"  # the measured share of a whole picture
+
+
 def remember_area(bridge, index, doc, mask):
     """Measure the original selection on the reader's thread. Never read the editor from a badge poll."""
     key = _selected(index, doc)
@@ -72,18 +88,102 @@ def remember_area(bridge, index, doc, mask):
     weight = sum(value * count for value, count in enumerate(mask.histogram()))
     if weight == 0:
         return
-    label = f"{weight / total:.1%}"
+    label = share_label(weight / total)
+    bridge.selection_area = (key, label, _same_selection(index, doc, doc.get("selectionBounds"), selected_by(doc.get("history"))),
+                             doc["revision"])
+    bridge.whole_of = _named(doc) if label == ALL else None
+
+
+def remember_all(bridge, index, doc):
+    """Everything has just been selected in ``doc``: nothing has to be measured."""
+    if _selected(index, doc) and doc.get("revision") is not None:
+        bridge.selection_area = (_selected(index, doc), ALL, _same_selection(index, doc, doc.get("selectionBounds"),
+                                                                            selected_by(doc.get("history"))), doc["revision"])
+        bridge.whole_of = _named(doc)
+
+
+def _named(doc):
+    return doc.get("name"), doc.get("width"), doc.get("height")
+
+
+def all_selected(bridge, snapshot) -> bool:
+    """Whether the whole picture is known to be selected, not only something that reaches all its edges, as the picture
+    around a dog does. Known, too, when the picture has changed since it was measured, as after a Discard."""
+    from .selection import EVERYTHING, MASK_ONLY_EDITS
+
+    doc, bounds = snapshot.get("document") or {}, snapshot.get("selection")
+    if not bounds or list(bounds) != [0, 0, doc.get("width"), doc.get("height")]:
+        return False
+    if share := area_label(bridge, snapshot):
+        return share == ALL
+    # The newest step that has to do with the selection: PhotoCraft's own Select All, or an Inverse, which is none.
+    last = next((step for step in reversed(snapshot.get("history") or ()) if step in MASK_ONLY_EDITS and step != "Save Selection"), "")
+    # What was all of it once counts only while no such step is there: a backdrop taken with the Magic Wand reaches all the edges too.
+    return last in EVERYTHING or (not last and getattr(bridge, "whole_of", None) == _named(doc))
+
+
+def share_label(share):
+    """A share of the picture as the bars write it: "4.6%", "<0.1%" or ">99.9%"."""
+    label = f"{share:.1%}"
     if label == "0.0%":
-        label = "<0.1%"
-    elif label == "100.0%" and weight < total:
-        label = ">99.9%"
-    bridge.selection_area = key, label
+        return "<0.1%"
+    return ">99.9%" if label == "100.0%" and share < 1 else label
+
+
+def selected_by(history):
+    """The steps of a picture's History that have made the selection there is: those from the one on that left nothing or
+    everything selected last. Layers and runs in between do not count, and an Undo takes its step out of the History."""
+    steps = [str(step) for step in history or ()]
+    first = max((i for i, step in enumerate(steps) if step in AFRESH), default=0)
+    return tuple(step for step in steps[first:] if step in SELECTING or step in AFRESH)
+
+
+def _same_selection(index, doc, bounds, steps):
+    """What stays the same as long as a selection does, whatever else happens in the picture. ``steps``: ``selected_by``."""
+    return index, doc.get("name"), doc.get("width"), doc.get("height"), tuple(bounds or ()), tuple(steps or ())
+
+
+def note_area(bridge, snapshot, share):
+    """The share of the picture that the selection of this ``snapshot`` covers, as it was measured (measure.Measure)."""
+    label = share_label(share)
+    bridge.selection_area = snapshot.get("documentKey"), label, _seen(snapshot), snapshot.get("revision")
+    bridge.whole_of = _named(snapshot.get("document") or {}) if label == ALL else None
+
+
+def _seen(snapshot):
+    """``_same_selection`` of the watcher's snapshot."""
+    doc = snapshot.get("document") or {}
+    return _same_selection(doc.get("index"), doc, snapshot.get("selection"), snapshot.get("selectedBy"))
+
+
+def let_go(bridge, snapshot):
+    """The figure goes for good as soon as its picture is seen with another selection: the way back there may lead to
+    one that only looks the same (the Magic Wand's step undone, and made again in another place)."""
+    cached = getattr(bridge, "selection_area", None)
+    if not isinstance(cached, tuple) or len(cached) < 4:
+        return
+    now, was, revision = _seen(snapshot), cached[2], snapshot.get("revision")
+    # An older look at the picture than the one the figure is from says nothing.
+    if now[:4] == was[:4] and now != was and None not in (revision, cached[3]) and revision > cached[3]:
+        bridge.selection_area = None
+
+
+def measured(bridge, snapshot):
+    """Whether the share was measured for this very state of the picture."""
+    cached = getattr(bridge, "selection_area", None)
+    return isinstance(cached, tuple) and bool(snapshot.get("selection")) and cached[0] == snapshot.get("documentKey")
 
 
 def area_label(bridge, snapshot):
-    """Return only measured coverage for this exact document, layer, revision and selection."""
+    """The measured share of the picture, "" until there is one. It is kept as long as the selection is the same, so also
+    after a run and Discard, or a click on a layer: every step there gives the picture another key. The same is a selection
+    with the same bounds that no other step has made (``selected_by``): what the Magic Wand takes out of the whole
+    picture leaves its bounds as they were."""
     cached = getattr(bridge, "selection_area", None)
-    if isinstance(cached, tuple) and snapshot.get("selection") and cached[0] == snapshot.get("documentKey"):
+    if not isinstance(cached, tuple) or not snapshot.get("selection"):
+        return ""
+    if cached[0] == snapshot.get("documentKey") or (
+            len(cached) > 2 and (snapshot.get("document") or {}).get("name") and cached[2] == _seen(snapshot)):
         return cached[1]
     return ""
 

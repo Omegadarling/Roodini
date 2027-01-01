@@ -16,6 +16,8 @@ from __future__ import annotations
 import sys
 import time
 
+from . import hands
+
 GWLP_HWNDPARENT = -8
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = 0x80, 0x40000
@@ -103,20 +105,27 @@ class Tether:
         return self.sample_toggle()
 
     def sample_toggle(self) -> bool:
+        return self._sample("_o_down", 0x4F)
+
+    def sample_tools(self) -> bool:
+        """The same for Ctrl+Alt+K (canvas_keys)."""
+        return self._sample("_k_down", 0x4B)
+
+    def _sample(self, held, code) -> bool:
+        """Whether Ctrl, the left Alt and the key ``code`` were pressed just now. ``held``: what remembers that it is down."""
         user = self.user32
         if not self.focused_thread():
             # On refocus wait for a release before accepting a held shortcut.
-            self._o_down = True
+            setattr(self, held, True)
             return False
 
         def down(key):
             return bool(user.GetAsyncKeyState(key) & 0x8000)
 
-        held = getattr(self, "_o_down", False)
-        self._o_down = down(0x4F)
+        before, now = getattr(self, held, False), down(code)
+        setattr(self, held, now)
         # Left Alt only. Right Alt can be AltGr, which also sets Control on Windows.
-        return (self._o_down and not held and down(0x11) and down(0xA4)
-                and not self.blocked_modifiers())
+        return now and not before and down(0x11) and down(0xA4) and not self.blocked_modifiers()
 
     # finding PhotoCraft -------------------------------------------------------------
 
@@ -299,7 +308,7 @@ class Tether:
 
     def down(self, *keys) -> bool:
         """Whether one of these keys or mouse buttons (virtual-key codes) is down now."""
-        return self.available and any(self.user32.GetAsyncKeyState(key) & 0x8000 for key in keys)
+        return self.available and any(hands.ask(self.user32, key) & 0x8000 for key in keys)
 
     def front(self) -> str:
         """Whose window is in front, and so has the keyboard: "photocraft" (any window of its process), "roodini" (one
@@ -342,15 +351,34 @@ class Tether:
             return False
         return bool(self.user32.SetForegroundWindow(wt.HWND(hwnd)))
 
+    def replay(self, code, *, shift=False) -> None:
+        """Press Ctrl and the key ``code`` (Shift as well) for the window in front, as the artist has just done on
+        Roodini's: PhotoCraft, after ``give_back``. What is still held down stays down."""
+        press, up = self.user32.keybd_event, 0x0002  # KEYEVENTF_KEYUP
+        missing = [key for key, wanted in ((0x11, True), (0x10, shift)) if wanted and not self.down(key)]
+        if self.down(code):
+            press(code, 0, up, 0)  # else it would arrive as a repetition of itself, which counts for nothing
+        for key in missing:
+            press(key, 0, 0, 0)
+        press(code, 0, 0, 0)
+        press(code, 0, up, 0)
+        for key in reversed(missing):
+            press(key, 0, up, 0)
+
     def _keys(self):
         """The worker that borrows keys (win_shortcut.WinToggle), None where there is none: not on Windows, or it could
         not start."""
         keys = self.shortcut
         return keys if keys is not None and keys.worker.is_alive() else None
 
+    def hand(self):
+        """Where the last press of a mouse button went (win_shortcut.Hand), None where nobody looks."""
+        keys = self._keys()
+        return keys.hand if keys is not None else None
+
     def want(self, name, on) -> bool:
-        """Take a key for Roodini, "help" (F1) or "escape", or give it back once it is up. Whether it is Roodini's: from
-        the next moment on, and only while PhotoCraft or Roodini is in front."""
+        """Take a key for Roodini, one of win_shortcut.KEYS such as "help" (F1) or "escape", or give it back once it is
+        up. Whether it is Roodini's: from the next moment on, and only while PhotoCraft or Roodini is in front."""
         keys = self._keys()
         if keys is not None:
             keys.want(name, bool(on))

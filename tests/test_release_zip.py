@@ -24,7 +24,7 @@ class ReleaseZipTests(unittest.TestCase):
     def test_single_top_folder_with_the_needed_files(self):
         self.assertEqual(self.zip.name, "roodini-9.9.9.zip")
         for need in (
-            "Install Roodini.cmd",
+            "Install Roodini for GIMP.cmd",
             "install.ps1",
             "install.sh",
             "README.md",
@@ -65,7 +65,7 @@ class ReleaseZipTests(unittest.TestCase):
             self.assertNotIn("RESUME", n)
 
     def test_scripts_are_crlf(self):
-        data = zipfile.ZipFile(self.zip).read("Install Roodini.cmd")
+        data = zipfile.ZipFile(self.zip).read("Install Roodini for GIMP.cmd")
         self.assertIn(b"\r\n", data)
         self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
 

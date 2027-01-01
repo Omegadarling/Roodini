@@ -32,9 +32,11 @@ from roodini_photocraft import (  # noqa: E402
     canvas_strip,
     first_lesson,
     guide_card,
+    right_tab,
     setup_draw,
 )
 from roodini_photocraft import setup_words as w  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
 from roodini_photocraft.canvas_bar import CHECKING  # noqa: E402
 from roodini_photocraft.howto import Hint  # noqa: E402
 from test_first_lesson import GOOD, PERSON, THERE, Clock, Editor, Lent, around, job  # noqa: E402
@@ -65,10 +67,13 @@ class InPhotoCraft(Windows):
         service.client, service.lent, service._operation_lock = editor, Lent(editor), threading.Lock()
         service.bridge = SimpleNamespace(session=lambda: {"active": editor.active, "documents": editor.rows()}, documents=editor.rows, profile=self.profile,
                                          open_sample=Mock(side_effect=lambda _p, name, fresh=False: editor.tab(f"{name}{' 2' * fresh}.png", size=THERE.size)),
-                                         open_photo=Mock(side_effect=lambda path, _lock: editor.tab(path.name)))
+                                         open_photo=Mock(side_effect=lambda path, _lock: editor.tab(path.name)),
+                                         _at_once=lambda decide: right_tab.at_once(editor, decide),
+                                         close_tab=lambda row: PhotoCraftBridge.close_tab(service.bridge, row))
         service.state.snapshot.side_effect = lambda: {**AT_WORK, **self.job}
         service.busy.side_effect = lambda: self.job["state"] == "running"
         service.setup = self.setup = self.make()
+        service.results_wait_for_people.return_value = False
 
     def tearDown(self):
         del self.bar, self.ws, self.service, self.tether, self.fixture
@@ -198,14 +203,14 @@ class TheSlot(InPhotoCraft):
         with patch("tkinter.filedialog.askopenfilename", return_value="C:/Photos/IMG_1.JPG"):
             self.tap("own")
         self.assertEqual((self.shown(), [x["name"] for x in self.editor.tabs]), ("", ["IMG_1.JPG"]))
-        self.assertEqual(self.run_job(3), ["", "", "own_done"])
-        self.tap("close")
-        self.settle(1.0)
-        self.assertEqual((self.shown(), self.setup.wish.lesson), ("", {"sky": "done", "person": "done", "own": "done"}))
-        self.assertEqual((self.run_job(4), self.setup.wish.lesson["own"]), (["", "", ""], "done"), "said once")
+        self.assertEqual(self.run_job(3), ["", "", ""])  # the line beside the bar says how to go on (canvas_save)
+        self.assertEqual(self.setup.wish.lesson, {"sky": "done", "person": "done", "own": "done"})
+        self.assertEqual((guide_card.tour_is_due(self.ws), guide_card.tour_is_due(self.ws)), (True, False))
+        self.assertEqual((self.run_job(4), self.setup.wish.lesson["own"]), (["", "", ""], "done"))
+        self.assertFalse(guide_card.tour_is_due(self.ws), "said once")
 
-    def test_done_is_said_about_her_own_photo_alone(self):
-        """She has gone on in the sample, and opens a photo then: "Done" must not wait for her there."""
+    def test_the_other_tools_are_offered_after_a_photo_of_her_own_alone(self):
+        """She has gone on in the sample, and opens a photo then: that says nothing about what she did there."""
         self.begin()
         self.the_balloon()
         self.paint([1000, 700, 60, 60])
@@ -213,8 +218,19 @@ class TheSlot(InPhotoCraft):
         self.editor.tab("IMG_1.JPG", "Pictures/IMG_1.JPG")
         self.settle(1.0)
         self.assertEqual((self.shown(), self.setup.wish.lesson.get("own")), ("", None))
+        self.assertFalse(guide_card.tour_is_due(self.ws))
         self.paint([10, 10, 50, 50])
-        self.assertEqual(self.run_job(3), ["", "", "own_done"])
+        self.assertEqual(self.run_job(3), ["", "", ""])
+        self.assertTrue(guide_card.tour_is_due(self.ws))
+
+    def test_who_was_at_the_card_done_when_the_update_came_does_not_see_it_again(self):
+        """Up to 0.56 a result that was kept in a photo of one's own brought a card, "Done", until it was closed."""
+        self.begin()
+        self.the_balloon()
+        self.setup.lesson("person", "done")
+        self.setup.lesson("own", "kept")
+        self.settle(1.0)
+        self.assertEqual(self.shown(), "")
 
     def test_nobody_is_asked_twice(self):
         self.come()
@@ -235,6 +251,35 @@ class TheSlot(InPhotoCraft):
         guide_card.open_card(self.ws)
         self.settle()
         self.assertEqual(self.shown(), "adopt")
+
+    def test_ready_is_said_when_the_engine_is(self):
+        """"Roodini is ready" and "The AI engine: ready" beside "AI is off" in the Computer bar."""
+        self.begin()
+        self.engine()
+        for model in ALL:
+            self.model(model)
+            self.setup.tried(model, OK)
+        for task in ("sky", "person", "own"):
+            self.setup.lesson(task, "done")
+        self.settle()
+        server = self.app.server
+        self.app.settings.autostart = False
+        healthy = self.patch(patch.object(server, "is_healthy", return_value=False)) or server.is_healthy
+        self.patch(patch.object(server, "own_engine", return_value={"python": "p", "main": "m"}))
+        guide_card.open_card(self.ws)
+        self.settle(3.0)
+        self.assertEqual((self.shown(), self.keeper.view.rows[0][2], self.keeper.view.title), ("ready_off", "off", "Roodini is set up"))
+
+        def start(asked):
+            self.service.engine, server.asked = "starting", asked  # Service.start_engine
+
+        self.service.start_engine = Mock(side_effect=start)
+        self.tap("start_engine")
+        self.service.start_engine.assert_called_once_with(asked=True)
+        self.assertEqual((self.shown(), self.keeper.view.rows[0][2]), ("ready_soon", "starting"))
+        healthy.return_value, self.service.engine = True, "ready"
+        self.settle(3.0)
+        self.assertEqual((self.shown(), self.keeper.view.rows[0][2]), ("ready", "ready"))
 
     def test_a_stand_in_without_a_setup(self):
         """The private build, and most tests: no card, no ring, no line."""
@@ -276,6 +321,10 @@ class TheSlot(InPhotoCraft):
             self.settle()
             self.assertEqual(self.shown(), "sky.paint")
             self.lesson_over()
+            self.assertEqual(self.shown(), "waiting", "the one after a lesson has the button that opens a photo of hers")
+            self.keeper.lesson.over.clear()  # another evening
+            self.ws.last_layout = None
+            self.settle()
             self.assertEqual(self.shown(), "", "a calm card waits for room")
             guide_card.open_card(self.ws)
             self.settle()
@@ -285,7 +334,8 @@ class TheSlot(InPhotoCraft):
         """In a low window at a large Interface size the card is made shorter, to scroll. With more room it is whole again."""
         self.begin()
         card, whole = self.ws.guide, self.ws.guide.size
-        with patch.object(canvas_layout, "corner", return_value=None), patch.object(canvas_layout, "room", return_value=120):
+        with (patch.object(canvas_layout, "corner", return_value=None), patch.object(canvas_layout, "room", return_value=120),
+              patch.object(canvas_layout, "over_computer", return_value=None)):  # nor any over the computer's box
             self.ws.last_layout = None
             for _look in range(4):
                 self.ws.sync()
@@ -532,7 +582,7 @@ class WhatIsPressed(InPhotoCraft):
         self.assertEqual((self.shown(), self.setup.wish.lesson["own"]), ("", "skipped"))
 
     def test_the_cross_and_escape(self):
-        """In a lesson the cross skips the task; on a page Esc goes back."""
+        """In a lesson the cross ends it, as Skip does; on a page Esc goes back."""
         self.come()
         self.tap("ways")
         guide_card.close(self.ws.guide)
@@ -540,7 +590,55 @@ class WhatIsPressed(InPhotoCraft):
         self.assertEqual(self.shown(), "plan")
         self.tap("start")
         self.tap("close")
-        self.assertEqual((self.shown(), self.setup.wish.lesson["sky"]), ("waiting", "skipped"))
+        self.assertEqual((self.shown(), self.setup.wish.lesson), ("waiting", {"sky": "skipped", "person": "skipped"}))
+        self.assertEqual(self.keeper.view.main, ("own", "Open a photo of mine"))
+
+    def test_skip_and_the_cross_end_the_lessons(self):
+        """Three people pressed Skip to be rid of the lesson, and were given the next one. A photo of their own comes instead, at once."""
+        for press in ("skip", "close"):
+            with self.subTest(press):
+                if self.setup.wish is None:
+                    self.engine()
+                    self.model(SMALL)
+                    self.come()
+                    guide_card.open_card(self.ws)
+                    self.settle()
+                self.keeper.lesson.over.clear()
+                self.setup.act("now")
+                self.setup.tried(SMALL, OK)
+                self.settle()
+                self.setup.wish.lesson.clear()
+                self.setup.wish.hidden, self.setup.opened = False, False
+                self.setup.look()
+                self.settle()
+                self.assertEqual(self.shown(), "sky.paint")
+                self.tap(press)
+                self.assertEqual((self.shown(), self.setup.wish.lesson), ("own", {"sky": "skipped", "person": "skipped"}))
+                self.settle(guide_card.STILL + 2)
+                self.assertEqual((self.shown(), self.keeper.lesson.run), ("own", None), "no second lesson follows")
+
+    def test_whoever_has_kept_a_result_of_her_own_gets_no_lesson_any_more(self):
+        """She opened a photo while the AI was on its way, and took somebody out of it. The lesson with the person came on the next evening."""
+        self.begin()
+        self.the_balloon()
+        self.editor.tab("IMG_1.JPG", "Pictures/IMG_1.JPG")
+        self.first_part()
+        self.assertEqual(self.run_job(2), ["", "", ""])
+        self.assertEqual(self.setup.wish.lesson, {"sky": "done", "person": "skipped", "own": "done"})
+        self.assertTrue(guide_card.tour_is_due(self.ws))
+        self.editor.run("file.close", document=self.editor.active)
+        self.settle(guide_card.STILL + 2)
+        self.assertEqual((self.shown(), self.keeper.lesson.run), ("", None))
+
+    def test_a_result_of_her_own_in_the_middle_of_the_balloon(self):
+        self.begin()
+        self.editor.tab("IMG_1.JPG", "Pictures/IMG_1.JPG")
+        self.settle(1.0)
+        self.assertEqual(self.shown(), "sky.other_picture")
+        self.run_job()
+        self.settle(1.0)
+        self.assertEqual((self.setup.wish.lesson, self.keeper.lesson.run, self.editor.front["name"]),
+                         ({"sky": "skipped", "person": "skipped", "own": "done"}, None, "IMG_1.JPG"))
 
     def test_skip_without_a_lesson(self):
         """The words are there, and the lesson could not begin yet."""
@@ -584,13 +682,14 @@ class WhatIsPressed(InPhotoCraft):
         """Four pages with a picture each, and the bright button of the last one closes the card."""
         self.begin()
         self.setup.lesson("sky", "done")
-        self.setup.lesson("own", "kept")
+        self.setup.lesson("own", "done")
         self.keeper.lesson.run = None
         self.keeper.lesson.over |= {"sky", "person"}
         self.editor.tab("IMG_1.JPG", "Pictures/IMG_1.JPG")
         self.settle()
-        self.assertEqual(self.shown(), "own_done")
-        self.tap("tools")
+        self.assertEqual(self.shown(), "")
+        guide_card.tour(self.ws)  # Show me the other tools, on the line beside the bar
+        self.settle()
         seen = []
         for _ in w.TOOLS:
             view, picture = self.keeper.view, self.keeper.picture
@@ -752,6 +851,10 @@ class TheRing(InPhotoCraft):
         self.service.layers = []
 
 
+# The first part has come, and the one for people is still to come: nobody knows yet how fast.
+FIRST = "Small things: ready. People and large things: in a while."
+
+
 class BesideTheBar(InPhotoCraft):
     def ready(self):
         """The first part has come, and the card is closed."""
@@ -764,9 +867,9 @@ class BesideTheBar(InPhotoCraft):
     def test_what_has_become_ready(self):
         self.ready()
         self.first_part()
-        self.assertEqual(self.words(self.ws.toast), [w.ONCE["small"]])
+        self.assertEqual(self.words(self.ws.toast), [FIRST])
         self.settle(2.0)
-        self.assertEqual(self.words(self.ws.toast), [w.ONCE["small"]], "said once")
+        self.assertEqual(self.words(self.ws.toast), [FIRST], "said once")
 
     def test_it_waits_until_it_can_be_read(self):
         """Not beside a run, nor behind another program."""
@@ -780,7 +883,7 @@ class BesideTheBar(InPhotoCraft):
         self.assertIsNone(self.ws.toast)
         self.tether.front.return_value = "photocraft"
         self.settle()
-        self.assertEqual(self.words(self.ws.toast), [w.ONCE["small"]])
+        self.assertEqual(self.words(self.ws.toast), [FIRST])
 
     def test_it_waits_for_what_else_is_to_be_read(self):
         """Settings, a question of PhotoCraft's, the card itself, a step of the lesson."""
@@ -798,7 +901,7 @@ class BesideTheBar(InPhotoCraft):
                 self.assertIsNone(self.ws.toast)
                 ends()
                 self.keeper._tell()
-                self.assertEqual(self.words(self.ws.toast), [w.ONCE["small"]])
+                self.assertEqual(self.words(self.ws.toast), [FIRST])
                 self.ws._drop("toast")
 
     def test_whoever_was_away_reads_it_once(self):
@@ -842,11 +945,24 @@ class BesideTheBar(InPhotoCraft):
             self.assertTrue(self.setup.scene.patched)
             self.first_part()
             self.assertEqual(self.words(self.ws.toast), [w.ONCE["more"]])
+            # Somebody discarded them, read on, and looked for a + More that was not there.
+            self.service.layers, self.job = [], job(1, ended="discarded", variations=[])
+            self.settle()
+            self.assertIsNone(self.ws.toast)
         self.keeper.words = [w.ONCE["more"]]
-        self.ws._drop("toast")
-        self.service.layers, self.job = [], job(1, ended="discarded", variations=[])
         self.settle()
-        self.assertEqual(self.words(self.ws.toast), [w.ONCE["small"]])
+        self.assertEqual(self.words(self.ws.toast), [FIRST])
+
+    def test_the_first_part_comes_while_a_patch_of_something_large_waits(self):
+        """It said "Press + More" beside an amber line that promised something better in three minutes. The part for large things is meant."""
+        self.ready()
+        self.job = job(1, variations=["a"], variationLabels=["Local"])
+        self.service.layers, self.service.results_wait_for_people.return_value = ["a"], True
+        with patch("roodini_photocraft.canvas_results.results", return_value=lambda: None):
+            self.settle()
+            self.first_part()
+            self.settle()
+            self.assertEqual(self.words(self.ws.toast), [FIRST])
 
     def test_a_trouble_that_was_closed(self):
         self.ready()
@@ -883,7 +999,7 @@ class BesideTheBar(InPhotoCraft):
         self.ws.notice("PhotoCraft could not open letter.jpg. Please choose another photo.")
         self.settle()
         toast, before, done = self.ws.toast, self.ws.toast.point, []
-        self.ws.told = canvas_say.told(w.S["own"].lines[0], tool="remove", serial=0)
+        self.ws.told = canvas_say.told(w.OWN_FIRST, tool="remove", serial=0)
         with patch.object(toast.window, "lift", side_effect=lambda: done.append("raised")), \
                 patch.object(toast, "place", side_effect=lambda point: (done.append("moved"), canvas_card.Card.place(toast, point))):
             self.settle()

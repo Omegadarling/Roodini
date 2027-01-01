@@ -623,7 +623,7 @@ class OnTheRemoveBar(slim.SlimRig):
                  ("Three picks are waiting. Click again when one is done.", "warn")),
                 ("stopped", dict(told=slim.ended("stopped", "exact", tool="remove")), ("Stopped.", "info")),
                 ("asked for in Select", dict(told=slim.ended("nothing", "exact")), None),
-                ("not a Make exact", dict(told=slim.ended("nothing", "click", tool="remove")), None)):
+                ("not a Make exact", dict(told=slim.ended("nothing", "box", tool="remove")), None)):
             with self.subTest(name):
                 self.arrange(picks=picks)
                 self.clock.return_value = NOW

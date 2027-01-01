@@ -19,8 +19,9 @@ else:
     import test_canvas_bar as canvas
     import test_canvas_results as review_rig
 
-from roodini_photocraft import canvas_bar, canvas_results, canvas_strip
+from roodini_photocraft import canvas_bar, canvas_layout, canvas_results, canvas_save, canvas_strip
 from roodini_photocraft import canvas_widgets as cw
+from roodini_photocraft.selection_advice import share_label
 
 event = canvas.event
 DIAMONDS = ("◇", "◆")
@@ -76,13 +77,13 @@ class SizeOnTheBar(Fixture):
         self.assertIn("Selection bounds 300 × 180 px.", tip)
         self.assertIn("Click to refine the mask.", tip)
         self.service.bridge.selection_area = ("another picture", "4.6%")
-        words, short, tip = canvas_bar.selection_words(self.bar, self.pc)   # 300 x 180 of 2000 x 1500: 1.8%
-        self.assertEqual((words, short), ("Selected: up to 1.8% of the picture", "Selected: up to 1.8%"))
-        self.assertIn("not measured yet", tip)
+        words, short, tip = canvas_bar.selection_words(self.bar, self.pc)
+        self.assertEqual((words, short), ("Selected", "Selected"))  # the rectangle's 1.8% says nothing (0.57)
+        self.assertIn("Selection bounds 300 × 180 px.", tip)
         self.assertEqual(canvas_bar.selection_words(self.bar, dict(self.pc, selection=None)), ("", "", ""))
-        self.assertEqual(canvas_bar._percent(0.00004), "<0.1%")
-        self.assertEqual(canvas_bar._percent(0.99996), ">99.9%")
-        self.assertEqual(canvas_bar._percent(1.0), "100.0%")
+        self.assertEqual(share_label(0.00004), "<0.1%")
+        self.assertEqual(share_label(0.99996), ">99.9%")
+        self.assertEqual(share_label(1.0), "100.0%")
         self.assertNotIn("Measure", " ".join(canvas_bar.selection_words(self.bar, self.pc)[:2]))
 
     def test_no_label_on_the_picture_in_any_tool(self):
@@ -118,7 +119,7 @@ class SizeOnTheBar(Fixture):
         self.ws.sync()
         bar = self.ws.strips["remove"]
         state = bar.state
-        for count, expect in (("≈ 2 results", (state.selection, state.selection_short)),
+        for count, expect in (("about 2 results", (state.selection, state.selection_short)),
                               ("Sends the whole picture to a paid provider for every repair it tries",
                                (state.selection_short, None)),
                               ("x" * 200, (None,))):
@@ -140,13 +141,13 @@ class SizeOnTheBar(Fixture):
         bar = self.ws.strips["remove"]
         bar.draw(replace(bar.state, can_grow=False, reason="Wait for the current operation to finish."), force=True)
         hit = next(h for h in bar.hits if h[5] == "Wait for the current operation to finish." and h[1] > 60
-                   and h[0] > 200)
+                   and h[0] > 200 and h[2] > 40)  # the words, not the small cross after them
         self.assertEqual(hit[4], "explain")
         x, y, _w, h = hit[:4]
         bar._down(event(x + 4, y + h // 2))
         bar._drag(event(x + 4, y + h // 2, 30, 0))
         bar._up(event(x + 4, y + h // 2, 30, 0))
-        self.assertIn("remove", self.ws.pins)
+        self.assertIn(canvas_layout.PLACE, self.ws.pins)
 
     def test_the_compact_bar_gets_its_third_row_for_the_size(self):
         self.bar.prefs["canvasCompact"] = True
@@ -155,10 +156,10 @@ class SizeOnTheBar(Fixture):
         self.assertEqual((bar.width, bar.height), canvas_strip.COMPACT_PAID)
         _x, y, _w, _h, _action, _tip = self.refine_hit(bar)
         self.assertGreater(y, 92)
-        self.assertTrue(any(t.startswith("Selected: up to 1.8%") for t in texts(bar)))
+        self.assertIn("Selected", texts(bar))
         self.pc["selection"] = None
         self.ws.sync()
-        self.assertEqual((bar.width, bar.height), canvas_strip.COMPACT_REMOVE)  # no selection, no paid run: two rows
+        self.assertEqual((bar.width, bar.height), canvas_strip.COMPACT_PAID)  # what to do stands there then
 
 
 class PinInTheMenu(Fixture):
@@ -202,26 +203,26 @@ class PinInTheMenu(Fixture):
         _menu, entries = self.menu("remove", strip.cv)
         # No pin on a toolbar; the selection outline's switch came from the Undo bar (round 3 #20).
         self.assertEqual([label for _, label in entries if label],
-                         [canvas_bar.EDGES_MENU, "Reset position", "Reset all positions"])
+                         [canvas_save.MENU, canvas_bar.EDGES_MENU, "Reset position", "Reset all positions"])
 
-    def test_the_results_card_is_kept_here_from_its_right_click_menu(self):
+    def test_the_results_card_has_the_menu_of_the_toolbar_whose_place_it_takes(self):
         self.fixture._waiting_results()
         self.ws.sync()
         card = self.ws.main
         self.assertEqual(card.name, "results")
         labels = [str(b["text"]) for b in widgets(card.body, tk.Button)]
         self.assertFalse([t for t in labels if t in DIAMONDS], labels)
+        # "Keep the results here" is gone: wherever the toolbar is put, the results come there too (0.57).
         menu, entries = self.menu("results", card.body)
-        self.assertEqual(entries[0], ("checkbutton", canvas_bar.KEEP_HERE))
-        self.assertEqual(entries[2], ("command", "Reset position"))
+        self.assertEqual([label for _, label in entries if label],
+                         [canvas_bar.EDGES_MENU, "Reset position", "Reset all positions"])
         self.assertEqual(menu.entrycget(2, "state"), "disabled")
-        menu.invoke(0)
-        self.assertIn("results", self.ws.pins)
+        self.ws.pin(card)
+        self.assertEqual(set(self.ws.pins), {canvas_layout.PLACE})
         menu, _entries = self.menu("results", card.body)
-        self.assertTrue(menu.keep.get())
         self.assertEqual(menu.entrycget(2, "state"), "normal")
-        menu.invoke(0)
-        self.assertNotIn("results", self.ws.pins)
+        menu.invoke(2)
+        self.assertEqual(self.ws.pins, {})
 
 
 class RateResults(unittest.TestCase):

@@ -208,7 +208,7 @@ class FakePhotoCraft:
                 }
             }
         if method == "app.save":
-            kind = "L" if self.doc["name"] == "OpenFill mask" else "RGBA"
+            kind = "L" if "selection_source" in self.doc else "RGBA"
             im = Image.new(kind, self.doc["size"], 0 if kind == "L" else (200, 200, 200, 255))
             if kind == "L":
                 x, y, w, h = self.doc["selection_source"]
@@ -294,7 +294,7 @@ class FakePhotoCraft:
             return {}
         if command == "channel.duplicate":
             rect = next(c["rect"] for c in doc["channels"] if c["name"] == params["channel"])
-            new = self._doc("OpenFill mask", doc["size"], [{"id": self._new_id(), "name": "mask"}])
+            new = self._doc(params["name"], doc["size"], [{"id": self._new_id(), "name": "mask"}])
             new["selection_source"] = rect
             self.docs.append(new)
             self.active = len(self.docs) - 1
@@ -1142,17 +1142,17 @@ class BarLogicTests(unittest.TestCase):
         self.assertNotIn("default", removal_choices(only_painters).values())
         self.assertEqual(removal_choices({}), {"Local background repair": "photocraft-texture"})
 
-    def test_fill_menu_also_offers_the_removal_models(self):
+    def test_the_edit_menu_offers_only_the_models_that_paint(self):
+        """0.57: LaMa and RORem ignore what is written. "Plain white background" with LaMa took the mug out."""
         try:
             from roodini_photocraft.bar import fill_choices
         except ImportError:
             self.skipTest("no tkinter")
         choices = fill_choices(self.FACTS)
         self.assertEqual(
-            list(choices.values())[:3], ["dreamshaper-8-inpainting", "realvisxl-v5", "flux1-fill-dev-gguf-q4"]
+            list(choices.values()), ["dreamshaper-8-inpainting", "realvisxl-v5", "flux1-fill-dev-gguf-q4"]
         )
-        self.assertIn("rorem-sdxl", choices.values())
-        self.assertIn("lama-big", choices.values())
+        self.assertIn("rorem-sdxl", [i for i, _name in self.FACTS["models"]["remove"]])
 
     def test_expand_margins(self):
         try:
@@ -1368,6 +1368,9 @@ class ServiceRemoveTests(unittest.TestCase):
         # Remove first takes the object's shadow, reflection and rim along; test_cast and test_rim cover those.
         stub._take_cast_along = lambda image, app, how: None
         stub._take_rim_along = lambda image: None
+        stub._leave_beside = lambda image, app, how: None  # test_v57_beside_and_blurry
+        stub._know_outline = lambda image: None  # test_v57_reach
+        stub._take_line = lambda *_asked: False  # test_v57_scratch
         stub._check_document = lambda: None  # test_first_edit_revision covers the document check
         image = SimpleNamespace(pending_group="g")
         layers = Service._remove(stub, image, {"removal": removal} if removal is not None else {}, 5, 2)

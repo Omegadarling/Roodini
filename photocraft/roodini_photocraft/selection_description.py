@@ -18,6 +18,31 @@ def request_subject(query):
     ).strip()
 
 
+# "The picture behind the mug" is a framed one on the wall, and "the photo without a frame" is one of two: with those
+# words only what says plainly that something is left out counts.
+_AROUND = re.compile(
+    r"(?:everything|all|the rest|(?:the )?(?:whole |entire )?(?:picture|photo|image|background))(?: else)? "
+    r"(?:except(?: for)?|but|besides|apart from|other than) (.+)|"
+    r"(?:everything(?: else)?|(?:the )?(?:whole |entire )?background) (?:outside(?: of)?|around|behind|without) (.+)|"
+    r"(?:the )?(?:whole |entire )?background (?:of|in) (.+)", re.IGNORECASE)
+_PICTURE = re.compile(r"(?:the|this|my) (?:whole )?(?:picture|photo|image)", re.IGNORECASE)
+_BACKGROUND = re.compile(r"(?:the |my |its |whole |entire |all (?:of )?)*(?:back ?ground|backdrop|surroundings?)", re.IGNORECASE)
+
+
+def surroundings(query):
+    """What stays out of a request for the picture around something: "the dog" for "everything except the dog" and "the
+    background behind the dog"; "" for "the background" alone, where nobody has said what it is behind; None for any
+    other request. Asked for the background itself the model gives a wall without its table, or shreds."""
+    phrase = " ".join(request_subject(query).split()).rstrip(".!?")
+    if _BACKGROUND.fullmatch(phrase):
+        return ""
+    found = _AROUND.fullmatch(phrase)
+    thing = found and next(filter(None, found.groups()))
+    if not thing or surroundings(thing) is not None:
+        return None
+    return "" if _PICTURE.fullmatch(thing) else thing
+
+
 def position(query):
     """Only simple, explicit requests for one instance. Leave groups, references
     to other objects, ordinals and anatomical left/right to the model."""

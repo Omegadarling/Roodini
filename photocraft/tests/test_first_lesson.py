@@ -21,7 +21,8 @@ sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT /
 import check_sample  # noqa: E402
 from PIL import Image  # noqa: E402
 from roodini_photocraft import bridge as bridge_module  # noqa: E402
-from roodini_photocraft import canvas_layout, first_lesson, scale, setup_view, setup_words  # noqa: E402
+from roodini_photocraft import canvas_layout, canvas_strip, first_lesson, right_tab, scale, setup_view, setup_words  # noqa: E402
+from roodini_photocraft.bridge import PhotoCraftBridge  # noqa: E402
 from roodini_photocraft.control import ControlError  # noqa: E402
 from roodini_photocraft.first_lesson import Lesson, Run, best_view, covered, step, view_for  # noqa: E402
 from roodini_photocraft.removal_advice import AUTO  # noqa: E402
@@ -221,7 +222,7 @@ class TheView(unittest.TestCase):
         scale.SCALE = factor * interface
         self.bounds, self.canvas = [tuple(round(n * factor) for n in box) for box in ((0, 0, *window), (42, 94, window[0] - 332, window[1] - 24))]
         self.insets, self.own = canvas_layout.insets_for(self.bounds, self.canvas), tuple(round(n * factor) for n in self.OWN)
-        compact = self.bounds[2] < px(1160) or self.bounds[3] < px(675)
+        compact = self.bounds[2] < px(canvas_strip.NARROW) or self.bounds[3] < px(canvas_strip.LOW)
         self.sizes = {"operations": px((305, 54) if compact else (666, 54)), "engine": px((234, 48)), "remove": px((401, 102) if compact else (666, 116))}
         at = canvas_layout.positions(self.bounds, self.sizes, {}, insets=self.insets)
         card = canvas_layout.corner(self.bounds, px(first_lesson.CARD), "panel:guide", {}, self.sizes, at, self.canvas, [])
@@ -233,16 +234,18 @@ class TheView(unittest.TestCase):
     def on_screen(self, view, box):
         return first_lesson._on_canvas(view, self.canvas, (box[0], box[1], box[0] + box[2], box[1] + box[3]))
 
-    def settled(self, view, task, results=False):
-        """Everything of Roodini's, with PhotoCraft's own bar below the picture or at the canvas's lower edge."""
+    def strip(self, view):
+        """PhotoCraft's own bar, below the picture or at the canvas's lower edge."""
         left, _top, right, foot = self.on_screen(view, (0, 0, *THERE.size))
-        top = foot + px(first_lesson.TASK_BAR)
-        if top + self.own[1] > self.canvas[3]:
-            top = self.canvas[3] - self.own[1] - 2
-        own = tuple(round(n) for n in ((left + right - self.own[0]) / 2, top, (left + right + self.own[0]) / 2, top + self.own[1]))
-        sizes = {n: s for n, s in self.sizes.items() if n != "remove"} | {"results": px(first_lesson.RESULTS)} if results else self.sizes
+        top = min(foot + px(first_lesson.TASK_BAR), self.canvas[3] - self.own[1] - 2)
+        return tuple(round(n) for n in ((left + right - self.own[0]) / 2, top, (left + right + self.own[0]) / 2, top + self.own[1]))
+
+    def settled(self, view, task, results=False):
+        """Everything of Roodini's: the bars, or the card of the results in their place."""
+        sizes = {"results": px(first_lesson.RESULTS)} if results else self.sizes
         spot = tuple(round(n) for n in self.on_screen(view, around(task["box"], task["brush"] / 2 + 38)))  # the soft edge of a removal
-        points = canvas_layout.positions(self.bounds, sizes, {}, insets=self.insets, avoid=[own], spot=spot if results else None)
+        points = canvas_layout.positions(self.bounds, sizes, {}, insets=self.insets, spot=spot if results else None,
+                                         row=canvas_layout.row_size(self.sizes))
         return [canvas_layout._box(points[n], sizes[n]) for n in points]
 
     def check(self, task):
@@ -275,17 +278,17 @@ class TheView(unittest.TestCase):
                         self.place(self.WINDOWS[name], interface=size)
                         self.check(task)
 
-    def test_photocrafts_own_bar_would_push_ours_over_the_thing(self):
-        """A small laptop. The largest picture that has the person free would have that bar where Roodini's are: those make way for it,
-        and lie on the person."""
+    def test_photocrafts_own_bar_finds_room_above_ours(self):
+        """A small laptop. The largest picture that has the person free would have that bar under Roodini's: it is made a little smaller,
+        and nothing lies over anything."""
         self.place(self.WINDOWS["small laptop"])
         points = canvas_layout.positions(self.bounds, self.sizes, {}, insets=self.insets)
         bars = [canvas_layout._box(points[n], self.sizes[n]) for n in points]
         view = view_for(self.canvas, bars, PERSON["box"], THERE.size, self.card, PERSON["brush"] / 2)
-        thing = self.on_screen(view, around(PERSON["box"], PERSON["brush"] / 2))
-        self.assertTrue(canvas_layout._clear(thing, bars, 0))
-        self.assertFalse(canvas_layout._clear(thing, self.settled(view, PERSON), 0))
-        self.assertLess(self.check(PERSON)[0]["zoom"], view["zoom"])
+        self.assertFalse(canvas_layout._clear(self.strip(view), bars, 0))
+        ours = self.check(PERSON)[0]
+        self.assertTrue(canvas_layout._clear(self.strip(ours), bars, 0))
+        self.assertLess(ours["zoom"], view["zoom"])
 
     def test_without_that_bar(self):
         """An artist has switched it off: the picture stays as large as it can."""
@@ -365,7 +368,8 @@ class Editor:
         if command == "document.activate":
             self.active = p["document"]
         elif command == "document.inspect":
-            return {"history": list(self.tabs[p["document"]]["history"])}
+            tab = self.tabs[p.get("document", self.active)]
+            return {"history": list(tab["history"]), "hasSelection": bool(tab["selection"])}
         elif command == "file.close":
             del self.tabs[p["document"]]
             self.active = None if not self.tabs else min(self.active - (p["document"] < self.active), len(self.tabs) - 1)
@@ -386,7 +390,9 @@ class Editor:
     def call(self, method, **p):
         self.log.append((method, p))
         if method == "ui.inspect":
-            return {"document": self.front, "selectionBrush": {"size": self.brush}, "tool": self.tool, **self.says}
+            front = self.front and {**self.front, "hasSelection": bool(self.front["selection"])}
+            return {"document": front, "session": {"active": self.active, "documents": self.rows()}, "selectionBrush": {"size": self.brush},
+                    "tool": self.tool, **self.says}
         if method == "ui.menu.list":
             at_rest = self.front is not None and not self.transforms
             return [{"id": "file", "items": [{"id": "file.export.shareJpg", "enabled": at_rest}, {"id": "edit.freeTransformCopy", "enabled": False}]}]
@@ -402,6 +408,10 @@ class Editor:
 class Lent:
     def __init__(self, editor):
         self.editor, self.use, self.own = editor, "", "Move"
+
+    @property
+    def theirs(self):
+        return {"tool": self.own} if self.use else {}
 
     def take(self, use):
         if self.editor.dialog:
@@ -426,19 +436,20 @@ class AtWork(unittest.TestCase):
         editor, self.down = self.editor, False
         self.job = {"serial": 0, "state": "idle"}
         opened = Mock(side_effect=self.open_sample)
-        self.bridge = SimpleNamespace(session=lambda: {"active": editor.active, "documents": editor.rows()}, documents=editor.rows, open_sample=opened, open_photo=Mock(side_effect=self.open_photo))
+        self.bridge = SimpleNamespace(session=lambda: {"active": editor.active, "documents": editor.rows()}, documents=editor.rows, open_sample=opened, open_photo=Mock(side_effect=self.open_photo),
+                                      _at_once=lambda decide: right_tab.at_once(editor, decide), close_tab=lambda row: PhotoCraftBridge.close_tab(self.bridge, row))
         self.service = SimpleNamespace(client=editor, bridge=self.bridge, lent=Lent(editor), _operation_lock=threading.Lock(), layers=[], busy=lambda: self.job["state"] == "running",
                                        state=SimpleNamespace(snapshot=lambda: dict(self.job)), app=SimpleNamespace(log=Mock()))
         self.bar = SimpleNamespace(service=self.service, watcher=SimpleNamespace(snapshot=editor.snapshot, look_soon=lambda: None, looks_since=lambda _began: [editor.snapshot()]), tether=SimpleNamespace(down=lambda *_k: self.down),
                                    call_soon=lambda fn, *a: self.calls.append((fn, a)), root=SimpleNamespace(after=lambda ms, fn: self.later.append((self.clock.now + ms / 1000, fn))),
-                                   go=SimpleNamespace(disabled=False), remove_scene=AUTO, model_choice=SimpleNamespace(get=lambda: "RORem"), tab=SimpleNamespace(get=lambda: self.ws.mode))
+                                   go=SimpleNamespace(disabled=False), remove_scene=AUTO, model_choice=SimpleNamespace(get=lambda: "RORem"), tab=SimpleNamespace(get=lambda: self.ws.mode), prefs={}, _save_prefs=Mock())
         self.ws = SimpleNamespace(bar=self.bar, mode="remove", width=1920, height=1080, pending=False, main=None, guide=None, told=None, last_layout=None, sync=lambda: None, toast=None,
                                   notice=Mock(side_effect=lambda text, **_k: setattr(self.ws, "toast", text)), _drop=lambda slot: setattr(self.ws, slot, None),
                                   navigate=self.navigate, open_tool=self.navigate, _method=Mock(side_effect=lambda m: setattr(self.bar, "remove_scene", m)), _remove_picked=Mock(),
                                   not_now=lambda: "Wait for the current operation to finish." if self.job["state"] == "running" else "")
         self.setup = SimpleNamespace(wish=SimpleNamespace(made=1.0, lesson={}), opened=False, act=Mock(), open=Mock(), lesson=self.note)
         self.lesson = Lesson(self.ws, self.setup)
-        framed = patch.object(self.lesson, "_view", side_effect=lambda task: ((self.ws.width, self.ws.height), {"zoom": 1.0, "center": [1, 2]}))
+        framed = patch.object(self.lesson, "_view", side_effect=lambda task: ((self.ws.width, self.ws.height, scale.SCALE), {"zoom": 1.0, "center": [1, 2]}))
         self.framed = framed.start()
         self.addCleanup(framed.stop)
 
@@ -698,7 +709,91 @@ class AtWork(unittest.TestCase):
         self.settle()
         self.assertFalse(self.lesson.leaving)
         self.assertEqual(([t["name"] for t in self.editor.tabs], self.editor.tool, self.editor.brush, self.bar.remove_scene, self.setup.wish.lesson),
-                         (["Portrait.psd"], "Lasso", 200.0, "RORem", {"sky": "skipped"}))
+                         (["Portrait.psd"], "Lasso", 200.0, "RORem", {"sky": "skipped", "person": "skipped"}))
+
+    def test_skip_leaves_the_brush_where_there_is_a_photo_to_paint_in(self):
+        """Somebody who has learned to paint, and presses Skip in or before a photo of her own: with Move, PhotoCraft's first tool, the next
+        stroke would drag it. The brush suits that photo then."""
+        for how in ("open before the lesson", "opened in the middle of it"):
+            with self.subTest(how):
+                self.editor.tabs[:], self.editor.active, self.editor.tool, self.editor.brush = [], None, "Move", 200.0
+                self.service.lent.use, self.setup.wish.lesson = "", {}
+                if how == "open before the lesson":
+                    self.editor.tab("Biscuit.jpg", "Pictures/Biscuit.jpg")
+                self.begin()
+                if how != "open before the lesson":
+                    self.editor.tab("Biscuit.jpg", "Pictures/Biscuit.jpg")
+                    self.assertEqual(self.look(), "sky.other_picture")
+                self.lesson.skip()
+                self.settle()
+                self.look(1.0)
+                self.assertEqual(([t["name"] for t in self.editor.tabs], self.editor.tool, self.editor.brush), (["Biscuit.jpg"], "SelectionBrush", 180))
+                self.assertEqual(self.bar.prefs, {"canvasBrushSize": 180})  # no size of her own: another photo gets another one
+                self.job = job(self.job["serial"] + 1, "running")
+                self.service.lent.want("")  # as before every run
+                self.look()
+                self.job = {**self.job, "state": "done", "ended": "discarded"}
+                self.look(1.0)
+                self.assertEqual(self.editor.tool, "SelectionBrush", "also after a run")
+
+    def test_skip_does_not_lead_away_from_her_photo(self):
+        """Two photos were opened, one before the lesson and one in the middle of it: she stays in the second."""
+        self.editor.tab("Portrait.psd", "Pictures/Portrait.psd")
+        self.begin()
+        self.editor.tab("Biscuit.jpg", "Pictures/Biscuit.jpg")
+        self.lesson.skip()
+        self.settle()
+        self.assertEqual(([t["name"] for t in self.editor.tabs], self.editor.front["name"], self.lesson.leaving), (["Portrait.psd", "Biscuit.jpg"], "Biscuit.jpg", False))
+
+    def test_a_photo_that_is_dragged_in_after_skip(self):
+        """She does not press the card's button. It is her first photo all the same: the same words, and the brush."""
+        for tool, mode, painted in (("Move", "remove", True), ("Lasso", "remove", False), ("Move", "fill", False)):
+            with self.subTest(tool=tool, mode=mode):
+                self.editor.tabs[:], self.editor.active, self.editor.tool, self.editor.brush = [], None, "Move", 200.0
+                self.service.lent.use, self.setup.wish.lesson, self.ws.told, self.ws.mode = "", {}, None, "remove"
+                self.begin()
+                self.lesson.skip()
+                self.settle()
+                self.look(1.0)
+                self.editor.tool, self.ws.mode = tool, mode
+                self.editor.tab("Biscuit.jpg", "Pictures/Biscuit.jpg")
+                self.look(1.0)
+                self.assertEqual((self.editor.tool, self.editor.brush, bool(self.ws.told)), ("SelectionBrush", 180, True) if painted else (tool, 200.0, False))
+                self.ws.told = None
+                self.editor.tab("Another.jpg", "Pictures/Another.jpg")
+                self.look(1.0)
+                self.assertIsNone(self.ws.told, "once")
+
+    def test_a_photo_that_is_dragged_in_on_the_next_evening(self):
+        """She skipped the lesson, closed PhotoCraft and came back: the card asks for a photo of hers again, and the one she dragged in got
+        PhotoCraft's Move tool."""
+        for lesson, painted in (({"sky": "skipped", "person": "skipped"}, True), ({"sky": "done", "person": "done"}, True), ({"sky": "done"}, True),
+                                ({}, False), ({"sky": "going"}, False), ({"sky": "skipped", "own": "skipped"}, False), ({"sky": "done", "own": "done"}, False)):
+            with self.subTest(lesson):
+                self.editor.tabs[:], self.editor.active, self.editor.tool, self.editor.brush = [], None, "Move", 200.0
+                self.service.lent.use, self.setup.wish.lesson, self.ws.told = "", dict(lesson), None
+                self.lesson = Lesson(self.ws, self.setup)
+                self.look(1.0)
+                self.editor.tab("Biscuit.jpg", "Pictures/Biscuit.jpg")
+                self.look(1.0)
+                self.assertEqual((self.editor.tool, self.editor.brush, bool(self.ws.told)), ("SelectionBrush", 180, True) if painted else ("Move", 200.0, False))
+                self.ws.told = None
+                self.editor.tab("Another.jpg", "Pictures/Another.jpg")
+                self.look(1.0)
+                self.assertIsNone(self.ws.told, "once")
+
+    def test_skip_without_a_photo_or_with_another_tool_open_takes_the_brush_back(self):
+        self.begin()
+        self.lesson.skip()
+        self.settle()
+        self.assertEqual(self.editor.tool, "Move", "there is nothing of hers to paint in")
+        self.setup.wish.lesson = {}
+        self.editor.tab("Biscuit.jpg", "Pictures/Biscuit.jpg")
+        self.begin()
+        self.ws.mode = "fill"
+        self.lesson.skip()
+        self.settle()
+        self.assertEqual(self.editor.tool, "Move")
 
     def test_so_does_skip_at_the_second_task(self):
         """The sample was in front when that began. Where she came from is still open."""
@@ -803,7 +898,7 @@ class AtWork(unittest.TestCase):
             with self.subTest(hers):
                 self.editor.tabs[:], self.editor.active, self.job = [], None, job(0, "idle")
                 self.lesson = Lesson(self.ws, self.setup)
-                self.lesson._view = lambda _task: ((1920, 1080), None)
+                self.lesson._view = lambda _task: ((1920, 1080, scale.SCALE), None)
                 self.begin()
                 self.editor.front["history"] += hers
                 self.waits()
@@ -909,6 +1004,18 @@ class AtWork(unittest.TestCase):
         self.look(2.0)
         self.assertEqual(self.editor.tool, "Hand", "her own choice")
 
+    def test_nor_where_the_next_photo_is_clicked(self):
+        """He had clicked the last thing away and opened three photos: the brush came into the clicking and ended it."""
+        from roodini_photocraft import next_step
+
+        self.lesson._hand = True
+        self.editor.tab("car.jpg")
+        with patch.object(next_step, "clicks_next", return_value=True):
+            self.look(1.0)
+            self.assertEqual(self.service.lent.use, "")
+        self.look(1.0)
+        self.assertEqual(self.service.lent.use, "add")
+
     def test_after_a_task_the_brush_waits_for_its_moment(self):
         self.begin()
         self.paint(GOOD)
@@ -968,6 +1075,19 @@ class AtWork(unittest.TestCase):
         self.settle()
         self.assertEqual(self.look(), "sky.paint")
         self.assertEqual(self.bridge.open_sample.call_count, 1, "never opened twice")
+
+    def test_back_from_another_picture_the_balloon_is_brought_into_sight_again(self):
+        """PhotoCraft puts a view right when a tab comes or goes: the balloon lay under the card that says to paint over it."""
+        self.begin()
+        self.editor.tab("IMG_2031.JPG", "Pictures/IMG_2031.JPG")
+        self.look(1.0)
+        self.assertEqual(self.framed.call_count, 1, "nothing is moved in her own picture")
+        self.lesson.activate()
+        self.settle()
+        self.look(1.0)
+        self.assertEqual(self.framed.call_count, 2)
+        self.look(3.0)
+        self.assertEqual(self.framed.call_count, 2, "once")
 
     def test_a_smaller_window(self):
         """The thing may lie under a card then. It is brought into sight again, but never while she paints."""
@@ -1186,7 +1306,7 @@ class AtWork(unittest.TestCase):
             self.assertEqual(asked.call_args.kwargs["initialdir"], folder)
         self.bridge.open_photo.assert_called_once_with(Path("D:/Photos/IMG_2031.JPG"), self.service._operation_lock)
         self.assertEqual(([t["name"] for t in self.editor.tabs], self.editor.tool, self.editor.brush), (["IMG_2031.JPG"], "SelectionBrush", 180), "the sample is closed again")
-        self.assertEqual((self.ws.told["text"], self.ws.told["document"]), (setup_words.S["own"].lines[0], ""))
+        self.assertEqual((self.ws.told["text"], self.ws.told["document"]), (setup_words.OWN_FIRST, ""))
         self.look(3.0)
         self.assertEqual(self.editor.brush, 180, "only this once, and from then on it is hers")
 
@@ -1197,7 +1317,7 @@ class AtWork(unittest.TestCase):
         self.assertEqual(self.ws.toast, "PhotoCraft could not open letter.jpg. Please choose another photo.")
         self.bridge.open_photo.side_effect = self.open_photo
         self.choose("D:/Photos/IMG_1.JPG")
-        self.assertEqual((self.editor.front["name"], self.ws.toast, self.ws.told["text"]), ("IMG_1.JPG", None, setup_words.S["own"].lines[0]))
+        self.assertEqual((self.editor.front["name"], self.ws.toast, self.ws.told["text"]), ("IMG_1.JPG", None, setup_words.OWN_FIRST))
         self.ws.notice("The AI is here.")
         self.choose("D:/Photos/IMG_2.JPG")
         self.assertEqual(self.ws.toast, "The AI is here.", "somebody else's")
@@ -1413,7 +1533,8 @@ class TheTabs(unittest.TestCase):
             photo = Path(folder).resolve() / "DSC_0001.jpg"
             Image.new("RGB", (30, 20), "red").save(photo)
             self.bridge.open_photo(photo, lock)
-        self.assertEqual((copying, lock.locked()), ([False, True], False))
+        # Opened, and then one look at which tab it is: a new file of it belongs beside the photo (photo_file).
+        self.assertEqual((copying, lock.locked()), ([False, True, True], False))
 
     def test_a_copy_that_a_scanner_holds(self):
         """It is waited for. What is still there after a crash goes with the next photo."""

@@ -255,6 +255,22 @@ class FromStartToEnd(Case):
         self.service.warm_up.assert_called_once_with(anew=False)
         self.assertFalse((self.profile / start.COMPANION_FILE).exists())
 
+    def test_the_note_of_a_roodini_that_was_opened_meanwhile_stays(self):
+        """This one was still saving a large picture after PhotoCraft had been closed, and the person has opened Roodini again."""
+        page = self.profile / start.COMPANION_FILE
+
+        def then(_service):
+            self.photocraft = False
+            write_json(page, {"pid": os.getpid() + 1})
+
+        self.assertEqual(self.run_it(then), 0)
+        self.assertEqual(read_json(page), {"pid": os.getpid() + 1})
+
+    def test_what_was_not_saved_is_said_when_the_toolbars_are_gone(self):
+        with patch.object(Bar, "not_saved", "Lake.jpg was not saved. The drive is full.", create=True), patch.object(start, "tell") as tell:
+            self.assertEqual(self.run_it(lambda _service: setattr(self, "photocraft", False)), 0)
+        tell.assert_called_once_with(start.brand.NAME, "Lake.jpg was not saved. The drive is full.")
+
     def test_the_toolbars_stay_with_the_photocraft_it_has_joined(self):
         """There may be two windows of that name."""
         process = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)

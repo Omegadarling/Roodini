@@ -27,6 +27,7 @@ from roodini.remote_models import (
 from . import removal_table
 from .removal_advice import TEXTURE_REMOVAL
 
+PAINTER = "dreamshaper-8-inpainting"  # of the starter models the one that paints anything; it removes as well
 AUTO_REMOVAL = "roodini-auto"  # the Remove value a panel sends for Automatic when a plan exists (brand.AUTO_IDS)
 RESULTS = 2
 FAMILIES = {
@@ -45,6 +46,7 @@ SHORT = {
     LAMA_ID: "LaMa",
     "lama-big": "LaMa",
     "mat-places512": "MAT",
+    PAINTER: "DreamShaper",
     QWEN21_LIGHTNING_ID: "Qwen",
     DEV_ID: "FIBO",
     H3_IMAGE_ID: "H3",
@@ -75,6 +77,22 @@ SETTINGS = {"seam_correction": True, "grain_match": True}
 
 def short_label(method: str, name: str = "") -> str:
     return SHORT.get(method) or name or method
+
+
+# A result drawn at less than this share of another one's resolution is not shown first.
+SOFTER = 0.6
+
+
+def clear_first(layers: list) -> list:
+    """``layers`` in their order, but never one first that was drawn much coarser than another: enlarged to the picture
+    it is a smear (a bird's belly at 17 % of the picture's resolution, with two others at 41 %). Nothing is taken out. A
+    patch without AI is drawn at no resolution of its own and is left where it is."""
+    drawn = [getattr(layer, "drawn", None) for layer in layers]
+    known = [share for share in drawn if share]
+    if not known or not drawn[0] or drawn[0] >= SOFTER * max(known):
+        return layers
+    lead = next(i for i, share in enumerate(drawn) if share and share >= SOFTER * max(known))
+    return [layers[lead], *layers[:lead], *layers[lead + 1:]]
 
 
 def _resolve(family: str, available) -> str | None:
@@ -108,6 +126,15 @@ def results(share: float, available) -> int:
     return RESULTS + len(extras(share, available))
 
 
+def as_said(share: float, painted: float) -> float:
+    """``share``, what a removal takes with the shadow and the rest that go along, but never on the other side of the size from which an
+    extra method adds a result than ``painted``, what the Remove bar counted by: the number said there is the one that comes."""
+    for _family, least in EXTRAS:
+        if (share >= least) != (painted >= least):
+            return painted
+    return share
+
+
 def planned(share: float, available, variations: int = 1) -> int:
     """How many results Automatic plans on this engine for a selection covering ``share``, as the removal counts them
     and the Remove bar announces them: ``results``, or as many as the methods installed here can make. Where none of the
@@ -136,14 +163,58 @@ def _paired(share, found):
     return found
 
 
-def steps(share: float, available, variations: int = 1) -> list[tuple[str, int]]:
+def _second_opinion(found, available, thin, variations):
+    """With the starter models the table leaves RORem alone for everything over 1 %: two tries of one method, which
+    mistake a scene both or neither. The second is made another way: with the painter, or for a thin marking with LaMa,
+    because the painter leaves a pale band along a line.
+
+    Compared on 2026-12-31 on thirteen markings in six photos of beginners. RORem's second try was the first one again,
+    with 0 to 3 % of the hole visibly different. The painter's was mostly as good, and where RORem left a dark smear it
+    had parked cars. But it also invents things (a person on the quay, a stone for a mug): so it comes second, and what
+    stands out from RORem's plain ground is not shown (``RemovalChecks.invented``)."""
+    if len(found) != 1 or found[0][0] not in FAMILIES["rorem"] or found[0][1] < RESULTS:
+        return found
+    other = _resolve("lama", available) if thin else PAINTER if PAINTER in available else None
+    if other is None:
+        return found
+    return [(found[0][0], 1), (other, 1), *([(found[0][0], 1)] if variations > RESULTS else [])]
+
+
+def steps(share: float, available, variations: int = 1, *, thin: bool = False) -> list[tuple[str, int]]:
     """Installed methods to try in order for a selection covering ``share`` (0..1) of the picture, each with the
-    number of its variations that count as results: the table's, with the extra methods after the table's first."""
+    number of its variations that count as results: the table's, with the extra methods after the table's first.
+    ``thin``: the selection is a line (``reach.thin``)."""
     found = _table_steps(share, available)
     if variations <= RESULTS:
         found = _paired(share, found)
+    found = _second_opinion(found, available, thin, variations)
     added = [(method, 1) for method in extras(share, available) if all(method != seen for seen, _count in found)]
     return [*found[:1], *added, *found[1:]]
+
+
+def beginning(way: str, plan: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """``plan`` with one result of ``way`` first, in place of those its family has there (both sizes of Ideogram draw the same). A
+    second one that was planned comes last, so that there are as many as without it. The painter still comes after the eraser,
+    whose result tells what it has invented (``RemovalChecks.invented``)."""
+    if way == PAINTER and plan:
+        (first, count), rest = plan[0], [step for step in plan[1:] if step[0] != way]
+        return [(first, 1), (way, 1), *rest, *([(first, count - 1)] if count > 1 else [])]
+    family = next((methods for methods in FAMILIES.values() if way in methods), (way,))
+    more = sum(count for method, count in plan if method in family) - 1
+    return [(way, 1), *(step for step in plan if step[0] not in family), *([(way, more)] if more > 0 else [])]
+
+
+# For a thin line that was found under a wide brush (``scratch``) the table does not hold: it was made with things. Compared
+# on 2026-12-31 on scratches across two faces and two heads and on wires before mountains, a hole of six to ten pixels:
+# LaMa carries on what lies on both sides and is hardly ever seen, but smears an eye. Ideogram draws the eye again. RORem
+# leaves a seam, Qwen a bit of the scratch, FLUX 3 a grey band.
+LINE = ("lama", "ideogram", "rorem", "qwen")
+
+
+def line_steps(share: float, available, variations: int = 1) -> list[tuple[str, int]]:
+    """``steps`` for a thin line that was found under a wide brush, covering ``share`` of the picture."""
+    found = [(method, 1) for family in LINE for method in (_resolve(family, available),) if method is not None]
+    return found if len(found) >= max(RESULTS, variations) else steps(share, available, variations, thin=True)
 
 
 def _table_steps(share: float, available) -> list[tuple[str, int]]:
@@ -247,7 +318,7 @@ def _table_tip(available, older: str = "") -> str:
     if not rated_sizes:
         return (
             "None of the methods that rated best is installed here, so Automatic uses "
-            f"{older or 'the method the colours and edges around the selection suggest'}."
+            f"{older or 'the method the colors and edges around the selection suggest'}."
         )
     if len(groups) == 1:
         methods, count = groups[0][2], groups[0][3]
@@ -268,7 +339,7 @@ def _table_tip(available, older: str = "") -> str:
     if missing:
         text += (
             f" For a selection covering {missing}, none of the methods that rated best is installed here, so Automatic uses "
-            f"{older or 'the method the colours and edges around it suggest'}."
+            f"{older or 'the method the colors and edges around it suggest'}."
         )
     return text
 
@@ -280,8 +351,8 @@ def size_notice(share: float, available) -> str:
     if not methods or count >= max(group[3] for group in by_size(available)):
         return ""
     return (
-        f"This selection covers {percent(share)} of the picture, and for one that size only {_listed(methods)} of the "
-        f"methods that rated best {'is' if len(methods) == 1 else 'are'} installed here."
+        f"Fewer results than usual: only {NUMBERS.get(len(methods), len(methods))} of the best methods for something this size "
+        f"{'is' if len(methods) == 1 else 'are'} installed here: {_listed(methods)}."
     )
 
 

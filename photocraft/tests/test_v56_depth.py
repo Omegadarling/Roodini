@@ -88,6 +88,47 @@ class TheRule(unittest.TestCase):
         self.assertEqual(steps(self.whole, [wire], (203.5 / 600, 300 / 400)), [self.whole[0], wire])
         self.assertEqual(steps(self.whole, [self.head], (120 / 600, 201.5 / 400)), [self.whole[0]])
 
+    def test_the_last_step_is_one_piece(self):
+        """With the slider on "the smallest part" both hoses, both metal rings and the straps lit up."""
+        left, right, strap = (110, 100, 160, 200), (220, 100, 280, 200), (170, 60, 176, 120)
+        hoses = Cut(box(left, right, strap))
+        at_right, at_strap = (250 / 600, 150 / 400), (173 / 600, 90 / 400)
+        found = steps(self.whole, [hoses], at_right)
+        self.assertEqual((found[:2], found[2].box), ([self.whole[0], hoses], (220, 100, 281, 201)))
+        self.assertIs(steps(self.whole, [hoses], at_right)[2], found[2])  # the same one: what is lit does not flicker
+        self.assertEqual(steps(self.whole, [hoses], at_strap)[2].box, (170, 60, 177, 121))
+        self.assertEqual(steps(self.whole, [hoses], at_right, every=False), [self.whole[0], hoses])  # a list may have a better one yet
+        self.assertEqual(steps(self.whole, [self.head], ON_HEAD), [self.whole[0], self.head])  # one piece already
+
+    def test_crumbs_far_from_the_click_stay_out(self):
+        """Shift and a click on the right hose added a piece of the collar on the left, and crumbs on the right."""
+        hose, collar, crumb, beside = (300, 100, 480, 300), (60, 200, 80, 230), (520, 330, 526, 340), (486, 200, 492, 210)
+        found = Cut(box(hose, collar, crumb, beside))
+        whole = [Cut(box((20, 20, 580, 380)))]
+        got = steps(whole, [found], (390 / 600, 200 / 400), every=False)[1]
+        self.assertEqual(got.image().getbbox(), (300, 100, 493, 301))  # what lies close beside it stays
+        self.assertIs(got, steps(whole, [found], (391 / 600, 200 / 400), every=False)[1])  # the same one: what is lit does not flicker
+        self.assertEqual(found.image().getbbox(), (60, 100, 527, 341))
+
+    def test_a_thing_that_something_cuts_in_two_stays_whole(self):
+        behind_a_post = Cut(box((100, 100, 300, 300), (360, 150, 420, 250), (430, 200, 440, 210)))
+        whole = [Cut(box((20, 20, 580, 380)))]
+        self.assertIs(steps(whole, [behind_a_post], (200 / 600, 200 / 400), every=False)[1], behind_a_post)  # and what lies beside the other half
+        cat, tip, dot = (100, 50, 300, 350), (400, 300, 420, 318), (450, 20, 456, 26)
+        found = Cut(box(cat, tip, dot))
+        for name, got in (("what lights up", steps([found], [], (200 / 600, 200 / 400))[0].image()),
+                          ("what a click selects", wevisone.choose_matte([found.image()], (200 / 600, 200 / 400)))):
+            with self.subTest(name):
+                self.assertEqual(got.getbbox(), (100, 50, 421, 351))  # the tip of its tail beyond the skateboard, and not the dot
+
+    def test_no_step_lights_up_more_than_the_one_before(self):
+        """Only the strong half of a part was counted, and all of it lit up."""
+        haze = box((110, 60, 290, 370), ink=90)
+        haze.paste(255, (150, 100, 180, 130))
+        found = steps(self.whole, [Cut(haze), self.head], ON_EYE)
+        lit = [sum(cut.histogram()[max(8, round(cut.getextrema()[1] * 0.25)):]) for cut in found]
+        self.assertEqual((found[-1], lit), (self.head, sorted(lit, reverse=True)))
+
     def test_what_is_no_part(self):
         self.assertTrue(is_part(box(STICK)))
         self.assertTrue(is_part(box((0, 300, 200, 399))))  # a coat that runs out of the picture at two edges
@@ -476,6 +517,267 @@ class MadeExact(unittest.TestCase):
         with self.assertRaises(NothingFound):
             self.find(self.outline(360, 180, 425, 420), [ConnectionError("gone")])
 
+
+class TheBoxItself(Asked):
+    """0.57.0: a box round the vent of a gas mask, and one round a piece of its hose. Neither the things nor the parts of the
+    picture lie in them: "Nothing found in that box", three times in one picture."""
+
+    VENT, EDGES = (300, 200, 400, 300), (True, True, True, True)  # where the box is in what the model is shown, 700 x 500
+
+    def setUp(self):
+        super().setUp()
+        self.model._people = Mock(return_value=[])
+        self.model._in_box = Mock(return_value=None)
+        self.label, self.named, self.said, self.frames = "a round vent", [], [], []
+        self.answers = lambda *_args: (self.tell, self.find)
+
+    def tell(self, frame, question):
+        self.said.append(question)
+        self.frames.append(frame.size)
+        return self.label
+
+    def find(self, frame, words):
+        self.said.append(words)
+        return [one.resize(frame.size) for one in self.named]
+
+    def draw(self, *where):
+        self.lists, self.model._questions = dict.fromkeys(PART_LISTS, ()), self.answers
+        return self.model.mask(self.app, self.source, DEFAULT_QUERY, None, Mock(), lambda: False,
+                               box=[n / side for n, side in zip(where, SIZE * 2, strict=True)])
+
+    def small(self, *where, ink=255):
+        return box(*where, ink=ink, size=(700, 500))
+
+    def test_what_is_in_it_is_named_and_looked_for_there(self):
+        """The box is 50 pixels wide, and 20 more on each side are shown, enlarged."""
+        self.named = [box((30, 30, 59, 59), size=(90, 90))]
+        found = self.draw(300, 200, 350, 250)
+        self.assertEqual(self.frames, [(wevisone.ENLARGED, wevisone.ENLARGED)])
+        self.assertEqual(self.said, [wevisone.IN_BOX_QUESTION.format(221, 221, 777, 777), "the round vent"])
+        for one, other in zip(found.getbbox(), (310, 210, 340, 240), strict=True):
+            self.assertAlmostEqual(one, other, delta=2)
+        self.assertTrue(self.model.part)  # nothing is looked for that hangs on it
+
+    def test_it_comes_after_everything_else(self):
+        self.model._in_box = Mock(return_value=box((310, 210, 340, 240)))
+        self.draw(300, 200, 350, 250)
+        self.assertEqual(self.said, [])
+
+    def test_where_nothing_has_a_name_there_nothing_is_found(self):
+        for label, named in (("", []), ("a wall", [box((0, 0, 89, 89), size=(90, 90))]), ("a dot", [])):
+            with self.subTest(label):
+                self.label, self.named = label, named
+                self.assertRaises(NothingFound, self.draw, 300, 200, 350, 250)
+
+    def test_a_question_that_fails_is_no_failure(self):
+        self.answers = Mock(side_effect=OSError("gone"))
+        self.assertRaises(NothingFound, self.draw, 300, 200, 350, 250)
+
+    def test_stopped_is_stopped(self):
+        self.answers = Mock(side_effect=GenerationCancelled("Esc"))
+        self.assertRaises(GenerationCancelled, self.draw, 300, 200, 350, 250)
+
+    def take(self, *masks):
+        return wevisone.in_box(list(masks), self.VENT, self.EDGES)
+
+    def test_a_piece_of_what_runs_through_the_box(self):
+        hose = self.small((0, 220, 699, 270))
+        self.assertEqual(self.take(hose).getbbox(), (300, 220, 400, 271))
+        tower = self.small((310, 100, 390, 499))  # out of the box below and above
+        self.assertEqual(self.take(tower).getbbox(), (310, 200, 391, 300))
+        ring = self.small((310, 220, 480, 280))  # mostly in it, and far out at one side
+        self.assertEqual(self.take(ring).getbbox(), (310, 220, 400, 281))
+
+    def test_several_of_one_name_are_meant_together(self):
+        """Thirteen sausages on a grill, and one of them was taken."""
+        sausages = [self.small((305 + 24 * n, 230, 320 + 24 * n, 280)) for n in range(4)]
+        self.assertEqual(self.take(*sausages).getbbox(), (305, 230, 393, 281))
+        vent = self.small((305, 205, 395, 295))
+        self.assertEqual(self.take(vent, self.small((340, 240, 350, 250))).getbbox(), (305, 205, 396, 296))
+
+    def test_no_wall_and_no_button_on_the_pocket(self):
+        self.assertIsNone(self.take(self.small((0, 0, 699, 499))))
+        self.assertIsNone(self.take(self.small((340, 240, 360, 260))))
+        self.assertIsNone(self.take(self.small((600, 400, 699, 499))))
+        self.assertIsNone(self.take())
+
+
+class ACloserLook(Asked):
+    """0.57.0: a click on the round grille of a gas mask, with the slider on the smallest part, took half the mask, the beard and the
+    collar, with ragged edges. The model was unsure of most of it."""
+
+    GRILLE, BLOT, MASK = (150, 100, 180, 130), (110, 60, 290, 250), (105, 55, 295, 300)
+
+    def setUp(self):
+        super().setUp()
+        blot = box(self.BLOT, ink=120)
+        blot.paste(255, (165, 150, 285, 248))  # it is sure of a third of it
+        self.lists[PART_LISTS[0]], self.lists[PART_LISTS[2]] = [box(self.MASK), blot], []
+        self.blot, self.views, self.labels, self.found = Cut(blot), [], ["the black rubber mask", "the round grille"], {}
+        self.model._questions = lambda *_args: (self.tell, self.find)
+
+    def tell(self, frame, question):
+        self.views.append(frame.size)
+        self.assertIn("<point>", question)
+        return self.labels[len(self.views) - 1]
+
+    def find(self, frame, words):
+        self.asked.append(words)
+        return [one.resize(frame.size) for one in self.found.get(words, ())]
+
+    def see(self, words, *where, share):
+        """What is found by these words in the view of this share, given where it lies in the picture."""
+        x1, y1, x2, y2 = wevisone.close_up(SIZE, ON_EYE, share)
+        self.found[f"the {words.removeprefix('the ')}"] = [box(*where).crop((x1, y1, x2, y2))]
+
+    def test_the_blot_is_no_step_and_the_closer_view_finds_what_is_there(self):
+        self.labels = ["black rubber mask", "round grille"]
+        self.see("black rubber mask", self.MASK, share=wevisone.CLOSER[0])  # no smaller than the step before
+        self.see("round grille", self.GRILLE, share=wevisone.CLOSER[1])
+        found = self.click(ON_EYE, 3)
+        for one, other in zip(found, self.bounds(self.GRILLE), strict=True):
+            self.assertAlmostEqual(one, other, delta=2)
+        self.assertTrue(self.model.part)
+        self.assertEqual(self.views, [(wevisone.ENLARGED, wevisone.ENLARGED)] * 2)
+
+    def test_a_tighter_mask_is_not_the_end(self):
+        """On the screen the first view gave the same mask once more, just tight enough to count, and the click took that."""
+        self.labels, tight = ["rubber mask", "round grille"], (125, 75, 275, 185)
+        self.see("rubber mask", tight, share=wevisone.CLOSER[0])
+        self.see("round grille", self.GRILLE, share=wevisone.CLOSER[1])
+        self.assertLess(self.click(ON_EYE, 3)[2], 200)
+        self.labels[1:], self.views[:] = [""], []
+        found = self.click(ON_EYE, 3)
+        for one, other in zip(found, self.bounds(tight), strict=True):
+            self.assertAlmostEqual(one, other, delta=2)
+
+    def test_else_the_last_step_that_is_sure_stands(self):
+        self.labels = ["", "beard"]
+        self.see("beard", (0, 0, 599, 399), share=wevisone.CLOSER[1])  # it runs out of the view on all sides
+        self.assertEqual(self.click(ON_EYE, 3), self.bounds(self.MASK))
+        self.assertTrue(self.model.part)
+
+    def test_nobody_looks_closer_without_need(self):
+        self.labels = []
+        self.assertEqual(self.click(ON_EYE, 1), self.bounds(self.MASK))
+        self.lists[PART_LISTS[0]] = [box(HEAD), box(EYE)]
+        self.model._parts = None
+        self.assertEqual(self.click(ON_EYE, 3), self.bounds(EYE))
+        self.assertEqual(self.views, [])
+
+    def test_where_there_is_no_part_at_all_too(self):
+        """Nothing smaller is known on the coat: a closer view has its button."""
+        self.labels, button = ["brass button", ""], (114, 344, 126, 356)
+        x1, y1, x2, y2 = wevisone.close_up(SIZE, ON_COAT, wevisone.CLOSER[0])
+        self.found["the brass button"] = [box(button).crop((x1, y1, x2, y2))]
+        self.lists[PART_LISTS[0]] = []
+        found = self.click(ON_COAT, 1)
+        for one, other in zip(found, self.bounds(button), strict=True):
+            self.assertAlmostEqual(one, other, delta=2)
+
+    def test_a_large_part_is_looked_at_closer_too(self):
+        """The smaller model has no blot there: its smallest part was the whole mask, with a clean edge."""
+        self.lists[PART_LISTS[0]], self.labels = [box(self.MASK)], ["", "round grille"]
+        self.see("round grille", self.GRILLE, share=wevisone.CLOSER[1])
+        self.assertLess(self.click(ON_EYE, 3)[2], 200)
+        self.views.clear()
+        self.assertEqual(self.click(ON_EYE, 2), self.bounds(self.MASK))  # only for the last step
+        self.assertEqual(self.views, [])
+
+    def test_a_question_that_fails_costs_no_pick(self):
+        self.model._questions = lambda *_args: (Mock(side_effect=ConnectionError("gone")), self.find)
+        self.assertEqual(self.click(ON_EYE, 3), self.bounds(self.MASK))
+
+    def test_the_light_looks_closer_once_all_lists_are_known(self):
+        self.labels = ["round grille"] * 4
+        self.see("round grille", self.GRILLE, share=wevisone.CLOSER[0])
+        self.assertIsNone(self.model.part_at(self.app, self.source, ON_EYE, lambda: False))
+        self.assertEqual(self.views, [])
+        found = steps([Cut(box(MAN))], [Cut(box(self.MASK)), self.blot], ON_EYE)
+        self.assertTrue(wevisone.doubtful(found, [Cut(box(self.MASK)), self.blot], ON_EYE))
+        part = self.model.part_at(self.app, self.source, ON_EYE, lambda: False, found)
+        self.assertLess(wevisone._size(part), 1200)
+        self.assertFalse(wevisone.doubtful([*found, part], [Cut(box(self.MASK)), self.blot, part], ON_EYE))
+
+
+for _name in [name for name in dir(Asked) if name.startswith("test_")]:
+    if _name not in vars(ACloserLook):
+        setattr(ACloserLook, _name, None)
+
+class AQuestionThatHangs(unittest.TestCase):
+    """Somebody had waited 84 seconds for a bicycle. He pressed Cancel, and the same click took two."""
+
+    def setUp(self):
+        self.now, self.takes, self.others, self.prompts, self.then = 1000.0, [3.0, 999.0, 2.0], [], [], []
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=Mock())
+        stack = patch.object(wevisone, "time", clock)
+        stack.start()
+        self.addCleanup(stack.stop)
+        self.model, self.said = WeVisOne(Path(tempfile.gettempdir())), []
+        self.client = SimpleNamespace(
+            base_url="http://here", upload_image=lambda *_a, **_k: "a.png", queue_prompt=lambda _graph: self.prompts.append(len(self.prompts)) or self.prompts[-1],
+            wait_for=self.wait_for, queue=lambda **_k: {"queue_running": [[0, self.prompts[-1]]], "queue_pending": [[1, one] for one in self.others]})
+
+    def wait_for(self, prompt, _steps, _deadline, *, cancel, progress, **_more):
+        over, begun = self.now + self.takes.pop(0), self.now
+        while self.now < over:
+            self.now += 1
+            for after, what in self.then:
+                if self.now == begun + after:
+                    what(progress)
+            if cancel():
+                raise wevisone.ComfyApiError("cancelled by the user")
+        return {"outputs": {}}
+
+    def ask(self, cancel=lambda: False):
+        began = self.now
+        self.model._ask(self.client, ("http://here", "enc", "px", "instances", "all"), Image.new("RGB", (8, 8)), None,
+                        lambda _fraction, text: self.said.append(text), cancel, None)
+        return self.now - began
+
+    def test_it_is_asked_once_more(self):
+        self.assertEqual(self.ask(), 3)
+        self.assertLess(self.ask(), 75)
+        self.assertEqual((len(self.prompts), self.said), (3, [wevisone.ONCE_MORE]))
+
+    def test_only_once(self):
+        self.takes = [3.0, 999.0, 300.0]
+        self.ask()
+        self.assertGreater(self.ask(), 300)
+        self.assertEqual(len(self.prompts), 3)
+
+    def test_not_the_first_one_for_which_the_model_is_loaded(self):
+        self.takes = [250.0]
+        self.assertEqual(self.ask(), 250)
+
+    def test_not_while_the_engine_has_other_work(self):
+        self.others, self.takes = ["somebody else's"], [3.0, 250.0]
+        self.ask()
+        self.assertEqual(self.ask(), 250)
+
+    def test_what_it_waits_behind_others_does_not_count(self):
+        """After two minutes behind somebody else's picture its turn had come, and five seconds later it was broken off."""
+        self.ask()
+        self.others, self.takes = ["somebody else's"], [170.0]
+        self.then = [(120, lambda _progress: self.others.clear())]
+        self.assertEqual(self.ask(), 170)
+        self.assertNotIn(wevisone.ONCE_MORE, self.said)
+
+    def test_nor_what_the_model_takes_to_be_loaded_again(self):
+        """A removal had taken its place in the computer's memory."""
+        self.ask()
+        self.takes = [105.0]
+        self.then = [(1, lambda progress: progress(0.0, "Running node 2...")), (100, lambda progress: progress(0.0, "Running node 3..."))]
+        self.assertEqual(self.ask(), 105)
+        self.then, self.takes = [], [999.0, 2.0]  # and the five seconds after that are what it takes
+        self.assertLess(self.ask(), 75)
+
+    def test_cancel_is_cancel(self):
+        self.ask()
+        began = self.now
+        with self.assertRaises(wevisone.ComfyApiError):
+            self.ask(lambda: self.now > began + 10)
+        self.assertEqual(len(self.prompts), 2)
 
 if __name__ == "__main__":
     unittest.main()

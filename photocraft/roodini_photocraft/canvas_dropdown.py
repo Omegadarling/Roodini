@@ -4,16 +4,32 @@
 
 import tkinter as tk
 
-from . import canvas_cloud, canvas_engine, canvas_start, layer_scope, names, removal_plan
+from . import (
+    canvas_cloud,
+    canvas_engine,
+    canvas_start,
+    canvas_submit,
+    cast,
+    layer_scope,
+    names,
+    outcome,
+    removal_plan,
+    repair_fit,
+)
 from . import canvas_widgets as cw
 from .pick_queue import only_picks
-from .removal_advice import AUTO
+from .removal_advice import AUTO, TEXTURE_REMOVAL
 
 GROW_AMOUNTS = (1, 2, 4, 6, 8, 12)
 VIEW_ACTIONS = (("Fit on screen", "fit"), ("Actual pixels (100%)", "actual"),
                 ("Zoom in", "zoom_in"), ("Zoom out", "zoom_out"))
 # + More after an Automatic removal, when every method of the Remove menu made a repair that would only come again.
 NO_OTHER_METHOD = "No other method can add a result here. Keep or discard these results."
+# The first two lines there, for whoever only wants it better and knows none of the names (``tries``).
+ANOTHER = "Another try"
+ANOTHER_WAY = "Another way, not tried yet"
+CHOOSE = "Or choose the way yourself"
+ALL_PAINTED, LINE_ALONE = "All I painted over", "Only the thin line"  # where there was one in it (``scratch``)
 
 
 def _models(ws, menu, choose):
@@ -54,7 +70,7 @@ def _models(ws, menu, choose):
         menu.add_separator()
         menu.add_command(label="Model details…", command=choose(lambda: ws.panel("method")))
     else:
-        menu.add_command(label="No models available", state="disabled")
+        cw.menu_heading(menu, "No models available")
         menu.add_separator()
         if canvas_start.lacks(ws):
             menu.add_command(label=canvas_start.MENU, command=choose(lambda: canvas_start.open_setup(ws)))
@@ -89,7 +105,7 @@ def _reference_models(ws, menu, choose):
         menu.add_command(label=shown.get(label, label),
                          command=choose(lambda name=label, model_id=key: pick(name, model_id)))
     if not able:
-        menu.add_command(label="No model here can use references", state="disabled")
+        cw.menu_heading(menu, "No model here can use references")
     menu.add_separator()
     menu.add_command(label="Manage models…", command=choose(lambda: ws.panel("models")))
 
@@ -99,6 +115,13 @@ def _same_every_time(method):
     from .bar import PROMPT_FREE
 
     return method == "default" or method in PROMPT_FREE or method in removal_plan.FAMILIES["lama"]
+
+
+def _name(label, method):
+    """What stands under a result of ``method``, which the menu calls ``label``."""
+    from .bar import short_name
+
+    return removal_plan.SHORT.get(method) or short_name(label)
 
 
 def repair_methods(bar, layers):
@@ -112,16 +135,101 @@ def repair_methods(bar, layers):
     for label, method in bar._model_ids.items():
         if not isinstance(method, str) or canvas_cloud.manual(method):
             continue
-        if (removal_plan.SHORT.get(method) or short_name(label)) not in made:
+        if _name(label, method) not in made:
             fresh.append((label, method, False))
         elif not _same_every_time(method):
             again.append((label, method, True))
     return fresh + again
 
 
+def next_method(service, offers):
+    """The one of ``offers`` (``repair_methods``) that "Another try" takes: the next one that rated well for a selection this
+    size and made none of the results yet, else one of those that did, with another seed. One that has just failed, or whose
+    result was not shown because the thing still stood in it, comes after those, and the patch without AI last. Where a
+    thin line was found the plan is that of what this try will take, the line or all that was painted (``Service._takes_line``)."""
+    ids = {method for _label, method, _again in offers}
+    failed = getattr(service, "_gave_nothing", None)
+    failed = failed if isinstance(failed, frozenset) else ()
+    share, thin = getattr(service, "_removal_share", None), getattr(service, "_removal_thin", None) is True
+    line = None
+    if any(getattr(layer, "line", False) is True for layer in getattr(service, "layers", None) or ()):
+        line = service._takes_line(True, None)
+        share, thin = getattr(service, "_painted_share", None) or share, False
+    plan = removal_plan.line_steps(0.002, ids) if line else removal_plan.steps(share if isinstance(share, float) else 0.05, ids, 5, thin=thin)
+    rated = [method for method, _count in plan]
+
+    def place(offer):
+        label, method, again = offer
+        return (method == TEXTURE_REMOVAL, bool(repair_fit.why_not(service, method)), _name(label, method) in failed,
+                method not in rated, again, rated.index(method) if method in rated else 0)
+
+    return min(offers, key=place)
+
+
+def tries(service, offers):
+    """What the menu begins with, as [(words, the offer)]: the way of the result that is shown once more, with another seed, and the
+    one that suits this place best of those that made no result yet. Where that way makes the same picture every time, or nearly, as
+    RORem does, there is one line, and it takes what ``next_method`` says; so it does where a thin line was found."""
+    layers, shown = tuple(getattr(service, "layers", None) or ()), service.state.snapshot().get("shown", 0)
+    first = next_method(service, offers)
+    if not 0 <= shown < len(layers) or any(getattr(layer, "line", False) is True for layer in layers):
+        return [(ANOTHER, first)]
+    label, method = getattr(layers[shown], "label", ""), getattr(layers[shown], "method", "")
+    failed = getattr(service, "_gave_nothing", None)
+    failed = failed if isinstance(failed, frozenset) else ()
+    same = next((offer for offer in sorted(offers, key=lambda offer: offer[1] != method)  # both sizes of Ideogram have one name
+                 if offer[2] and _name(*offer[:2]) == label and label not in failed
+                 and offer[1] not in removal_plan.FAMILIES["rorem"] and offer[1] != TEXTURE_REMOVAL), None)
+    if same is None:
+        return [(ANOTHER, first)]
+    made = {getattr(layer, "label", "") for layer in layers} | set(failed)
+    fresh = [offer for offer in offers if _name(*offer[:2]) not in made and offer[1] != TEXTURE_REMOVAL
+             and not repair_fit.why_not(service, offer[1])]
+    return [(ANOTHER, same), *([(ANOTHER_WAY, next_method(service, fresh))] if fresh else [])]
+
+
+def painted_ways(offers_of, layers):
+    """What + More offers beside the methods where a removal found a thin line in the paint (``scratch``): [(words, the
+    method, whether it takes all that was painted)]. Both ways stay open as long as the results wait: where the program
+    guessed wrong, one try is not enough. The method is the best one for it that made no such result yet, else the best of
+    those that make another one every time. Where the plan knows none of those that are here, they come as in the list."""
+    if not any(getattr(layer, "line", False) is True for layer in layers or ()):
+        return []
+    names_of = {method: _name(label, method) for label, method in offers_of.items() if isinstance(method, str) and not canvas_cloud.manual(method)}
+    ids = set(names_of)
+    ways = []
+    for words, whole, plan in ((ALL_PAINTED, True, removal_plan.steps(0.05, ids, 5)), (LINE_ALONE, False, removal_plan.line_steps(0.002, ids))):
+        made = {getattr(layer, "label", "") for layer in layers if (getattr(layer, "line", False) is True) is not whole}
+        methods = [method for method, _count in plan] or sorted(names_of, key=lambda method: method == TEXTURE_REMOVAL)
+        fresh = [method for method in methods if names_of[method] not in made]
+        method = next(iter(fresh or [method for method in methods if not _same_every_time(method)]), None)
+        if method is not None:
+            ways.append((words, method, whole))
+    return ways
+
+
+def keep_shadow(ws):
+    """One more result with the shadow or the reflection left in the photo, made as the one that is shown."""
+    bar, layers = ws.bar, tuple(ws.bar.service.layers)
+    words = cast.along(layers)
+    if not words:
+        return
+    shown = ws.bar.service.state.snapshot().get("shown", 0)
+    label = getattr(layers[shown], "label", "") if 0 <= shown < len(layers) else ""
+    ids = {name: method for name, method in bar._model_ids.items() if isinstance(method, str) and not canvas_cloud.manual(method)}
+    method = next((method for name, method in ids.items() if label in (_name(name, method), name)), None)
+    if method is None:
+        offers = repair_methods(bar, layers)
+        method = next_method(bar.service, offers)[1] if offers else None
+    if method is None:
+        ws.notice(NO_OTHER_METHOD)
+        return
+    ws.add_repair(method, spared=words)
+
+
 def more_methods(ws, button):
-    """+ More after an Automatic removal: a menu of methods, each adding one repair (Workspace.add_repair). Automatic
-    stays the Remove method for the next selection. Paid cloud methods are left out: a paid run starts from the Remove
+    """+ More after an Automatic removal: ``tries``, then a menu of methods, each adding one repair
+    (Workspace.add_repair). Automatic stays the Remove method for the next selection. Paid cloud methods are left out: a paid run starts from the Remove
     bar, which says who is paid and that the picture is sent."""
     bar = ws.bar
     service = bar.service
@@ -153,14 +261,61 @@ def more_methods(ws, button):
         return
     menu = tk.Menu(button, tearoff=False, background=cw.BG, foreground=cw.TEXT, font=bar.fonts.body,
                    activebackground=cw.ACTIVE, activeforeground=cw.MINT)
-    menu.add_command(label="Add one result with", state="disabled")
+    for words, (label, method, _again) in tries(service, offers):
+        menu.add_command(label=words, command=choose(lambda name=label, key=method: pick(name, key)))
+    for words, way, whole in painted_ways(bar._model_ids, service.layers):
+        menu.add_command(label=words, command=choose(lambda method=way, all_=whole: ws.add_repair(method, all_painted=all_)))
+    along = cast.along(service.layers)
+    if along:
+        menu.add_command(label=outcome.ACTIONS[cast.keeps(along)], command=choose(lambda: keep_shadow(ws)))
+    menu.add_separator()
+    cw.menu_heading(menu, CHOOSE, bar.fonts.small)
     shown = names.menu({label: method for label, method, _again in offers}, "remove", names.computers(bar))
-    for position, (label, method, again) in enumerate(offers):
-        if again and position and not offers[position - 1][2]:
-            menu.add_separator()  # the methods already among the results come last
-        menu.add_command(label=f"{shown.get(label, label)}  (again)" if again else shown.get(label, label),
+    before, made = None, {getattr(layer, "label", ""): getattr(layer, "method", "") for layer in service.layers}
+    for label, method, again, why in repair_fit.in_order(service, offers):
+        if before not in (None, (again, bool(why))):
+            menu.add_separator()  # the methods already among the results, then those that are not made for this
+        before = again, bool(why)
+        exactly = made.get(_name(label, method)) in (None, "", method)  # not at the large Ideogram where the small one made it
+        menu.add_command(label=shown.get(label, label) + ("  (again)" if again and exactly else "") + (f"  ·  {why}" if why else ""),
                          command=choose(lambda name=label, key=method: pick(name, key)))
     cw.popup(button, menu)
+
+
+def more_pictures(ws, button, shown, kin):
+    """+ More of Generate's pictures: as many again from the same words, or relatives of the one that is shown (``shown``, its
+    place), where the model ``kin`` can make them (relatives.model_for)."""
+    service = ws.bar.service
+    count = canvas_submit.how_many(ws)
+    menu = tk.Menu(button, tearoff=False, background=cw.BG, foreground=cw.TEXT, font=ws.bar.fonts.body,
+                   activebackground=cw.ACTIVE, activeforeground=cw.MINT)
+    batch = service.state.snapshot().get("variationSet")
+
+    def run(like):
+        # Windows can bring the answer after the menu has gone: only for the pictures it was opened for.
+        if button.winfo_exists() and service.layers and service.state.snapshot().get("variationSet") == batch:
+            canvas_submit.more_pictures(ws, like, kin)
+
+    paid = str((getattr(service, "_batch", None) or {}).get("asked", {}).get("model", "")).startswith("cloud:")  # one for each request
+    menu.add_command(label="1 more from the same words (paid)" if paid else f"{count} more from the same words", command=lambda: run(None))
+    if kin:
+        menu.add_command(label=f"{count} more like number {shown + 1}" if len(service.layers) > 1 else f"{count} more like this one", command=lambda: run(shown))
+    button.menu = menu  # the newest one, for tests
+    cw.popup(button, menu)
+
+
+def try_again(ws):
+    """Try again, in a note under the results of an Automatic removal: the one more result that failed, made the same way, else
+    what "Another try" takes. It opened the menu of + More, with railings, wheels and bubbles in it."""
+    bar = ws.bar
+    batch, method, more = getattr(ws, "last_repair", None) or (None, None, {})
+    if batch != bar.service.state.snapshot().get("variationSet") or method not in bar._model_ids.values():
+        offers = repair_methods(bar, bar.service.layers)
+        if not offers:
+            ws.notice(NO_OTHER_METHOD)
+            return
+        method, more = next_method(bar.service, offers)[1], {}
+    ws.add_repair(method, **more)
 
 
 def _scope(ws, menu, choose):

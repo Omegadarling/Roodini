@@ -16,7 +16,8 @@ sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT /
 
 import test_auto_removal as auto  # noqa: E402
 import test_r1_review_identity as identity  # noqa: E402
-from roodini_photocraft import menu, selection_advice, setup_words  # noqa: E402
+from PIL import Image  # noqa: E402
+from roodini_photocraft import canvas_say, menu, removal_table, selection_advice, setup_words  # noqa: E402
 from roodini_photocraft.bridge import PCImage  # noqa: E402
 from roodini_photocraft.removal_advice import TEXTURE_REMOVAL  # noqa: E402
 from roodini_photocraft.setup_run import Setup  # noqa: E402
@@ -45,15 +46,15 @@ class QuietNotes(unittest.TestCase):
         self.missed = "off"  # why nobody could look for a shadow
         self.svc._take_cast_along = lambda *_a: setattr(self.svc, "_cast_missed", self.missed)
 
-    def remove(self, name="IMG_2031.JPG", how=TEXTURE_REMOVAL, box=None):
+    def remove(self, name="IMG_2031.JPG", how=TEXTURE_REMOVAL, box=None, mask=None):
         """The notes under one removal."""
         svc = self.svc
         svc.state.notices.clear()
         svc.state.notes.clear()
         svc._remove_with = lambda *_a, **_k: ["a result"]
         image = PCImage(svc.bridge, name, 0)
-        if box:
-            image._snapshot = (None, None, Mock(getbbox=lambda: box))
+        if box or mask is not None:
+            image._snapshot = (None, None, mask or Mock(getbbox=lambda: box))
         with patch("roodini_photocraft.service.cast.missed", return_value=LONG):
             self.assertEqual(svc._remove(image, {"removal": how}, 7, 1), ["a result"])
         return svc.state.notices[:]
@@ -69,12 +70,34 @@ class QuietNotes(unittest.TestCase):
         self.assertEqual(first, [setup_words.WITHOUT_AI.format(soon="about 12 minutes (small)"), setup_words.SHADOW])
         self.assertEqual(self.remove(), [])
 
+    def test_under_something_large_it_names_the_part_that_does_it_well(self):
+        """A whole car: beside Remove stood "in about 5 minutes", and under the smeared result "in about a minute", which was the part for
+        small things. Whoever waited that minute got fog once more."""
+        for size, models, words, part in ((320, ("lama-big", "rorem-sdxl"), setup_words.WITHOUT_AI_LARGE, "people"), (20, ("lama-big", "rorem-sdxl"), setup_words.WITHOUT_AI, "small"),
+                                          (320, ("lama-big",), setup_words.WITHOUT_AI, "small")):  # that part does not come here
+            with self.subTest(size=size, models=models), patch.object(removal_table, "SIZES", ((0.01, (("lama", 1),)), (1.01, (("rorem", 1),)))):
+                self.said.clear()
+                self.setup.wish = Wish(made=1.0, models=list(models))
+                mask = Image.new("L", (800, 600))
+                mask.paste(255, (200, 200, 200 + size, 200 + size))
+                self.assertEqual(self.remove(mask=mask)[0], words.format(soon=f"about 12 minutes ({part})"))
+
     def test_where_the_shadow_was_looked_for_nobody_is_told_to_paint_it(self):
         self.missed = ""
         self.assertEqual(self.remove(how="lama-big"), [])
         self.assertEqual(self.said, [])
         self.missed = "off"
         self.assertEqual(self.remove(how="lama-big"), [setup_words.SHADOW], "nor that it was made without AI")
+
+    def test_that_it_was_made_without_ai_comes_before_everything_else(self):
+        """A melted TV, and what mattered stood behind "2 more". Also where a shadow went along and some of the thing is left."""
+        def looked(*_a):
+            self.svc._cast_words, self.svc._cast_looked, self.svc._some_left = "shadow", "found", True
+
+        self.svc._take_cast_along = looked
+        self.assertEqual(len(self.remove()), 3)
+        first = canvas_say.ordered(self.svc.state.notes)[0]
+        self.assertEqual(first, (setup_words.WITHOUT_AI.format(soon="about 12 minutes (small)"), "which"))
 
     def test_with_the_ai_there_nothing_is_said_about_it(self):
         self.svc.app.installed_models = lambda mode: [SimpleNamespace(id="lama-big", name="LaMa")]

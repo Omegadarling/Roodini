@@ -394,6 +394,18 @@ class TheClick(Live):
         made = self.pick(ON_CUP)
         self.assertEqual((made.lit, made.depth, made.no_part, made.source), (EAR, 1, False, "picture"))
 
+    def test_a_part_that_is_lit_is_taken_whatever_edits_words_name(self):
+        """Edit's "Point at it" with "make the woman laugh": only the face was lit, and the click took all of her."""
+        self.ws._select_seen = SimpleNamespace(pointing=("picture", None, None), taken_before=None)
+        self.ws.drafts = {"fill": SimpleNamespace(get=lambda: "make the woman laugh")}
+        self.slide(1)
+        self.begin()
+        made = self.pick(ON_CUP)
+        self.assertEqual((made.lit, made.named), (EAR, ""))
+        self.picked()
+        self.slide(0)
+        self.assertEqual(self.pick(ON_CUP).named, "the woman")
+
     def test_at_the_left_it_is_what_it_was(self):
         self.begin()
         made = self.pick(ON_CUP)
@@ -430,6 +442,28 @@ class TheClick(Live):
                 made = self.pick(ON_BOWL)
                 self.assertEqual((made.lit, made.no_part), (None, False))  # so the click looks
                 self.picked()
+
+    def test_on_a_part_that_nobody_is_sure_of_it_looks_for_itself_once(self):
+        """With the slider on the smallest part; one step before, the sure one that is lit is meant."""
+        blot = pick_rig.matte((140, 140, 160, 160)).point(lambda ink: 120 if ink else 0)
+        self.lists, self.here = [[EAR], [Cut(blot)]], []
+        self.slide(2)
+        self.begin()
+        self.hand.moved = self.clock.now
+        self.point_at(ON_CUP)
+        self.hand.moved = self.clock.now
+        self.assertEqual(self.pick(ON_CUP).lit, EAR)
+        self.picked()
+        self.slide(3)
+        self.hand.moved = self.clock.now
+        self.assertIsNone(self.pick(ON_CUP).lit)
+        self.picks.running.target = ON_CUP_IN_THE_PICTURE = self.made[-1].target
+        self.done()
+        self.picks.told.outcome.part = True
+        self.looks(2, documentKey="k9")
+        self.clock.now += 1
+        self.assertEqual(self.pick(ON_CUP).lit, EAR, "nothing smaller was found there")
+        self.assertEqual(self.made[-1].target, ON_CUP_IN_THE_PICTURE)
 
     def test_nor_one_whose_question_was_dropped(self):
         """Pick is pressed while it rests, and the answer of the round before is not taken in."""
@@ -628,7 +662,7 @@ class TheSentences(bars.TheBar):
             self.at(size, factor)
             for before, share, words in itertools.product(
                     ("", "Added. ", "Taken away. ", "Kept the overlap. "),
-                    ("Selected.", "Selected: 14.6% of the picture.", "Selected: up to 14.6% of the picture."),
+                    ("Selected.", "Selected: 14.6% of the picture."),
                     (canvas_select_bar.LARGE, canvas_select_bar.NOW_THE_PART, canvas_select_bar.STILL_PARTING,
                      canvas_select_bar.NO_PART)):
                 said = f"{before}{share} {words}"

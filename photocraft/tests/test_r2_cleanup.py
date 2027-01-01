@@ -451,6 +451,13 @@ class PreviewOutputTests(unittest.TestCase):
             "images": graph[workflow.OUTPUT_NODE]["inputs"]["images"], "filename_prefix": "openfill/fill-abc"}})
         self.assertEqual(graph[workflow.OUTPUT_NODE]["class_type"], "PreviewImage")  # the original is unchanged
 
+    def test_the_small_picture_beside_it_goes_with_it(self):
+        """A preview stayed in ComfyUI's own folder, with the words of the job in it."""
+        parts = {"class_type": "PreviewImage", "inputs": {"images": ["7", 0]}}
+        saved = workflow.saved_results({**edit_graph("sd15_inpaint", 48), workflow.SEE_THROUGH_NODE: parts}, "roodini/fill-abc")
+        self.assertEqual(saved[workflow.SEE_THROUGH_NODE], {"class_type": "SaveImage", "inputs": {"images": ["7", 0], "filename_prefix": "roodini/fill-abc-parts"}})
+        self.assertNotIn("PreviewImage", {node["class_type"] for node in saved.values()})
+
 
 # the backend ---------------------------------------------------------------------------------------------------------
 
@@ -548,7 +555,7 @@ class WordTests(unittest.TestCase):
         self.assertEqual(ep.size_text(820 * 1024 ** 2), "820 MB")
         self.assertEqual(ep.size_text(1023 * 1024 ** 2 + 1000 * 1024), "1 GB")
         self.assertEqual((ep.size_text(1), ep.size_text(70)), ("1 byte", "70 bytes"))
-        self.assertEqual((ep.count_text(8670), ep.count_text(1)), ("8,670 pictures", "1 picture"))
+        self.assertEqual((ep.count_text(8670), ep.count_text(1)), ("8,670 working copies", "1 working copy"))
         self.assertEqual(ep.names_text(["Studio"]), "Studio")
         self.assertEqual(ep.names_text(["Studio", "Lab"]), "Studio and Lab")
         self.assertEqual(ep.names_text(["Studio", "Lab", "Den"]), "Studio, Lab and Den")
@@ -559,7 +566,7 @@ class WordTests(unittest.TestCase):
             self.assertEqual(ep.here_label([here]), "Desk")
         with patch("roodini.sources.this_computer", return_value=""), \
                 patch.dict(os.environ, {"COMPUTERNAME": "STUDIO-PC"}):
-            self.assertEqual(ep.here_label([here]), "STUDIO-PC")
+            self.assertEqual(ep.here_label([here]), "this computer")  # nobody gave it that name
 
 
 def fake_service(url, *, remote_fibo=True, comfy_dir="", sources=None, server_url=None, enabled=False):
@@ -589,9 +596,9 @@ class ReportTests(TempCase):
 
     def test_a_comfyui_on_this_computer_is_proven_and_measured(self):
         report = ep.report(fake_service(URL), client_for=lambda url: self.engine)
-        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of old pictures on Desk.", "text"]])
+        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them.", "text"]])
         self.assertEqual((report["files"], report["bytes"], report["deletable"]), (3, 3100, True))
-        self.assertEqual(report["confirm"], "Delete 3 pictures (3 KB) on Desk? They cannot be brought back.")
+        self.assertEqual(report["confirm"], "Delete 3 working copies (3 KB) on Desk? They cannot be brought back. Your photos stay.")
         json.dumps(report)  # what the browser page gets
         self.assertEqual(list((self.base / "temp/openfill").iterdir()), [self.base / "temp/openfill/c.png"])
 
@@ -614,14 +621,14 @@ class ReportTests(TempCase):
     def test_roodinis_own_comfyui_that_is_not_running_is_measured_from_its_launch_settings(self):
         report = ep.report(fake_service("http://127.0.0.1:18301", remote_fibo=False, comfy_dir=str(self.base)),
                            client_for=lambda url: FakeEngine(self.base, alive=False))
-        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of old pictures on Desk.", "text"]])
+        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them.", "text"]])
 
     def test_roodinis_own_comfyui_at_another_address_is_never_asked(self):
         client_for = Mock(side_effect=AssertionError("no engine may be asked"))
         svc = fake_service("http://10.0.0.5:8188", remote_fibo=False, comfy_dir=str(self.base), enabled=True)
         svc.routes.app_for = Mock(side_effect=ValueError("an assignment that no longer reads"))
         report = ep.report(svc, client_for=client_for)
-        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of old pictures on Desk.", "text"]])
+        self.assertEqual(report["lines"], [["Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them.", "text"]])
         client_for.assert_not_called()
 
     def test_another_comfyui_here_that_is_not_answering_is_waited_for(self):
@@ -670,14 +677,14 @@ class DeleteTests(TempCase):
             "image": "openfill/queued.png"}}}]]}
         result = ep.delete(fake_service(URL), client_for=lambda url: self.engine)
         self.assertEqual(result, {"deleted": 2, "bytes": 2048, "left": 2, "tone": "warn",
-                                  "line": "Deleted 2 pictures (2 KB). 2 are in use and stayed."})
+                                  "line": "Deleted 2 working copies (2 KB). 2 are in use and stayed."})
         self.assertTrue((self.base / "input/openfill/queued.png").exists())
         result = ep.delete(fake_service(URL), client_for=lambda url: self.engine)
-        self.assertEqual(result["line"], "2 pictures are in use and stayed.")
+        self.assertEqual(result["line"], "2 working copies are in use and stayed.")
 
     def test_nothing_left_and_an_unreadable_queue(self):
         result = ep.delete(fake_service(URL), client_for=lambda url: self.engine)
-        self.assertEqual((result["line"], result["tone"]), ("Roodini keeps no old pictures on Desk.", "ok"))
+        self.assertEqual((result["line"], result["tone"]), (ep.KEEPS_NONE.format(computer="Desk"), "ok"))
         put(self.base / "input/openfill/a.png", b"a")
         self.engine.queue = Mock(side_effect=ComfyApiError("refused"))
         result = ep.delete(fake_service(URL), client_for=lambda url: self.engine)
@@ -698,10 +705,10 @@ class DeleteTests(TempCase):
             seen.append(service.busy())
             with self.assertRaisesRegex(RuntimeError, PICTURES_DELETING):
                 service.start("select", {})
-            return {"line": "Deleted 1 picture (1 byte).", "tone": "ok"}
+            return {"line": "Deleted 1 working copy (1 byte).", "tone": "ok"}
 
         with patch.object(ep, "delete", side_effect=deleting):
-            self.assertEqual(svc.delete_old_pictures()["line"], "Deleted 1 picture (1 byte).")
+            self.assertEqual(svc.delete_old_pictures()["line"], "Deleted 1 working copy (1 byte).")
         self.assertEqual(seen, [True])
         self.assertFalse(svc.busy())
 
@@ -810,8 +817,8 @@ def widgets(parent):
         yield from widgets(child)
 
 
-REPORT = {"lines": [["Roodini keeps 21 GB of old pictures on Desk.", "text"]], "deletable": True, "files": 8670,
-          "confirm": "Delete 8,670 pictures (21 GB) on Desk? They cannot be brought back."}
+REPORT = {"lines": [["Roodini keeps 21 GB of its own working copies on Desk. Your photos are not among them.", "text"]], "deletable": True, "files": 8670,
+          "confirm": "Delete 8,670 working copies (21 GB) on Desk? They cannot be brought back. Your photos stay."}
 
 
 @unittest.skipIf(tk is None, "Tk not installed")
@@ -874,14 +881,14 @@ class ComputerCardTests(unittest.TestCase):
 
     def test_the_card_shows_what_this_computer_keeps_and_asks_before_deleting(self):
         refresh = self.open()
-        self.assertIn("Roodini keeps 21 GB of old pictures on Desk.", self.texts(tk.Label))
+        self.assertIn("Roodini keeps 21 GB of its own working copies on Desk. Your photos are not among them.", self.texts(tk.Label))
         self.root.update_idletasks()
         self.assertLessEqual(self.card.body.winfo_reqheight(), 590)
         self.button("Delete them").invoke()
         self.assertIn(REPORT["confirm"], self.texts(tk.Label))
         self.assertNotIn("Delete them", self.texts(tk.Button))
         self.button("Keep them").invoke()
-        self.assertIn("Roodini keeps 21 GB of old pictures on Desk.", self.texts(tk.Label))
+        self.assertIn("Roodini keeps 21 GB of its own working copies on Desk. Your photos are not among them.", self.texts(tk.Label))
         self.button("Delete them").invoke()
         self.button("Delete for good").invoke()  # within half a second: a double click on Delete them
         self.assertEqual([delete for _done, delete in self.asked], [False])
@@ -890,14 +897,14 @@ class ComputerCardTests(unittest.TestCase):
         with patch.object(canvas_pictures, "SETTLE", 0.0):
             self.button("Delete for good").invoke()
         self.assertEqual([delete for _done, delete in self.asked], [False, True])
-        self.assertIn("Deleting old pictures…", self.texts(tk.Label))
+        self.assertIn("Deleting the working copies…", self.texts(tk.Label))
         self.assertEqual(str(self.button("Delete for good").cget("state")), "disabled")
-        self.asked[-1][0]({"line": "Deleted 8,670 pictures (21 GB).", "tone": "ok"})
+        self.asked[-1][0]({"line": "Deleted 8,670 working copies (21 GB).", "tone": "ok"})
         self.assertEqual([delete for _done, delete in self.asked], [False, True, False])  # measures again
-        self.assertIn("Deleted 8,670 pictures (21 GB).", self.texts(tk.Label))
-        self.asked[-1][0]({"lines": [["Roodini keeps no old pictures on Desk.", "dim"]], "deletable": False})
-        self.assertEqual(self.texts(tk.Label)[-2:], ["Deleted 8,670 pictures (21 GB).",
-                                                     "Roodini keeps no old pictures on Desk."])
+        self.assertIn("Deleted 8,670 working copies (21 GB).", self.texts(tk.Label))
+        self.asked[-1][0]({"lines": [["Roodini keeps no working copies on Desk.", "dim"]], "deletable": False})
+        self.assertEqual(self.texts(tk.Label)[-2:], ["Deleted 8,670 working copies (21 GB).",
+                                                     "Roodini keeps no working copies on Desk."])
         self.assertNotIn("Delete them", self.texts(tk.Button))
         refresh()
         refresh()
@@ -1056,7 +1063,7 @@ class BrowserTests(unittest.TestCase):
 
         service = Mock()
         service.old_pictures.return_value = REPORT
-        service.delete_old_pictures.side_effect = [{"line": "Deleted 1 picture (1 byte).", "tone": "ok"},
+        service.delete_old_pictures.side_effect = [{"line": "Deleted 1 working copy (1 byte).", "tone": "ok"},
                                                    RuntimeError(PICTURES_BUSY)]
         api = Api(service)
         server, url = serve(api, 0)
@@ -1078,11 +1085,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(call("/api/pictures", key="wrong")[0], 403)
         self.assertEqual(call("/api/pictures/delete", {}, key="wrong")[0], 403)
         service.delete_old_pictures.assert_not_called()
-        self.assertEqual(call("/api/pictures/delete", {}), (200, {"line": "Deleted 1 picture (1 byte).", "tone": "ok"}))
+        self.assertEqual(call("/api/pictures/delete", {}), (200, {"line": "Deleted 1 working copy (1 byte).", "tone": "ok"}))
         code, body = call("/api/pictures/delete", {})
         self.assertEqual((code, json.loads(body)["error"]), (400, PICTURES_BUSY))
         page = tips.page()["pictures"]
-        self.assertEqual(page["deleting"], "Deleting old pictures…")
+        self.assertEqual(page["deleting"], "Deleting the working copies…")
         self.assertTrue(page["checking"].startswith("Checking what Roodini keeps on "))
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript tests use Node.js")
@@ -1112,10 +1119,10 @@ function element(id) {
 const $ = id => nodes[id] ??= element(id);
 const document = {createElement: () => ({className: "", textContent: ""})};
 const TIPS = {controls: {"engine.deletePictures": "Delete these copies for good."},
-              pictures: {checking: "Checking what Roodini keeps on Desk…", deleting: "Deleting old pictures…",
+              pictures: {checking: "Checking what Roodini keeps on Desk…", deleting: "Deleting the working copies…",
                          busy: "Finish the current job first.",
                          checkFailed: "Could not check what Roodini keeps on Desk.",
-                         deleteFailed: "Could not delete the old pictures on Desk. Try again later."}};
+                         deleteFailed: "Could not delete the working copies on Desk. Try again later."}};
 const get = async path => {
   assert.equal(path, "/api/pictures");
   const report = reports.shift();
@@ -1125,20 +1132,20 @@ const get = async path => {
 const post = async path => {
   posts.push(path);
   if (refuse) throw new Error(refuse);
-  return {line: "Deleted 2 pictures (3 KB).", tone: "ok"};
+  return {line: "Deleted 2 working copies (3 KB).", tone: "ok"};
 };
 const lines = () => $("pictures-lines").children.map(row => row.textContent);
 """
 
 EXERCISE = r"""
 (async () => {
-  const keeps = {lines: [["Roodini keeps 3 KB of old pictures on Desk.", "text"]], deletable: true,
-                 confirm: "Delete 2 pictures (3 KB) on Desk? They cannot be brought back."};
+  const keeps = {lines: [["Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them.", "text"]], deletable: true,
+                 confirm: "Delete 2 working copies (3 KB) on Desk? They cannot be brought back. Your photos stay."};
   reports.push(keeps);
   const loading = loadPictures();
   assert.deepEqual(lines(), ["Checking what Roodini keeps on Desk…"]);
   await loading;
-  assert.deepEqual(lines(), ["Roodini keeps 3 KB of old pictures on Desk."]);
+  assert.deepEqual(lines(), ["Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them."]);
   assert(!$("pictures-delete").hidden && $("pictures-keep").hidden && $("pictures-confirm").hidden);
   $("pictures-delete").onclick();
   assert.deepEqual(lines(), [keeps.confirm]);
@@ -1147,16 +1154,16 @@ EXERCISE = r"""
   await $("pictures-confirm").onclick();  // within half a second
   assert.deepEqual(posts, []);
   $("pictures").listeners.keydown({key: "Escape", preventDefault() {}, stopPropagation() {}});
-  assert.deepEqual(lines(), ["Roodini keeps 3 KB of old pictures on Desk."]);
+  assert.deepEqual(lines(), ["Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them."]);
   $("pictures-delete").onclick();
   $("pictures").listeners.keydown({key: "Enter", preventDefault() {}, stopPropagation() {}});
   assert.equal(pictures.phase, "shown");
   $("pictures-delete").onclick();
   pictures.shownAt -= 1000;
-  reports.push({lines: [["Roodini keeps no old pictures on Desk.", "dim"]], deletable: false, confirm: ""});
+  reports.push({lines: [["Roodini keeps no working copies on Desk.", "dim"]], deletable: false, confirm: ""});
   await $("pictures-confirm").onclick();
   assert.deepEqual(posts, ["/api/pictures/delete"]);
-  assert.deepEqual(lines(), ["Deleted 2 pictures (3 KB).", "Roodini keeps no old pictures on Desk."]);
+  assert.deepEqual(lines(), ["Deleted 2 working copies (3 KB).", "Roodini keeps no working copies on Desk."]);
   assert($("pictures-delete").hidden && $("pictures-keep").hidden);
   busy = true;
   reports.push(keeps);
@@ -1167,7 +1174,7 @@ EXERCISE = r"""
   assert.equal(pictures.phase, "shown");
   busy = false;
   await loadPictures();  // the engine page did not answer
-  assert.deepEqual(lines(), ["Deleted 2 pictures (3 KB).", "Could not check what Roodini keeps on Desk."]);
+  assert.deepEqual(lines(), ["Deleted 2 working copies (3 KB).", "Could not check what Roodini keeps on Desk."]);
   console.log("OK");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """

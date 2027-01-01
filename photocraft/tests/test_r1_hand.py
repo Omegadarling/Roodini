@@ -16,7 +16,7 @@ if __package__:
 else:
     import test_canvas_bar as canvas
 
-from roodini_photocraft import canvas_actions, canvas_bar, canvas_card
+from roodini_photocraft import canvas_actions, canvas_bar, canvas_card, canvas_layout, canvas_save
 from roodini_photocraft import canvas_widgets as cw
 from roodini_photocraft.canvas_strip import SETTLE, SLACK, near
 from roodini_photocraft.selection import STALE, key_for
@@ -83,20 +83,22 @@ class ButtonsNeverDragTests(Fixture):
             editor.assert_not_called()
         self.assertEqual((tools.point, self.ws.pins), (point, pins))
 
-    def test_logo_hides_after_a_slip_but_not_after_a_drag(self):
+    def test_the_name_hides_after_a_slip_and_takes_the_toolbar_along_when_it_is_pulled(self):
         ops = self.ws.strips["operations"]
-        ops._down(event(22, 20))
-        ops._up(event(22, 20, 5, 6))
+        ops._down(event(40, 20))
+        ops._up(event(40, 20, 5, 6))
         self.assertTrue(self.bar.gui_hidden)
         self.bar.toggle_gui()
         self.assertFalse(self.bar.gui_hidden)
-        point = ops.point
-        ops._down(event(22, 20))
-        ops._drag(event(22, 20, 60, 0))
-        ops._up(event(22, 20, 60, 0))
+        before = {name: strip.point for name, strip in self.ws.strips.items()}
+        for x in (40, 90):  # the kangaroo, and the word
+            ops._down(event(x, 20))
+            ops._drag(event(x, 20, 60, -30))
+            ops._up(event(x, 20, 60, -30))
         self.assertFalse(self.bar.gui_hidden)
-        self.assertEqual(ops.point, point)
-        self.assertNotIn("operations", self.ws.pins)
+        self.assertEqual({name: strip.point for name, strip in self.ws.strips.items()},
+                         {name: (x + 120, y - 60) for name, (x, y) in before.items()})
+        self.assertEqual(set(self.ws.pins), {canvas_layout.PLACE})
 
     def test_menu_opens_where_the_slipped_press_was(self):
         from roodini_photocraft import canvas_dropdown
@@ -120,14 +122,14 @@ class ButtonsNeverDragTests(Fixture):
             bar._drag(event(cx, cy, 0, 30))               # pulled off the words: neither a click nor a move
             bar._up(event(cx, cy, 0, 30))
             panel.assert_not_called()
-            self.assertNotIn("remove", self.ws.pins)
+            self.assertEqual(self.ws.pins, {})
             bar._down(event(cx, cy))
             bar._up(event(cx, cy, 3, 2))
             panel.assert_called_once_with("refine")
         bar._down(event(15, 30))                          # the dots
         bar._drag(event(15, 30, 30, 0))
         bar._up(event(15, 30, 30, 0))
-        self.assertIn("remove", self.ws.pins)
+        self.assertIn(canvas_layout.PLACE, self.ws.pins)
 
     def test_card_buttons_click_when_released_just_outside(self):
         self.ws.navigate("fill")
@@ -163,7 +165,8 @@ class ButtonsNeverDragTests(Fixture):
         card.down(press)
         card.motion(SimpleNamespace(widget=card.body, x_root=x - 80, y_root=y))
         card.up(SimpleNamespace(widget=card.body, x_root=x - 80, y_root=y))
-        self.assertIn("fill", self.ws.pins)
+        self.assertIn(canvas_layout.PLACE, self.ws.pins)
+        self.assertEqual(self.ws.strips["operations"].point[0], x - 80)  # the tools went along
 
 
 class SettleTests(Fixture):
@@ -403,36 +406,35 @@ class RightClickTests(Fixture):
 
     def test_menu_resets_one_position_or_all_and_nothing_else(self):
         ws = self.ws
-        ws.pins.update({"remove": [0.5, 0.5], "operations": [0.2, 0.1]})
+        ws.pins.update({canvas_layout.PLACE: [0.5, 0.5], "panel:engine": [0.2, 0.1]})
         strip = ws.strips["engine"]
         menu, items = self.menu("engine", strip.cv)
         # The selection outline's switch came from the Undo bar (round 3 #20).
-        self.assertEqual(items, {canvas_bar.EDGES_MENU: "normal", "Reset position": "disabled",
+        self.assertEqual(items, {canvas_save.MENU: "normal", canvas_bar.EDGES_MENU: "normal", "Reset position": "normal",
                                  "Reset all positions": "normal"})
         menu, items = self.menu("remove", ws.strips["remove"].cv)
         self.assertEqual(items["Reset position"], "normal")
-        self.assertIn("operations", ws.pins)
-        self.choose(menu, "Reset position")
-        self.assertEqual(set(ws.pins), {"operations"})
+        self.choose(menu, "Reset position")  # one place, whichever part of the block was asked
+        self.assertEqual(set(ws.pins), {"panel:engine"})
         menu, _ = self.menu("operations", ws.strips["operations"].cv)
         self.choose(menu, "Reset all positions")
         self.assertEqual(ws.pins, {})
         _, items = self.menu("operations", ws.strips["operations"].cv)
-        self.assertEqual({k: v for k, v in items.items() if k != canvas_bar.EDGES_MENU},
+        self.assertEqual({k: v for k, v in items.items() if k not in (canvas_bar.EDGES_MENU, canvas_save.MENU)},
                          {"Reset position": "disabled", "Reset all positions": "disabled"})
 
     def test_right_click_on_a_card_opens_the_menu_instead_of_resetting(self):
         ws = self.ws
         ws.navigate("fill")
         card = ws.main
-        ws.pins["fill"] = [0.1, 0.1]
+        ws.pins[canvas_layout.PLACE] = [0.1, 0.1]
         with patch.object(ws, "context_menu") as menu, patch.object(ws, "reset") as reset:
             card.context_menu(SimpleNamespace(widget=self.button(card, "Run edit"), state=1, x_root=1, y_root=2))
             card.context_menu(SimpleNamespace(widget=card.field, state=0, x_root=1, y_root=2))
         menu.assert_called_once()
         self.assertEqual(menu.call_args.args[0], "fill")
         reset.assert_not_called()
-        self.assertIn("fill", ws.pins)
+        self.assertIn(canvas_layout.PLACE, ws.pins)
 
     def test_bar_tooltip_no_longer_mentions_shift(self):
         tip = self.ws.strips["engine"]._tip(event(3, 20))
@@ -445,7 +447,7 @@ class QuickCommandTests(Fixture):
         super().setUp()
         self.gates, self.ran = {}, []
 
-        def fake(service, action, key, *, name=None, wait=0.0, tab=None):
+        def fake(service, action, key, *, name=None, wait=0.0, tab=None, gone_on=None):
             self.ran.append((action, key, name, wait))
             gate = self.gates.setdefault(len(self.ran), threading.Event())
             if not gate.wait(5):
@@ -472,7 +474,7 @@ class QuickCommandTests(Fixture):
         for n in (1, 2, 3):
             self.open(n)
             self.calls(lambda n=n: len(self.ran) == n + 1 or (n == 3 and not ws._running))
-        self.assertEqual(self.ran, [("undo", key, "Lake.pcraft", 2.0)] * 3)
+        self.assertEqual(self.ran, [("undo", key, "Lake.pcraft", 10.0)] * 3)
         self.assertFalse(ws.pending)
         self.assertIsNone(self.toast())
 

@@ -258,7 +258,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_a_new_picture_keeps_its_pictures_as_layers(self):
         bridge = self.bridge
-        bridge.session = lambda: {"active": 0}
+        bridge.session = lambda: {"active": 0, "documents": [{"index": 0, "name": "New"}]}
         bridge.client.run.return_value = {"activeLayer": 7}
         bridge.client.call.return_value = {"name": "New"}
         bridge._build = Mock(return_value=(12, [11], 11))
@@ -284,13 +284,13 @@ class BridgeTests(unittest.TestCase):
         bridge = self.bridge
         image = PCImage(bridge, "Kite.png", 3)
         bridge.confirm = Mock(return_value={"index": 3, "name": "Kite.png"})
-        bridge.activate = Mock()
+        session = {"active": 3, "documents": [{"index": 3, "name": "Kite.png"}]}
+        bridge.session = lambda: session
         bridge.close_picture(image)
         bridge.select_all(image)
         self.assertEqual(bridge.client.run.call_args_list[0].args, ("file.close",))
         self.assertEqual(bridge.client.run.call_args_list[0].kwargs, {"document": 3})
         self.assertEqual(bridge.client.run.call_args_list[1].args, ("select.all",))
-        bridge.activate.assert_called_once_with(image)
         bridge.select_mask(image, PCLayer(7, "Kite", Rect(3, 4, 5, 6), b"", mask_kind="selection"))
         bridge.client.run.assert_called_with("select.loadSelection", channel="mask", layer=7)
 

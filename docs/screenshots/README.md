@@ -3,20 +3,22 @@
 ## PhotoCraft guide
 
 The pictures in the [PhotoCraft guide](../../photocraft/README.md) and on the project page are in
-`photocraft/roodini_photocraft/help/`, so that they travel with the installed app. They show Roodini
-0.53 and 0.54 in PhotoCraft 0.24.6 on Windows, on December 23, 2026: real screens with real results,
-cropped and numbered. *This computer* is the AI engine that Roodini’s setup had just installed;
+`photocraft/roodini_photocraft/help/`, so that they travel with the installed app. The toolbar, the
+bars and the cards show Roodini 0.57 in PhotoCraft 0.25.0 on Windows, on December 31, 2026. The other
+pictures were made with Roodini 0.53 and 0.54 in PhotoCraft 0.24.6 on December 23, 2026. They are real
+screens with real results, cropped and numbered. *This computer* is the AI engine that Roodini’s setup had just installed;
 *Studio computer* is another one with more models.
 
 | File | Shows | Made by |
 | --- | --- | --- |
-| `how-it-works.jpg`, `first-removal.jpg`, `toolbar.jpg`, `remove-bar.jpg`, `results.jpg`, `layers.jpg` | A person removed from a beach photo | RORem |
+| `how-it-works.jpg`, `first-removal.jpg`, `toolbar.jpg`, `remove-bar.jpg` | A person removed from a beach photo | RORem |
+| `results.jpg`, `layers.jpg` | The same, with two results | RORem, and DreamShaper 8 for the second |
 | `how-loose.jpg` | Four outlines drawn on the same photo | |
 | `select-card.jpg` | Select on macOS and Linux: its card, and the card its arrow opens | WeVisOne-VL |
-| `edit-card.jpg`, `edit-result.jpg` | A grey sofa turned into dark green velvet | MOSS AnyPaint |
+| `edit-card.jpg`, `edit-result.jpg` | A gray sofa turned into dark green velvet | MOSS AnyPaint |
 | `expand-card.jpg`, `expand-result.jpg` | The same room, 400 pixels wider on the right. The new part was painted with Edit | MOSS AnyPaint |
 | `generate-card.jpg`, `generate-result.jpg` | A bicycle, and flowers in its basket | MOSS Image, then MOSS AnyPaint |
-| `settings-card.jpg` | The Settings card, in Roodini 0.55 on December 27, 2026 | |
+| `settings-card.jpg` | The Settings card | |
 | `set-up.jpg` | The first window of the setup, and the first step of the guided removal | |
 
 The small pictures in `photocraft/roodini_photocraft/howto/` show how a control works, in Roodini’s
@@ -27,8 +29,9 @@ robot in the small pictures were made with [Qwen-Image-2512](https://huggingface
 [Lightning adapter](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning), changes in the small
 pictures also with [Qwen-Image-Edit-2509](https://huggingface.co/Qwen/Qwen-Image-Edit-2509), and what is
 gone in them was removed with [RORem](https://huggingface.co/LetsThink/RORem). All the
-models named here for making pictures are under the Apache License 2.0. The pictures may be used like
-the rest of Roodini.
+models named here for making pictures are under the Apache License 2.0, but for DreamShaper 8: its
+license, CreativeML Open RAIL-M, claims no rights in what the model makes. The pictures may be used
+like the rest of Roodini.
 
 <a id="photocraft-0203"></a>
 

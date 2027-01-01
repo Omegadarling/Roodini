@@ -213,6 +213,26 @@ class TheWalk(unittest.TestCase):
                 turn.look(seen)
                 self.assertIs(turn.verdict(4.3), pick)
 
+    def test_the_click_that_wakes_pick_up_was_one_where_nothing_lay_there(self):
+        """Somebody clicked the bicycle, read that a menu may still be open, and had to click it twice more."""
+        shut = [*MENU, *click("picture", 3), look(3.2), look(5)]
+        for name, story, seen, pick in (("the tab in front was clicked before", FLYOUT, look(6.7), True),
+                                        ("a step of History lay there", FLYOUT, look(6.7, 2, 2), False),
+                                        ("a menu was closed by a click on the picture", shut, look(6.7), True),
+                                        ("a list that PhotoCraft reports has opened", FLYOUT, look(6.7, menu=True), False),
+                                        ("a menu opened by a letter: nobody knows", ALT_S, look(6.7), None)):
+            with self.subTest(name):
+                turn = tell(begun(), *story)
+                self.assertFalse(turn.act(press("left", "picture", 6)))
+                tell(turn, release("left", "picture", 6.05))
+                self.assertEqual(turn.tries == 6, pick is not None)
+                if pick is not None:
+                    self.assertIsNone(turn.verdict(6))
+                    turn.look(look(6.3))
+                    self.assertIsNone(turn.verdict(6))
+                    turn.look(seen)
+                    self.assertIs(turn.verdict(6), pick)
+
     def test_a_menu_closed_by_its_own_title_takes_one_click_to_go_on(self):
         class Placed(Act):  # as hands.Placed: it knows where on the screen the press was
             point = 0, 0

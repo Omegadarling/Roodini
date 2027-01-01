@@ -41,6 +41,54 @@ def let_in(client) -> None:
             client.eyes_owed = False
 
 
+# History Options, "Allow Non-Linear History" (off by default): a state is taken out alone, and the later ones stay.
+SINGLE = "allowNonLinearHistory"
+
+
+def knows_single(client) -> bool:
+    """Whether this PhotoCraft can take one state out of the middle of its History (``single_steps``)."""
+    try:
+        return isinstance((client.run("history.options") or {}).get(SINGLE), bool)
+    except (AttributeError, ControlError, TypeError):
+        return False
+
+
+def may_branch(client) -> bool:
+    """Whether a new state may have come from another one than the one that stands before it. With that option on, whatever is done
+    after an Undo comes behind the steps that were undone, with the next number (tried with 0.25)."""
+    try:
+        return (client.run("history.options") or {}).get(SINGLE) is not False
+    except (AttributeError, ControlError, TypeError):
+        return True
+
+
+@contextlib.contextmanager
+def single_steps(client):
+    """While it lasts ``history.deleteState`` takes out one state from the middle of the History and leaves the later ones. Yields
+    False where this PhotoCraft does not know that. The artist's own option is there again afterwards: a later delete that was meant
+    for all the states from one on must not take out that one alone."""
+    on = False
+    try:
+        on = (client.run("history.options") or {}).get(SINGLE)
+        if on is False:
+            client.single_owed = True
+            on = (client.run("history.options", **{SINGLE: True}) or {}).get(SINGLE)
+    except (AttributeError, ControlError, TypeError):
+        pass
+    try:
+        yield on is True
+    finally:
+        with contextlib.suppress(ControlError):  # refused: a dialog has opened. The watcher's next look tries again
+            all_steps(client)
+
+
+def all_steps(client) -> None:
+    """The artist's own option again after ``single_steps``, before states are deleted that belong together."""
+    if getattr(client, "single_owed", False) is True:
+        client.run("history.options", **{SINGLE: False})
+        client.single_owed = False
+
+
 class LayerSteps:
     """Caller holds the main sequence lock and validates each view before the next write.
 

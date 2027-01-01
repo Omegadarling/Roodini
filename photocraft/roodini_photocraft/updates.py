@@ -33,6 +33,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import ssl
 import stat
 import subprocess
@@ -88,6 +89,7 @@ DOES_NOT_START = "The new version does not start on this computer: {why}"
 NOT_WHOLE = "A file of the new version is missing. Perhaps a virus scanner took it away."
 IN_USE = "Another program holds Roodini's files. Start the computer anew, then try again."
 SLOW = "It took longer than three minutes to try it on this computer."
+ENDED, ENDED_TRIALS = "the system ended it", 4  # times it is tried then (``starts``)
 NO_HELPER = "The program that puts it in place did not start ({why})."
 NOT_UP = "The new version closed again while it was starting: {why}"
 TWICE = "it did so twice, and gave no reason."
@@ -104,6 +106,8 @@ ANOTHER = "Another update of Roodini is at work. Try again in a minute."
 JOB_FIRST = "Wait until the current job is finished, then try again."
 ENGINE_FIRST = "ComfyUI is still at work. Wait until it has finished, then try again."
 RESULTS_FIRST = "Keep or discard the results first, then try again."
+SAVE_FIRST = "Wait until your picture is saved, then try again."
+WAITS_FIRST = "Something still waits for its part of the AI. Let it finish, or press Stop waiting."
 # This Python's own folder is not looked at first, and neither is the current one: a json.py that lies there would run.
 _FROM = "import sys; sys.path[:] = [p for p in sys.path if p]; sys.path.insert(0, sys.argv.pop(1)); "
 _HELPER = _FROM + "from roodini_photocraft.updates import main; raise SystemExit(main(sys.argv[1:]))"
@@ -313,7 +317,18 @@ def loads() -> None:
 
 
 def starts(folder: Path, version: str) -> str:
-    """"" when the version in ``folder`` can be loaded by the Python that runs this, else what that Python said."""
+    """"" when the version in ``folder`` can be loaded by the Python that runs this, else what that Python said.
+    macOS ends what still belongs to an app about 1.1 s after that has quit (loginwindow, SIGTERM). The Roodini before has just quit
+    then, and this trial was ended with it: that says nothing of the new version, so it is tried again."""
+    for _turn in range(ENDED_TRIALS if sys.platform == "darwin" else 1):
+        said = _starts(folder, version)
+        if said != ENDED:
+            break
+        time.sleep(1.0)
+    return said
+
+
+def _starts(folder: Path, version: str) -> str:
     python = Path(sys.executable)
     with_words = python.with_name("python.exe") if python.name.lower() == "pythonw.exe" else python
     try:
@@ -324,6 +339,8 @@ def starts(folder: Path, version: str) -> str:
     except (OSError, subprocess.SubprocessError) as err:
         return str(err)
     said = done.stdout.decode("utf-8", "replace").split()
+    if done.returncode == -signal.SIGTERM:
+        return ENDED
     if done.returncode == 0 and said[-1:] == [version]:
         return ""
     return (done.stderr.decode("utf-8", "replace").strip().splitlines() or [f"it ended with {done.returncode}"])[-1]
@@ -344,6 +361,9 @@ def not_now(service: Any) -> str:
         return RESULTS_FIRST
     if service.busy() or st.get("state") == "running":
         return JOB_FIRST
+    saves = getattr(service, "saves", None)  # Save a picture's cards (canvas_save.build)
+    if isinstance(saves, list) and any(save.goes_on for save in saves):
+        return SAVE_FIRST
     has_work = getattr(service, "engine_has_work", None)
     return ENGINE_FIRST if has_work is not None and has_work() is True else ""
 

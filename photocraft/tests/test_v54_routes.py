@@ -190,7 +190,9 @@ class LinkTests(r2.Clean):
         service = SimpleNamespace(app_for=lambda mode: app, engine="")
         self.link.seen(True, "", time.monotonic())
         facts = {"error": "no answer", "stale": True, "comfy_ok": False, "remote": True}
-        self.assertIn("could not read its models", engine_link.tool_state(service, "remove", facts).sentence)
+        told = engine_link.tool_state(service, "remove", facts)
+        self.assertIn("could not read its models", told.sentence)
+        self.assertEqual((told.words, told.tone), ("connecting…", engine_link.CONNECTING), '"ready" beside it: "Which one is true?"')
         self.failed("timeout")
         told = engine_link.tool_state(service, "remove", facts)
         self.assertEqual((told.state, told.live), (READY, False))  # one failed request flips no light
@@ -522,7 +524,8 @@ class CanvasTests(r2.CanvasComputerTests):
         pick = Pick("describe", words="the floor lamp")
         self.ws.picks = SimpleNamespace(running=pick, waiting=(), since=0.0, mine=lambda state: True)
         self.service.state.snapshot.return_value = {"state": "running", "kind": "select", "text": "Loading the model…"}
-        self.assertEqual(bar._running(self.ws, pick, 10.0), "Loading the model…")
+        self.assertEqual(bar._running(self.ws, pick, 7.0), "Loading the model…")
+        self.assertEqual(bar._running(self.ws, pick, 10.0), "Loading the model… 10 s")
         self.down()
         self.link.state()
         self.assertEqual(bar._running(self.ws, pick, 10.0), "Studio is not answering. Esc stops waiting.")

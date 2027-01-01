@@ -16,6 +16,24 @@ from . import generate
 _LANDSCAPE = ("5:4", "4:3", "3:2", "16:10", "16:9", "2:1", "21:9", "2.39:1", "3:1", "4:1")
 RATIOS = ("1:1", *_LANDSCAPE, *(":".join(reversed(r.split(":"))) for r in _LANDSCAPE))
 MP = 1_000_000
+# The shapes with a word for each: 21 rows of figures told nobody which of them is upright, or as a postcard is.
+SHAPES = (("1:1", "Square 1:1"), ("4:5", "Upright 4:5, a post"), ("3:4", "Upright 3:4, a page"), ("2:3", "Upright 2:3, a postcard"), ("9:16", "Upright 9:16, a phone"),
+          ("4:3", "Wide 4:3, a slide"), ("3:2", "Wide 3:2, a photo"), ("16:9", "Wide 16:9, a screen"), ("21:9", "Wide 21:9, a movie"))
+
+
+def menu(now: str) -> list[tuple[str, str]]:
+    """(ratio, words) for the menu: the shapes with a word, and the one in use ``now`` if it is another."""
+    return [*SHAPES, *([] if now in dict(SHAPES) else [(now, short(now))])]
+
+
+def others(now: str) -> list[str]:
+    return [ratio for ratio in RATIOS if ratio not in dict(menu(now))]
+
+
+def short(ratio: str) -> str:
+    """"Upright 2:3", for the button."""
+    wide, high = map(float, ratio.split(":"))
+    return f"{'Square' if wide == high else 'Wide' if wide > high else 'Upright'} {ratio}"
 
 
 def parse(ratio, megapixels):

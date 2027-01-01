@@ -19,16 +19,17 @@ class Screen:
     more: tuple[tuple[str, str], ...] = ()
     links: tuple[tuple[str, str], ...] = ()
     auto: str = ""  # what goes on without a click
+    below: tuple[str, ...] = ()  # small, under the table: where things lie, for whoever wants to know
 
 
-def s(title: str, *lines: str, main=None, more=(), links=(), auto: str = "") -> Screen:
-    return Screen(title, lines, main, tuple(more), tuple(links), auto)
+def s(title: str, *lines: str, main=None, more=(), links=(), auto: str = "", below=()) -> Screen:
+    return Screen(title, lines, main, tuple(more), tuple(links), auto, tuple(below))
 
 
 # What a part is called: by what one can do with it, never by a model's name.
 ABILITY = {"engine": "The AI engine", "small": "Remove small things", "people": "Remove people and large things",
            "select": "Select with a click or a word", "change": "Change things, make new pictures"}
-TOOL = {"small": "removing small things", "people": "removing people", "select": "selecting things", "change": "changes to your photos"}  # in a sentence
+TOOL = {"small": "removing small things", "people": "removing people and large things", "select": "selecting things", "change": "changes to your photos"}  # in a sentence
 
 BACK, PAUSE, NOW, AGAIN = ("back", "Back"), ("pause", "Pause"), ("now", "Try now"), ("again", "Try again")
 WAYS, WHAT, DETAILS = ("ways", "Other ways"), ("what", "What gets installed"), ("details", "Details")
@@ -121,8 +122,11 @@ THEIRS = {  # {says}
     "unknown": "Roodini cannot tell its version. Selecting things needs 0.45 or newer, everything else works.",
     "no-python": "This folder has a ComfyUI, but not the Python it runs with. Start it yourself. Then choose Another computer of mine here, and Local ComfyUI in PhotoCraft.",
 }
-S["what"] = s("What gets installed", "Every file comes from the address named here and is checked before it is used. Nothing needs an account.",
-              "Everything for the AI goes into {folder}. It leaves your other programs alone, and you can take it off in Settings.", more=[BACK])
+S["what"] = s("What gets installed", "It is free, needs no account and leaves your other programs alone.",
+              "Together {load} to download. On the drive the AI then takes {n}, and you can take it off again in Settings.",  # n: as "Take the AI off" says it
+              more=[BACK], below=("Every file comes from the address named here and is checked before it is used.", "The AI goes into {folder}.", "{besides}"))
+# {besides}
+BESIDES = ("Roodini itself is in {program}, and your settings are in {settings}." if sys.platform == "win32" else "Your settings are in {settings}.")
 WHAT_ROWS = (  # part, what it is, from, license; size from the lists; name and license open their pages
     ("photocraft", "PhotoCraft, the photo editor, in its newest version", "its makers, on GitHub", "MIT or Apache 2.0"),
     ("engine", "The AI engine, a free program called ComfyUI", "its makers, on GitHub", "GPL 3.0"),
@@ -145,7 +149,7 @@ S["getting"] = s("Getting things ready", "PhotoCraft, the photo editor, opens by
 STEP = {"copy": "Installing Roodini", "photocraft": "Downloading PhotoCraft, {percent}", "install": "Installing PhotoCraft", "open": "Opening PhotoCraft"}
 S["close_pc"] = s("Please close PhotoCraft", "It is open without Roodini. Save your work and close it. Roodini then opens it again, with its tools.",
                   more=[("later", "Not now")], auto="goes on when PhotoCraft is closed")
-S["still"] = s("Roodini is still setting up", "{done} of {get}, {left}. {keep}", "If you close the window, the setup pauses until you open “PhotoCraft with Roodini” again.",
+S["still"] = s("Roodini is still setting up", "{done} of {get}, {left_for_all}. {keep}", "If you close the window, the setup pauses until you open “PhotoCraft with Roodini” again.",
                main=OPEN_PC, auto="closes when PhotoCraft opens")
 KEEP = {"laptop": "Leave this window and the lid open, and the computer plugged in.", "desktop": "Leave this window open."}
 S["here"] = s("Everything is here", "Open PhotoCraft to use it.", main=OPEN_PC)
@@ -154,20 +158,20 @@ S["updated"] = s("Roodini {new} is installed", "It is there the next time you op
 
 # ---- the guided first removal ----------------------------------------------------------------------------------------------------
 CHIPS = ("1 Paint", "2 Remove", "3 Keep")
-SKY, PERSON = "Your first removal", "Now with AI"
-S["sky.paint"] = s(SKY, "Paint over the balloon, string and all. Hold the mouse button down while you paint. It need not be neat.", more=[SHOW, SKIP])
+SKY, PERSON = "Your first removal", "Now a person and the shadow"
+S["sky.paint"] = s(SKY, "Paint over the balloon, string and all, and a little over its edge. Hold the mouse button down while you paint.", more=[SHOW, SKIP])
 S["sky.more"] = s(SKY, "Almost. Paint over the string too.", more=[SHOW, SKIP])
 S["sky.beside"] = s(SKY, "That is beside it. Paint over the red balloon in the sky.", more=[SHOW, SKIP])
 S["sky.too_much"] = s(SKY, "That is much more than the balloon. Start again and paint only over the balloon.", main=("restart", "Start again"), more=[SKIP])
-S["sky.press"] = s(SKY, "Good. Now press the green Remove button.", more=[SHOW, SKIP])
-S["sky.working"] = s(SKY, "Roodini paints the sky where the balloon was.", auto="a moment")
+S["sky.press"] = s(SKY, "Good. Now press the green button, Remove it.", more=[SHOW, SKIP])
+S["sky.working"] = s(SKY, "Roodini paints the sky where the balloon was.", "PhotoCraft shows a helper tab for a moment. It goes by itself.", auto="a moment")
 S["sky.keep"] = s(SKY, "The balloon is gone. Hold down “Hold for original” to see it again. Then press the green Keep button.", more=[SHOW, SKIP])
 S["sky.again"] = s(SKY, "The picture is as it was. Paint over the balloon to try again.", more=[SHOW, SKIP])
-S["person.paint"] = s(PERSON, "Paint over the person, and over the shadow too. It need not be neat.", more=[SHOW, SKIP])
+S["person.paint"] = s(PERSON, "Paint over the person and the shadow, a little over the edge. In your own photos, keep off what should stay.", more=[SHOW, SKIP])
 S["person.more"] = s(PERSON, "Almost. Take the shadow too.", more=[SHOW, SKIP])
 S["person.beside"] = s(PERSON, "That is beside it. Paint over the person on the sand.", more=[SHOW, SKIP])
 S["person.too_much"] = s(PERSON, "That is much more than the person. Start again and paint closer.", main=("restart", "Start again"), more=[SKIP])
-S["person.press"] = s(PERSON, "Good. Now press the green Remove button.", more=[SHOW, SKIP])
+S["person.press"] = s(PERSON, "Good. Now press the green button, Remove it.", more=[SHOW, SKIP])
 S["person.working"] = s(PERSON, "The AI paints the beach behind the person. The first time takes a little longer.", auto="a moment")
 S["person.keep"] = s(PERSON, "Gone, with the shadow. Press the green Keep button.", more=[SHOW, SKIP])
 S["person.again"] = s(PERSON, "The picture is as it was. Paint over the person to try again.", more=[SHOW, SKIP])
@@ -176,12 +180,14 @@ for _task, _title in (("sky", SKY), ("person", PERSON)):
     S[f"{_task}.failed"] = s(_title, "That did not work. Your picture is unchanged.", main=("go", "Try again"), more=[SKIP])
     S[f"{_task}.closed"] = s(_title, "The sample picture is closed.", main=("sample", "Open it again"), more=[SKIP])
     S[f"{_task}.other_picture"] = s(_title, "This is another picture. The sample is still open.", main=("activate", "Show the sample"), more=[SKIP])
-S["waiting"] = s("That is all there is to it", "The sky was easy. For people and busy places Roodini uses AI. It will be here in {soon}.",
-                 main=("own", "Open a photo of mine"), more=[("hide", "Close")], auto="becomes “Now with AI” when the first part is ready")
-S["own"] = s("Now a photo of yours", "Paint over what should go, shadow included. Press Remove. Keep the result you like.", main=("own", "Open a photo"),
-             more=[("later", "Later")])
-S["own_done"] = s("Done", "Your photo file is as it was. The new version is not saved yet.",
-                  "To keep it or send it to someone: File, Export, Export As, then JPG.", main=("close", "Close"), more=[("tools", "Show me the other tools")])
+S["waiting"] = s("That is all there is to it", "The sky was easy. For people and busy places Roodini uses AI. Its first part will be here in {soon}.", "{people}",
+                 main=("own", "Open a photo of mine"), more=[("hide", "Close")], auto="becomes “Now a person and the shadow” when the first part is ready")
+S["own"] = s("Now a photo of yours", "Remove takes things out, Edit changes them, Expand makes the photo larger, Generate makes a new picture.",
+             main=("own", "Open a photo"), more=[("later", "Later")])
+FOR_PEOPLE = "The part for people comes in {time}."  # {people}: the first part is not that one, and somebody waited for it
+# Above the bar, once it is open. The second where Remove does not look for the shadow itself: beside a tick that says it does, it was a riddle.
+OWN_FIRST = "Paint over all of it, then press Remove it. To change something instead, click Edit."
+SHADOW_FIRST = "Paint its shadow too, then press Remove it. To change something instead, click Edit."
 TOOLS = (("Select", "Click a thing, or type what it is. Then every tool works on just that."),
          ("Edit", "Say what should be there instead: a red door, no glasses, a bluer sky."),
          ("Expand", "Make the photo larger. Roodini paints what lies beyond the edge."),
@@ -190,22 +196,34 @@ S["tools"] = s("{tool}", "{does}", main=("next", "Next"), more=[("close", "Close
 
 # ---- the card "Set up Roodini" (after the lesson, from the Computer bar and from Settings) -------------------------------------
 HOME = "Set up Roodini"
-S["run"] = s(HOME, "{done} of {get}, {left}.", more=[PAUSE, DEMO], links=[WHAT, WAYS], auto="goes on by itself")
+S["run"] = s(HOME, "{done} of {get}, {left_for_all}.", more=[PAUSE, DEMO], links=[WHAT, WAYS], auto="goes on by itself")
 S["paused"] = s(HOME, "Paused at {done} of {get}. Nothing is lost.", main=("go_on", "Go on"), more=[DEMO], links=[WHAT, WAYS])
 S["testing"] = s(HOME, "Everything is here. Roodini tries each tool once, at moments when you are not working in PhotoCraft.", more=[DEMO], auto="about a minute")
 S["ready"] = s("Roodini is ready", "Roodini tried it: the AI runs on {device}, and every part worked on a small test picture.",
                main=("close", "Close"), more=[DEMO, ("check", "Check everything")], links=[("service", "Repair or remove"), WHAT])
 S["ready_slow"] = s("Roodini is ready", "Roodini tried it: Remove works. One removal takes about {seconds} seconds, because the AI runs without a graphics card.",
                     main=("close", "Close"), more=[DEMO, ("check", "Check everything")], links=[("service", "Repair or remove"), WAYS])
-S["adopt"] = s(HOME, "{works}{click}", more=[("check", "Check everything"), DEMO], links=[("service", "Repair or remove"), WHAT])
+# While the engine is off, or has only just begun to start: "Roodini is ready" stood beside "AI is off".
+START_IT = ("start_engine", "Start it")
+S["ready_off"] = s("Roodini is set up", "Every part is here. The AI engine is off, and the tools need it.",
+                   main=START_IT, more=[("close", "Close"), DEMO], links=[("service", "Repair or remove"), WHAT])
+S["ready_soon"] = s("Roodini is set up", "Every part is here. The AI engine is starting, which takes about half a minute.",
+                    main=("close", "Close"), more=[DEMO], links=[("service", "Repair or remove"), WHAT], auto="half a minute")
+S["adopt"] = s(HOME, "{works}{click}", main=START_IT, more=[("check", "Check everything"), DEMO], links=[("service", "Repair or remove"), WHAT])
 CLICK_A_LINE = " Click a line to get a part or to take it off."  # {click}: where one can be
 WORKS = {"all": "Every part that suits this computer is here.", "some": "These parts are here, and Roodini can get the others.",  # {works}
          "older": "Select needs a newer AI engine. Click Repair or remove, then Repair the AI engine. Your parts stay."}
 S["more_now"] = s("Your graphics card can do more", "It has {memory}. Roodini can also get: {names}, {size}.", main=("more", "Get it, {size}"), more=[("later", "Not now")])
 S["check"] = s("Checking everything", "Roodini reads every file and tries each tool once. That takes about {time}.", more=[("stop", "Stop")], auto="goes on by itself")
 S["checked"] = s("Everything is in order", "All files are complete, and every tool made its test picture.", main=("close", "Close"))
-S["service"] = s("Repair or remove", "A repair gets the AI engine once more, {size}. The old one works until the new one is here, and your parts stay.",
+S["service"] = s("Repair or remove", "A repair gets the AI engine once more, {size}. The old one works until the new one is here, and your parts stay.", "{all}",
                  main=BACK, more=[("repair", "Repair the AI engine"), ("off", "Take the AI off")])
+# In Settings, Help and shortcuts, and in short on the setup's card ({all}): somebody who wanted to know how to get rid of Roodini found it in the guide alone.
+REMOVE_ALL = ("To remove Roodini, close PhotoCraft and open “Uninstall Roodini for PhotoCraft” in "
+              + ("the Start menu. It asks whether the AI engine should go too." if sys.platform == "win32" else "your applications.")
+              + " PhotoCraft, your photos and your settings stay. The settings are in {settings}.")
+REMOVE_SHORT = ("To remove Roodini too, open “Uninstall Roodini for PhotoCraft” " + ("in the Start menu." if sys.platform == "win32" else "in your applications.")
+                + " Your photos stay, and your settings in {settings}.")
 S["off"] = s("Take the AI off this computer?", "This deletes the AI engine and its parts, {n}. PhotoCraft, Roodini, your settings and your photos stay.",
              "{gimp}", main=("back", "Keep it"), more=[("off_yes", "Delete {n}")])
 GIMP_TOO = "Roodini in GIMP uses them too, and could no longer work."  # {gimp}
@@ -215,7 +233,7 @@ S["gone"] = s("The AI is off this computer", "That freed {n}. You can set it up 
 KEPT_HERE = "What may be yours is kept in {folder}."  # {kept}
 S["elsewhere"] = s(HOME, "The setup is open in another window of Roodini. It goes on there.", main=("close", "Close"))
 STATE = {  # the right side of a row
-    "ready": "ready", "here": "here", "getting": "{percent}", "checking": "being checked", "unpacking": "{count} of {files} files", "parts": "nearly in place",
+    "ready": "ready", "here": "here", "idle": "off", "starts": "starting", "getting": "{percent}", "checking": "being checked", "unpacking": "{count} of {files} files", "parts": "nearly in place",
     "trying": "being tried out", "next": "next, {size}", "waiting": "later, {size}", "paused": "paused", "stuck": "waits", "needs": "needs you",
     "driver": "waits for the new driver", "held": "waits for your answer", "card": "needs a stronger graphics card", "memory": "needs more memory", "slow": "not installed, slow here",
     "room": "needs {n} more room", "old": "needs a newer ComfyUI", "renew": "needs a newer AI engine", "nocard": "needs the graphics card", "off": "does not work here", "none": "not installed",
@@ -286,6 +304,7 @@ NOTE = {  # one more line on the screen that shows: what a press has led to
     "renamed": "Not deleted, only renamed: {files}. If that is not yours, you can delete it.",
     "stayed": "“{name}” is still here. {reason}",
     "asleep": "This waits until the AI engine is running.",
+    "idle": "The AI engine is off.",
     "nothing": "There is nothing to show yet.",
 }
 # Before PhotoCraft
@@ -310,23 +329,46 @@ S["intel_mac"] = s("This Mac cannot run the AI", "It needs a Mac with an Apple c
                    "Simple removals work without AI.", main=WAYS, more=[("close", "Go on without AI")])
 
 # ---- one line, elsewhere in the app -----------------------------------------------------------------------------------------------------
-BAR = {"getting": "setting up · {percent}", "paused": "paused · {percent}", "needs": "needs you", "stuck": "waiting · {percent}", "ready": "ready"}
+BAR = {"getting": "setting up · {percent}", "trying": "testing · {percent}", "paused": "paused · {percent}", "needs": "needs you", "stuck": "waiting · {percent}", "ready": "ready"}
 FOOT = {  # the line under the thin bar at the foot of a lesson's card; the last three in amber
     "first": "The AI: first part in {soon}", "getting": "Setting up: {percent}, {left}", "trying": "The AI is being tried out on this computer",
     "paused": "Paused at {percent}", "stuck": "Waiting: {title}", "needs": "The setup needs you: click “needs you” in Roodini's toolbar",
 }
 ONCE = {  # beside the bar, once each, while the card is closed
-    "small": "The AI is here. Remove uses it from now on.", "people": "Removing people comes out much better from now on.",
-    "select": "New: click Select, then a thing in your photo.", "change": "New: Edit, Expand and Generate work now.",
+    "small": "The AI is here. Remove uses it from now on.", "people": "People and large things come out much better from now on.",
+    "select": "New: click Select, then a thing in your photo.", "change": "New: Edit changes things, Expand makes a photo larger, Generate makes a new picture.",
     "more": "The AI is here. Press + More, and it tries the same spot.", "slow": "The AI is here. On this computer one removal takes about {seconds} seconds.",
-    "all": "Roodini is completely set up, and every tool was tried."
+    "all": "Roodini is completely set up."
            + (" Next time, open “PhotoCraft with Roodini” on your desktop." if sys.platform == "win32" else ""),  # there is an icon
     "back": "Welcome back. The setup goes on where it stopped, at {percent}.", "closed": "It goes on by itself. You find it again in Settings, Set up Roodini.",
     "rests": "The setup stays paused until you press Go on in Settings, Set up Roodini.",
     "needs": "The setup needs you. Click “needs you” in Roodini's toolbar.",
 }
+# In place of the first of these while the part for people is still to come. Somebody who read "Remove uses it from now on" took out a
+# whole person at once, and got fog.
+SMALL_FIRST = "Small things: ready. People and large things: in {soon}."
+# Beside Remove while something large is marked and that part is still to come: the line, and its hint. Remove works all the same.
+BETTER_SOON = ("Comes out better in {soon}", "This is large, and the part of the AI that does large things well will be here in {soon}. "
+               "Wait for it, or press Remove it now: the place may then look smeared.")
+# The same where edges and quite different colors meet the marked place. "Better" than what, asked somebody whose balloon had come out
+# perfectly; then half a table was gone with the cable. Where all around is plain nothing is said: it comes out well. The words are few, so
+# that the share of the picture and the cross beside it keep their place.
+ROUGH_SOON = ("Rough now, good in {soon}", "This place would look rough now: several things meet there. The part of the AI that does such places well will be here in {soon}. "
+              "Wait for it, or press Remove it now: you can discard what comes out.")
+BETTER_LATER = "Comes out better with one more part"
+READY_NOW = ("Ready now", "The part of the AI that does such places well is here. Press Remove it.")  # after either of them, when it has come
 WITHOUT_AI = "Made without AI. That suits plain places, such as sky or walls. The AI will be here in {soon}."
-SHADOW = "Include the shadow when you paint."  # once, in place of "The AI engine ... is not running, so no shadow was looked for."
+# The same under something large, with the time that stood beside Remove: whoever had waited for the first part would have got fog again.
+WITHOUT_AI_LARGE = "Made without AI. That suits plain places, such as sky or walls. The AI for people and large things will be here in {soon}."
+# Beside Remove's tick for the shadow while the part that finds one is not there yet: it can do nothing till then. The words
+# on the two bars, and the hint by how it stands with that part (Setup.on_its_way).
+NO_SHADOW_YET = ("For now, paint shadows yourself", "Paint shadows yourself")
+WHY_NO_SHADOW = {
+    "coming": "The part that finds shadows is still on its way. It will be here in {soon}. Until then, paint over the shadow as well.",
+    "paused": "The part that finds shadows is not here yet, and the setup is paused. To go on, press Go on in Settings, Set up Roodini. Until then, paint over the shadow as well.",
+    "needs": "The part that finds shadows is not here yet, and the setup needs you. Open Settings, Set up Roodini. Until then, paint over the shadow as well.",
+}
+SHADOW = "Shadows are not looked for yet. If you see one, keep the result first, then paint over the shadow and press Remove it."  # once, in place of "The AI engine ... is not running, so no shadow was looked for."
 LATER = ("This needs one more part, {size}. It will be here in {soon}.", "Get it first")
 BETTER = ("For something this large, one more part does better. It is {size}.", "Get it")  # an artist who came before the wizard; once
 HINT = {  # howto.py gets them as "setup.<action>"; a button that says it all by itself has none
@@ -335,13 +377,15 @@ HINT = {  # howto.py gets them as "setup.<action>"; a button that says it all by
     "what": "Every file with its size, its source and its license.",
     "pause": "Stops the download now and keeps every byte. Go on continues at the same place.",
     "show": "Roodini does this step for you.",
-    "skip": "Leaves this removal out. You find it again in Settings, Set up Roodini: Show me a removal.",
+    "skip": "Ends the lessons. You find them again in Settings, Set up Roodini: Show me a removal.",
     "demo": "Opens the sample picture and leads through a removal.",
     "check": "Reads every file and tries each tool once on a small test picture.",
     "no_card": "The AI then works without the graphics card. Removing small things still works, more slowly.",
     "first": "This part is downloaded next. The others wait for it.",
     "repair": "Puts the AI engine in place again. Your parts, pictures and settings stay.",
+    "off": "Deletes the AI engine and its parts, which frees {n}. Roodini asks once more before it does.",
     "details": "What the AI engine said itself, to copy for whoever helps you.",
+    "start_engine": "Starts the AI engine now. Your settings stay as they are.",
 }
 MENU = "Set up Roodini…"  # Settings and the Computer bar's menu
 

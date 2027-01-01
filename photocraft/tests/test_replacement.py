@@ -6,7 +6,7 @@ import unittest
 from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 try:
     from roodini_photocraft import removal_plan, replacement
     from roodini_photocraft.removal_check import RemovalChecks
-    from roodini_photocraft.service import JobState, Service
+    from roodini_photocraft.service import NEW_THING, JobState, Service, told_apart
 
     from roodini.geometry import Rect
 finally:
@@ -78,7 +78,7 @@ class ReplacementTests(unittest.TestCase):
         svc._notice = svc.state.notices.append
         svc._check_document = lambda: None
         image = SimpleNamespace(layers=[], pending=[])
-        app = SimpleNamespace(installed_models=lambda mode: [])
+        app = SimpleNamespace(installed_models=lambda mode: [], log=Mock())
         layers = [self.layer(pic) for pic in (self.bad, self.clean, self.wall)]
         methods = ["one", "two", "three"]
 
@@ -99,7 +99,8 @@ class ReplacementTests(unittest.TestCase):
         self.assertEqual(image.pending, result)
         self.assertEqual(len(image.layers), len(result))
         self.assertEqual([x.visible for x in result], [True] + [False] * (len(result) - 1))
-        self.assertTrue(svc.state.notices)
+        # A note where one was left out; else the one that is shown last is known for what it is, and _remove says its number.
+        self.assertTrue(svc.state.notices or told_apart(result) == [(NEW_THING(len(result)), "warn")])
         return [layers.index(x) for x in result]
 
     def test_skips_an_extra_without_leaking_a_hidden_layer(self):

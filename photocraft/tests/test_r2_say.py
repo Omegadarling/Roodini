@@ -123,6 +123,14 @@ class ExplainTests(Clean):
                 self.plain(told)
                 self.assertLess(len(told.text), 200)
 
+    def test_the_engine_roodini_has_put_here_is_off(self):
+        """No word of ComfyUI, and the button that helps comes first."""
+        app = local_app()
+        app.server = SimpleNamespace(own_engine=lambda: {"python": "p"})
+        told = outcome.explain(raised(BackendUnavailable(f"ComfyUI is not running at {URL}. Start ComfyUI yourself.")), app=app)
+        self.assertEqual((told.text, told.actions), (engine_link.OWN_OFF, ("start", "again")))
+        self.assertIn(told.actions[0], outcome.ACTIONS)
+
     def test_the_engines_own_failures(self):
         app = remote_app()
         cases = (
@@ -244,7 +252,7 @@ class ProgressTests(unittest.TestCase):
         return outcome.progress_line(raw, **kw)[1]
 
     def test_engine_texts_become_plain_lines(self):
-        self.assertEqual(self.line("Running node 12..."), "Loading the model…")
+        self.assertEqual(self.line("Running node 12..."), "Getting ready…")
         self.assertEqual(self.line("Running node 12...", drawn=True), "Finishing…")
         self.assertEqual(self.line("Generating... step 3/8", index=1, count=3, word="Edit"), "Drawing result 2 of 3…")
         self.assertEqual(self.line("Generating... step 3/8", index=1, count=3, word="Repair"), "Drawing result 2 of 3…")
@@ -258,7 +266,8 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(self.line("Uploading selection..."), "Preparing…")
         self.assertEqual(self.line("Waiting for earlier jobs on the selected backend...", computer="Studio"),
                          "Waiting for other work on Studio to finish…")
-        self.assertEqual(self.line("Downloading result..."), "Receiving the result…")
+        self.assertEqual(self.line("Downloading result..."), "Finishing…")  # nothing goes over a network here
+        self.assertEqual(self.line("Downloading result...", computer="Studio", local=False), "Receiving the result…")
         self.assertEqual(self.line("Starting the AI backend... 12 s"), "Starting the AI engine on this computer… 12 s")
         for raw in ("Running node 3...", "Submitting workflow...", "Waiting for the AI backend...",
                     "Finding the object with WeVisOne-VL…"):
@@ -346,15 +355,14 @@ class FailedJobTests(Clean):
 class CastTests(Clean):
     def test_the_label_and_the_words_name_what_is_on_screen(self):
         self.assertEqual(cast.OPTION, "Include shadows and reflections")
-        self.assertEqual(cast.notice("shadow"), "Its shadow was removed too. Untick “Include shadows and reflections” "
-                                                "to keep it.")
-        self.assertIn("to keep them", cast.notice("shadow and reflection"))
-        for text in (cast.NOT_FOUND, cast.CLOUD_NO_SHADOW, cast.missed("off", "Studio"), cast.missed("busy", "Studio"),
+        self.assertEqual(cast.notice("shadow"), "Its shadow was removed too.")
+        self.assertIn("paint over the shadow and press Remove", cast.NOT_FOUND)  # what to do, and that the result is kept first
+        for text in (cast.CLOUD_NO_SHADOW, cast.missed("off", "Studio"), cast.missed("busy", "Studio"),
                      cast.missed("model", "this computer")):
-            self.assertIn("add it to the selection", text)
+            self.assertIn("paint over the shadow", text)
         self.assertEqual(cast.missed("model", "this computer"),
-                         "No shadow was looked for: this computer cannot run Select. If you can see one, add it to "
-                         "the selection.")
+                         "No shadow was looked for: the part that finds shadows is not on this computer. If you see one, keep the result "
+                         "first, then paint over the shadow and press Remove it.")
         self.assertTrue(cast.missed("off", "Studio").startswith("Studio is not answering"))
 
     def test_a_computer_without_select_is_its_own_case(self):
@@ -390,10 +398,21 @@ class CastTests(Clean):
             svc._remove(PCImage(svc.bridge, "doc", 0), {"removal": how, "cast": cast_on}, 7, 1)
         return svc.state.snapshot()
 
-    def test_nothing_found_is_said_as_a_warning(self):
+    def test_nothing_found_is_a_quiet_line(self):
+        """Mostly there is none. In 0.56 it was amber, after eight removals of five people that had left no shadow."""
         st = self.removal()
         self.assertEqual(st["notices"], [cast.NOT_FOUND])
-        self.assertEqual(st["notes"][0]["level"], "warn")
+        self.assertEqual(st["notes"][0]["level"], "info")
+
+    def test_a_marked_shadow_and_a_thing_without_a_name_say_nothing(self):
+        """Somebody paints over the shadow a removal has left: that none was found was said there, too."""
+        from roodini_photocraft.cast import Cast
+
+        for looked, name in (("none", "shadow"), ("none", "the shadow of a man"), ("none", "Reflection"), ("unnamed", "")):
+            with self.subTest(name=name), patch("roodini_photocraft.cast.find", return_value=Cast(None, "", name, looked)):
+                self.assertEqual(self.removal()["notices"], [])
+        with patch("roodini_photocraft.cast.find", return_value=Cast(None, "", "man", "none")):
+            self.assertEqual(self.removal()["notices"], [cast.NOT_FOUND])
 
     def test_unticked_or_already_selected_says_nothing(self):
         from test_cast import OBJECT, SHADOW, matte

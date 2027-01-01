@@ -142,9 +142,15 @@ class ItGoesBack(slim.SlimRig):
             with self.subTest(name):
                 self.assertIn("<Key-Escape>", strip.window.bind())
 
-    def test_not_while_a_card_is_open_that_esc_closes(self):
+    def test_also_while_a_card_is_open(self):
+        """Esc closes it from PhotoCraft (canvas_keys). Only where Windows refuses Roodini that key the card keeps the
+        keyboard, as it did before 0.57: else Ctrl+S after a click in it went nowhere."""
+        self.tether.has.return_value = True
         self.ws.panel("settings")
+        self.assertTrue(self.goes())
+        self.tether.has.return_value = False
         self.assertFalse(self.goes())
+        self.tether.has.assert_called_with("escape")
         self.ws.panel(None)
         self.assertTrue(self.goes())
         self.ws.notice("Select something first.")  # a short notice does not count

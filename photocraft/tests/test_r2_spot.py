@@ -108,6 +108,24 @@ class SpotBoxTests(unittest.TestCase):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_every_place_of_a_large_photo_can_be_drawn(self):
+        """The kept copy is a whole number of pixels large, and the part asked for reached a fraction beyond it: Pillow refused, and
+        the card said Preview unavailable, or that there is no copy of the original."""
+        for canvas, place in (((12000, 8000), (2126, 3121, 6249, 4045)), ((6000, 4000), (3005, 2511, 4408, 3998)),
+                              ((4032, 3024), (1001, 1501, 2120, 3024)), ((3024, 4032), (5, 1, 1204, 1777))):
+            source = Image.new("RGB", (1, 1), (90, 90, 90)).resize(canvas)
+            around = place[2] - place[0], place[3] - place[1]
+            layer = PCLayer(None, "Result", Rect(place[0], place[1], *around), Image.new("RGBA", around, (200, 30, 30, 255)).tobytes())
+            review = spot.Review.build(source, (0, 0), [layer])
+            self.assertLess(min(copy.scale for copy in review.copies), 1.0)
+            left, top, right, bottom = review.area
+            for box in (review.area, (left, top, right - 1, bottom), (left + 1, top + 1, right, bottom), (right - 3, bottom - 3, right, bottom)):
+                with self.subTest(canvas=canvas, box=box):
+                    size = spot.fit(box, (290, 280))
+                    before, after = review.picture(None, box, size), review.picture(layer, box, size)
+                    self.assertEqual((before.size, after.size), (size, size))
+                    self.assertEqual(before.getextrema(), ((90, 90),) * 3)
+
     def test_a_feathered_removal_at_full_size_is_the_picture_photocraft_shows(self):
         canvas = (320, 240)
         source = noise(canvas)
@@ -263,6 +281,26 @@ class UncoverTests(unittest.TestCase):
         self.cover.user_toggled()  # Roodini's eye
         self.assertFalse(self.cover.hidden())
 
+    def test_without_a_selection_it_waits_for_one(self):
+        """PhotoCraft refuses the command then: it is not asked again and again, and the next selection has its outline."""
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                self.setUp()
+                self.cover.watch(self.editor.reply())
+                self.cover.hide(self.image)
+                self.editor.bounds, self.editor.fail = None, True  # deselected while the results wait
+                if keep:
+                    self.cover.restore()
+                refused = self.editor.run = Mock(side_effect=ControlError("not available in the current state"))
+                for _ in range(5):
+                    self.cover.watch(self.editor.reply())
+                refused.assert_not_called()
+                self.assertTrue(self.cover.hidden())
+                del self.editor.run
+                self.editor.bounds, self.editor.fail = [7, 7, 7, 7], False
+                self.cover.watch(self.editor.reply())
+                self.assertEqual((self.editor.edges, self.cover.hidden()), (True, False))
+
     def test_a_new_selection_or_another_picture_shows_it_at_once(self):
         for change in ({"bounds": [1, 2, 3, 4]}, {"active": 0, "name": "Boat.pcraft"}):
             with self.subTest(change=change):
@@ -276,6 +314,45 @@ class UncoverTests(unittest.TestCase):
                 self.assertFalse(cover.hidden())
                 cover.restore()
                 self.assertEqual(editor.ran, [uncover.EDGES, uncover.EDGES])
+
+    def test_each_picture_has_an_outline_of_its_own(self):
+        """PhotoCraft 0.25: somebody looked at another picture while the results waited, and the outline of the first one
+        stayed off for good, because the one of the other picture was taken for the artist's own doing."""
+        for back_first in (False, True):
+            with self.subTest(back_first=back_first):
+                editor, own = FakeEditor(), {"Lake.pcraft": True, "Boat.pcraft": True}
+                tabs = [{"index": 0, "name": "Boat.pcraft"}, {"index": 1, "name": "Lake.pcraft"}]
+                reply = editor.reply
+
+                def front(index, editor=editor, own=own, tabs=tabs):
+                    own[editor.name] = editor.edges
+                    editor.active, editor.name = index, tabs[index]["name"]
+                    editor.edges = own[editor.name]
+
+                editor.reply = lambda reply=reply, tabs=tabs: {**reply(), "session": {**reply()["session"], "documents": tabs}}
+                cover = uncover.Uncover(editor, None)
+                cover.watch(editor.reply())
+                cover.hide(self.image)
+                front(0)
+                for _look in range(3):
+                    cover.watch(editor.reply())
+                self.assertTrue(cover.hidden())
+                if back_first:  # as Mark them, Keep and Discard do
+                    front(1)
+                    cover.restore()
+                else:  # the card ended while the other one was in front
+                    cover.restore()
+                    cover.watch(editor.reply())
+                    self.assertTrue(editor.edges)
+                    front(1)
+                    cover.watch(editor.reply())
+                self.assertEqual((editor.name, editor.edges, cover.hidden()), ("Lake.pcraft", True, False))
+                # Closed behind the other one: nothing is left to put back.
+                cover.hide(self.image)
+                front(0)
+                tabs.pop()
+                cover.watch(editor.reply())
+                self.assertFalse(cover.hidden())
 
     def test_no_change_while_busy_and_failures_record_nothing(self):
         busy = uncover.Uncover(self.editor, None, busy=lambda: True)
@@ -419,16 +496,14 @@ class ViewTests(unittest.TestCase):
 
 class LayoutTests(unittest.TestCase):
     bounds = (0, 0, 1920, 1080)
-    # The one bar (round 3 #20): no file-name or Undo bar.
-    sizes = {"operations": (520, 54), "engine": (230, 48), "results": (760, 150)}
+    # The results stand alone, in the place of the whole bar (0.57).
+    sizes, row = {"results": (760, 150)}, (760, 54)
 
     def test_a_spot_over_the_usual_place_puts_the_card_at_the_top(self):
         usual = canvas_layout.positions(self.bounds, self.sizes)["results"]
         spot_box = (usual[0] + 100, usual[1] + 20, usual[0] + 300, usual[1] + 120)
         points = canvas_layout.positions(self.bounds, self.sizes, spot=spot_box)
         self.assertLess(points["results"][1], usual[1])
-        ops = points["operations"]
-        self.assertGreaterEqual(points["results"][1], ops[1] + self.sizes["operations"][1])
         self.assertTrue(canvas_layout.fits(self.bounds, self.sizes, points))
         # A spot at the top: the usual place.
         high = (900, 200, 1000, 260)
@@ -449,16 +524,15 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(cover(chosen, spot_box), min(cover(usual, spot_box), cover(top, spot_box)))
 
     def test_a_covering_pin_yields_for_the_batch_only_and_stays_saved(self):
-        pins = {"results": [0.5, 0.5]}
-        pinned = canvas_layout.positions(self.bounds, self.sizes, pins)["results"]
+        pins = {canvas_layout.PLACE: [0.5, 0.5]}
+        pinned = canvas_layout.positions(self.bounds, self.sizes, pins, row=self.row)["results"]
         spot_box = (pinned[0] + 50, pinned[1] + 10, pinned[0] + 150, pinned[1] + 60)
-        moved = canvas_layout.positions(self.bounds, self.sizes, pins, spot=spot_box)["results"]
+        moved = canvas_layout.positions(self.bounds, self.sizes, pins, spot=spot_box, row=self.row)["results"]
         self.assertNotEqual(moved, pinned)
-        self.assertEqual(pins, {"results": [0.5, 0.5]})
-        kept = canvas_layout.positions(self.bounds, self.sizes, pins, spot=spot_box, yield_pins=False)["results"]
-        self.assertEqual(kept, pinned)
+        self.assertEqual(pins, {canvas_layout.PLACE: [0.5, 0.5]})
         away = (10, 900, 40, 950)
-        self.assertEqual(canvas_layout.positions(self.bounds, self.sizes, pins, spot=away)["results"], pinned)
+        self.assertEqual(canvas_layout.positions(self.bounds, self.sizes, pins, spot=away, row=self.row)["results"],
+                         pinned)
 
     def test_compare_sits_beside_its_results_card(self):
         for spot_box in (None, (100, 900, 200, 1000)):
@@ -603,7 +677,7 @@ class ServiceTests(unittest.TestCase):
 class BridgeTests(unittest.TestCase):
     def test_the_first_read_is_kept_as_the_source_and_let_go_at_the_end(self):
         bridge = MagicMock()
-        bridge.client.run.return_value = {}
+        bridge.run_in.return_value = {}
         first, second = Image.new("RGBA", (8, 8), "red"), Image.new("RGBA", (8, 8), "blue")
         reads = iter([first, second])
         bridge._read.side_effect = lambda _rel: next(reads)

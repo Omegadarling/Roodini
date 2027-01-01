@@ -719,7 +719,7 @@ class TheTester(Evening):
         self.tester.look()
         self.svc._warm.join(SECONDS)
         self.key(self.setup)
-        self.assertEqual((self.starts, self.light()), (1, "setting up · 99%"))
+        self.assertEqual((self.starts, self.light()), (1, "setting up · 95%"))
         self.assertEqual(self.queued(), [ENGINE])
         self.assertEqual(self.setup.untested(), [], "nothing can be tried on an engine that is tested itself")
         self.assertEqual(self.tester.look(), try_out.NEXT)
@@ -746,6 +746,32 @@ class TheTester(Evening):
         self.assertEqual(self.light(), "not answering")
         self.svc._model_worked("LaMa", 1.0, SimpleNamespace(images=[]))
         self.assertEqual(self.light(), "ready")
+
+    def test_start_is_pressed_where_nothing_starts_it(self):
+        """The setting says that Roodini does not start it. Start counts for this session, Stop ends it, and the bars hear of both ends."""
+        self.wanted()
+        self.app.settings.autostart = False
+        heard = self.svc.on_engine = Mock()
+        self.assertFalse(self.svc.starts_engine())
+        self.svc.start_engine(asked=True)
+        self.svc._warm.join(SECONDS)
+        self.assertEqual((self.starts, self.svc.engine, self.svc.starts_engine(), self.app.settings.autostart), (1, "ready", True, False))
+        heard.assert_called_once_with()
+        self.assertLessEqual(self.svc.engine_since, time.monotonic())
+        self.assertGreater(self.svc.engine_since, 0.0)
+        self.svc.stop_engine()
+        self.assertFalse(self.svc.starts_engine())
+
+    def test_what_stop_answers(self):
+        """"Asked the AI backend (pid 68496) to shut down." read somebody who had pressed Stop the AI engine."""
+        self.wanted()
+        server = self.app.server
+        for runs, asked, autostart, said in (({"server_pid": 68496}, True, False, service.STOPPED), ({}, False, False, service.STOPPED),
+                                             ({"server_pid": 68496}, True, True, service.STOPPED + service.COMES_BACK), ({"server_pid": 68496}, False, True, service.NOT_STOPPED)):
+            with self.subTest(runs=runs, asked=asked, autostart=autostart), patch.object(server, "read_state", return_value=runs), \
+                    patch.object(server, "request_stop", return_value=asked):
+                self.app.settings.autostart = autostart
+                self.assertEqual(self.svc.stop_engine(), said)
 
     def test_an_engine_that_is_stopped_while_it_starts(self):
         """Whoever waits for it would take its end for a mishap, and start it once more (server.ServerManager._start_own)."""
@@ -836,7 +862,7 @@ class TheTester(Evening):
         self.up, self.ai.hold = True, threading.Event()
         thread = self.beside()
         until(lambda: self.ai.running)
-        self.assertEqual(self.svc.stop_engine(), "No managed backend is running.")
+        self.assertEqual(self.svc.stop_engine(), service.STOPPED + service.COMES_BACK)
         self.up = False
         thread.join(SECONDS)
         self.ai.hold = None

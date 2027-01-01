@@ -401,9 +401,9 @@ class BridgeTests(Rig):
     def test_a_refused_close_is_noted_only_for_helper_tabs_and_closed_later(self):
         pc, bridge = self.editor()
         mask = pc._new_doc("OpenFill mask.png", SIZE, [results.pixel(next(pc.ids), "Layer 0")])
-        pc.refuse = {"file.close": 2}
+        pc.refuse = {"file.close": 1}
         bridge._close(1)
-        bridge._close(0)   # the artist's picture: never noted
+        bridge._close(0)   # the artist's picture: not even asked for
         self.assertEqual(bridge._leftovers, [(1, "OpenFill mask.png", mask["revision"])])
         self.assertTrue(bridge.sweep())
         self.assertEqual([d["name"] for d in pc.docs], ["photo.pcraft"])

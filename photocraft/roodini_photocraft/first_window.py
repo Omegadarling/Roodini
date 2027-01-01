@@ -14,6 +14,7 @@ message of Windows at the very least."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import importlib
 import importlib.util
@@ -40,16 +41,18 @@ from roodini.downloads import PAUSES, DownloadError, part_path
 from roodini.setup_state import HOST_LOCK, HOST_WANTED, Wish
 from roodini.shared_files import held, hold, read_json
 
-from . import __version__, install, own_engine, profiles, scale, setup_view
+from . import __version__, in_front, install, own_engine, profiles, scale, setup_view, starting
 from . import photocraft_files as pf
 from . import setup_words as w
 from .setup_view import View
 
+ICON = str(Path(__file__).with_name("static") / "joey.ico")
 WIDTH = 488  # design pixels
 WINDOW_ACTIONS = ("photocraft", "pc_page", "pc_update", "pc_alone", "find")  # setup_run's: buttons for whoever has the window
 ENTER_AFTER = 0.5  # seconds: until then a key or a click was meant for the screen before, or for the black window
 LOOK_EVERY = 3.0  # seconds between two looks for a PhotoCraft that the person installs ...
 LOOK_OFTEN = 1.0  # ... and for one that is being closed
+GOES_ON = ("start",)  # "Set it up", "Update": the window stays from here on, and gets no smaller
 BUSY_PAUSE = 10.0  # seconds until Windows Installer is asked again when it had another installation to do
 NO_WORD = 120.0  # seconds without a word from the program that starts PhotoCraft, until this window says so
 SAC_PAGE = "https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003"
@@ -1134,20 +1137,23 @@ class Window:
         import tkinter as tk
 
         self.before, self._draw, self._quiet = before, draw, quiet  # quiet: it does not take the keyboard
+        if draw is None:
+            with contextlib.suppress(Exception):  # ``show`` finds out what is wrong with it
+                importlib.import_module(f"{__package__}.setup_draw")  # takes its time: better while "One moment…" still shows
+        starting.close()  # one Tk after the other
         scale.screen_aware()  # the same sharp pixels as the toolbars, before the first Tk window of this process
-        _own_taskbar_button()
+        in_front.taskbar_button()
         self.root = tk.Tk(className="Roodini")
         self.root.withdraw()
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
         scale.setup(self.root, read_json(before.profile / "bar.json"))
-        try:
-            self.root.iconbitmap(default=str(Path(__file__).with_name("static") / "joey.ico"))
-        except tk.TclError:
-            pass  # the window works without an icon
+        with contextlib.suppress(tk.TclError):  # the window works without an icon
+            self.root.iconbitmap(default=ICON)
         self.drawn: Any = None
         self.details: Any = None
         self.placed = False
+        self._least = 0  # the window gets no lower than this: a press that leads on must not leave the second click for what lies under it
         self._key, self._since = "", 0.0
         self._changed = threading.Event()
         self._changed.set()
@@ -1196,7 +1202,7 @@ class Window:
         """In the middle of the screen, a little above. Later it stays where it is, as long as it fits on the screen."""
         root = self.root
         root.update_idletasks()
-        wide, high = max(scale.px(WIDTH), root.winfo_reqwidth()), root.winfo_reqheight()
+        wide, high = max(scale.px(WIDTH), root.winfo_reqwidth()), max(self._least, root.winfo_reqheight())
         first, self.placed = not self.placed, True
         x, y = root.winfo_x(), root.winfo_y()
         if first:
@@ -1206,14 +1212,20 @@ class Window:
         if first:
             _dark_title(root)
             root.deiconify()
-            root.attributes("-topmost", True)  # over what is open, once
-            root.after(200, lambda: root.attributes("-topmost", False))
-            if not self._quiet:
+            with contextlib.suppress(Exception):
+                root.iconbitmap(ICON)  # the default comes too late once a Tk has been here before ("One moment…")
+            if self._quiet:
+                root.attributes("-topmost", True)  # over what is open, once
+                root.after(200, lambda: root.attributes("-topmost", False))
+            else:
+                in_front.rise(root)  # the folder window it was opened from must not come before it
                 root.focus_force()
 
     def act(self, action: str, part: str = "") -> None:
         """A button. Not in the first moment of a screen: that click or key was meant for the one before."""
         if time.monotonic() - self._since >= ENTER_AFTER:
+            if action in GOES_ON:
+                self._least = self.root.winfo_height()
             self.before.act(action, part)
 
     def _enter(self, _event: Any) -> str:
@@ -1282,14 +1294,6 @@ class Window:
             self._changed.set()
 
 
-def _own_taskbar_button() -> None:
-    """A button of its own in the taskbar, with Roodini's icon; else Windows shows Python's."""
-    try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Roodini.PhotoCraft.Setup")
-    except (AttributeError, OSError):
-        pass
-
-
 def _dark_title(window: Any) -> None:
     """Windows' title bar in this window's colours (Windows 11), or just dark (10)."""
     try:
@@ -1334,6 +1338,7 @@ def refused(module: str) -> str:
 def say_by_windows(*lines: str) -> None:
     """The last way to say something: a message of Windows itself."""
     print(*lines)
+    starting.close()
     if sys.platform == "win32":
         ctypes.windll.user32.MessageBoxW(None, "\n\n".join(lines), "Roodini", 0x40 | 0x10000)
 
@@ -1410,6 +1415,7 @@ def start(argv: list[str] | None = None) -> int:
     before = Before("still" if args.still else "trouble" if args.trouble else "")
     if not before.mode and nothing_to_ask(before):
         before.launch(watched=False)
+        starting.close()  # that one has a small window of its own
         before.finish()
         return 0
     window = Window(before, quiet=args.still)

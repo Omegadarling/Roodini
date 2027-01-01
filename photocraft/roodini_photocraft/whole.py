@@ -113,6 +113,13 @@ SLACK = 3      # px past the rim, which the answers are judged beyond: an answer
 OUT = 3        # under LEAST, a piece counts when it reaches this many rims beyond the selection (what a click left of the bin's wheel reaches 4)
 NEAR = 0.04    # how far from the selection a matte may start and still be one piece with it
 STRINGS = "the string, rope, cord, cable, leash or strap attached to the {name}"
+# Nor does the model count a flower's stem: "the fallen tulip lying on the table" was the red head alone, also together with everything attached
+# to it, and nothing offered the stem. Asked for by its name it comes, as large as the head itself. Only for one flower: of "the tulips" it
+# found three stems of thirteen.
+FLOWER = re.compile(r"\b(?:flower|blossom|bloom|tulip|rose|daisy|lily|sunflower|orchid|carnation|poppy|daffodil|peony|dahlia|hydrangea|"
+                    r"chrysanthemum|iris|gerbera|anemone|marigold|hyacinth|crocus|dandelion)\b", re.IGNORECASE)
+STEM = "the stem and leaves of the {name}"
+STEMS = 1.5    # times the flower: more is the stems of a bunch, or a bush
 THIN = 0.04    # a strand is no thicker than this share of the selection's longer side (its area over its length)
 LONG = 0.3     # and at least this long, by the same measure
 SOLID = 0.5    # and covers at least this many pixels per pixel of its length (strings on record 3 to 6, specks strewn along one 0.3)
@@ -353,6 +360,16 @@ def complete(image: Image.Image, selection: Image.Image, ask, segment, described
                     raise
                 strands = []
             added = ImageChops.lighter(added, _kept(frame.size, chosen, strands, strand(chosen, strands)))
+        if not cancelled() and FLOWER.search(name):
+            try:
+                stems = segment(frame, STEM.format(name=name))
+            except GenerationCancelled:
+                raise
+            except Exception:  # noqa: BLE001 - as above
+                if cancelled():
+                    raise
+                stems = []
+            added = ImageChops.lighter(added, _kept(frame.size, chosen, stems, stalk(chosen, stems)))
         if added.getbbox() is None:
             return None
         if added.size != selection.size:
@@ -382,6 +399,18 @@ def _kept(size: tuple[int, int], chosen: Image.Image, mattes: list[Image.Image],
     for matte in mattes:
         added = ImageChops.lighter(added, matte)
     return ImageChops.darker(added, keep)
+
+
+def stalk(chosen: Image.Image, mattes: list[Image.Image]) -> Image.Image | None:
+    """Of the answer to STEM what hangs on the flower that was selected, or None: nothing, or so much (STEMS) that it is the stems of a whole
+    bunch."""
+    box = chosen.getbbox()
+    if box is None or not mattes:
+        return None
+    rim = _rim(max(box[2] - box[0], box[3] - box[1]))
+    beyond = ImageChops.subtract(_union(chosen.size, [_solid(matte, 96) for matte in mattes]), grow_support(chosen, rim))
+    hanging = _union(chosen.size, pieces(beyond, touching=grow_support(chosen, rim + 1)))
+    return hanging if LEAST * _count(chosen) <= _count(hanging) <= STEMS * _count(chosen) else None
 
 
 def _reached(seed: Image.Image, within: Image.Image, block: int = 4) -> Image.Image:

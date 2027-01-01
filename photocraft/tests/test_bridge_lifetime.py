@@ -179,6 +179,7 @@ class BridgeLifetimeTests(unittest.TestCase):
         first, second = result("A"), result("B")
         image.layers = [first, second]
         self.bridge._flat_layers = lambda _: [{"parent": 30, "id": 31}, {"parent": 30, "id": 32}]
+        self.bridge.run_in = lambda *_args, **_params: None
         self.bridge._take_ids(image, image.layers, "Fill", 30)
         self.assertIs(self.bridge._image_of(first), image)
         other = weakref.ref(second)
@@ -201,7 +202,8 @@ class BridgeLifetimeTests(unittest.TestCase):
         self.bridge._build = Mock(return_value=(12, [11], 11))
         self.bridge._copy_in = Mock(return_value=38)
         self.bridge._close = Mock()
-        self.bridge.activate = Mock()
+        self.bridge._put_away = Mock()
+        self.bridge.run_in = Mock(return_value={})
         self.bridge.set_layer_rgba(layer, bytes(len(layer.rgba)))
         target = self.bridge._build.call_args.args[0]
         self.assertEqual((target.index, target.rgb_profile), (1, b"stored profile"))

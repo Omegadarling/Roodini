@@ -93,7 +93,12 @@ def photocraft_settings_dir() -> Path | None:
 
 def plain_photocraft_running() -> bool:
     """True when a PhotoCraft opened the usual way (without Roodini) is running: it holds
-    the lock on ``instance.lock`` in its settings folder."""
+    the lock on ``instance.lock`` in its settings folder. On a Mac there is no such lock, and a second one
+    simply opened beside the first, which has the pictures: there its process counts."""
+    if sys.platform == "darwin":
+        from roodini_photocraft.mac_shortcut import editor_open
+
+        return editor_open()
     folder = photocraft_settings_dir()
     lock = folder / "instance.lock" if folder else None
     if lock is None or not lock.is_file():
@@ -856,6 +861,7 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
     watcher.on_ui = service.follow_view  # the artist's own outline, tool and selection win over Roodini's
     client.on_wait = watcher.set_waiting
     watcher.result_groups = service.bridge.result_groups  # a layer chosen in Roodini's folder counts as the folder
+    service.bridge.lies = lambda: watcher.snapshot().get("view")  # a helper copy is shown where the picture lies
     api.on_show = picked
     bar = None
     if not args.no_bar:
@@ -922,12 +928,15 @@ def _start(args: argparse.Namespace, profile: Path, exchange: Path, command: lis
         service.leave_view()  # closing while results wait puts the selection outline back, and the artist's tool
         watcher.stop()
         server.shutdown()
-        try:
-            (profile / COMPANION_FILE).unlink()
-        except OSError:
+        try:  # its own note, not that of a Roodini that was opened meanwhile, while a large picture was still being saved
+            if json.loads((profile / COMPANION_FILE).read_text(encoding="utf-8")).get("pid") == os.getpid():
+                (profile / COMPANION_FILE).unlink()
+        except (OSError, ValueError, AttributeError):
             pass
         if told_legacy:
             _untell_legacy(legacy)
+    if getattr(bar, "not_saved", ""):
+        tell(brand.NAME, bar.not_saved)  # the toolbars are gone, and nobody else says it
     goes_on = not service.updates.leaving and _still_loads(service)
     if bar is not None and setup_script() is not None and not service.updates.leaving:
         try:

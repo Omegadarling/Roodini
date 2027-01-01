@@ -4,7 +4,9 @@
 version before, and the same on the page in the browser. Withdrawn windows and test_canvas_bar's stand-in editor; what updates.py
 does is test_updates.py's."""
 
+import contextlib
 import gc
+import io
 import json
 import sys
 import tempfile
@@ -21,7 +23,7 @@ CORE = APP if (APP / "roodini").is_dir() else ROOT.parent / "gimp-roodini"
 sys.path[:0] = [str(APP), str(CORE), str(ROOT / "tests")]
 
 import test_canvas_bar as canvas  # noqa: E402
-from roodini_photocraft import __version__, canvas_help, canvas_layout, canvas_update, ui, updates, web  # noqa: E402
+from roodini_photocraft import __version__, canvas_help, canvas_layout, canvas_update, make_room, ui, updates, web  # noqa: E402
 
 NEW = "99.1.0"
 FOUND = {"version": NEW, "file": f"roodini-photocraft-{NEW}.zip", "url": f"{updates.RELEASES}/releases/download/photocraft-v{NEW}/roodini-photocraft-{NEW}.zip", "sha256": "0" * 64}
@@ -151,6 +153,25 @@ class TheCard(Rig):
         self.ws.drafts["fill"].set("")
         canvas_update.bring_drafts_back(self.ws)
         self.assertEqual(self.ws.drafts["fill"].get(), "")
+
+    def test_how_the_photos_lie_goes_along(self):
+        """Without it the new one took a view that Roodini had set for the person's own, and the photo stayed small when it was hidden."""
+        room, photo, made = self.ws.room, ("C:/Holiday/Łódź.jpg", "Łódź.jpg"), (4, "Photo 4")
+        room.kept = {photo: make_room._Set(0.39, (2040.0, 1701.5), 0.5, ((1, 2), "a sign")), made: make_room._Set(1.2, (10.0, 20.0), 0.5, (), True)}
+        room.bar = 19.0
+        self.mine.leaving = "update"
+        canvas_update.on_leave(self.ws)
+        self.bar.prefs, room.kept, room.bar = json.loads(self.bar.settings_file.read_text(encoding="utf-8")), {}, 15.0
+        told = json.loads(json.dumps(self.bar.prefs[canvas_update.VIEWS]))
+        canvas_update.bring_views_back(self.ws)
+        self.assertEqual({key: kept[:3] for key, kept in room.kept.items()}, {photo: (0.39, (2040.0, 1701.5), 0.5), made: (1.2, (10.0, 20.0), 0.5)})
+        self.assertEqual(([kept.theirs for kept in room.kept.values()], room.bar), ([False, True], 19.0))
+        self.assertNotIn(canvas_update.VIEWS, json.loads(self.bar.settings_file.read_text(encoding="utf-8")))
+        for wrong in ({**told, "at": time.time() - 9999}, {**told, "views": [[1, 2]]}, {"at": time.time()}, {**told, "views": 7}, "x"):
+            with self.subTest(wrong), contextlib.redirect_stdout(io.StringIO()):
+                self.bar.prefs[canvas_update.VIEWS], room.kept = wrong, {}
+                canvas_update.bring_views_back(self.ws)
+                self.assertEqual(room.kept, {})
 
     def test_what_stands_in_the_boxes_goes_along(self):
         """Whoever asked for it: the card, the page in the browser, or "Go back"."""

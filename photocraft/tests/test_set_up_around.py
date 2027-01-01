@@ -26,6 +26,7 @@ import test_setup_run as world  # noqa: E402
 import test_try_out as evening  # noqa: E402
 from PIL import Image  # noqa: E402
 from roodini_photocraft import (  # noqa: E402
+    canvas_bar,
     canvas_dropdown,
     canvas_engine,
     canvas_results,
@@ -259,13 +260,17 @@ class TheMenuAndTheSettings(Toolbars):
                                  {tool: self.words_of(tool) for tool in ("fill", "generate", "expand")}))
                 self.assertEqual(*seen)
 
-    def test_lama_alone_goes_on_doing_edit(self):
-        """Edit lists the removal models too. For whoever never asked for a setup that stays as it is."""
+    def test_lama_alone_cannot_do_an_edit(self):
+        """0.57: it ignores what is written and only removes, so Edit does not list it, says what is missing, and has the
+        way to the setup."""
         self.there(SMALL)
-        self.service.setup = None
-        old = self.words_of("fill")
-        self.service.setup = setup_at()
-        self.assertEqual(self.words_of("fill"), old)
+        for setup in (None, setup_at()):
+            with self.subTest(setup=setup is not None):
+                self.service.setup = setup
+                labels, buttons, state = self.words_of("fill")
+                self.assertEqual(state, "disabled")
+                self.assertTrue(any("No model for this tool is installed yet" in " ".join(line.split()) for line in labels), labels)
+                self.assertEqual(w.MENU in buttons, setup is not None)
 
     def test_the_menu_begins_with_the_way_to_the_setup(self):
         ways = {"no engine": dict(facts={"comfy_ok": False}, setup=setup_at()), "no model": dict(facts={}, setup=setup_at()),
@@ -280,6 +285,13 @@ class TheMenuAndTheSettings(Toolbars):
                 self.assertEqual(labels.count(w.MENU), 1)
                 menu.invoke(0)
                 self.assertEqual(self.opened, [self.ws])
+
+    def test_help_says_how_to_get_rid_of_all_of_it(self):
+        """It stood in the guide alone, which he opened to find out."""
+        self.ws.panel("help")
+        labels = " ".join(self.shown(self.ws.side.body)[0])
+        self.assertIn("Uninstall Roodini for PhotoCraft", labels)
+        self.assertRegex(labels, r"your photos and your settings stay\. The settings are in \S")
 
     def test_the_computer_bar_and_its_tooltip(self):
         self.there(SMALL)
@@ -320,6 +332,50 @@ class TheMenuAndTheSettings(Toolbars):
         fn, *args = soon.call_args.args
         fn(*args)
         self.assertEqual(self.opened, [self.ws])
+
+
+class SomethingLargeTooEarly(Toolbars):
+    """Two people took out a whole person while only the part for small things was there, got fog, and read afterwards that it "comes out
+    much better from now on"."""
+
+    def said(self, share, setup, **more):
+        self.service.setup = setup
+        self.bar.go.disabled = False
+        pc = self.bar.watcher.snapshot.return_value
+        with patch.object(canvas_bar, "selection_share", return_value=share):
+            state = canvas_bar.describe(self.bar, {**pc, **more}, 4, False, "remove")
+        return state.count, state.explanation, state.paid, state.can_remove
+
+    def test_it_is_said_before_remove_is_pressed(self):
+        self.there(SMALL)
+        self.ws.navigate("remove")
+        count, tip, amber, can = self.said(0.08, setup_at(LINES["getting"], lesson={}))
+        self.assertEqual((count, amber, can), (f"Comes out better in {SOON}", True, True), "she may go on all the same")
+        self.assertIn(f"will be here in {SOON}", tip)
+        self.assertIn("press Remove it now", tip)
+        count, tip, amber, can = self.said(0.08, setup_at(LINES["paused"], lesson={}))
+        self.assertEqual((count, amber, can), (w.BETTER_LATER, True, True))
+        self.assertIn(engine_link.SETTING_UP["paused"], tip)
+
+    def test_and_only_then(self):
+        self.there(SMALL)
+        self.ws.navigate("remove")
+        for name, share, setup in (("something small", 0.002, setup_at(LINES["getting"], lesson={})),
+                                   ("nobody has asked for that part", 0.08, setup_at()),
+                                   ("it is here", 0.08, setup_at(LINES["getting"], got={ENGINE: 2.0, SMALL: 3.0, PEOPLE: 4.0})), ("no setup", 0.08, None)):
+            with self.subTest(name):
+                count, _tip, amber, _can = self.said(share, setup)
+                self.assertNotIn("better", count)
+                self.assertFalse(amber)
+
+    def test_before_any_part_is_here_a_small_thing_need_not_wait_for_the_large_one(self):
+        """"This is large" stood in the hint of a bird in the sky, as long as nothing at all was there."""
+        self.there()
+        self.ws.navigate("remove")
+        nothing = {"got": {}, "lesson": {}}
+        with patch.object(canvas_bar, "_waits", return_value=None):
+            self.assertEqual(self.said(0.08, setup_at(LINES["getting"], **nothing))[0], f"Comes out better in {SOON}")
+            self.assertNotIn("better", self.said(0.002, setup_at(LINES["getting"], **nothing))[0])
 
 
 class WhatAToolIsMissing(Toolbars):
@@ -457,14 +513,15 @@ class WhatAToolIsMissing(Toolbars):
                 self.service.setup = setup_at(LINES["getting"], lesson={})
                 self.assertIn(self.WORDS, self.look()[0])
 
-    def test_a_removal_model_that_is_hidden_from_edit_is_no_missing_one(self):
-        self.there(SMALL)
-        self.service.setup = None
-        self.service.app.settings.model_modes = {SMALL: ["remove"]}
-        before = self.open("fill")
+    def test_a_removal_model_changes_nothing_of_what_edit_lacks(self):
+        """0.57: hidden from Edit or not, it never was a model for it."""
         self.service.setup = setup_at()
-        after = self.look()
-        self.assertEqual((before[0], sorted(before[1])), (after[0], sorted(after[1])))
+        self.there(SMALL)
+        shown = self.open("fill")
+        self.service.app.settings.model_modes = {SMALL: ["remove"]}
+        hidden = self.look()
+        self.assertEqual((shown[0], sorted(shown[1])), (hidden[0], sorted(hidden[1])))
+        self.assertIn(w.MENU, shown[1])
         self.service.app.settings.model_modes = {}
 
     def test_not_known_yet_is_not_missing(self):

@@ -98,7 +98,7 @@ METHODS = {
 MODELS = {
     AUTO_EDIT: _tip(
         "Automatic: makes two edits with the models that rated best together for this kind of edit, and you keep "
-        "the better one. Qwen goes first for a new colour, material or lettering, FIBO Turbo for a new or different "
+        "the better one. Qwen goes first for a new color, material or lettering, FIBO Turbo for a new or different "
         "object; an edit of the whole picture uses Qwen and H3. FIBO runs in the mode that suits the edit (Preserve "
         "keeps the object's shape, Replace draws a new one) and in the other as a third result, with the settings "
         "the edits were rated with. Something added \"here\" in a box you drew gets FIBO Replace twice and Qwen told "
@@ -119,7 +119,7 @@ MODELS = {
     "mat-places512": _tip(
         "MAT: a small prompt-free inpainter, an alternative to LaMa.",
         "fast and light (2 GB); can invent more varied texture than LaMa.",
-        "works at 512 px, so large selections come out soft; not part of the rated comparison.",
+        "works at 512 px, so large selections come out blurry; not part of the rated comparison.",
     ),
     "flux1-fill-object-removal-lora": _tip(
         "FLUX removal LoRA: FLUX.1 Fill with an adapter trained to erase.",
@@ -158,7 +158,7 @@ MODELS = {
         "slow (about two minutes); results differ from the original encoder; not offered for Remove.",
     ),
     FLUX3_KLEIN_ID: _tip(
-        "FLUX 3 Image Klein NVFP4: edits the selection in 16 steps. The selection is greyed in the reference the model sees.",
+        "FLUX 3 Image Klein NVFP4: edits the selection in 16 steps. The selection is grayed in the reference the model sees.",
         "one picture, no reference images; fast on Blackwell GPUs.",
         "rated low for edits (2.1 of 5 stars; it often changed too much); its FLUX Kommunity License limits "
         "commercial output to companies under US$5M annual revenue.",
@@ -192,7 +192,7 @@ _IDEOGRAM_REMOVE = (
     "shows it beside theirs. It rebuilds "
     "railings, grass and lines that others smear; it can put a new object where the old one stood, and is weaker on "
     "3D renders, on selections over a fifth of the picture and on thin parts under 1%. Automatic drops a repair that "
-    "kept the grey it was shown the selection in; picked by hand as the Method, such a repair is shown."
+    "kept the gray it was shown the selection in; picked by hand as the Method, such a repair is shown."
 )
 
 
@@ -218,7 +218,7 @@ def _ideogram46(version: str, magic: bool) -> str:
     return _tip(
         f"Ideogram 4.6 Dev {version}: draws the picture in 12 steps from the description as written, at 1 to 4 megapixels. "
         f"{which} Offered in Generate and Remove.",
-        "quick; prints quoted words and keeps to named hex colours, so it suits logos, posters and labels.",
+        "quick; prints quoted words and keeps to named hex colors, so it suits logos, posters and labels.",
         "a flat design can get a painted transparency checkerboard unless you name its background; ordinary photographs "
         "are no better than the other models'; " + licence + ".",
     ) + "\n" + _IDEOGRAM_REMOVE
@@ -233,7 +233,7 @@ MODELS.update({
 TEMPLATES = {
     "sdxl_edit": _tip(
         "SDXL masked editing: repaints the selection at 75% change strength. Describe what should appear there.",
-        "keeps the shape and colours of what was selected; leaves everything outside the selection untouched.",
+        "keeps the shape and colors of what was selected; leaves everything outside the selection untouched.",
         "cannot follow instructions or use reference images; cannot change the selection completely.",
     ),
     "sdxl_inpaint_edit": _tip(
@@ -344,7 +344,7 @@ def scene_tip(label: str, scene: dict | None = None, method: str = "") -> str:
         return METHODS[AUTO_REMOVAL] + (
             "\nWhere none of those methods is installed and shown for a selection that size, it uses H3 if the "
             "computer shows it, else "
-            "recommends one from the colours and edges around the selection."
+            "recommends one from the colors and edges around the selection."
         )
     if label == SCENE_PLACEHOLDER:
         return "Manual method: you choose the Method yourself, and one result is made with it."
@@ -365,6 +365,8 @@ FEATHER_GROWTH = (
 )
 
 TOGGLE_KEYS = "Control+Option+O" if sys.platform == "darwin" else "Ctrl+Alt+O"
+# Onto the toolbar without a mouse (canvas_keys). On a Mac the toolbar cannot have the keyboard, so there is no such way.
+TOOLS_KEYS = "" if sys.platform == "darwin" else "Ctrl+Alt+K"
 
 CONTROLS = {
     # header and sections
@@ -495,9 +497,9 @@ CONTROLS = {
     "gen.steps": "Steps: more add detail and take longer. 20 to 30 is typical.",
     "gen.cfg": "Prompt strictness: how closely the result follows the prompt. 5 to 8 is typical; higher can look harsh.",
     "gen.grow_percent": "Repaint margin: how far past the selection the fill may repaint so edges blend, as a share "
-                        "of the selection's size.",
+                        "of the selection's size. At 15, with the softness at 6, Roodini goes by the shape of the selection.",
     "gen.feather_percent": "Edge softness: how softly the new layer fades into the picture, as a share of the "
-                           "selection's size.",
+                           "selection's size. At 6, with the margin at 15, Roodini decides.",
     "gen.auto_feather": "Soften the selection's edge inward before an edit, so the result blends without a seam. "
                         + FEATHER_GROWTH,
     "gen.auto_feather_percent": "How much of the selected area the soft edge covers. Higher blends more and keeps "
@@ -526,9 +528,9 @@ CONTROLS = {
     ),
     "gen.fibo_context_percent": "The margin FIBO sees around the selection, as a share of its larger side. "
                                 "More gives more context and less detail.",
-    "gen.fibo_boundary_match": "Shift the result's colours to match the picture at the selection's edge. "
-                               "It hides colour seams; it does not reconnect shapes.",
-    "gen.fibo_boundary_strength": "How strongly edge colours are matched. High values can tint the whole edit.",
+    "gen.fibo_boundary_match": "Shift the result's colors to match the picture at the selection's edge. "
+                               "It hides color seams; it does not reconnect shapes.",
+    "gen.fibo_boundary_strength": "How strongly edge colors are matched. High values can tint the whole edit.",
 }
 
 # Why a switched-off Canvas control cannot be used now: its tooltip, and the notice a click on it shows.
@@ -540,8 +542,10 @@ NOT_CONNECTED = "Waiting for PhotoCraft…"
 NOT_ANSWERING = "PhotoCraft is not answering. If its window is minimized or covered, bring it into view."
 NO_PICTURE = "Open a picture in PhotoCraft first."
 NO_SELECTION = "Select something first."
-# The words that open Select where a tool needs a selection: on the Remove bar, and beside Edit's line.
-MAKE_SELECTION = "Make a selection"
+# Remove with the whole photo selected, as Edit's button The whole photo leaves it: nothing would stay to paint from.
+ALL_SELECTED = "The whole photo is selected. Click the small cross, then paint over what should go."
+SELECT_LESS = "Select less"
+SELECTED = "Selected"  # in place of the share of the picture until that is measured (canvas_bar.selection_words)
 
 
 def page(rows: Any = (), service: Any = None) -> dict[str, Any]:

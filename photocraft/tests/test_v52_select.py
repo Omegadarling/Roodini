@@ -6,7 +6,7 @@
 - Subtract leaves no faint rim, and takes nothing from what stays right beside (7).
 - Select says whether its AI engine and its model are there, and offers the model (8).
 - A rough selection finds its object's shadow (9).
-- "Make a selection" on the Remove bar, and Edit's line, open Select (10).
+- "or click on it" on the Remove bar, and Edit's line, open Select (10).
 - Every step that changes only the selection counts as one (11).
 """
 
@@ -36,6 +36,7 @@ from roodini_photocraft import bar as bar_module  # noqa: E402
 from roodini_photocraft import (  # noqa: E402
     canvas_dropdown,
     canvas_engine,
+    canvas_live,
     canvas_select,
     canvas_start,
     canvas_strip,
@@ -43,6 +44,7 @@ from roodini_photocraft import (  # noqa: E402
     cast,
     engine_link,
     guide_card,
+    next_step,
     outcome,
     ui,
 )
@@ -60,7 +62,6 @@ from roodini_photocraft.selection import (  # noqa: E402
     key_for,
     taken_away,
 )
-from roodini_photocraft.tips import MAKE_SELECTION  # noqa: E402
 from roodini_photocraft.wevisone import DEFAULT_QUERY  # noqa: E402
 
 from roodini.config import Settings  # noqa: E402
@@ -675,25 +676,25 @@ class MakeASelectionTests(extras.CanvasFixture):
 
     def test_the_words_on_the_remove_bar_open_select(self):
         strip = self.remove()
-        self.assertEqual(strip.state.count, MAKE_SELECTION)
-        hit = next(h for h in strip.hits if h[4] == "select")
-        self.assertGreater(hit[1], 60)  # the words in the bar's second row
-        self.assertEqual(hit[5], hint("remove.make"))
+        hit = next(h for h in strip.hits if h[4] == "click_it")
+        self.assertGreater(hit[1], 60)  # the button in the bar's second row
+        self.assertEqual(hit[5], hint("remove.click"))
         self.assertEqual([h[1] for h in strip.hits if h[4] == "method"], [13])  # the menu has its own button
         with patch.object(canvas_dropdown, "show") as menu:
-            self.ws.invoke("select", strip, SimpleNamespace(x=hit[0] + 2, y=hit[1] + 2))
+            self.ws.invoke("click_it", strip, SimpleNamespace(x=hit[0] + 2, y=hit[1] + 2))
         menu.assert_not_called()
         self.assertEqual((self.ws.mode, self.ws.main.name), ("select", "select"))
 
     def test_with_a_selection_the_count_still_opens_the_methods(self):
         strip = self.remove([120, 380, 300, 180])
-        self.assertNotEqual(strip.state.count, MAKE_SELECTION)
-        self.assertNotIn("select", [h[4] for h in strip.hits])
+        self.assertIsNone(strip.state.step)
+        self.assertNotIn("click_it", [h[4] for h in strip.hits])
         self.assertEqual(len([h for h in strip.hits if h[4] == "method"]), 2)
 
     def button(self):
-        found = [b for b in extras.widgets(self.ws.main.body, tk.Button) if b.cget("text") == MAKE_SELECTION]
-        return found[0] if found and found[0].winfo_manager() and found[0].master.winfo_manager() else None
+        found = [b for b in extras.widgets(self.ws.main.body, tk.Button) if b.cget("text") == canvas_tools.POINT_AT and b.winfo_manager() and b.master.winfo_manager()]
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else None
 
     def edit(self, box=None):
         self.pc["selection"] = box
@@ -705,15 +706,15 @@ class MakeASelectionTests(extras.CanvasFixture):
 
     def test_edits_line_has_the_same_way_beside_it(self):
         self.edit()
-        lines = [w.cget("text") for w in extras.widgets(self.ws.main.body, tk.Label)]
+        lines = [" ".join(w.cget("text").split()) for w in extras.widgets(self.ws.main.body, tk.Label)]
         self.assertIn(canvas_tools.SELECT_FIRST, lines)
-        self.assertEqual(ui.tip_of(self.button()), hint("card.make"))
+        self.assertEqual(ui.tip_of(self.button()), hint("card.make" if canvas_live.possible(self.ws.bar) else "card.make.card"))
         self.button().invoke()
         self.assertEqual(self.ws.mode, "select")
 
     def test_it_shows_only_while_something_must_be_selected(self):
         self.edit([120, 380, 300, 180])
-        self.assertIsNone(self.button())
+        self.assertEqual(self.button()["fg"], canvas_tools.cw.DIM)  # a quiet one beside what is selected, for something else
         self.pc["selection"] = None
         self.sync()
         self.assertIsNotNone(self.button())
@@ -738,8 +739,8 @@ class MakeASelectionOnTheSmallBar(words.PaidRig):
     def test_its_third_row_opens_select_too(self):
         self.bar.prefs["canvasCompact"] = True
         strip = self.automatic_removal(box=None)
-        self.assertIn((MAKE_SELECTION, canvas_strip.DIM), words.drawn(strip))
-        self.assertEqual(strip._hit(words.event(380, 110))[0], "select")
+        self.assertIn((next_step.CLICK, canvas_strip.TEXT), words.drawn(strip))
+        self.assertEqual(strip._hit(words.event(380, 110))[0], "click_it")
 
 
 # (9) The shadow of a rough selection --------------------------------------------------------------------------------
@@ -945,7 +946,7 @@ class SelectFactsTests(unittest.TestCase):
         self.assertEqual(self.said(), "ready")
 
     def test_before_the_first_look_it_says_what_the_other_tools_know(self):
-        self.assertEqual(self.said(self.refresher.get()), "starting…")  # nobody looked yet
+        self.assertEqual(self.said(self.refresher.get()), "AI is starting")  # nobody looked yet
         self.refresher.facts = {"comfy_ok": False, "source": ""}
         self.assertEqual(self.said(self.refresher.get()), "not installed")
         self.refresher.facts = {"comfy_ok": True, "source": "", "running": False, "rows": [], "models": {}}

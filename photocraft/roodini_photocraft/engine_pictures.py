@@ -17,7 +17,6 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
-import socket
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,13 +25,16 @@ from roodini import engine_files
 from roodini.engine_files import Folders
 
 CHECKING = "Checking what Roodini keeps on {computer}…"
-KEEPS = "Roodini keeps {size} of old pictures on {computer}."
-KEEPS_NONE = "Roodini keeps no old pictures on {computer}."
-CONFIRM = "Delete {count} ({size}) on {computer}? {they} cannot be brought back."
-DELETING = "Deleting old pictures…"
+# "Old pictures" and a button "Delete them": somebody took them for their own photos, and kept their fingers off.
+KEEPS = "Roodini keeps {size} of its own working copies on {computer}. Your photos are not among them."
+# Select's masks are the one thing that stays, outside the folders counted here: ComfyUI empties that one itself when it starts. An
+# administrator had read of them in the guide, and here that nothing is kept.
+KEEPS_NONE = "No copies of your pictures are left on {computer}. Only masks that Select made stay, until the AI engine starts again."
+CONFIRM = "Delete {count} ({size}) on {computer}? {they} cannot be brought back. Your photos stay."
+DELETING = "Deleting the working copies…"
 DELETED = "Deleted {count} ({size})."
 STAYED = "{count} {verb} in use and stayed."
-DELETE_FAILED = "Could not delete the old pictures on {computer}. Try again later."
+DELETE_FAILED = "Could not delete the working copies on {computer}. Try again later."
 BUSY = "Finish the current job first."
 WAITING = "Start ComfyUI on {computer} to see what Roodini keeps there."
 CHECK_FAILED = "Could not check what Roodini keeps on {computer}."
@@ -57,8 +59,8 @@ def size_text(size: int) -> str:
     return f"{text.removesuffix('.0')} {UNITS[unit]}"
 
 
-def count_text(count: int, noun: str = "picture") -> str:
-    return f"{count:,} {noun}{'' if count == 1 else 's'}"
+def count_text(count: int) -> str:
+    return f"{count:,} working {'copy' if count == 1 else 'copies'}"
 
 
 def names_text(names: list[str]) -> str:
@@ -121,16 +123,15 @@ def on_this_computer(url, sources=None) -> bool:
 
 
 def here_label(sources=None) -> str:
-    """This computer's name: the one of the server that is saved under it (sources.sources), else its host name, else "this
-    computer"."""
+    """This computer, by the name of the server that is saved for it (sources.sources), as the lists show it. Else "this computer": its
+    name in the network says nothing to somebody who never gave it one."""
     from roodini.sources import this_computer
 
     here = this_computer()
     for source in _sources() if sources is None else sources:
         if here and getattr(source, "id", "") == here:
             return source.label
-    name = (os.environ.get("COMPUTERNAME") or socket.gethostname() or "").split(".")[0].strip()
-    return name or "this computer"
+    return "this computer"
 
 
 # the engines ---------------------------------------------------------------------------------------------------------

@@ -29,6 +29,7 @@ import test_v53_contract as contract  # noqa: E402
 from roodini_photocraft import (  # noqa: E402
     canvas_actions,
     canvas_bar,
+    canvas_layout,
     canvas_live,
     canvas_say,
     canvas_select_bar,
@@ -191,15 +192,16 @@ LINES = {
     "5 not before": (dict(picks=running(since=NOW - 1.9), job=dict(JOB, text="Starting the AI engine…")),
                      ("Finding it…", "", ())),
     "5 not when they say less": (
-        dict(picks=running("describe", since=NOW - 9, words=CUP), job=dict(JOB, text="Finding the object…")),
+        dict(picks=running("describe", since=NOW - 7, words=CUP), job=dict(JOB, text="Finding the object…")),
         ("Looking for “the red cup”…", "", ())),
     "5 nor that one of its questions is over": (dict(picks=running(since=NOW - 3), job=dict(JOB, text="Done")),
                                                 ("Finding it…", "", ())),
     "5 but that others are first": (
         dict(picks=running(since=NOW - 3, waits=1), job=dict(JOB, text="2 jobs ahead of yours…")),
         ("2 jobs ahead of yours… 1 more waits.", "", ())),
-    "5 not another job's": (dict(picks=running(since=NOW - 9), job=dict(JOB, state="done", text="Something else.")),
+    "5 not another job's": (dict(picks=running(since=NOW - 7), job=dict(JOB, state="done", text="Something else.")),
                             ("Finding it…", "", ())),
+    "5 a long one counts": (dict(picks=running(since=NOW - 9), job=JOB), ("Finding it… 9 s", "", ("cancel",))),
     "6 a tool of PhotoCraft": (dict(live={"on": False, "why": "Lasso tool"}),
                                ("PhotoCraft's Lasso tool is on. Press Pick to pick objects again.", "", ())),
     "7 painting": (dict(pc={"tool": "SelectionBrush"}, live={"on": False, "why": ""}, lent={"use": "add"}),
@@ -241,7 +243,7 @@ LINES = {
                               ("Nothing found there. Drag a box around it, or type what it is.", "warn", ())),
     "9 a box that missed": (
         dict(picks=dict(told=ended("nothing", "box"))),
-        ("Nothing found in that box. Draw it around all of what you want, or type what it is.", "warn", ())),
+        ("Not found. Type what it is, or lasso it and press Make exact.", "warn", ("rect",))),
     "9 words that missed": (dict(picks=dict(told=ended("nothing", "describe", words=CUP))),
                             ("“the red cup” was not found. Try other words, or click it.", "warn", ())),
     "9 Make exact that missed": (dict(picks=dict(told=ended("nothing", "exact"))), (exact.NOTHING_INSIDE, "warn", ())),
@@ -523,7 +525,8 @@ class TheBar(SlimRig):
 
     def shown(self, said):
         """The bar with ``said`` on its line."""
-        with patch.object(canvas_select_bar, "say", return_value=canvas_select_bar.Say(*said)):
+        clock = patch.object(canvas_select_bar.time, "monotonic", return_value=NOW)  # that of the states
+        with patch.object(canvas_select_bar, "say", return_value=canvas_select_bar.Say(*said)), clock:
             self.card.refresh()
         self.card.window.update_idletasks()
 
@@ -538,7 +541,8 @@ class TheBar(SlimRig):
             text = text.replace(CUP, LONG).replace("Lasso tool", "Horizontal Type Mask tool")
             text = text.replace(" 1 more waits.", " 2 more wait.")
             yield name, (text, tone, buttons)
-            if name[0] not in "1345" and "undo" not in buttons and text != exact.NOTHING_INSIDE:
+            if (name[0] not in "1345" and not {"undo", "rect"}.intersection(buttons)
+                    and text != exact.NOTHING_INSIDE):
                 yield name + ", with Undo", (text, tone, (*UNDO, *buttons))
         for text in THEIRS:
             yield text, (text, "warn", () if "picture" in text and "nothing was selected" in text else UNDO)
@@ -550,7 +554,8 @@ class TheBar(SlimRig):
         return scale.px(wide) - 2 * scale.px(canvas_select_bar.EDGE) - 2
 
     def test_every_sentence_fits_two_rows(self):
-        for size, factor in itertools.product(((1920, 1080), (780, 620)), (1.0, 1.25, 1.5, 1.75)):
+        # On Linux the bar never shows, and its letters are wider: there the larger sizes say nothing.
+        for size, factor in itertools.product(((1920, 1080), (780, 620)), (1.0, 1.25) if sys.platform == "linux" else (1.0, 1.25, 1.5, 1.75)):
             self.at(size, factor)
             for name, said in self.sentences():
                 with self.subTest(name, size=size, factor=factor):
@@ -595,7 +600,9 @@ class TheBar(SlimRig):
                 measured.setdefault(card.measure(), name)
             with self.subTest(size=size, factor=factor):
                 self.assertEqual(len(measured), 1, measured)
-                (width, _height), = measured
+                (width, height), = measured
+                if size[0] > 800:  # no taller than the room that is kept under the row for Remove: the row stays (0.57)
+                    self.assertLessEqual(height, scale.px(canvas_layout.STAND))
                 # Its edges are those of the row above it, or of the small Remove bar.
                 self.assertEqual(width, scale.px(canvas_strip.SIZES["operations"][0] if size[0] > 800 else
                                                  canvas_strip.COMPACT_REMOVE[0]))
@@ -608,7 +615,12 @@ class TheBar(SlimRig):
             wide = sum(w.winfo_reqwidth() + 2 * scale.px(1) for w in row.pack_slaves() if isinstance(w, tk.Button))
             with self.subTest(factor=factor):
                 # In the order in which Tab goes through them.
-                self.assertEqual(self.buttons()[-5:], ["Undo", "Add it", "Make exact", "Paint", "Edges…"])
+                self.assertEqual(self.buttons()[-5:], ["What now?", "Undo", "Add it", "Make exact", "Paint"])  # Edges… makes room
+                self.assertLessEqual(wide, self.inner((560, 620)))
+            self.shown(("Selected: 4.6% of the picture.", "done", UNDO))
+            wide = sum(w.winfo_reqwidth() + 2 * scale.px(1) for w in row.pack_slaves() if isinstance(w, tk.Button))
+            with self.subTest("What now?", factor=factor):
+                self.assertEqual([b[:9] for b in self.buttons()[-5:]], ["What now?", "Undo", "Make exac", "Paint", "Edges…"])
                 self.assertLessEqual(wide, self.inner((560, 620)))
 
     def test_every_control_has_its_hint(self):
@@ -619,6 +631,7 @@ class TheBar(SlimRig):
         found.pop("")
         self.assertEqual(found, {
             "Pick": hint("select.pick"), "Find": hint("select.find"), "Undo": hint("select.undo"),
+            "What now?   ▾": hint("select.next"),
             "Add it": hint("select.parts"), "Make exact": hint("select.exact"), "Paint": hint("select.brush"),
             "Edges…": hint("select.edges")})
         self.arrange(pc={"quickMask": True})
@@ -684,6 +697,7 @@ class TheBar(SlimRig):
             if change is not None:
                 change()
             for _ in range(5):
+                ui.enter_is_up(self.entry._root())  # pressed anew each time; one that is held down counts once anyway
                 self.enter()
             with self.subTest(expected=expected):
                 self.assertEqual(self.picks.add.call_count, expected)
@@ -705,13 +719,21 @@ class TheBar(SlimRig):
                 words.set(CUP)
                 self.sync()
                 field = self.entry
+                field.selection_clear()  # the pass before marked it
                 with patch.object(canvas_select_bar.time, "monotonic", return_value=NOW), \
                         patch.object(field, "focus_get", return_value=field), \
+                        patch.object(field, "winfo_containing", return_value=field) as under, \
                         patch.object(self.card.window, "focus_set") as gives_up:
                     self.picks.told = ending
                     self.sync()
                     self.sync()
+                    self.assertEqual(fields.selected(field), marked)
+                    gives_up.assert_not_called()  # Mei wrote the next words at once: they were shortcuts of PhotoCraft's
+                    under.return_value = None  # the pointer goes to the picture
+                    self.sync()
+                    self.sync()
                 self.assertEqual(gives_up.call_count, int(marked is not None))  # PhotoCraft's keys work again
+                field.selection_clear()
                 self.assertEqual(words.get(), CUP)  # they stay
                 fields.click(field, focused=False)
                 self.assertEqual(fields.selected(field), marked)
@@ -942,7 +964,7 @@ class ARunWaits(SlimRig):
                 self.arrange(live={"on": False, "why": ""})
                 with patch("roodini_photocraft.canvas_submit.submit") as submit:
                     run()
-                submit.assert_called_once_with(self.ws, None, skip_references=False, words="a red boat on the lake")
+                submit.assert_called_once_with(self.ws, None, skip_references=False, all_the_same=False, words="a red boat on the lake")
                 self.assertIsNone(self.said())
 
     def test_the_run_takes_the_words_it_was_pressed_with(self):

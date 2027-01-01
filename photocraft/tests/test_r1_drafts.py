@@ -248,7 +248,7 @@ class ExpandHandleTests(ExpandCase):
     def test_the_size_line_names_one_or_two_edges_and_fits(self):
         panel = self.panel(660)
         font = tkfont.Font(root=self.root, font=panel.size_label["font"])
-        room = font.measure("0") * int(panel.size_label["width"])
+        room = panel.area[0]  # the line is as wide as its words since the shape stands at its end; in the small card it has a row of its own
         for blank in ((0,), (1,), (0, 3), (1, 3), (0, 1), (0, 1, 2), (0, 1, 2, 3)):
             with self.subTest(blank=blank):
                 self.type(panel, ["" if i in blank else "8" for i in range(4)])

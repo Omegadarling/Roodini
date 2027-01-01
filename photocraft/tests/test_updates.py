@@ -664,6 +664,18 @@ class Loads(Case):
         self.wait(mine)  # and nothing is loaded twice
         self.assertEqual(len([path for path, _headers in self.github.asked if "/objects/" in path]), 1)
 
+    def test_macos_ends_the_trial_together_with_the_old_one(self):
+        """It ends what belongs to an app a second after that has quit. The update said that the new version does not start here."""
+        ended, well = (SimpleNamespace(returncode=code, stdout=words, stderr=b"") for code, words in ((-15, b""), (0, NEW.encode())))
+        with patch.object(updates.time, "sleep"), patch.object(updates.sys, "platform", "darwin"):
+            with patch.object(updates.subprocess, "run", side_effect=[ended, ended, well]) as run:
+                self.assertEqual((updates.starts(self.root, NEW), run.call_count), ("", 3))
+            with patch.object(updates.subprocess, "run", return_value=ended) as run:
+                self.assertEqual((updates.starts(self.root, NEW), run.call_count), (updates.ENDED, updates.ENDED_TRIALS))
+            broken = SimpleNamespace(returncode=1, stdout=b"", stderr=b"ImportError: no")
+            with patch.object(updates.subprocess, "run", return_value=broken) as run:
+                self.assertEqual((updates.starts(self.root, NEW), run.call_count), ("ImportError: no", 1))
+
     def test_a_file_that_is_gone_since(self):
         """A virus scanner looked through the folder between "Later" and "Update now"."""
         mine = self.updates()

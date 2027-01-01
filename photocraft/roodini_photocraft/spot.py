@@ -8,8 +8,11 @@ that, so the Tk thread and Compare's worker can both use it."""
 
 from __future__ import annotations
 
+import io
 import math
-from dataclasses import dataclass, field
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -190,19 +193,20 @@ def _matte(layer, box: Box, canvas, scale: float) -> Image.Image | None:
     return full
 
 
-def _layer_over(base: Image.Image, layer, box: Box, canvas) -> Image.Image:
-    """``base`` (the picture of ``box``) with ``layer`` on top, as PhotoCraft shows it at 100% opacity."""
+def _laid(layer, box: Box, shown, canvas):
+    """What ``layer`` puts over ``box`` drawn at ``shown`` (width, height): (its pixels, how much each covers, where they
+    go), or None where it has nothing there."""
     origin = _origin(layer)
     rgba = getattr(layer, "rgba", None)
     if origin is None or rgba is None:
-        return base
+        return None
     size = origin[2] - origin[0], origin[3] - origin[1]
     if len(rgba) != size[0] * size[1] * 4:
-        return base
+        return None
     part = _clip(box, origin)
     if part is None:
-        return base
-    sx, sy = base.width / (box[2] - box[0]), base.height / (box[3] - box[1])
+        return None
+    sx, sy = shown[0] / (box[2] - box[0]), shown[1] / (box[3] - box[1])
     at = (round((part[0] - box[0]) * sx), round((part[1] - box[1]) * sy))
     out = (max(1, round((part[2] - part[0]) * sx)), max(1, round((part[3] - part[1]) * sy)))
     local = (part[0] - origin[0], part[1] - origin[1], part[2] - origin[0], part[3] - origin[1])
@@ -213,6 +217,24 @@ def _layer_over(base: Image.Image, layer, box: Box, canvas) -> Image.Image:
         if matte.size != alpha.size:
             matte = matte.resize(alpha.size, Image.Resampling.BILINEAR)
         alpha = ImageChops.multiply(alpha, matte)
+    return pixels, alpha, at
+
+
+def cover(layer, box: Box, size, canvas) -> Image.Image:
+    """How much ``layer`` covers of ``box``, drawn at ``size``, 0 to 255: outside it a result leaves the photo alone."""
+    found = Image.new("L", tuple(size), 0)
+    laid = _laid(layer, box, size, canvas)
+    if laid is not None:
+        found.paste(laid[1], laid[2])
+    return found
+
+
+def _layer_over(base: Image.Image, layer, box: Box, canvas) -> Image.Image:
+    """``base`` (the picture of ``box``) with ``layer`` on top, as PhotoCraft shows it at 100% opacity."""
+    laid = _laid(layer, box, base.size, canvas)
+    if laid is None:
+        return base
+    pixels, alpha, at = laid
     picture = base.copy()
     picture.paste(pixels.convert("RGB"), at, alpha)
     return picture
@@ -232,6 +254,43 @@ class _Copy:
     image: Image.Image  # RGB over grey
 
 
+class Whole:
+    """All of the picture as the job read it, at its own size, for a closer look (``closer``). It would be 72 MB for a photo of
+    24 megapixels, for as long as the results wait, so it is packed as a very good JPEG, on a thread of its own: the
+    results do not wait for it. Both pictures of Compare are drawn on it, so where nothing was changed they are the same."""
+
+    QUALITY = 96
+
+    def __init__(self, source: Image.Image, offset, canvas) -> None:
+        self._at, self._canvas = (int(offset[0]), int(offset[1])), (int(canvas[0]), int(canvas[1]))
+        self._packed = b""
+        self._packing = threading.Thread(target=self._pack, args=(source,), name="Roodini whole picture", daemon=True)
+        self._packing.start()
+
+    def _pack(self, source: Image.Image) -> None:
+        try:
+            if source.mode == "RGBA" and source.getchannel("A").getextrema()[0] < 255:
+                plain = _before(source, (0, 0), (0, 0, *source.size), 1.0)  # its see-through parts grey, as everywhere here
+            else:
+                plain = source.convert("RGB")
+            out = io.BytesIO()
+            plain.save(out, "JPEG", quality=self.QUALITY, subsampling=0)
+            self._packed = out.getvalue()
+        except Exception:  # noqa: BLE001 - then a closer look has what the review keeps by itself
+            self._packed = b""
+
+    def open(self) -> _Copy | None:
+        """The picture, unpacked; None where it could not be kept. Not for Tk's thread: it can take a moment."""
+        self._packing.join()
+        if not self._packed:
+            return None
+        with Image.open(io.BytesIO(self._packed)) as packed:
+            image = packed.convert("RGB")
+        if image.size != self._canvas or self._at != (0, 0):  # after an Expand it lies inside the new canvas
+            image = _before(image, self._at, (0, 0, *self._canvas), 1.0)
+        return _Copy((0, 0, *self._canvas), 1.0, image)
+
+
 @dataclass(frozen=True)
 class Review:
     """The picture as the job read it, around the changed spot, kept for one batch."""
@@ -241,6 +300,31 @@ class Review:
     area: Box
     copies: tuple[_Copy, ...] = field(default=())
     above: str = ""  # the chosen layer's name when the job read the picture without the layers above it, else ""
+    whole: Whole | None = field(default=None, compare=False)  # all of it at its own size, where the copies do not hold that
+    later: bool = False  # Roodini had changed this picture before the job: what it read is not the photo as it was
+    first: Callable[[], Image.Image] | None = field(default=None, compare=False)  # reads that photo then, where its file can show it
+
+    @property
+    def limit(self) -> Box:
+        """How far a closer look may go."""
+        return (0, 0, *self.canvas) if self.whole is not None or self.complete else self.area
+
+    @property
+    def complete(self) -> bool:
+        """Whether the copies hold all of the picture at its own size."""
+        return any(copy.scale >= 1.0 and copy.box == (0, 0, *self.canvas) for copy in self.copies)
+
+    def beginning(self) -> Review | None:
+        """This review with the photo as it was before all of Roodini's changes in place of what the job read. None where that is
+        not to be had. Not for Tk's thread: it reads the photo's file."""
+        try:
+            photo = self.first() if self.first is not None else None
+            if photo is None or photo.size != self.canvas:
+                return None
+            everything = (0, 0, *self.canvas)
+            return replace(self, copies=(_Copy(everything, 1.0, _before(photo, (0, 0), everything, 1.0)),), whole=None, first=None)
+        except Exception:  # noqa: BLE001 - moved or damaged meanwhile: then there is the state before this step
+            return None
 
     @classmethod
     def build(cls, source, offset, layers, canvas=None) -> Review | None:
@@ -278,19 +362,25 @@ class Review:
                 copies.insert(0, _Copy(near, 1.0, _before(source, (dx, dy), near, 1.0)))
         return cls(canvas, spot, area, tuple(copies))
 
-    def picture(self, layer, box: Box, size) -> Image.Image:
-        """``box`` of the canvas at ``size`` (RGB): the original (``layer`` None), or the original with ``layer``."""
+    def picture(self, layer, box: Box, size, whole: _Copy | None = None) -> Image.Image:
+        """``box`` of the canvas at ``size`` (RGB): the original (``layer`` None), or the original with ``layer``.
+        ``whole``: all of it at its own size, for a closer look."""
         size = (max(1, int(size[0])), max(1, int(size[1])))
         need = min(size[0] / (box[2] - box[0]), size[1] / (box[3] - box[1]))
-        held = [c for c in self.copies if _clip(box, c.box) == box]
+        held = [c for c in (*self.copies, *((whole,) if whole is not None else ())) if _clip(box, c.box) == box]
         fine = [c for c in held if c.scale >= need - 1e-9]
-        choices = fine or held or list(self.copies)
+        choices = fine or sorted(held, key=lambda c: -c.scale) or list(self.copies)
         base = Image.new("RGB", size, GREY)
         part = _clip(box, choices[0].box) if choices else None
         if part is not None:
             copy = choices[0]
             sx, sy = size[0] / (box[2] - box[0]), size[1] / (box[3] - box[1])
-            inner = tuple((v - o) * copy.scale for v, o in zip(part, copy.box[:2] * 2, strict=True))
+            # A whole number of pixels stands for its box, so its true scale is a hair off ``copy.scale``: with that one the part
+            # reached beyond its edge in about one of ten large places, and Pillow refuses such a part.
+            (left, top, right, bottom), (wide, high) = copy.box, copy.image.size
+            across, down = wide / (right - left), high / (bottom - top)
+            inner = ((part[0] - left) * across, (part[1] - top) * down,
+                     min(wide, (part[2] - left) * across), min(high, (part[3] - top) * down))
             out = (max(1, round((part[2] - part[0]) * sx)), max(1, round((part[3] - part[1]) * sy)))
             if copy.scale == 1.0 and out == (part[2] - part[0], part[3] - part[1]):
                 region = copy.image.crop(tuple(round(v) for v in inner))  # 100%: the very pixels

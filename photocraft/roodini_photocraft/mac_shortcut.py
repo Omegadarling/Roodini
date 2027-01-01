@@ -52,6 +52,26 @@ def attached_editor_pid(port: int, command: list[str] | None) -> int | None:
     return None
 
 
+def editor_open(patience: float = 3.0) -> bool:
+    """Whether a PhotoCraft of this person's has its window open, wherever its app lies. One that is just ending goes on for
+    a moment: it counts only when it is still there after ``patience`` seconds. What agents start of it is another program
+    (photocraft-cli)."""
+    end = time.monotonic() + patience
+    while True:
+        try:
+            rows = subprocess.check_output(["/bin/ps", "-axww", "-o", "uid=,stat=,comm="], stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        found = False
+        for row in rows.decode("utf-8", "replace").splitlines():
+            uid, state, path = [*row.split(None, 2), "", "", ""][:3]
+            found = found or (uid == str(os.getuid()) and not state.startswith("Z")
+                              and path.strip().lower().endswith(".app/contents/macos/photocraft"))
+        if not found or time.monotonic() >= end:
+            return found
+        time.sleep(0.3)
+
+
 def _carbon():
     api = c.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
     for name, result, args in (

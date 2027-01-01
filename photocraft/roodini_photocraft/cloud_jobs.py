@@ -30,6 +30,7 @@ _REMOVE = (
 # picture: nothing on the artist's computers makes one.
 NO_WHOLE = ("Automatic has no paid service that changes the whole picture. Make a selection, or choose a cloud model "
             "that changes the whole picture.")
+REMAINS = "Part of it may still be there. If so, press Discard, paint a little over its edge and press Remove again."
 REFERENCES_CHANGED = "The references changed. Add a reference or refresh the list."
 
 
@@ -331,7 +332,7 @@ class _Session:
                 raise _whole_failed(label, "" if advising else cloud_images.MODELS.get((choice, task), ""), why,
                                     advising) from None
             detail = f" {exc}" if type(exc) is cloud_http.CloudError else ""
-            svc._notice(f"{label} unavailable.{detail} Automatic runs on your computer instead.")
+            svc._notice(f"{label} unavailable.{detail} {_instead(svc)}")
             return None
         finally:
             svc._cloud_active = False
@@ -500,6 +501,13 @@ def _bad_expansion(result, source, found):
     return False
 
 
+def _instead(svc):
+    """Where Automatic went on after a paid service was no help."""
+    from . import outcome  # it reads this module's words too
+
+    return f"Automatic used the AI on {outcome.computer_name(getattr(svc, '_job_app', None))} instead."
+
+
 def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
     """Preserve the exact edit or widened removal mask. Only Automatic permits local fallback. A whole-picture edit
     (``wholePicture``) sends the picture and the words, no selection, and its result covers the whole picture; with
@@ -572,7 +580,7 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
             raise RuntimeError(f"{name} returned the picture unchanged. No other model was run.")
         if manual:
             raise RuntimeError(f"{name} left the selected area unfilled. No other model was run.")
-        svc._notice("The cloud result left the selection unfilled. Automatic runs on your computer instead.")
+        svc._notice(f"{name}, a paid service, did not fill the marked area, so its result is not shown. {_instead(svc)}")
         return None
     # The results card's title: who made it and that it was paid.
     label = f"{name} · {model} · paid" if manual else f"Made by {name} · paid"
@@ -591,10 +599,9 @@ def fill(svc, app, image, p, seed, variations, *, removing=False, frame=None):
         checks = RemovalChecks(source, mask)
         if checks.object_remains(layer) or checks.guide_left(layer):
             if not manual:
-                svc._notice("The cloud result left part of the object. Automatic runs on your computer instead.")
+                svc._notice(f"{name}, a paid service, left part of it in the photo, so its result is not shown. {_instead(svc)}")
                 return None
-            remains = "Part of the object may remain. Check the result before keeping it."
-            getattr(svc, "_noted", lambda text, _level: svc._notice(text))(remains, "warn")
+            getattr(svc, "_noted", lambda text, _level: svc._notice(text))(REMAINS, "warn")
         svc._removal_share = round(area, 5)
     else:
         svc._edit_share = round(area, 5)

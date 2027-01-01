@@ -16,7 +16,7 @@ else:
 
 tk = canvas.tk
 event = canvas.event
-from roodini_photocraft import canvas_live, canvas_select, canvas_strip, tips, ui  # noqa: E402
+from roodini_photocraft import canvas_layout, canvas_live, canvas_select, canvas_strip, tips, ui  # noqa: E402
 from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 from roodini_photocraft.howto import hint  # noqa: E402
 
@@ -229,23 +229,27 @@ class HintTests(Fixture):
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
         self.ws.sync()
         compact = self.ws.strips["operations"]
-        self.assertEqual(compact.width, 305)   # five tools (round 3 #20)
+        self.assertEqual(compact.width, 401)   # five tools with their names under them (0.57)
         order = [tool[0] for tool in canvas_strip.TOOLBAR]  # Expand right after Edit (round 4 #28)
         for action in TOOLS:
             i = order.index(action)
-            self.assertEqual(compact._tip(event(60 + 41 * i, 27)), self.tool_hint(action))
+            self.assertEqual(compact._tip(event(72 + 59 * i, 27)), self.tool_hint(action))
 
     def test_one_icon_gets_a_different_hint_for_each_thing_it_stands_for(self):
         self.fixture.tether.rect.return_value = (0, 0, 1000, 700)
         self.ws.sync()
-        layout = self.ws.strips["operations"]._tip(event(275, 27))
-        tool = self.ws.strips["operations"]._tip(event(190, 27))   # Expand, the fourth tool (round 4 #28)
+        layout = self.ws.strips["operations"]._tip(event(375, 27))
+        tool = self.ws.strips["operations"]._tip(event(255, 27))   # Expand, the fourth tool (round 4 #28)
         self.ws.navigate("expand")
         expand = ui.tip_of(self.button(self.ws.main, "Expand"), None)
         self.assertEqual((layout, tool, expand), (hint("bar.layout"), hint("mode.expand"), hint("go.expand")))
         remove = self.ws.strips["remove"]
         brushes = remove._tip(event(185, 25)), remove._tip(event(225, 25))
         self.assertEqual(brushes, (hint("remove.brush"), hint("remove.less")))
+        # Four people took the rubber for one that rubs out the photo, or the thing in it.
+        self.assertTrue(str(brushes[0]).startswith("Mark"))
+        self.assertTrue(str(brushes[1]).startswith("Unmark"))
+        self.assertEqual([h.title.split()[0] for h in brushes], ["Mark", "Unmark"])
         self.assertNotEqual(brushes[1], hint("mode.remove"))
 
     def test_wide_remove_bar_and_select_card_use_the_written_explanations(self):
@@ -367,23 +371,32 @@ class SwitchedOffTests(Fixture):
         with patch("roodini_photocraft.canvas_results.threading.Thread"):
             self.ws.sync()
 
-    def test_toolbar_says_why_while_results_wait_and_still_drags(self):
+    def test_the_toolbar_makes_way_while_results_wait_and_the_remove_bar_says_why_it_is_off(self):
         ws = self.ws
+        point = ws.strips["operations"].point
         self.wait_for_results()
-        strip = ws.strips["operations"]
-        for x in TOOLS.values():
-            self.assertEqual(strip._hit(event(x, 27)), ("explain", tips.KEEP_FIRST))
-        strip._move(event(TOOLS["select"], 27))
+        self.assertIsNone(ws.strips["operations"].point)  # every tool would only say this
+        self.assertIsNone(ws.strips["engine"].point)
+        self.assertIsNotNone(ws.main.point)
+        self.service.layers = []
+        self.service.state.snapshot.return_value.update(state="idle", variations=[])
+        ws.sync()
+        self.assertEqual(ws.strips["operations"].point, point)  # back where it was
+        self.pc["selection"] = None
+        ws.sync()
+        strip = ws.strips["remove"]
+        x, y, w, h, *_ = next(hit for hit in strip.hits if hit[5] == tips.NO_SELECTION)
+        off = x + w // 2, y + h // 2
+        strip._move(event(*off))
         self.assertEqual(str(strip.cv["cursor"]), "arrow")
-        strip._down(event(TOOLS["select"], 27))
-        strip._up(event(TOOLS["select"], 27))
-        self.assertEqual(self.toast(), tips.KEEP_FIRST)
-        self.assertEqual(ws.mode, "remove")
-        ws.notice("")
-        strip._down(event(TOOLS["select"], 27))
-        strip._drag(event(TOOLS["select"], 27, 15, 23))
-        strip._up(event(TOOLS["select"], 27, 15, 23))
-        self.assertIn("operations", ws.pins)
+        strip._down(event(*off))
+        strip._up(event(*off))
+        self.assertTrue(strip.state.step_lit)  # the sentence beside it says what to do (next_step)
+        self.assertIsNone(ws.toast)
+        strip._down(event(*off))
+        strip._drag(event(*off, 15, 23))  # a control that is off still lets the bar be pulled by it
+        strip._up(event(*off, 15, 23))
+        self.assertIn(canvas_layout.PLACE, ws.pins)
         self.assertIsNone(ws.toast)
         self.service.start.assert_not_called()
 
@@ -413,7 +426,8 @@ class SwitchedOffTests(Fixture):
         self.assertEqual(remove._hit(event(250, 30))[0], "add")
         remove._down(event(590, 30))
         remove._up(event(590, 30))
-        self.assertEqual(self.toast(), tips.NO_SELECTION)
+        self.assertTrue(remove.state.step_lit)
+        self.assertEqual(remove.state.step.text, "Paint over what should go")
         self.service.start.assert_not_called()
 
     def test_edit_and_select_cards_without_a_picture(self):

@@ -162,7 +162,7 @@ TAPER = 4       # where weak matte stops growing is found on a smaller copy, thi
 # A new object whose solid shape is this many times the half-strength matte was given room inside it: the plate of
 # cookies is 1.6 times; no other of the 21 rated edits of a selection is more than 1.2 times.
 ROOM_GAIN = 1.25
-ROOM_NOTICE = "Automatic gave the new object room around the selection."
+ROOM_NOTICE = "The new thing got a little more room than you marked."
 
 
 def short_label(model: str, name: str = "") -> str:
@@ -324,7 +324,7 @@ MODES = {
 # against 10 and 1 for Replace, Qwen and Preserve.
 TIGHT = 0.2          # Qwen's crop around a drawn box: this share of the box's size on each side (0.5 otherwise)
 MIDDLE = "in the middle of the picture"
-OTHER_SEED = 7919    # added to the job's seed for the second FIBO Replace (a random seed stays random)
+OTHER_SEED = 7919    # added to the job's seed for a second edit by the same model (a random seed stays random)
 SPOT_SECOND = "FIBO Replace 2"   # the words under the second one's thumbnail
 # The panel's 11 adds all ended by pointing at the box with "here" ("Add a round wall clock here."). That plan is kept
 # for such an add; any other add in a box keeps the plan it had (FIBO Replace, Qwen, FIBO Preserve): one that names the
@@ -353,6 +353,42 @@ _OVER_AREA = re.compile(
     r"frosty|dew|sunlight|sunshine|lighting|glow|glowing|shadows?|shade|sunbeams?|rays|flare|bokeh|blur|grain|noise|texture|"
     r"pattern|tint|sparkles?|glitter)\b",
     re.IGNORECASE)
+
+
+# Something taken out of the whole photo ("remove the power lines"). On 13 such wishes (2026-12-31, looked
+# through, not rated by the artist, whose ratings of whole pictures are of a new light and a season) Qwen took the thing
+# away in 17 of 26 edits. H3 did in 5 of 39: it left the thing standing and changed something else, a shop's front or the
+# sky. So H3 added nothing to Qwen's edit, and a second one by Qwen a good result on one or two wishes more. Its larger
+# model did hardly better (20 of 26), and has to be loaded.
+_TAKE_AWAY = re.compile(r"\b(?:remove|delete|erase|get rid of|take (?:\S+ ){0,8}?(?:away|out(?! (?:for|on|to|into)\b)))\b")
+# Two other ways to say it: "make the van disappear", "I don't want the power lines (in the picture)". Not "I don't want the
+# sky so dark" or "... the car to be red", which want it otherwise.
+_VANISH = re.compile(r"\bmake ((?:\S+ ){1,8}?)(?:disappear|vanish|go away|invisible)\b")
+_UNWANTED = re.compile(
+    r"\b(?:i|we) (?:don't|dont|do not) want (?:to see )?((?:the|this|that|these|those|any)"
+    r"(?: (?!(?:to|so|too|very|as|like|\w+ed|gone|dark|bright|blurry|cut)\b)[\w-]+){1,4}?)"
+    r"(?=\s*(?:$|[,;.!?\n])| (?:in|on|at|behind|beside|near|next|there|here|anymore)\b)")
+# After "add" or "put" these name somebody or something that is there already ("put us on a beach"), or a famous thing that
+# may bring its place along ("add the Eiffel Tower").
+_KNOWN = {"me", "us", "him", "them", "it", "this", "that", "myself", "the"}
+# What asks for more than one thing more or less, as a verb: "remove the wall and paint it blue", but not "the paint".
+_MORE_ASKED = {"give", "draw", "paint", "show", "have", "bring", "create", "build", "blur", "zoom", "crop", "move", "write"}
+_BEFORE_NOUN = {"the", "a", "an", "in", "its", "his", "her", "their", "this", "that", "these", "those", "my", "our", "your"}
+# A background that is only where the thing is, or stays: "the people in the background", "leave the background as it is",
+# "the background people". One that is itself taken away or named anew asks for another picture around something.
+_BACKDROP = re.compile(r"\b(?:in|from|of|at|on) (?:the|this|that|my|our|your|their) background\b"
+                       r"|\b(?:keep|leave)\b[^,;.!?\n]*\bbackground\b"
+                       r"|\bbackground (?!(?:and|or|behind|in|on|of|at|from|with|around|away|out|too|also|please|completely)\b)\w+")
+# Another place, light, weather or season. The place is another one after "a", "some" or no article ("on a beach"); "the
+# beach" is there already, and "a beach umbrella" is a thing.
+_TIMES = (r"\b(?:night|nighttime|night-time|midnight|evening|sunset|sunrise|dawn|dusk|daylight|winter|summer|autumn|snow|snowy|"
+          r"snowing|rain|rainy|raining|storm|stormy|fog|foggy|underwater|outdoors|black and white|sepia|monochrome)\b")
+_PLACES = (r"\b(?:an?|another|some|in|on|at|to|add|put)\s+(?!(?:the|this|that|my|our|your|his|her|their|its)\b)(?:[\w-]+\s+){0,2}?"
+           r"(?:beach|forest|woods|jungle|desert|city|town|village|street|road|field|meadow|park|garden|mountains?|hills?|sea|ocean|"
+           r"lake|island|space|room|kitchen|studio|office|restaurant|cafe|bar|castle|church|stadium|landscape|scenery|skyline|scene|"
+           r"stage|moon|mars|paris|london|rome|venice|tokyo|hawaii|new york)"
+           r"(?=\s*(?:$|[,;.!?\n])|\s+(?:and|with|behind|around|at|in|on|under|by|near|where|instead)\b)")
+_ELSEWHERE = re.compile(f"{_TIMES}|{_PLACES}")
 
 
 @dataclass(frozen=True)
@@ -422,6 +458,49 @@ def shape(prompt: str, share: float, selection=None) -> str:
     return _shape(_intent(prompt, share), selection)
 
 
+def _said(prompt: str) -> str:
+    """``prompt`` in small letters, with every way to say that a thing shall go as "remove"."""
+    said = prompt.casefold().replace("’", "'")
+    return _UNWANTED.sub(r"remove \1", _VANISH.sub(r"remove \1", said))
+
+
+def _asked(words: list[str]) -> set[str]:
+    """The orders among ``words``, without the nouns that look like one ("the place mat") and without "make sure"."""
+    return {word for i, word in enumerate(words)
+            if word in _ADD | _SWAP | _CHANGE | _MORE_ASKED and not (i and words[i - 1] in _BEFORE_NOUN)
+            and words[i : i + 2] != ["make", "sure"]}
+
+
+def takes_away(prompt: str) -> bool:
+    """True for a wish that takes a thing out of the picture and asks for nothing else: not for another colour,
+    background, place or light, and not for something new in its place."""
+    found = False
+    for clause in _CLAUSE.split(_said(prompt)):
+        words = _affirmative(clause)
+        text = " ".join(words)
+        if _asked(words) or (_ATTRIBUTE - {"logo"}).intersection(words) or {"into", "instead"}.intersection(words):
+            return False
+        if "background" in _BACKDROP.sub(" ", text):
+            return False
+        away = bool(_TAKE_AWAY.search(text))
+        if not away and _ELSEWHERE.search(text):
+            return False   # "remove the car. night"
+        found = found or away
+    return found
+
+
+def only_adds(prompt: str) -> bool:
+    """True when a wish that adds a thing (``added.wish`` knows which) asks for no other place, view or light, and does not
+    put somebody of the photo elsewhere ("put us on a beach"). What comes behind somebody may be a new place: not sure."""
+    for clause in _CLAUSE.split(_said(prompt)):
+        words = _affirmative(clause)
+        if (_asked(words) - _ADD - {"give"} or {"into", "instead", "behind", "background"}.intersection(words)
+                or _ELSEWHERE.search(" ".join(words))
+                or any(verb in _ADD and what in _KNOWN for verb, what in pairwise(words))):
+            return False
+    return True
+
+
 def plan(prompt: str, share: float, available, selection=None) -> list[Step]:
     """Automatic's edits in display order. When a change could need either FIBO mode, put both up front:
     a t-shirt made a hoodie kept its shape best in Preserve, tulips made sunflowers in Replace. Other selected
@@ -440,6 +519,10 @@ def plan(prompt: str, share: float, available, selection=None) -> list[Step]:
             result.append(Step(qwen, short_label(qwen), dict(SETTINGS, context_padding=TIGHT), prompt=told(prompt)))
         result.append(Step(fibo_model, SPOT_SECOND, replace, seed=OTHER_SEED))
         return result
+    if intent == "whole" and takes_away(prompt):
+        qwen = next((model for model in FAMILIES["qwen"] if model in available), None)
+        if qwen is not None:
+            return [Step(qwen, short_label(qwen), dict(SETTINGS), seed=seed) for seed in (0, OTHER_SEED)]
     replace_first = found in ("swap", "spot") or intent == "retarget"
     mode, other = ("replace", "preserve") if replace_first else ("preserve", "replace")
     result = []
@@ -495,6 +578,9 @@ def offered(available) -> bool:
     """True when the models installed here can make ``RESULTS`` edits of a selection. (An edit of the whole
     picture may then still get one result, from the family that rated best for it.)"""
     return len(steps("", 0.0, available)) >= RESULTS and bool(steps("", 1.0, available))
+
+
+SMALL, ONE_PIECE = 512, 0.9  # cut_by_the_frame: the sides of the copy that is looked at; a few loose pixels do not count
 
 
 def _solid(mask: Image.Image, level: int = 128) -> Image.Image:
@@ -621,6 +707,41 @@ def _surroundings(selection: Image.Image, box: tuple[int, int, int, int]) -> boo
     edges = (box[0] <= 0) + (box[1] <= 0) + (box[2] >= selection.width) + (box[3] >= selection.height)
     limit = SURROUNDINGS * selection.width * selection.height
     return edges >= 3 or (_area(box) > limit and sum(selection.histogram()[128:]) > limit)
+
+
+def cut_by_the_frame(selection: Image.Image) -> bool:
+    """Whether the thing that ``selection`` lies around reaches the picture's lower edge, in one piece: a portrait, a dog at one's feet.
+    Its place can then be painted without looking at it. Where a car stands on a road, or a mug on a table, the painter has to see it, or
+    it hangs in the air; and of a bird behind a branch it has to paint the rest."""
+    thing = _solid(ImageChops.invert(selection))
+    thing.thumbnail((SMALL, SMALL), Image.Resampling.NEAREST)
+    box = thing.getbbox()
+    if box is None or box[3] < thing.height - 1:
+        return False
+    sizes = [sum(end - start for _y, start, end in part) for part in _parts(thing)]
+    return max(sizes) >= ONE_PIECE * sum(sizes)
+
+
+def sealed(selection: Image.Image) -> Image.Image:
+    """``selection`` without the faint hairlines inside the thing it lies around: where two people stand close the finder leaves a seam
+    between them, and the flowers behind a family shone through it. The thing's own soft edge stays, and so does every real gap, such as
+    the one between an arm and the body: somewhere in it the picture behind is selected in full."""
+    thing = ImageChops.invert(selection)
+    small = thing.copy()
+    small.thumbnail((SMALL, SMALL), Image.Resampling.BOX)
+    inside = _solid(small).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MinFilter(5))
+    clear = selection.point(lambda value: 255 if value >= FULL else 0)
+    step = max(4, round(max(selection.size) / 1024))  # a gap's own soft edges are as near as this to its middle
+    near = clear.reduce(step).point(lambda value: 255 if value else 0).filter(ImageFilter.MaxFilter(3))
+    near = near.resize((near.width * step, near.height * step), Image.Resampling.NEAREST).crop((0, 0, *selection.size))
+    inside = ImageChops.subtract(inside.resize(selection.size, Image.Resampling.BILINEAR), near)
+    return ImageChops.darker(selection, ImageChops.invert(inside))
+
+
+def around_something(selection: Image.Image) -> bool:
+    """Whether ``selection`` is the picture around something (``_surroundings``)."""
+    box = _solid(selection).getbbox()
+    return box is not None and _surroundings(selection, box)
 
 
 def _firm(matte: Image.Image, swap: bool):

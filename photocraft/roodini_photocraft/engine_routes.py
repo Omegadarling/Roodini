@@ -173,6 +173,7 @@ class EngineRoutes:
         self.managed_shared = MANAGED
         self.helper_config = self.profile / "selection-engine.json"
         self.enabled = False
+        self.used = set()  # every computer that was chosen once (``was_used``)
         self.routes = dict.fromkeys(MODES, SHARED)
         if self.helper_config.is_file():
             self.routes["select"] = HELPER
@@ -185,6 +186,9 @@ class EngineRoutes:
                 if shared != MANAGED and shared not in self.sources:
                     raise ValueError("The saved shared server is unknown.")
                 self.enabled, self.routes, self.managed_shared = saved["enabled"], routes, shared
+                # Up to 0.56 nobody noted which ones. But this file is only there where somebody has chosen among them.
+                used = saved.get("used")
+                self.used = {key for key in used if isinstance(key, str)} if isinstance(used, list) else set(self.sources)
             except (KeyError, ValueError, TypeError, OSError) as err:
                 base.log.warning("Could not read engine assignments: %s", err)
 
@@ -229,7 +233,13 @@ class EngineRoutes:
             return self._app_for_key(key, "edit")
 
     def _write(self, enabled, routes, shared):
-        write_json(self.path, {"enabled": enabled, "routes": routes, "shared": shared})
+        used = self.used | {self.managed_shared, shared, *(routes.values() if enabled else ())}
+        write_json(self.path, {"enabled": enabled, "routes": routes, "shared": shared, "used": sorted(used)})
+        self.used = used
+
+    def was_used(self, key):
+        """Whether somebody has chosen this computer before: whoever goes back and forth between two finds both in the lists."""
+        return key in self.used
 
     def _source(self, key, mode):
         if key == SHARED:

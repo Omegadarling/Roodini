@@ -4,9 +4,12 @@
 
 PhotoCraft gets every press, key and turn of the wheel itself. While Pick is on, it has a tool that does nothing on the
 picture (``lent_tool``), and Roodini only watches the mouse (``hands``). ``live_rules`` tells which presses are picks
-and where the picture lay; they go to the line of picks (``pick_queue``). The light and the marks are in two windows
-that let every click through, directly above PhotoCraft's main window and below everything else that lies over it. Only
-a pen, of which Windows tells nobody else, presses on a window of Roodini's (``pen``).
+and where the picture lay; they go to the line of picks (``pick_queue``). The light and the marks are in windows that let
+every click through, directly above PhotoCraft's main window and below everything else that lies over it. Only a pen, of
+which Windows tells nobody else, presses on a window of Roodini's (``pen``).
+
+Below the light lies the pink: what the picks have selected (``marked``), in the color that PhotoCraft's brush paints
+with, so that nobody takes what a click would select for what is selected already. The light is fainter meanwhile.
 
 What is lit and what a click selects are chosen by one rule (``wevisone.steps``), from the objects Select's model found in
 one look at the picture (``Service.things``). Once the slider on the bar asks for parts (``depth``), the model is asked for
@@ -14,6 +17,7 @@ those too, list after list (``Service.deepen``), and first for what lies under a
 
 from __future__ import annotations
 
+import functools
 import math
 import sys
 import threading
@@ -27,21 +31,23 @@ from PIL import Image, ImageChops, ImageFilter
 from roodini.backend import GenerationCancelled
 
 from . import canvas_pick as cp
-from . import canvas_start, quick_mask, ui
+from . import canvas_start, marked, point_at, quick_mask, ui
 from .control import ControlError
 from .hands import Hands
 from .lent_tool import BRUSHES, MENUS
 from .live_rules import IDLE, SCROLL_BAR, SETTLE, Seen, Steady, Turn, mode_for, nearly, place, same_view, tool_words
 from .pick_queue import Pick, is_pick
+from .pieces import pieces
 from .scale import px
 from .selection import saved_depth
 from .selection_advice import picture_key
-from .wevisone import EngineNotRunning, at_depth, clean_matte, steps
+from .wevisone import DEEPEST, EngineNotRunning, at_depth, clean_matte, doubtful, steps
 
 PLAIN_REST = 1.0  # s the pointer rests where nothing lights up before the line says that a click helps there too
 LOOP = 1 / 3  # a path that ends so near to where it began, by its own width and height, went round something
 TICK, SOON = 25, 10  # ms between two turns of the timer; the shorter one while an object is being drawn
-GLOW = 0.30  # how strongly the object under the pointer is tinted
+GLOW, FAINT = 0.30, 0.13  # how strongly the object under the pointer is tinted; and while something is selected
+PINK, PINK_GLOW = "#ff4fc3", 0.36  # what is selected: about as PhotoCraft shows what its brush has painted
 COLOURS = {"replace": "#8af1dd", "add": "#8af1dd", "subtract": "#ff9a76", "intersect": "#9fc3ff"}
 SIGNS = {"replace": "", "add": "+", "subtract": "−", "intersect": "×"}
 SHAPES = 24  # drawn objects that are kept for the same view
@@ -60,6 +66,8 @@ PLACE, SAME_PLACE = 0.02, 0.005
 TELLS = 2.5  # s after a move of the slider that the last click shows what it would take now
 BEGUN = 0.2  # s after which PhotoCraft can tell of a transform that a key or a click began
 MOVING = "The picture was still moving. Click again."
+# So much of two objects in common, and they are one thing found twice; so much of an object selected, and there is nothing to add.
+ALIKE, ALL_IN, TINY = 0.75, 0.95, 320  # the last one: pixels, how large they are compared
 
 
 def usable(ws, pc) -> bool:
@@ -122,6 +130,26 @@ def drawn(cut, colour, where):
     return tint, line, x1 - pad - box[0], y1 - pad - box[1]
 
 
+def shade(cut, colour, where):
+    """The same of what is selected, as a tint alone: PhotoCraft draws the outline itself."""
+    view, window, size, box = where
+    left, top = cp.to_screen(view, window, size, (0.0, 0.0))
+    right, bottom = cp.to_screen(view, window, size, (1.0, 1.0))
+    wide, high = (right - left) / cut.width, (bottom - top) / cut.height
+    x1, y1 = max(math.floor(left + cut.box[0] * wide), box[0]), max(math.floor(top + cut.box[1] * high), box[1])
+    x2, y2 = min(math.ceil(left + cut.box[2] * wide), box[2]), min(math.ceil(top + cut.box[3] * high), box[3])
+    if x2 <= x1 or y2 <= y1:
+        return None
+    part = [max(0.0, (x1 - left) / wide - cut.box[0]), max(0.0, (y1 - top) / high - cut.box[1]),
+            min(cut.pixels.width, (x2 - left) / wide - cut.box[0]), min(cut.pixels.height, (y2 - top) / high - cut.box[1])]
+    if part[2] <= part[0] or part[3] <= part[1]:
+        return None
+    inside = cut.pixels.resize((x2 - x1, y2 - y1), Image.Resampling.BOX, box=part)  # the wires of a fence shown small stay
+    tint = Image.new("RGB", inside.size, cp.KEY)
+    tint.paste(colour, mask=inside.point([0] * 96 + [255] * 160))
+    return tint, None, x1 - box[0], y1 - box[1]
+
+
 def _tk_image(image, canvas):
     try:
         from PIL import ImageTk
@@ -135,6 +163,7 @@ class _Press:
 
     def __init__(self, act, mode, window):
         self.at, self.start, self.mode, self.window = act.at, act.point, mode, window
+        self.held = bool(act.shift or act.alt)
         self.end = self.ended = None  # where and when it was let go
         self.low = self.high = act.point  # the corners of all the pointer has come by since
         self.view = self.after = None  # where the picture lay then and at the end: None until a look told, or False
@@ -176,8 +205,9 @@ class _Picked:
     """The last pick that went in. PhotoCraft's own outline shows its object now, so that stays dark until the pointer
     leaves it, or until the selection is another one: undone, say."""
 
-    def __init__(self, told, point):
+    def __init__(self, told, point, rests=False):
         target, self.mode, self.cut = told.pick.target, told.pick.operation, told.pick.lit
+        self.rests = rests  # the hand has not gone on since the press
         self.at = tuple(sum(target[n::2]) / len(target[n::2]) for n in (0, 1))  # in the picture; of a box its middle
         self.point = point  # where the pointer was last on it, or when the pick went in
         self.key, self.shown = told.outcome.key, False  # the document key right after it; a look has shown that one
@@ -202,6 +232,15 @@ def _far(one, other):
     return max(abs(one[0] - other[0]), abs(one[1] - other[1])) >= px(cp.DRAG)
 
 
+def _tiny(cut):
+    """An object on a small picture, to be compared with one that was found in a copy of another size."""
+    k = TINY / max(cut.size)
+    left, top, right, bottom = (round(n * k) for n in cut.box)
+    small = Image.new("L", (max(1, round(cut.width * k)), max(1, round(cut.height * k))))
+    small.paste(cut.pixels.resize((max(1, right - left), max(1, bottom - top)), Image.Resampling.BOX), (left, top))
+    return small
+
+
 class LivePick:
     """``Workspace.live``, made the first time it is needed. Tk's thread only."""
 
@@ -216,7 +255,7 @@ class LivePick:
         self.why, self.looking, self.dark, self.parting = "never", False, False, False
         self.turn, self.steady, self.hands = Turn(), Steady(), Hands()
         self.hands.heard = ws.bar.watcher.look_soon
-        self.light = self.marks = None  # the two windows, made when Pick goes on for the first time
+        self.light = self.marks = self.pink = None  # the windows, made when Pick goes on for the first time
         self.shown = False  # they are on the screen
         self._timer = None
         self._round = 0  # of Pick being on: what a thread asked for in an earlier one is forgotten
@@ -247,6 +286,7 @@ class LivePick:
         self._aim = None  # (where the last click was, the key of its picture)
         self._tells = float("-inf")  # until then the last click shows what it would take now (``turned``)
         self._stack = None, [None]  # what lies at one place, step after step, as it was looked up last
+        self._chosen_cut, self._compared = None, (None, None, 0.0, 0.0)  # what is selected; what was held against it last (_has)
         self._missed = None  # (where, when) of a press beside the picture, or of a pick that found nothing
         self._lost = None  # since when PhotoCraft does not tell where the picture is
         self._esc = False  # Esc is Roodini's now
@@ -276,7 +316,10 @@ class LivePick:
 
     @property
     def depth(self) -> int:
-        """How deep a click goes into the thing it hits (``wevisone.at_depth``): the slider on the bar."""
+        """How deep a click goes into the thing it hits (``wevisone.at_depth``): the slider on the bar. For Remove, whose card has
+        none, all of it."""
+        if getattr(self.ws, "serving", "") == "remove":
+            return 0
         given = getattr(self.bar.select_view_panel, "depth", None)
         return saved_depth(given.get()) if given is not None else 0
 
@@ -362,10 +405,10 @@ class LivePick:
     def destroy(self) -> None:
         """The same for good."""
         self.hide()
-        for window in (self.light, self.marks):
+        for window in (self.light, self.marks, self.pink):
             if window is not None:
                 window.destroy()
-        self.light = self.marks = None
+        self.light = self.marks = self.pink = None
 
     # on and off -----------------------------------------------------------------------------------------------------
 
@@ -431,7 +474,7 @@ class LivePick:
         self._want_escape(False)
         if self.shown:
             self.shown = False
-            for window, canvas in ((self.light, self.light_cv), (self.marks, self.marks_cv)):
+            for window, canvas in self._layers():
                 window.withdraw()
                 canvas.delete("all")  # nothing of now for a moment when Pick goes on again
         self._reset()
@@ -535,7 +578,8 @@ class LivePick:
             if press is not None:
                 press.end, press.ended = act.point, act.at
         titles = self.turn.titles
-        if self.turn.act(act):
+        # The click that wakes Pick up is a pick too, unless an open menu of PhotoCraft's menu bar has taken it (``Turn.tries``).
+        if self.turn.act(act) or (act.kind == "press" and act.at == self.turn.tries and getattr(self.ws, "_menu", None) is None):
             self._missed = None
             self.presses.append(_Press(act, mode_for(act.shift, act.alt, self.mode),
                                        cp.photocraft_on_screen(self.bar)))
@@ -603,11 +647,15 @@ class LivePick:
         if kind == "click":
             self._aim = target, press.picture
             lit = self._thing(target)
-            if depth and lit is not None and len(self._steps(target)) < 2:
-                no_part = self._searched(target)
-                lit = lit if no_part else None  # there may be a part still: the click looks for it
+            if depth and lit is not None and self._unsettled(target):
+                known = self._searched(target)
+                no_part = known and len(self._steps(target)) < 2
+                lit = lit if known else None  # there may be a part still: the click looks for it
+        if press.mode == "replace" and point_at.as_drawn(self.ws, kind, target):
+            kind = "rect"
         self.ws.picks.add(Pick(kind, press.mode, target, lit=lit, source=None if lit is None else self.things[0],
-                               picture=press.picture or (), depth=depth, no_part=no_part))
+                               picture=press.picture or (), depth=depth, no_part=no_part, held=press.held,
+                               named=point_at.named(self.ws, target, depth) if kind == "click" else ""))
 
     def _going_in(self):
         state = self.bar.service.state
@@ -623,10 +671,11 @@ class LivePick:
         if told is None or told.pick is None or told.kind in ("full", "refused"):
             return
         self._again = self._parts_again = 0.0  # an engine runs now, or the picture has been read
-        if told.kind == "done" and getattr(told.outcome, "no_part", False) is True:
+        if told.kind == "done" and told.pick.action == "click" and any(
+                getattr(told.outcome, name, False) is True for name in ("no_part", "part")):
             self._places.append(told.pick.target)
         if told.kind == "done" and told.pick.action in ("click", "box"):
-            self._done = _Picked(told, self.hands.point)
+            self._done = _Picked(told, self.hands.point, self._rests_on(told.pick.target))
         elif told.kind == "nothing" and told.pick.target:
             self._missed = told.pick.target, now
 
@@ -645,7 +694,8 @@ class LivePick:
 
     def _follow_escape(self):
         if self._esc and self.bar.tether.pressed("escape"):
-            self.escape()
+            keys = getattr(self.ws, "keys", None)  # a card that is open goes first (canvas_keys)
+            self.escape() if keys is None else keys.escape()
             self.ws.sync()
         self._want_escape(self.turn.on and self._mine())
 
@@ -748,7 +798,7 @@ class LivePick:
         first, else the next list."""
         (where, at), every = self._spot, getattr(self.things, "every", True)
         found = self._steps(at) if where == "picture" and at is not None else []
-        if (len(found) == 1 and found[0] is not None and not self._looked_at(at, PLACE)
+        if (found and found[0] is not None and self._unsettled(at) and not self._looked_at(at, PLACE)
                 and now - self.hands.moved >= PART_REST and (every or not self._lists_next)):
             self.parting = True
             self._ask(lambda cancel: service.deepen_at(at, cancel), lambda *told: self._deepened(*told, at=at), key)
@@ -761,12 +811,20 @@ class LivePick:
         self.parting = False
         if error is None and at is not None:
             self._places.append(at)
+        elif error is None and getattr(self.things, "every", True):
+            self._places.clear()  # now that all lists are known a closer look is worth it there
         failed = error is not None and not isinstance(error, GenerationCancelled)
         self._lists_next = failed and at is not None
         if failed:
             self._parts_again = time.monotonic() + AGAIN
             if not isinstance(error, EngineNotRunning):
                 self.bar.service.app.log.info("no parts yet: %s", error)
+
+    def _unsettled(self, at):
+        """Whether a closer look at a place may find a smaller part: none is known there, or for the slider's last step one that
+        nobody is sure of."""
+        found = self._steps(at)
+        return len(found) < 2 or (self.depth >= DEEPEST and doubtful(found, getattr(self.things, "parts", ()), at))
 
     def _looked_at(self, at, near):
         return any(abs(at[0] - x) <= near and abs(at[1] - y) <= near for x, y in self._places)
@@ -814,6 +872,7 @@ class LivePick:
             if answer[0] is not self.things:
                 self._places = []  # of another picture
             self.things, self._read = answer
+            self._answered_once()
             here = key == self.bar.watcher.snapshot().get("documentKey") and (self.things is None or self._fits())
             self._known = key if here else None  # else the artist went to another picture meanwhile
         else:  # a dialog of PhotoCraft's, or the picture changed again
@@ -824,9 +883,16 @@ class LivePick:
         self.dark = isinstance(error, EngineNotRunning)
         if error is None:
             self.things, self._read, self._places, self._parts_again = answer, True, [], 0.0
+            self._answered_once()
             self._known = key if self._fits() else None  # else the artist went to another picture meanwhile
             return
         self._later(error)
+
+    def _answered_once(self):
+        """The model that has found the things of a picture is loaded: the line of picks need not say of the next one that this is
+        the first time."""
+        if self.things is not None:
+            self.ws.picks.worked = True
 
     def _later(self, error):
         soon = isinstance(error, ControlError) or type(error) is ValueError  # PhotoCraft was busy, or it changed
@@ -844,13 +910,38 @@ class LivePick:
         found, done = self._thing(at), self._done
         if done is not None:
             done.cut = done.cut or self._thing(done.at)  # nothing was lit there when it was picked
+            same = mode in (done.mode, self.mode) or (done.mode, mode) == ("replace", "add")  # nor when Shift or Alt is let go
             if found is not None and found is done.cut:
                 done.point = self.hands.point
-                if mode in (done.mode, self.mode) or (done.mode, mode) == ("replace", "add"):
-                    return None  # nor when Shift or Alt is let go
+                if same:
+                    return None
             elif _far(done.point, self.hands.point):
                 self._done = None  # not at its edge, where a hand is never quite still
-        return found
+            elif same and done.rests:
+                return None  # another list of parts has come, or a box ended beside its middle
+        return None if found is not None and self._has(found, mode) else found
+
+    def _rests_on(self, target):
+        """Whether the pointer is still where that was pressed: on the spot, or at the box that was drawn."""
+        if self._where is None:
+            return False
+        spot, slip = self._mark(self._where, target, None)[:-1], px(cp.DRAG)
+        return all(low - slip < n < high + slip for n, low, high in
+                   zip(self.hands.point, map(min, spot[:2], spot[-2:]), map(max, spot[:2], spot[-2:]), strict=True))
+
+    def _has(self, found, mode):
+        """Whether what a click would take is what is selected already: then the pink shows it alone. She saw two outlines of one
+        hose that ended at different places, and could not tell which one was her selection."""
+        chosen = self._chosen_cut
+        if chosen is None or mode not in ("replace", "add"):
+            return False
+        if self._compared[0] is not found or self._compared[1] is not chosen:
+            one, other = (_tiny(cut).point([0] * 128 + [255] * 128) for cut in (found, chosen))
+            other = functools.reduce(ImageChops.lighter, pieces(other, touching=one, block=1), Image.new("L", other.size))  # one of two hoses
+            both, all_of_it = (sum(join(one, other).histogram()[128:]) for join in (ImageChops.darker, ImageChops.lighter))
+            self._compared = found, chosen, both / max(1, all_of_it), both / max(1, sum(one.histogram()[128:]))
+        alike, inside = self._compared[2:]
+        return alike >= ALIKE or (mode == "add" and inside >= ALL_IN)
 
     def _fits(self):
         """Whether the objects that are known are of the picture in front. They can be of another one still: nothing is
@@ -867,21 +958,28 @@ class LivePick:
         if not self._fits():
             return [None]
         things, parts = self.things[1], getattr(self.things, "parts", ()) if self.depth else ()
-        key = at, id(things), len(things), len(parts)
+        key = at, id(things), len(things), len(parts), getattr(self.things, "every", True)
         if self._stack[0] != key:
-            self._stack = key, steps(things, parts, at)
+            self._stack = key, steps(things, parts, at, every=getattr(self.things, "every", True))
         return self._stack[1]
 
     # drawing --------------------------------------------------------------------------------------------------------
 
+    def _layers(self):
+        """The windows with what is drawn in each, the lowest first."""
+        return (self.pink, self.pink_cv), (self.light, self.light_cv), (self.marks, self.marks_cv)
+
     def _windows(self):
-        """The two windows, tied to PhotoCraft's. False: they could not be."""
+        """The windows, tied to PhotoCraft's. False: they could not be."""
         tether = self.bar.tether
         if self.light is None:
+            self.pink, self.pink_cv = self._window("Roodini · Selected")
+            self.pink.attributes("-alpha", PINK_GLOW)
             self.light, self.light_cv = self._window("Roodini · Light")
             self.marks, self.marks_cv = self._window("Roodini · Marks")
             self.light.attributes("-alpha", GLOW)
-        for window in (self.light, self.marks):
+            self._faint = False
+        for window, _canvas in self._layers():
             if not tether.attach(window):
                 return False  # never a window over every program
             window.attributes("-topmost", False)
@@ -908,17 +1006,17 @@ class LivePick:
         box = (box[0], box[1], max(box[0] + 1, box[2] - edge), max(box[1] + 1, box[3] - edge))  # not over its scroll bars
         if box != self._box:
             self._box = box
-            for top, canvas in ((self.light, self.light_cv), (self.marks, self.marks_cv)):
+            for top, canvas in self._layers():
                 top.geometry(f"{box[2] - box[0]}x{box[3] - box[1]}+{box[0]}+{box[1]}")
                 canvas.configure(width=box[2] - box[0], height=box[3] - box[1])
         if not self.shown:
             self.shown = True
-            for top in (self.light, self.marks):
+            for top, _canvas in self._layers():
                 top.deiconify()
         tether = self.bar.tether
-        for top in (self.light, self.marks):
+        for top, _canvas in self._layers():
             tether.click_through(top)  # Tk makes a window anew now and then
-        tether.put_under(self.light, self.marks)
+        tether.put_under(self.pink, self.light, self.marks)
         doc = pc.get("document") or {}
         return view, window, (doc.get("width") or 0, doc.get("height") or 0), box
 
@@ -929,12 +1027,13 @@ class LivePick:
             self._pictures, self._wanted, self._where = {}, [], where
         hands, picks, free = self.hands, self.ws.picks, self.turn.free and self._menu is None
         mode = mode_for(hands.shift, hands.alt, self.mode)
-        lit, spots, sign, box, plain = [], [], None, None, False
+        lit, spots, sign, box, plain, pink = [], [], None, None, False, None
         press = next((press for press in self.presses if press.end is None), None)
         corners = None if press is None else press.corners(hands.point)
         if corners and _far(*corners):
             box = (*corners[0], *corners[1], COLOURS[press.mode])
         if where is not None and not quick_mask.on(pc):
+            pink = self._chosen_cut = marked.now(getattr(self.bar.service, "bridge", None), pc)
             for pick in (picks.running, *picks.waiting):
                 if pick is not None and pick.picture == picture_key(pc):
                     if pick.lit is not None:
@@ -945,18 +1044,28 @@ class LivePick:
                 lit.append((picks.parts.extra, COLOURS["add"]))
             if free and press is None:
                 found = self._hovered(mode)
-                plain = found is None and self._done is None and self._spot[0] == "picture" and self._fits()
+                where_to, at = self._spot  # not over what is selected already, which does not light up either (_has)
+                plain = (found is None and self._done is None and where_to == "picture" and self._fits()
+                         and (at is None or self._thing(at) is None))
                 if found is not None and found not in [cut for cut, _colour in lit]:
                     lit.append((found, COLOURS[mode]))
                 if SIGNS[mode] and self._spot[0] == "picture":
                     sign = (*hands.point, mode)
-            if self._missed is not None and now - self._missed[1] < SHOWN:
+            if self._missed is not None and (now - self._missed[1] < SHOWN or self._box_waits(pc)):
                 spot = self._missed[0]
                 spots.append(self._mark(where, spot, cp.WARN) if isinstance(spot[0], float) else (*spot, cp.WARN))
         spots += [(*one.start, COLOURS[one.mode]) for one in self.presses if box is None or one is not press]
         self.unlit = plain and (self.unlit or now - hands.moved >= PLAIN_REST)
-        self._show_lit(lit)
+        self._show_lit(lit, pink)
         self._show_marks(spots, box, sign)
+
+    def _box_waits(self, pc):
+        """Whether the box nothing was found in stays marked: as long as the bar offers to select the box itself."""
+        from . import canvas_select_bar  # it stands on the bars, and they on this module
+
+        told, memory = self._told, canvas_select_bar.seen(self.ws)
+        return (told is not None and told.kind == "nothing" and told.pick.action == "box" and memory.told is told
+                and memory.key == pc.get("documentKey"))
 
     @staticmethod
     def _mark(where, target, colour):
@@ -964,10 +1073,12 @@ class LivePick:
         corners = [cp.to_screen(*where[:3], target[n:n + 2]) for n in range(0, len(target), 2)]
         return (*(round(v) for corner in corners for v in corner), colour)
 
-    def _show_lit(self, lit):
-        """The objects in ``lit``. One that is not drawn yet is drawn off Tk's thread, the newest wish alone."""
-        ready = [self._pictures[one] for one in lit if self._pictures.get(one)]
-        self._wanted = [one for one in lit if one not in self._pictures]
+    def _show_lit(self, lit, pink=None):
+        """The objects in ``lit``, and what is selected (``pink``). One that is not drawn yet is drawn off Tk's thread, the
+        newest wish alone."""
+        ready, chosen = [self._pictures[one] for one in lit if self._pictures.get(one)], (pink, PINK)
+        self._wanted = [one for one in (*([chosen] if pink is not None else ()), *lit) if one not in self._pictures]
+        self._show_pink(self._pictures.get(chosen), faint=pink is not None)
         if self._wanted and not self._painting:
             self._painting = True
             threading.Thread(target=self._paint, args=(self._where,), daemon=True, name="Roodini light").start()
@@ -979,13 +1090,23 @@ class LivePick:
                     canvas.create_image(*picture[2:4], image=picture[number], anchor="nw", tags="lit")
                     canvas.tag_lower("lit")  # below the marks
 
+    def _show_pink(self, picture, *, faint):
+        if faint is not self._faint:
+            self._faint = faint
+            self.light.attributes("-alpha", FAINT if faint else GLOW)
+        if self._on_screen.get("pink") is not picture:
+            self._on_screen["pink"] = picture
+            self.pink_cv.delete("all")
+            if picture is not None:
+                self.pink_cv.create_image(*picture[2:4], image=picture[0], anchor="nw")
+
     def _paint(self, where):
         """Off Tk's thread: draw what is wanted, as long as it is and the picture lies there."""
         made, error = {}, None
         try:
             for one in list(self._wanted):
                 if where is self._where and one in self._wanted:
-                    made[one] = drawn(*one, where)
+                    made[one] = (shade if one[1] == PINK else drawn)(*one, where)
         except Exception as err:  # noqa: BLE001 - raised on Tk's thread (_painted)
             error = err
         self._answers.append((self._painted, (where, made, error)))
@@ -999,8 +1120,8 @@ class LivePick:
         if len(self._pictures) > SHAPES:
             self._pictures.clear()
         for one, shape in made.items():
-            self._pictures[one] = shape and (_tk_image(shape[0], self.light_cv), _tk_image(shape[1], self.marks_cv),
-                                             *shape[2:])
+            self._pictures[one] = shape and (_tk_image(shape[0], self.pink_cv if one[1] == PINK else self.light_cv),
+                                             shape[1] and _tk_image(shape[1], self.marks_cv), *shape[2:])
 
     def _show_marks(self, spots, box, sign):
         canvas, shown = self.marks_cv, self._on_screen

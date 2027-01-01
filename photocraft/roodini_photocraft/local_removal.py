@@ -10,38 +10,13 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from roodini.backend import GenerationCancelled
 
+from .reach import dilate as _dilate
+from .reach import removal_mask  # noqa: F401 - whoever repairs a place shows it through this mask
+
 
 def grow_support(mask: Image.Image, radius: int) -> Image.Image:
     """Dilate without wrapped edges, using a logarithmic number of pixel shifts."""
     return _dilate(mask.point(lambda value: 255 if value else 0), radius)
-
-
-def _dilate(mask: Image.Image, radius: int) -> Image.Image:
-    result = mask
-    for axis in (0, 1):
-        covered = 0
-        while covered < radius:
-            step = min(covered + 1, radius - covered)
-            previous = result
-            for direction in (-1, 1):
-                shifted = Image.new("L", mask.size)
-                offset = [0, 0]
-                offset[axis] = direction * step
-                shifted.paste(previous, tuple(offset))
-                result = ImageChops.lighter(result, shifted)
-            covered += step
-    return result
-
-
-def removal_mask(selection: Image.Image) -> Image.Image:
-    """Clear the object edge and carry the artist's grayscale feather into the result layer."""
-    area = sum(index * count for index, count in enumerate(selection.histogram())) / 255
-    reach = max(2, min(32, round(math.sqrt(area) * 0.045)))
-    # Put the blend on the background side. The original grayscale ramp is
-    # dilated at its own opacity, so feathered tails stay partially transparent.
-    expanded = _dilate(selection, round(reach * 1.5))
-    soft = expanded.filter(ImageFilter.GaussianBlur(max(1.0, reach * 0.48)))
-    return ImageChops.lighter(selection, soft)
 
 
 def texture_donors(source: Image.Image, support: Image.Image) -> Image.Image | None:

@@ -10,7 +10,7 @@ from PIL import Image, ImageChops, ImageOps, ImageStat
 
 from roodini.geometry import Rect
 
-from .local_removal import grow_support, removal_mask
+from .local_removal import grow_support
 from .periodic_background import reconstruct
 
 
@@ -111,7 +111,7 @@ def stage(bridge, image, visible, selection):
     predicted = backdrop(visible, selection)
     if predicted is None:
         return []
-    alpha = removal_mask(selection)
+    alpha = bridge.removal_border(image, selection)
     box = alpha.getbbox()
     stream = io.BytesIO()
     predicted.crop(box).save(stream, "PNG", compress_level=1)

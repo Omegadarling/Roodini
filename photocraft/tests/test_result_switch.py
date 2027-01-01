@@ -104,6 +104,20 @@ class PickerTests(unittest.TestCase):
             self.assertEqual(svc._expected_revision, editor.doc["revision"] - 2)
             svc.watcher.own_revisions.assert_called_with(1, "Suitcase")
 
+    def test_a_click_into_the_photo_that_leaves_no_layer_chosen(self):
+        """With PhotoCraft's Move tool. Every thumbnail then said "Return to the document with your results", in that very picture."""
+        svc, editor = self.service, self.editor
+        for reduced in (False, True):
+            for index in (2, 0):
+                with self.subTest(index=index, reduced=reduced):
+                    editor.reduced, editor.doc["activeLayer"] = reduced, None
+                    svc.show_variation(index)
+                    self.assertEqual((svc.state.shown, editor.doc["activeLayer"]), (index, 11 + index))
+                    self.assertEqual([r["visible"] for r in editor.rows], [i == index for i in range(3)])
+        del editor.doc["activeLayer"]  # a PhotoCraft that does not tell it
+        with self.assertRaisesRegex(RuntimeError, "Return to the document"):
+            svc.show_variation(1)
+
     def test_looks_leave_the_history_as_it_was(self):
         # Live, 2026-12-24: 21 looks took 42 of the artist's 50 Undo steps for good.
         svc, editor = self.service, self.editor

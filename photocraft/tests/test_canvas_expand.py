@@ -34,6 +34,47 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(expand.thumb_size((3200, 1600)), (640, 320))
 
 
+class ShapeTests(unittest.TestCase):
+    """0.57: nobody has to work out 16:9 on a calculator."""
+
+    PHOTO = 1536, 1024
+
+    def test_what_a_shape_is_called(self):
+        for size, name in (((1536, 1024), "3:2"), ((1821, 1024), "16:9"), ((1820, 1024), "16:9"), ((1920, 1080), "16:9"),
+                           ((1824, 1024), "about 16:9"), ((1536, 1536), "1:1"), ((1000, 2000), ""), ((3024, 4032), "3:4"),
+                           ((2731, 1536), "16:9"), ((1530, 1024), "about 3:2")):
+            with self.subTest(size=size):
+                self.assertEqual(expand.shape_of(*size), name)
+
+    def test_the_margins_of_each_shape(self):
+        for shape, margins in (("16:9", (142, 0, 143, 0)), ("1:1", (0, 256, 0, 256)), ("4:3", (0, 64, 0, 64)),
+                               ("9:16", (0, 853, 0, 854)), ("original", (192, 128, 192, 128)),
+                               ("3:2", (0, 0, 0, 0))):  # it is 3:2 already
+            with self.subTest(shape=shape):
+                self.assertEqual(expand.shape_margins(self.PHOTO, shape), margins)
+
+    def test_the_room_goes_where_it_shall(self):
+        for side, margins in (("left", (285, 0, 0, 0)), ("right", (0, 0, 285, 0)), ("top", (142, 0, 143, 0))):
+            self.assertEqual(expand.shape_margins(self.PHOTO, "16:9", side), margins)
+        self.assertEqual(expand.shape_margins(self.PHOTO, "1:1", "top"), (0, 512, 0, 0))
+        self.assertEqual(expand.shape_margins(self.PHOTO, "1:1", "left"), (0, 256, 0, 256))
+
+    def test_it_only_ever_adds_and_no_side_is_too_small_or_too_large(self):
+        for size in ((1536, 1024), (1024, 1536), (1535, 1024), (1500, 1000), (999, 1003), (64, 64), (6000, 4000)):
+            for shape, _words in expand.SHAPES:
+                for side, _words, _anchor in expand.SIDES:
+                    margins = expand.shape_margins(size, shape, side)
+                    if margins is None:
+                        continue
+                    with self.subTest(size=size, shape=shape, side=side):
+                        self.assertTrue(all(n == 0 or expand.SMALLEST <= n <= expand.geometry.MAX_MARGIN for n in margins))
+                        self.assertIs(any(margins), shape == "original" or shape not in expand.shape_of(*size))
+                        if shape != "original":
+                            width, height = size[0] + margins[0] + margins[2], size[1] + margins[1] + margins[3]
+                            self.assertIn(shape, expand.shape_of(width, height))
+        self.assertIsNone(expand.shape_margins((9000, 1000), "9:16"))
+
+
 class CardTests(unittest.TestCase):
     def setUp(self):
         try:
@@ -62,6 +103,47 @@ class CardTests(unittest.TestCase):
         ui._cache.clear()
         ui.FONTS = None
         self.root.destroy()
+
+    def shapes(self, panel):
+        """The rows of the menu, by what they say."""
+        with patch.object(expand.cw, "popup"):
+            panel.shape.invoke()
+        menu = panel.shape.menu
+        self.addCleanup(menu.destroy)
+        return {menu.entrycget(n, "label"): (lambda n=n: menu.invoke(n)) for n in range(menu.index("end") + 1)
+                if menu.type(n) != "separator"}
+
+    def test_a_shape_fills_in_the_four_numbers(self):
+        self.bar.prefs, self.bar._save_prefs = {}, Mock()
+        panel = expand._Expand(self.card)
+        self.assertEqual(panel.size_label["text"], "1536 × 1024 px · 3:2")
+        rows = self.shapes(panel)
+        self.assertEqual([words.split()[0] for words in rows][:7], ["16:9", "3:2", "4:3", "1:1", "4:5", "9:16", "As"])
+        rows["16:9   wide, for screens and slides"]()
+        self.assertEqual(panel.margins(), (142, 0, 143, 0))
+        self.assertEqual(panel.size_label["text"], "1536 × 1024   →   1821 × 1024 px · 16:9")
+        rows["New room on the right"]()  # what is there goes over too, and the next shape with it
+        self.assertEqual(panel.margins(), (0, 0, 285, 0))
+        self.assertEqual(self.bar.prefs[expand.SIDE], "right")
+        self.bar._save_prefs.assert_called_once_with()
+        panel.take_shape("4:3")
+        self.assertEqual(panel.margins(), (0, 64, 0, 64))
+        self.ws.notice.assert_not_called()
+        panel.take_shape("3:2")  # the photo's own: no room on three sides because "on the right" was chosen last
+        self.assertEqual((panel.margins(), panel.size_label["text"]), (expand.ZERO, "1536 × 1024 px · 3:2"))
+        self.ws.notice.assert_called_once_with(expand.HAS_IT)
+        panel.move_room("top")  # nothing to move: only remembered
+        self.assertEqual((panel.margins(), panel.side()), (expand.ZERO, "top"))
+        self.ws.submit.assert_not_called()
+
+    def test_a_side_that_would_grow_too_much(self):
+        self.bar.prefs, self.bar._save_prefs = {expand.SIDE: "nonsense"}, Mock()
+        self.pc["document"] = {"width": 9000, "height": 1000}
+        panel = expand._Expand(self.card)
+        self.assertEqual(panel.side(), "both")
+        panel.take_shape("9:16")
+        self.assertEqual(panel.margins(), expand.ZERO)
+        self.ws.notice.assert_called_once_with(expand.TOO_LONG.format(most=4096))
 
     def test_controls_and_dispatch(self):
         panel = expand._Expand(self.card)

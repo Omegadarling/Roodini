@@ -63,7 +63,7 @@ class ModelListTests(unittest.TestCase):
         return next(b for b in self.fixture._widgets(root or self.card.body, tk.Button) if b.cget("text").strip() == text)
 
     def choose(self, before, after):
-        def pick(_, menu):
+        def pick(_, menu, **_more):
             menu.invoke(after)
             menu.destroy()
         with patch.object(canvas_widgets, "popup", side_effect=pick):

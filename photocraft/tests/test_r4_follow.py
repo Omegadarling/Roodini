@@ -24,6 +24,7 @@ from roodini_photocraft import (  # noqa: E402
     canvas_engine,
     canvas_layout,
     canvas_results,
+    canvas_say,
     canvas_start,
     canvas_strip,
     canvas_tools,
@@ -76,9 +77,9 @@ class OwnEngineStates(unittest.TestCase):
     def test_a_model_for_another_tool_only(self):
         facts = {"comfy_ok": True, "models": {"remove": LAMA}}
         self.assertEqual(self.state("remove", facts).state, engine_link.READY)
-        self.assertEqual(self.state("edit", facts).state, engine_link.READY)  # Edit's list offers the removal models
-        generate = self.state("generate", facts)
-        self.assertEqual((generate.state, generate.sentence), (engine_link.NO_MODELS, engine_link.OWN_NO_TOOL_MODEL))
+        for tool in ("edit", "generate"):  # Edit's list has the models that paint only
+            lacks = self.state(tool, facts)
+            self.assertEqual((lacks.state, lacks.sentence), (engine_link.NO_MODELS, engine_link.OWN_NO_TOOL_MODEL))
         self.assertEqual(self.state("generate", {"comfy_ok": True, "models": {"txt2img": FILL}}).state,
                          engine_link.READY)
 
@@ -94,6 +95,32 @@ class OwnEngineStates(unittest.TestCase):
         select = {"comfy_ok": True, "models": {}, "rows": [], "running": False}
         self.assertEqual(self.state("select", select).state, engine_link.NOT_RUNNING)
         self.assertEqual(self.state("select", dict(select, running=True)).state, engine_link.READY)
+
+    def test_the_engine_roodini_has_put_here_can_be_started(self):
+        """Somebody had taken out the tick, and was told to start ComfyUI. The one of Roodini's is simply off, and a press starts it."""
+        facts = {"comfy_ok": True, "models": {"fill": FILL}, "running": False, "startable": True}
+        now = self.state("edit", facts)
+        self.assertEqual((now.state, now.words, now.sentence, now.live, now.startable),
+                         (engine_link.NOT_RUNNING, "AI is off", "The AI engine on this computer is off.", False, True))
+        self.assertFalse(self.state("edit", dict(facts, startable=False)).startable, "one of their own is theirs to start")
+        self.assertEqual(self.state("edit", facts, engine="starting").state, engine_link.STARTING)
+
+    def test_ready_is_said_when_it_is_ready(self):
+        """After an hour without work it was stopped. The bar said "ready", and the next run stood at 0% for half a minute."""
+        facts = {"comfy_ok": True, "models": {"fill": FILL}, "resting": True}
+        now = self.state("edit", facts, engine="ready")
+        self.assertEqual((now.state, now.words, now.live), (engine_link.READY, "AI is resting", True))
+        self.assertEqual(self.state("edit", dict(facts, resting=False), engine="ready").words, "ready")
+        self.assertEqual(self.state("edit", facts, engine="starting").words, "AI is starting")
+
+    def test_a_look_from_before_the_start_says_nothing_about_now(self):
+        service = own_service("ready")
+        service.engine_since = 100.0
+        for told in ({"running": False, "startable": True}, {"resting": True}):
+            facts = {"comfy_ok": True, "models": {"fill": FILL}, **told}
+            words = [engine_link.tool_state(service, "edit", {**facts, "asked": at}).words for at in (99.0, 101.0)]
+            self.assertEqual(words[0], "ready")
+            self.assertNotEqual(words[1], "ready")
 
     def test_what_was_known_before_stays(self):
         self.assertEqual(self.state("edit", {"comfy_ok": True, "rows": []}).state, engine_link.READY)  # not read
@@ -135,10 +162,36 @@ class RefresherRunning(unittest.TestCase):
         app.server.is_healthy.side_effect = OSError("refused")
         self.assertIs(self.look(r, app)["running"], False)
 
+    def test_off_it_says_whose_engine_it_is(self):
+        r, app = self.refresher(False)
+        app.server.is_healthy.return_value = False
+        for own, startable in (({"python": "p"}, True), (None, False)):
+            app.server.own_engine.return_value = own
+            self.assertIs(self.look(r, app)["startable"], startable)
+
     def test_on_a_job_starts_it_so_nothing_is_asked(self):
         r, app = self.refresher(True)
         self.assertNotIn("running", self.look(r, app))
         app.server.is_healthy.assert_not_called()
+
+    def test_on_it_says_whether_it_runs(self):
+        """From the notes of whoever looks after it; only where there are none is its port knocked at."""
+        r, app = self.refresher(True)
+        with patch("roodini.comfy_api.ComfyClient") as client:
+            for state, opened, rests in (({"pid": 1}, False, False), ({}, True, False), ({}, False, True)):
+                app.server.read_state.return_value = state
+                client.return_value._loopback_port_open.return_value = opened
+                self.assertIs(self.look(r, app)["resting"], rests, (state, opened))
+            app.server.read_state.side_effect = OSError("no")
+            self.assertIs(self.look(r, app)["resting"], False)
+
+    def test_started_by_hand_it_counts_as_on(self):
+        """Start was pressed: Roodini starts it again in this session when a tool needs it, and the setting stays as it is."""
+        r, app = self.refresher(False)
+        app.server.asked = True
+        found = self.look(r, app)
+        self.assertNotIn("running", found)
+        self.assertIn("resting", found)
 
     def test_select_keeps_it(self):
         app = SimpleNamespace(settings=Settings(remote_fibo=False))
@@ -158,6 +211,8 @@ class RemoveWaits(unittest.TestCase):
         self.assertEqual(line, "AI engine not running · patch without AI only")
         self.assertTrue(tip.startswith(now.sentence), tip)
         self.assertIn("Patch without AI works without it", tip)
+        now = engine_link.tool_state(own_service(), "remove", {"comfy_ok": True, "models": {"remove": LAMA}, "running": False, "startable": True})
+        self.assertEqual(canvas_bar._waits(bar, now, "LaMa")[0], "AI engine off · patch without AI only")
 
 
 @unittest.skipIf(tk is None, "Tk not installed")
@@ -204,6 +259,72 @@ class ComputerBarWays(unittest.TestCase):
         state = self.ws.strips["engine"].state
         self.assertEqual(state.status, "not running")
         self.assertTrue(state.engine_tip.endswith(canvas_start.CLICK_SETTINGS), state.engine_tip)
+
+    def off(self):
+        self.facts.update(comfy_ok=True, rows=rows(lama_big=True), models={"remove": LAMA, "fill": FILL, "expand": FILL, "txt2img": FILL}, running=False, startable=True)
+        self.ws.sync()
+
+    def started(self):
+        """Start was pressed: once, and only for now."""
+        self.service.start_engine.assert_called_once_with(asked=True)
+        self.service.start_engine.reset_mock()
+        self.service.engine = "starting"
+        self.ws.sync()
+        self.assertEqual(self.ws.strips["engine"].state.status, "AI is starting")
+
+    def test_the_list_begins_with_start_while_it_is_off(self):
+        self.off()
+        state = self.ws.strips["engine"].state
+        self.assertEqual((state.status, state.engine_tip.endswith(canvas_start.CLICK_START)), ("AI is off", True))
+        menu = tk.Menu(self.bar.root, tearoff=False)
+        self.addCleanup(menu.destroy)
+        canvas_engine.engine_menu(self.ws, menu, lambda fn: fn)
+        self.assertEqual(menu.entrycget(0, "label"), "Start the AI engine")
+        menu.invoke(0)
+        self.started()
+
+    def test_the_message_has_the_button_it_speaks_of(self):
+        """The grey Remove was pressed. A minute and six clicks went by until the engine ran."""
+        self.off()
+        why = canvas_bar._waits(self.bar, self.bar.computer(), "LaMa")[1]
+        strip = Mock()
+        strip._hit.return_value = ("explain", why)
+        with patch.object(self.ws, "notice") as notice:
+            self.ws.invoke("explain", strip, Mock())
+            notice.assert_not_called()
+        told = self.ws.told_here()
+        self.assertEqual((told["text"], told["actions"]), ("The AI engine on this computer is off.", ("start",)))
+        line = canvas_say.Line(tk.Frame(self.bar.root), self.ws)
+        line.show(told)
+        self.assertEqual(line.buttons["start"].cget("text"), "Start it")
+        line.buttons["start"].invoke()
+        self.started()
+        self.assertIsNone(self.ws.told_here())
+
+    def test_the_message_goes_when_the_engine_runs(self):
+        self.off()
+        self.assertTrue(canvas_start.say_off(self.ws))
+        self.facts["running"] = True
+        self.assertIsNone(self.ws.told_here())
+        self.assertFalse(canvas_start.say_off(self.ws), "nothing to say")
+
+    def test_one_of_their_own_is_not_started(self):
+        self.off()
+        self.facts["startable"] = False
+        self.assertFalse(canvas_start.say_off(self.ws))
+
+    def test_the_cards_have_it_too(self):
+        self.off()
+        for mode in ("fill", "generate", "expand", "select"):
+            with self.subTest(mode):
+                self.service.engine = ""
+                self.ws.navigate(mode)
+                self.ws.sync()
+                self.ws.main.refresh()
+                found = [b for b in self.fixture._widgets(self.ws.main.body, tk.Button) if b.cget("text") == "Start it"]
+                self.assertEqual(len(found), 1)
+                found[0].invoke()
+                self.started()
 
     def test_ready_only_when_it_runs_and_has_a_model(self):
         self.facts.update(comfy_ok=True, rows=rows(lama_big=True), models={"remove": LAMA, "fill": FILL}, running=True)
@@ -254,7 +375,9 @@ class ExpandWithoutModel(ComputerBarWays):
 
     # The Computer bar's tests run once, in ComputerBarWays.
     test_no_model_leads_to_manage_models = test_not_running_leads_to_its_settings = None
-    test_ready_only_when_it_runs_and_has_a_model = None
+    test_ready_only_when_it_runs_and_has_a_model = test_the_list_begins_with_start_while_it_is_off = None
+    test_the_message_has_the_button_it_speaks_of = test_the_message_goes_when_the_engine_runs = None
+    test_one_of_their_own_is_not_started = test_the_cards_have_it_too = None
 
 
 # 3. A card as tall as the window stays off the tools' row -------------------------------------------------------------
@@ -296,9 +419,29 @@ class TallCards(unittest.TestCase):
                 # The next layout tries its full height again first, and comes to the same place.
                 self.assertEqual(canvas_bar.Workspace._float(ws, card, self.BOUNDS, sizes, points, None), point)
 
+    def test_a_card_that_would_show_half_of_itself_lies_on_the_computer_s_box(self):
+        """0.57, large letters: above the row one saw a single row of Manage models. The tools stay free, and that box is there again
+        once the card is closed. Not on the card of the open tool either: Help lay on Select's own buttons."""
+        sizes, points = self.bars(1.5)
+        card = Card((602, 876), self.BOUNDS[3] - scale.px(16))
+        ws = SimpleNamespace(pins={}, side=card, side_top=None)
+        under = canvas_layout._box(points["fill"], sizes["fill"])
+        point = canvas_bar.Workspace._float(ws, card, self.BOUNDS, sizes, points, None)
+        self.assertLess(card.size[1], 876)
+        self.assertTrue(canvas_layout._clear(canvas_layout._box(point, card.size), [*self.row(sizes, points), under], 0))
+        sizes["fill"] = scale.px((300, 150))  # a narrow one leaves room beside it
+        card = ws.side = Card((602, 876), self.BOUNDS[3] - scale.px(16))
+        point = canvas_bar.Workspace._float(ws, card, self.BOUNDS, sizes, points, None)
+        self.assertEqual((card.size, card.room), ((602, 876), None))
+        wide = ws.side = Card((780, 876), self.BOUNDS[3] - scale.px(16))  # it would lie on the tools, so it is made shorter
+        canvas_bar.Workspace._float(ws, wide, self.BOUNDS, sizes, points, None)
+        self.assertLess(wide.size[1], 876)
+        tools, _computer = self.row(sizes, points)
+        self.assertTrue(canvas_layout._clear(canvas_layout._box(point, card.size), [tools], canvas_layout.px(canvas_layout.GAP)))
+
     def test_at_100_nothing_moves(self):
         sizes, points = self.bars(1.0)
-        for size in ((425, 590), (340, 400)):
+        for size in ((410, 590), (340, 400)):
             with self.subTest(size=size):
                 card = Card(size, self.BOUNDS[3] - 16)
                 before = canvas_layout._slot(self.BOUNDS, size, (1440 - size[0] - 28, max(10, (900 - size[1]) // 2)),
@@ -448,7 +591,7 @@ class SelectSizes(unittest.TestCase):
 class ResultNames(unittest.TestCase):
     def test_the_old_labels_are_shown_in_the_new_words_and_others_stay(self):
         self.assertEqual(names.result("Local"), "Patch without AI")
-        self.assertEqual(names.result("Local color"), "Colour without AI")
+        self.assertEqual(names.result("Local color"), "Color without AI")
         self.assertEqual(names.result("Local text"), "Lettering without AI")
         self.assertEqual(names.result(TEXTURE_LABEL), "Patch without AI")
         for label in ("RORem", "Qwen", "FIBO Replace", "", None):
@@ -458,7 +601,7 @@ class ResultNames(unittest.TestCase):
         from roodini_photocraft import recolor, removal_plan
 
         self.assertEqual(service_module._joined(["Qwen", "FIBO Preserve", "FIBO Replace", recolor.LABEL]),
-                         "Four results: Qwen, FIBO Preserve, FIBO Replace and Colour without AI. Keep the best one.")
+                         "Four results: Qwen, FIBO Preserve, FIBO Replace and Color without AI. Keep the best one.")
         self.assertEqual(removal_plan.SHORT[TEXTURE_REMOVAL], "Local")  # what the choice logs and ratings record
         self.assertEqual(recolor.LABEL, "Local color")
         self.assertEqual(TEXTURE_LABEL, "Local background repair")  # the saved Remove pick
@@ -545,14 +688,13 @@ class CountTooltip(unittest.TestCase):
         bar.tab.get.return_value = "fill"
         bar._model.return_value = AUTO_EDIT
         bar.single_result_edit.return_value = False
-        bar.variations.get.return_value = 1
+        bar.variation_count.return_value = 1
         row = tk.Frame(root)
         canvas_tools._variation_buttons(row, bar, False)
         buttons = [w for w in row.winfo_children() if isinstance(w, tk.Button)]
         tips = [ui.tip_of(b) for b in buttons]
-        self.assertEqual(tips[0], "At least 1 result. Automatic tries more than one model, so you may get more to "
-                                  "compare.")
-        self.assertTrue(tips[2].startswith("At least 3 results."), tips[2])
+        self.assertEqual(tips[0], "You get 1 result. With Automatic the model that suits your words best comes first.")
+        self.assertTrue(tips[2].startswith("You get 3 results."), tips[2])
         self.assertFalse(any("Request" in tip for tip in tips))
         bar._model.return_value = "dreamshaper"  # a model picked by hand: as before
         self.assertEqual(ui.tip_of(buttons[2]), hint("card.count"))

@@ -72,6 +72,7 @@ class ExpansionTests(unittest.TestCase):
         bridge._revision = Mock(side_effect=lambda i: self.doc["revision"])
         bridge.active_image = Mock(return_value=image)
         bridge.activate = Mock()
+        bridge.run_in = lambda _image, command, **params: bridge.client.run(command, **params)
         bridge.track = Mock()
         bridge.history = Mock(return_value=["Open"])
         bridge.discard = Mock()

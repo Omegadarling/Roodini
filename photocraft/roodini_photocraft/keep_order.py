@@ -34,8 +34,10 @@ OPERATION = {"edit": "fill", "remove": "remove", EXPAND: "expand"}
 
 
 def edit_kind(prompt: str, share: float) -> str:
-    """An Automatic edit's kind: what Automatic picks its models by (``edit_plan.kind``)."""
-    return "edit:" + edit_plan.kind(prompt, share)
+    """An Automatic edit's kind: what Automatic picks its models by (``edit_plan.kind``). Something taken out of the whole
+    photo is a kind of its own: Qwen makes both edits then, and a keep of one says nothing about Qwen or H3 for a night."""
+    kind = edit_plan.kind(prompt, share)
+    return "edit:away" if kind == "whole" and edit_plan.takes_away(prompt) else "edit:" + kind
 
 
 def removal_kind(share: float) -> str:
@@ -43,6 +45,27 @@ def removal_kind(share: float) -> str:
     band = next((index for index, (below, _order) in enumerate(removal_table.SIZES) if share < below),
                 len(removal_table.SIZES) - 1)
     return f"remove:{band}"
+
+
+# A removal of only the thin line under a wide brush (``scratch``): what is best for things says nothing about it, so it has
+# a record of its own.
+LINE = "remove:line"
+
+
+# One that takes after another result (``relatives``) says nothing about which model makes such an edit best.
+RELATIVE = "edit:relative"
+
+
+def kind_of(layer, kind: str, painted: float | None = None) -> str:
+    """The kind one result ``layer`` of a run of ``kind`` counts for: a run may hold both, a removal of the thin line alone
+    and one of all that was painted, ``painted`` of the picture."""
+    if getattr(layer, "relative", False) is True:
+        return RELATIVE
+    if _tool(kind) != "remove":
+        return kind
+    if getattr(layer, "line", False) is True:
+        return LINE
+    return removal_kind(painted) if kind == LINE and isinstance(painted, float) else kind
 
 
 def _tool(kind: str) -> str:
@@ -98,7 +121,7 @@ def stars(ratings, kind: str, labels: list[str]) -> dict[str, list[int]]:
         if isinstance(item.get("kind"), str):
             if item["kind"] != kind:
                 continue
-        elif item.get("operation") != OPERATION.get(_tool(kind)):
+        elif kind == LINE or item.get("operation") != OPERATION.get(_tool(kind)):
             continue
         method, rating = item.get("method"), item.get("rating")
         if method in filed and type(rating) is int and 1 <= rating <= 5:
@@ -130,7 +153,7 @@ def arrange(labels: list[str], rows, ratings, kind: str) -> Offer:
     if order[0] == 0:
         return Offer(order)
     first = labels[order[0]]
-    what = "a selection this size" if _tool(kind) == "remove" else "this kind of edit"
+    what = "a thin line" if kind == LINE else "a selection this size" if _tool(kind) == "remove" else "this kind of edit"
     if by_stars and score(order[0]) > score(0):
         note = f"{first} is shown first: you gave it the most stars for {what}."
     else:
@@ -168,7 +191,7 @@ def _ratings(folder: Path) -> list[dict]:
         for item in record["results"].values():
             item = brand.method_ids(item)
             if isinstance(item, dict):
-                found.append({"kind": record.get("kind"), "operation": record.get("operation"),
+                found.append({"kind": item.get("kind", record.get("kind")), "operation": record.get("operation"),
                               "method": item.get("method"), "rating": item.get("rating")})
     return found
 

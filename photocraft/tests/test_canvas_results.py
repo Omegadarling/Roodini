@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Canvas review tests with a withdrawn window and an in-memory bridge."""
 
+import gc
 import io
 import json
 import queue
@@ -29,12 +30,21 @@ finally:
     del sys.path[:3]
 
 
+def every(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from every(child)
+
+
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:
             raise unittest.SkipTest("Tk needs a display") from exc
+        gc.collect()  # as in the program (bar.Bar._tidy) nothing is collected on another thread: the Tk variables of a card of
+        gc.disable()  # an earlier test held the results' own thread up there until this one had given up
+        self.addCleanup(gc.enable)
         self.root.withdraw()
         self.addCleanup(self.dispose)
         tmp = tempfile.TemporaryDirectory()
@@ -101,8 +111,8 @@ class ReviewTests(unittest.TestCase):
         self.append(4)
         review.refresh()
         review.turn(2)
-        self.assertEqual(review.page, 2)
-        self.assertEqual(len(review.strip.winfo_children()), 3)
+        self.assertEqual(review.page, 1)
+        self.assertEqual(len(review.strip.winfo_children()), 7)  # the arrows and 3 to 7: the last page is full too (0.57)
         self.service.show_variation.assert_not_called()
         self.assertFalse(hasattr(review, "pin"))  # the pin is in the card's right-click menu (round 3)
         for width in (480, 680):
@@ -111,6 +121,45 @@ class ReviewTests(unittest.TestCase):
             canvas_results.results(card)
             self.root.update_idletasks()
             self.assertLess(card.body.winfo_reqwidth(), width)
+            card.cleanup()
+
+    def test_compare_takes_the_width_that_two_pictures_need(self):
+        """On a laptop each was 276 x 184: nobody could see what had changed."""
+        def size(document):
+            self.bar.watcher = SimpleNamespace(snapshot=lambda: {"document": document})
+            card = self.make_card()
+            canvas_results.compare(card)
+            surface = next(w for w in card.body.winfo_children() if w.winfo_class() == "Canvas")
+            card.cleanup()
+            return int(surface["width"]), int(surface["height"])
+
+        self.ws.width, self.ws.height, self.ws._hold_original = 1536, 824, False
+        plain = size(None)
+        self.assertEqual(size({"width": 800, "height": 1200})[1], plain[1])
+        self.assertEqual(size({"width": 800, "height": 1200})[0], plain[0])  # upright pictures have room enough
+        wide, high = size({"width": 1536, "height": 1024})
+        self.assertEqual((wide, high), (round(0.6 * 1536), plain[1]))
+        self.assertGreater(wide, 1.6 * plain[0])
+        self.ws.width = 700
+        self.assertLessEqual(size({"width": 4000, "height": 1000})[0], 700 - 74)
+
+    def test_the_buttons_stay_under_the_pointer_from_one_result_to_the_next(self):
+        """"Qwen · a bit blurry" is wider than "H3": the card was made wider and narrower with it, and Keep moved."""
+        for label, layer in zip(("Qwen", "H3", "FIBO Turbo"), self.service.layers, strict=True):
+            layer.label = label
+        self.service.layers[0].drawn = 0.75
+        for width in (1440, 680, 480):
+            self.ws.width = width
+            card = self.make_card()
+            review, seen, titles = canvas_results.results(card).__self__, set(), set()
+            for i in (0, 1, 2, 0):
+                self.pick(i)
+                review.refresh()
+                self.root.update_idletasks()
+                seen.add(card.body.winfo_reqwidth())
+                titles.add(review.title["text"])
+            self.assertEqual(titles, {"Qwen · a bit blurry", "H3", "FIBO Turbo"})
+            self.assertLess(max(seen) - min(seen), 4, (width, seen))  # a 1 is narrower than a 2 in some fonts
             card.cleanup()
 
     def test_five_results_keep_the_same_width_while_paging(self):
@@ -136,7 +185,10 @@ class ReviewTests(unittest.TestCase):
                 self.root.update_idletasks()
                 requested = card.body.winfo_reqwidth()
                 self.assertLessEqual(requested, width - 14)
-                final_page = 2 if review.small else 1
+                # All five at once where there is room, else pages (0.57).
+                seen = sum(isinstance(w, tk.Canvas) for w in review.strip.winfo_children())
+                self.assertGreaterEqual(seen, 2 if review.small else 5 if review.narrow and width > 800 else 3)
+                final_page = -(-5 // seen) - 1
                 for page in range(final_page + 1):
                     self.root.update_idletasks()
                     self.assertEqual(card.body.winfo_reqwidth(), requested)
@@ -144,8 +196,10 @@ class ReviewTests(unittest.TestCase):
                     buttons = {w["text"]: w for w in review.strip.winfo_children() if isinstance(w, tk.Button)}
                     for b in buttons.values():
                         check_symbol(b)
-                    self.assertEqual(str(buttons["‹"]["state"]) == "disabled", page == 0)
-                    self.assertEqual(str(buttons["›"]["state"]) == "disabled", page == final_page)
+                    self.assertEqual(bool(buttons), final_page > 0)
+                    if buttons:
+                        self.assertEqual(str(buttons["‹"]["state"]) == "disabled", page == 0)
+                        self.assertEqual(str(buttons["›"]["state"]) == "disabled", page == final_page)
                     if page < final_page:
                         buttons["›"].invoke()
                 self.service.show_variation.assert_not_called()
@@ -244,8 +298,10 @@ class ReviewTests(unittest.TestCase):
         return next(w for w in card.body.winfo_children() if isinstance(w, tk.Canvas))
 
     def caption(self, card):
+        """All of it: where the letters are wide the end is cut off, and its hint has it."""
         frame = card.body.winfo_children()[-1]
-        return next(w for w in frame.winfo_children() if isinstance(w, tk.Label))["text"]
+        label = next(w for w in frame.winfo_children() if isinstance(w, tk.Label))
+        return label.tip_text if label["text"].endswith(("...", "…")) else label["text"]
 
     def test_compare_draws_from_memory_at_full_size(self):
         self.use_review()
@@ -255,7 +311,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual([surface.itemcget(i, "text") for i in surface.find_all()], ["Loading…", "Loading…"])
         self.run_callback()
         self.assertEqual([surface.type(i) for i in surface.find_all()], ["image", "image"])
-        self.assertEqual(self.caption(card), "Original  /  Result 1 · shown at full size")
+        self.assertEqual(self.caption(card), "Original  /  Result 1 · shown at full size · turn the wheel to come closer")
         refresh()
         self.service.bridge._read_snapshot.assert_not_called()
         self.service.bridge.active_image.assert_not_called()
@@ -266,7 +322,7 @@ class ReviewTests(unittest.TestCase):
         self.pick(1)
         refresh()
         self.run_callback()
-        self.assertEqual(self.caption(card), "Original  /  Result 2 · shown at full size")
+        self.assertEqual(self.caption(card), "Original  /  Result 2 · shown at full size · turn the wheel to come closer")
         card.cleanup()
 
     def test_compare_without_a_kept_original_says_so_and_shows_the_result(self):
@@ -294,7 +350,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(self.caption(card), "Original  /  Original · release to see Result 1")
         review.release(None)
         self.assertFalse(self.ws._hold_original)
-        self.assertEqual(self.caption(card), "Original  /  Result 1 · shown at full size")
+        self.assertEqual(self.caption(card), "Original  /  Result 1 · shown at full size · turn the wheel to come closer")
         self.ws.panel.assert_not_called()
         # Without Compare open, Hold opens the single Original card, from memory too.
         self.ws.side = None
@@ -343,6 +399,26 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual(int(thumbs[0]["height"]), expected)
                 self.assertLessEqual(card.body.winfo_reqwidth(), width - 14)
                 card.cleanup()
+
+    def test_a_helper_tab_of_photocraft_is_announced(self):
+        """It flashes up when a job reads the picture and when the results go in. Four of twenty beginners thought they had broken something."""
+        st = self.service.state
+        st.state, st.kind, st.text = "running", "fill", "Starting..."
+        refresh = canvas_results.progress(self.card)
+
+        def words():
+            return [w["text"] for w in every(self.card.body) if isinstance(w, tk.Label)]
+
+        self.assertIn(canvas_results.HELPER_TAB, words())
+        st.text = "Result 1 of 2: getting ready..."
+        refresh()
+        self.assertNotIn(canvas_results.HELPER_TAB, words())
+        st.committing = True
+        refresh()
+        self.assertIn(canvas_results.HELPER_TAB, words())
+        st.committing, st.kind, st.text = False, "generate", "Starting..."  # a new picture reads nothing
+        refresh()
+        self.assertNotIn(canvas_results.HELPER_TAB, words())
 
     def test_cancel_and_preview(self):
         st = self.service.state

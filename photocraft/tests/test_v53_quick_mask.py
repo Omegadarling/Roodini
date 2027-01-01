@@ -23,13 +23,13 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_r1_results as results  # noqa: E402
 import test_v53_bar as slim  # noqa: E402
-from roodini_photocraft import canvas_live, canvas_select, canvas_tools, tips  # noqa: E402
+from roodini_photocraft import canvas_live, canvas_select, canvas_tools, next_step, tips  # noqa: E402
 from roodini_photocraft import service as service_module  # noqa: E402
 
 WORDS = "Quick Mask is on. Press Q in PhotoCraft to go back."
 MASKED = {"quickMask": True, "selection": None, "selectionKey": None, "documentKey": "masked"}
 FULL, COMPACT = (1920, 1080), (1100, 700)
-NOTHING = (tips.NO_SELECTION, tips.MAKE_SELECTION, canvas_tools.SELECT_FIRST, canvas_select.NO_ROUGH)
+NOTHING = (tips.NO_SELECTION, next_step.PAINT, canvas_tools.SELECT_FIRST, canvas_select.NO_ROUGH)
 
 
 class OnTheBars(slim.SlimRig):

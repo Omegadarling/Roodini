@@ -32,6 +32,7 @@ BY_ITSELF = "Install them when I close PhotoCraft, without asking"
 WIDTH = 330  # design pixels
 FIRST_MS, AGAIN_MS = 5000, 3000  # after the bars appear, when nothing else is open; then every few seconds
 DRAFTS = "draftsForUpdate"  # bar.json: what stands in the prompt boxes when Roodini closes for its update
+VIEWS = "viewsForUpdate"  # and how the photos lie that have made room for the toolbar (make_room)
 DRAFTS_LAST = 600.0  # seconds
 
 
@@ -55,7 +56,9 @@ def row_words(bar) -> tuple[str, bool]:
 
 def not_now(ws) -> str:
     """Why Roodini cannot close for its update at this moment, or ""."""
-    return updates.not_now(ws.bar.service) or (updates.JOB_FIRST if ws.pending else "")
+    from . import part_wait  # it asks the start card, which asks this module
+
+    return updates.not_now(ws.bar.service) or (updates.JOB_FIRST if ws.pending else updates.WAITS_FIRST if part_wait.waits(ws) else "")
 
 
 def leave(ws) -> bool:
@@ -72,12 +75,15 @@ def leave(ws) -> bool:
 
 def on_leave(ws) -> None:
     """From Bar.run, before the toolbars go."""
-    mine = updates_of(ws.bar)
-    if mine is None or not mine.leaving:
+    if not getattr(getattr(ws.bar.service, "updates", None), "leaving", ""):
         return
     texts = {name: draft.get() for name, draft in ws.drafts.items() if draft.get().strip()}
     if texts:
         ws.bar.prefs[DRAFTS] = {"at": time.time(), "texts": texts}
+    views = ws.room.to_hand_over() if ws.room is not None else {}
+    if views:
+        ws.bar.prefs[VIEWS] = {"at": time.time(), **views}
+    if texts or views:
         ws.bar._save_prefs()
 
 
@@ -91,6 +97,18 @@ def bring_drafts_back(ws) -> None:
         for name, draft in ws.drafts.items():
             if isinstance(texts.get(name), str) and not draft.get().strip():
                 draft.set(texts[name])
+
+
+def bring_views_back(ws) -> None:
+    """PhotoCraft has stayed open, and its photos lie as the Roodini before the update has set them: they get their size back when this
+    one is hidden."""
+    kept = ws.bar.prefs.pop(VIEWS, None)
+    if not isinstance(kept, dict):
+        return
+    ws.bar._save_prefs()
+    at = kept.get("at")
+    if ws.room is not None and isinstance(at, (int, float)) and 0 <= time.time() - at < DRAFTS_LAST:
+        ws.room.take_over(kept)
 
 
 def build(card):
@@ -206,6 +224,7 @@ def on_open(ws) -> None:
     ws.updates_planned = True
     try:
         bring_drafts_back(ws)
+        bring_views_back(ws)
         ws.bar.root.after(FIRST_MS, lambda: tell(ws))
     except Exception as err:  # noqa: BLE001 - never stop the bars for this
         print("updates:", err)

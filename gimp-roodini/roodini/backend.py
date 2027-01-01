@@ -189,6 +189,11 @@ class InpaintRequest:
     # Immutable normalized PNGs in attachment order; the target is separate.
     reference_images: tuple[bytes, ...] = ()
     h3_removal: bool = False  # start H3 from a prefilled background and keep the original for compositing
+    # The model's own picture, also outside the mask, for an editor that lays the original back itself (whole_picture).
+    whole_picture: bool = False
+    # What stays is a thing with a new place around it: the layout pass does not see it (workflow._single_pass). An
+    # editor asks for it; GIMP never does.
+    place_alone: bool = False
 
     @property
     def needs_scaling(self) -> bool:
@@ -207,6 +212,7 @@ class Txt2ImgRequest:
     model: ModelSpec
     sampling: Sampling = field(default_factory=Sampling)
     reference_images: tuple[bytes, ...] = ()  # PNG attachments only, never document pixels
+    begin: bytes | None = None  # a PNG the picture is made from, in place of noise alone; ``sampling.denoise`` says how much is new
 
 
 @dataclass

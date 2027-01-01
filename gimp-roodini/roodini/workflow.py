@@ -35,6 +35,9 @@ from .backend import (
 )
 
 OUTPUT_NODE = "save"
+# Beside it, for a model whose decoder can hand out a see-through picture: a small grey picture per result, white where the
+# photo shows instead of what the model drew (``_photo_shows``).
+SEE_THROUGH_NODE, SEE_THROUGH_SIDE = "see_through", 64
 # Every graph ends in a preview: ComfyUI keeps its result in its temp folder, which it empties each time it starts, so
 # a result Roodini has fetched leaves no lasting copy on the AI computer. A job of the companion on an engine on this
 # computer saves its results in output/roodini instead (saved_results), where the job's own clean-up deletes them
@@ -52,9 +55,10 @@ def _output(g: Graph, images: list) -> None:
 def saved_results(graph: dict, filename_prefix: str) -> dict:
     """``graph`` with its output node saving the results in ComfyUI's output folder as ``filename_prefix`` (a name
     under roodini/), for a job whose clean-up deletes them there afterwards."""
-    images = graph[OUTPUT_NODE]["inputs"]["images"]
-    return {**graph, OUTPUT_NODE: {"class_type": "SaveImage",
-                                   "inputs": {"images": images, "filename_prefix": filename_prefix}}}
+    # The small picture of where the photo shows goes there too: a preview would stay in ComfyUI's own folder, with the words in it.
+    names = {OUTPUT_NODE: filename_prefix, SEE_THROUGH_NODE: f"{filename_prefix}-parts"}
+    return {**graph, **{node: {"class_type": "SaveImage", "inputs": {"images": graph[node]["inputs"]["images"], "filename_prefix": name}}
+                        for node, name in names.items() if node == OUTPUT_NODE or node in graph}}
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ class Capabilities:
     native_lama: bool = False  # Roodini's own node pack is loaded (RoodiniLamaNative, or OpenFillLamaNative before)
     # The id the engine advertises for that node: the new one, or the old one of a pack copied before the rename.
     native_lama_node: str = "RoodiniLamaNative"
+    lama_megapixels: float = 0.0  # what one LaMa pass may take on this engine's card (``lama_limit``), 0: not known
 
 
 class Graph:
@@ -125,6 +130,11 @@ def _scale_image(g: Graph, node_id: str, image: list, width: int, height: int) -
     return g.out(node_id)
 
 
+def wants_hard_mask(template: str, mode: str = "fill") -> bool:
+    """Whether the model of ``template`` is given a hard mask (``_hard_model_mask``)."""
+    return template == "inpaint_model" or (template == "sd15_inpaint" and mode == "fill")
+
+
 def _hard_model_mask(req: InpaintRequest) -> bool:
     """The model mask stays hard (grown, not blurred). The LaMa/MAT node wants
     a hard mask. An SD 1.5 inpainting checkpoint sees the hole as grey in its
@@ -134,8 +144,7 @@ def _hard_model_mask(req: InpaintRequest) -> bool:
     fill. With a hard mask the whole hole is generated from the first step and
     the GIMP layer mask's feather makes the soft transition. Fills only: the
     expand path keeps its blur."""
-    template = req.model.effective_template
-    return template == "inpaint_model" or (template == "sd15_inpaint" and req.mode == "fill")
+    return wants_hard_mask(req.model.effective_template, req.mode)
 
 
 def _prepare_mask(g: Graph, mask_image: list, req: InpaintRequest, caps: Capabilities) -> list:
@@ -233,14 +242,24 @@ def _refine_tiles(req: InpaintRequest) -> tuple:
     return tuple(getattr(req, "refine_tiles", ()) or ())
 
 
-def _single_pass(g: Graph, req: InpaintRequest, caps: Capabilities, model, positive, negative, vae, seed: int) -> list:
+def _single_pass(
+    g: Graph, req: InpaintRequest, caps: Capabilities, model, positive, negative, vae, seed: int, alone: bool = False
+) -> list:
     """The classic pass: the whole context at the working size; returns the
-    decoded (colour matched) result at context size."""
+    decoded (colour matched) result at context size.
+
+    ``alone`` (the layout pass for a new place around a thing, ``place_alone``):
+    all of the picture is hidden from the model, the thing too. A small painter
+    that sees a dog goes on with it past its outline: a second tail, a hump."""
     image = g.out("load_image", 0)
     if req.needs_scaling:
         image = _scale_image(g, "image_scale", image, req.work_width, req.work_height)
-    mask = _prepare_mask(g, g.out("load_mask", 0), req, caps)
-    image = _prefill(g, image, mask, req, caps)
+    if alone:
+        g.add("mask_all", "SolidMask", value=1.0, width=req.work_width, height=req.work_height)
+        mask = g.out("mask_all")
+    else:
+        mask = _prepare_mask(g, g.out("load_mask", 0), req, caps)
+        image = _prefill(g, image, mask, req, caps)
 
     g.add("diff", "DifferentialDiffusion", model=model)
     model = g.out("diff")
@@ -301,7 +320,7 @@ def _single_pass(g: Graph, req: InpaintRequest, caps: Capabilities, model, posit
     )
     g.add("decode", "VAEDecode", samples=g.out("sampler"), vae=vae)
     out = g.out("decode")
-    if caps.inpaint_nodes and req.color_match > 0:
+    if caps.inpaint_nodes and req.color_match > 0 and not alone:
         # Correct the global brightness/color drift of the decoded image using
         # the untouched pixels outside the mask as the reference.
         reference = g.out("image_scale") if req.needs_scaling else g.out("load_image", 0)
@@ -325,8 +344,9 @@ def _full_mask(g: Graph, req: InpaintRequest) -> list:
     g.add("fmask_raw", "ImageToMask", image=g.out("load_mask", 0), channel="red")
     grow = max(0, int(getattr(req, "full_grow", 0)))
     blur = 0 if _hard_model_mask(req) else max(0, min(int(getattr(req, "full_blur", 0)), grow))
-    g.add("fmask_grow", "INPAINT_ExpandMask", mask=g.out("fmask_raw"), grow=grow, blur=blur, blur_type="gaussian")
-    g.add("fmask", "INPAINT_StabilizeMask", mask=g.out("fmask_grow"), epsilon=0.01)
+    if grow or blur:
+        g.add("fmask_grow", "INPAINT_ExpandMask", mask=g.out("fmask_raw"), grow=grow, blur=blur, blur_type="gaussian")
+    g.add("fmask", "INPAINT_StabilizeMask", mask=g.out("fmask_grow" if grow or blur else "fmask_raw"), epsilon=0.01)
     return g.out("fmask")
 
 
@@ -564,7 +584,8 @@ def build_inpaint(
     tile_denoise = float(getattr(req, "tile_denoise", 1.0))
     layout = bool(tiles) and tile_denoise < 1.0
     if not tiles or layout:
-        out = _single_pass(g, req, caps, model, positive, negative, vae, seed)
+        alone = layout and req.place_alone
+        out = _single_pass(g, req, caps, model, positive, negative, vae, seed, alone)
         if not tiles and not refine_tiles:
             _output(g, out)
             return g.to_dict()
@@ -865,6 +886,58 @@ def qwen21_reference_size(width: int, height: int) -> tuple[int, int]:
     return max(32, round(math.sqrt(area * ratio) / 32) * 32), max(32, round(math.sqrt(area / ratio) / 32) * 32)
 
 
+def _photo_shows(g: Graph, decoded: list, picture: list, photo: list) -> list:
+    """``picture`` with ``photo`` wherever ``decoded``, the picture as the decoder handed it out, is see-through. Qwen
+    Image 2.1's decoder does that: the model cuts the main thing out, always when it is asked to and now and then when it
+    is not, and whatever takes such a picture for a full one shows the colours hidden under its see-through parts,
+    speckled magenta.
+
+    The photo is laid over the picture, not the other way round: for a full picture its weight is exactly 0 everywhere,
+    so that one stays the same to the last bit. A full picture is not quite opaque either (254 of 255 on up to half of
+    it, 230 on a few pixels), so everything from half opaque up counts as full. The weights are as small as the model's
+    picture, and ``ImageCompositeMasked`` enlarges them: with a large photo each full-size copy counts, for every result.
+    Enlarged, a weight of 1 may be a hair less, and the photo one level darker there."""
+    g.add("picture_parts", "SplitImageWithAlpha", image=decoded)
+    see_through = g.out("picture_parts", 1)
+    g.add("opacity", "InvertMask", mask=see_through)
+    g.add(
+        "photo_weight",
+        "MaskComposite",  # see-through less opaque, at least 0
+        destination=see_through,
+        source=g.out("opacity"),
+        x=0,
+        y=0,
+        operation="subtract",
+    )
+    # The outermost pixel of what was drawn goes, too: enlarged, its colours fade into those hidden beside it, a dark
+    # dotted line round the thing on a photo of 24 megapixels.
+    g.add("photo_weight_grown", "GrowMask", mask=g.out("photo_weight"), expand=1, tapered_corners=False)
+    g.add(
+        "photo_shows",
+        "ImageCompositeMasked",
+        destination=picture,
+        source=photo,
+        x=0,
+        y=0,
+        resize_source=False,
+        mask=g.out("photo_weight_grown"),
+    )
+    # How much of the picture that is, for whoever has to tell the person: a result of this kind may be just the photo.
+    g.add("photo_weight_image", "MaskToImage", mask=g.out("photo_weight"))
+    side = SEE_THROUGH_SIDE
+    g.add(
+        "photo_weight_small",
+        "ImageScale",
+        image=g.out("photo_weight_image"),
+        upscale_method="area",
+        width=side,
+        height=side,
+        crop="disabled",
+    )
+    g.add(SEE_THROUGH_NODE, "PreviewImage", images=g.out("photo_weight_small"))
+    return g.out("photo_shows")
+
+
 def build_qwen21_edit(
     req: InpaintRequest,
     image_ref: str,
@@ -944,6 +1017,11 @@ def build_qwen21_edit(
     if batch > 1:
         g.add("source_batch", "RepeatImageBatch", image=destination, amount=batch)
         destination = g.out("source_batch")
+    support = g.out("selection_support")
+    if req.whole_picture:
+        # Everything of the model's picture is wanted (``whole_picture``), and that the photo lies under it all the same.
+        g.add("selection_all", "SolidMask", value=1.0, width=req.width, height=req.height)
+        support = g.out("selection_all")
     # The graph protects the exterior with hard support. PhotoCraft applies
     # its captured soft selection once when it adds the result layer.
     g.add(
@@ -954,9 +1032,9 @@ def build_qwen21_edit(
         x=0,
         y=0,
         resize_source=False,
-        mask=g.out("selection_support"),
+        mask=support,
     )
-    g.nodes[OUTPUT_NODE]["inputs"]["images"] = g.out("selection_composite")
+    g.nodes[OUTPUT_NODE]["inputs"]["images"] = _photo_shows(g, g.out("decode"), g.out("selection_composite"), destination)
     return g.to_dict()
 
 
@@ -1751,6 +1829,15 @@ def ideogram46_removal_size(width: int, height: int) -> tuple[int, int]:
     return max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32)
 
 
+# The size the models of an automatic removal on a shared computer draw a crop at. None: their profile's working size.
+REMOVAL_SIZES: dict[str, Callable[[int, int], tuple[int, int]] | None] = {
+    "sdxl_eraser": None,
+    QWEN21_EDIT_TEMPLATE: qwen21_reference_size,
+    FLUX3_KLEIN_EDIT_TEMPLATE: flux3_klein_size,
+    IDEOGRAM46_TEMPLATE: ideogram46_removal_size,
+}
+
+
 def build_ideogram46_removal(
     req: InpaintRequest,
     image_ref: str,
@@ -1879,6 +1966,16 @@ ERASER_PROMPTS = {
 NATIVE_LAMA_NODE = "RoodiniLamaNative"
 LEGACY_NATIVE_LAMA_NODES = ("OpenFillLamaNative",)
 NATIVE_LAMA_OVERLAP = 256  # px of overlap between windows when one pass does not fit
+# The node reckons with 700 bytes a pixel, and large passes take 915 (measured on a 12 GB card, 2.8 to 14 MP). Windows then
+# lends ordinary memory instead of refusing: two passes of 15 MP over a line in a photo of 24 megapixels were not finished
+# after seven minutes, and one of 8 MP took three seconds. So a pass gets this share of the card, and what is larger is
+# worked in windows or smaller.
+LAMA_BYTES, LAMA_SHARE = 915, 0.7
+
+
+def lama_limit(memory: int) -> float:
+    """The megapixels of one LaMa pass on a card with ``memory`` bytes, 0.0 where that is not known."""
+    return round(max(0, memory) * LAMA_SHARE / LAMA_BYTES / 1e6, 1)
 
 
 def build_removal(
@@ -1906,7 +2003,7 @@ def build_removal(
             image=image,
             mask=mask,
             seed=int(seed),
-            max_megapixels=0.0,
+            max_megapixels=float(caps.lama_megapixels),
             overlap=NATIVE_LAMA_OVERLAP,
         )
         out = g.out("remove")
@@ -2122,8 +2219,20 @@ def build_fill(
         raise ValueError("The uploaded reference list does not match the edit request.")
     if reference_refs:
         validate_edit_references(template, len(reference_refs))
-        return builder(req, image_ref, mask_ref, seed, caps, filename_prefix, reference_refs=reference_refs)
-    return builder(req, image_ref, mask_ref, seed, caps, filename_prefix)
+        graph = builder(req, image_ref, mask_ref, seed, caps, filename_prefix, reference_refs=reference_refs)
+    else:
+        graph = builder(req, image_ref, mask_ref, seed, caps, filename_prefix)
+    return whole_picture(graph) if req.whole_picture else graph
+
+
+def whole_picture(graph: dict) -> dict:
+    """``graph`` handing out the model's own picture instead of the one with the original laid back outside the
+    selection (``selection_composite``). A graph that ends in another way is returned as it is."""
+    output, composite = graph[OUTPUT_NODE], graph.get("selection_composite")
+    if composite is None or output["inputs"]["images"] != ["selection_composite", 0]:
+        return graph
+    nodes = {name: node for name, node in graph.items() if name != "selection_composite"}
+    return {**nodes, OUTPUT_NODE: {**output, "inputs": {**output["inputs"], "images": composite["inputs"]["source"]}}}
 
 
 # Text to image on a server's own models -------------------------------------------------
@@ -2143,6 +2252,11 @@ _GENERATE_REFERENCES = {
     FLUX3_KLEIN_EDIT_TEMPLATE: (4, ""),
     IDEOGRAM46_TEMPLATE: (4, ""),
 }
+
+
+def generate_reference_options_of(template: str) -> tuple[int, str]:
+    """The same for a template by its name."""
+    return _GENERATE_REFERENCES.get(template, (0, ""))
 
 
 def generate_reference_options(model) -> tuple[int, str]:
@@ -2602,7 +2716,12 @@ NO_TXT2IMG_TEMPLATES = (
 
 
 def build_txt2img(
-    req: Txt2ImgRequest, seed: int, filename_prefix: str = "roodini/txt2img", *, reference_refs: tuple[str, ...] = ()
+    req: Txt2ImgRequest,
+    seed: int,
+    filename_prefix: str = "roodini/txt2img",
+    *,
+    reference_refs: tuple[str, ...] = (),
+    begin_ref: str = "",
 ) -> dict:
     """A prompt with optional attached references: a server model's own graph, else the checkpoint graph (the
     catalog's SD 1.5 and SDXL models, and a server's ordinary SDXL checkpoints)."""
@@ -2615,6 +2734,8 @@ def build_txt2img(
     if template in NO_TXT2IMG_TEMPLATES:
         raise ValueError("the active model does not support text to image")
     builder = TXT2IMG_BUILDERS.get(template)
+    if begin_ref and builder is not None:
+        raise ValueError("This model cannot begin from a picture.")
     if builder is not None:
         if not req.prompt.strip():
             raise ValueError("Describe the picture first")
@@ -2624,13 +2745,20 @@ def build_txt2img(
     g = Graph()
     model, clip, vae = _checkpoint(g, req.model.checkpoint)
     positive, negative = _prompts(g, clip, req.prompt, req.negative)
-    g.add(
-        "latent",
-        "EmptyLatentImage",
-        width=int(req.width),
-        height=int(req.height),
-        batch_size=max(1, int(req.sampling.batch)),
-    )
+    if begin_ref:
+        g.add("begin", "LoadImage", image=begin_ref)
+        g.add("begin_sized", "ImageScale", image=g.out("begin"), upscale_method="lanczos", width=int(req.width),
+              height=int(req.height), crop="disabled")
+        g.add("begin_latent", "VAEEncode", pixels=g.out("begin_sized"), vae=vae)
+        g.add("latent", "RepeatLatentBatch", samples=g.out("begin_latent"), amount=max(1, int(req.sampling.batch)))
+    else:
+        g.add(
+            "latent",
+            "EmptyLatentImage",
+            width=int(req.width),
+            height=int(req.height),
+            batch_size=max(1, int(req.sampling.batch)),
+        )
     g.add(
         "sampler",
         "KSampler",
@@ -2643,7 +2771,7 @@ def build_txt2img(
         cfg=float(req.sampling.cfg),
         sampler_name=req.sampling.sampler,
         scheduler=req.sampling.scheduler,
-        denoise=1.0,
+        denoise=float(req.sampling.denoise) if begin_ref else 1.0,
     )
     g.add("decode", "VAEDecode", samples=g.out("sampler"), vae=vae)
     _output(g, g.out("decode"))

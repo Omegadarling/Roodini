@@ -21,11 +21,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import canvas_cloud, ui
+from . import canvas_cloud, removal_plan, ui
 from . import canvas_widgets as cw
 from . import generate as gen
 from .edit_plan import AUTO_EDIT
 from .howto import hint
+from .not_wanted import DESCRIBED
 from .scale import px
 
 AUTOMATIC_OWN = "Automatic uses its own settings. Pick a model to use these."
@@ -36,6 +37,8 @@ SET_PREFIX = "Set for every run: "
 RESET = "Reset"
 AVOID_SHOWN = 32  # characters of the Avoid text the line shows
 PROBE = 0.5       # a strength the job keeps only where Change amount works
+
+REMOVES = ("inpaint_model", "sdxl_eraser", "flux_eraser")  # these read no words
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,36 @@ def _honours(app, entries, model):
     own = spec.prompt_free or spec.eraser  # their own prompt and strength: nothing typed is used
     guidance = 1.0 if spec.arch == "flux" else float(sampling.cfg)
     return guidance > 1.0 and not own, abs(float(sampling.denoise) - PROBE) < 1e-6 and not own
+
+
+def describes(bar) -> bool:
+    """Whether the Edit model in use wants to be told what shall be there, not what to do (DESCRIBED). A cloud model,
+    Automatic and a model not known here follow an instruction."""
+    try:
+        model = bar._model()
+        if not isinstance(model, str) or canvas_cloud.manual(model) or model == AUTO_EDIT:
+            return False
+        app, entries = _inventory(bar)
+        if model in ("", "active"):
+            return _to_come(bar, app, entries)
+        entry = next((entry for entry in entries if getattr(entry, "id", None) == model), None)
+        return getattr(entry, "template", "") in DESCRIBED
+    except Exception:  # noqa: BLE001 - an example in an empty box must never stop the card
+        return False
+
+
+def _to_come(bar, app, entries) -> bool:
+    """``describes`` while no model is chosen: its part of the setup is still on its way, or has come this moment. On Roodini's own engine
+    the active model runs, and else the one that comes: with "make the coat blue" in the empty box somebody learned the wrong way to
+    ask a minute before it was there."""
+    if app is not bar.service.app or app.settings.remote_fibo is not False:
+        return False  # not known what that computer will use
+    facts = bar.refresher.get() or {}
+    here = [entry.id for entry in entries if entry.id in {model for model, _name in (facts.get("models") or {}).get("fill") or ()}
+            and entry.template not in REMOVES]
+    active = facts.get("active") or getattr(app.settings, "active_model", "")
+    model = active if active in here else here[0] if here else removal_plan.PAINTER
+    return any(getattr(entry, "id", None) == model and getattr(entry, "template", "") in DESCRIBED for entry in entries)
 
 
 def _automatic(bar, mode, app, entries):
@@ -200,3 +233,13 @@ def row(parent, ws, mode, bar):
 
     refresh.frame, refresh.words, refresh.reset = frame, words, reset
     return refresh
+
+
+def told_what_to_do(bar) -> bool:
+    """Whether the Edit model in use sees what is there and changes it the way it is told: on this computer Qwen Image Edit (the
+    catalog's "edit"). The others are shown a hole, and paint what the words describe into it. One that is not known counts as such."""
+    try:
+        model, (_app, entries) = bar._model(), _inventory(bar)
+        return any("edit" in (getattr(entry, "capabilities", None) or ()) for entry in entries if getattr(entry, "id", None) == model)
+    except Exception:  # noqa: BLE001 - as in ``reach``: a line on a card must never stop it
+        return False

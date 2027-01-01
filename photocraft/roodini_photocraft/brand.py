@@ -54,8 +54,10 @@ MASK_TABS = tuple(f"{prefix} mask" for prefix in OWN_PREFIXES)
 _OWN = "(?:" + "|".join(re.escape(prefix) for prefix in OWN_PREFIXES) + ")"
 # "Roodini mask.png", "Roodini mask 2.png", a one-off "Roodini mask 4108-7.png"; the same with OpenFill.
 HELPER_TAB = re.compile(_OWN + r" (.+?)(?: \d+(?:-\d+)?)?\.png")
+# The copies it reads a picture and its selection through: "Roodini export", and "Roodini export 2" beside another one.
+COPY_TAB = re.compile(_OWN + r" (?:export|mask)(?: \d+)?")
 # Its own short-lived tabs: the copies, and the helper pictures (menu.Watcher keeps showing the artist's picture).
-SCRATCH_TAB = re.compile(_OWN + r" (?:export|mask|(?:layer|mask)(?: \d+| \d+-\d+)?\.png)")
+SCRATCH_TAB = re.compile(_OWN + r" (?:(?:export|mask)(?: \d+)?|(?:layer|mask)(?: \d+| \d+-\d+)?\.png)")
 
 
 def helper_file(stem: str) -> str:

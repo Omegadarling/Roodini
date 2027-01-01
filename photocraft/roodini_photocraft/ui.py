@@ -184,6 +184,39 @@ def rrect(w: int, h: int, r: float, fill: str, bg: str, border: str | None = Non
     return _cache[key]
 
 
+def ring(w: int, h: int, r: float, color: str, bw: int) -> tk.PhotoImage:
+    """The outline of a rounded rectangle, ``bw`` pixels thick, with nothing in it: what lies under it shows."""
+    key = ("ring", w, h, r, color, bw)
+    if key not in _cache:
+        big = Image.new("L", (max(1, w) * SS, max(1, h) * SS), 0)
+        d = ImageDraw.Draw(big)
+        d.rounded_rectangle((0, 0, w * SS - 1, h * SS - 1), radius=r * SS, fill=255)
+        inset = bw * SS
+        d.rounded_rectangle((inset, inset, w * SS - 1 - inset, h * SS - 1 - inset), radius=max(0, (r - bw) * SS), fill=0)
+        image = Image.new("RGBA", (max(1, w), max(1, h)), (*_rgb(color), 0))
+        image.putalpha(big.resize(image.size, Image.BOX))
+        _cache[key] = photo(image)
+    return _cache[key]
+
+
+def tick(on: bool | None, size: int, bg: str, fill: str, line: str) -> tk.PhotoImage:
+    """The box of a switch, ``size`` pixels a side, with its mark when it is on, and a bar when it is so for some (None). The room beside
+    it belongs to the words."""
+    key = ("tick", on, size, bg, fill, line)
+    if key not in _cache:
+        wide = size * SS
+        big = Image.new("RGB", (wide, wide), _rgb(bg))
+        d = ImageDraw.Draw(big)
+        d.rounded_rectangle((0, 0, wide - 1, wide - 1), radius=wide * 0.2, fill=_rgb(fill), outline=_rgb(line), width=max(SS, wide // 14))
+        if on:
+            d.line([(wide * 0.24, wide * 0.52), (wide * 0.43, wide * 0.71), (wide * 0.77, wide * 0.3)], fill=_rgb("#102b2b"),
+                   width=max(SS, wide // 8), joint="curve")
+        elif on is None:
+            d.rounded_rectangle((wide * 0.24, wide * 0.42, wide * 0.76, wide * 0.58), radius=wide * 0.05, fill=_rgb(line))
+        _cache[key] = photo(big.resize((size, size), Image.BOX))
+    return _cache[key]
+
+
 def dot(color: str, bg: str, size: int = 6) -> tk.PhotoImage:
     return rrect(size, size, size / 2, color, bg)
 
@@ -1352,7 +1385,9 @@ class Popdown(tk.Toplevel):
 TIP_DELAY = 500  # ms the pointer rests before a tip appears
 TIP_STILL = 4  # px: a hand that strays no further still rests
 TIP_LOOK = 200  # ms between two looks at a tip that shows, or at a control just pressed (Tips._look)
+TIP_AWAY = 0.3  # seconds: a pointer that was off the control it has pressed for less has not gone anywhere
 TIP_CAME = 1.5  # seconds: a bar or card that came or moved no longer ago may have come to a pointer that rests
+TIP_PUT = 40  # ms until a look whether a hint is where it was put (Tips._put)
 TIP_WRAP = 300  # px
 TIP_GAP = 8  # px between a tip and the bar or card it keeps clear of
 TIP_REACH = 300  # px: a tip further from the pointer than this is easily missed
@@ -1441,9 +1476,13 @@ class Tips:
         self._at: tuple[int, int] | None = None  # where the pointer rests. None: the tip is of a row reached by key
         self._kept: tuple | None = None  # the bar or card the tip that shows keeps clear of (``_zone``)
         self._quiet: tuple | None = None  # the control pressed last: (its widget, its part, where that was on screen)
+        self._off: float | None = None  # since when the pointer is off that one
         self._held = False  # a mouse button is down
         self._came: dict[str, float] = {}  # when each window with a tip came onto the screen or moved last
+        self._lay: dict[str, tuple[int, int]] = {}  # where the pointer lay then
+        self._last: tuple[int, int] | None = None  # where it was seen last (``seen``)
         self._resting: tuple[int, int] | None = None  # where the pointer lay when one came to it
+        self._keyed = False  # the tip is of a control the keyboard has: the pointer has no say in it (point_out)
         self.kind = TIP_KINDS[0]  # what the artist wants of the hints (set_hints)
         self._pictures: dict[tuple[str, int], tk.PhotoImage] = {}  # the how-to pictures shown last, the latest last
         self._topic = ""  # the section of the guide F1 opens while this hint shows
@@ -1463,20 +1502,42 @@ class Tips:
         self._held = bool(event.state & HELD)
         if self._held:
             self.hide()
-        elif not self._hushed(event.x_root, event.y_root) and not self._rests(widget, event):
+        elif self._hushed(event.x_root, event.y_root):
+            self._quiet_too(widget, event.x_root, event.y_root)
+        elif not self._rests(widget, event):
             self.wait(widget, tip_of(widget, event), at=(event.x_root, event.y_root))
+
+    def _quiet_too(self, widget: tk.Misc, x: int, y: int) -> None:
+        """Another control has come under the pointer that has just pressed: Find goes, and Remove it lies there. They have not
+        gone to that one either, so its hint stays away too until the pointer has left it, and was not only moved a little."""
+        if widget is not self._quiet[0]:
+            part = _part_at(widget, x, y)
+            self._quiet = widget, part, _on_screen(widget, part)
+            self._keep_looking()
 
     def _moved(self, event) -> None:
         window = event.widget
         if isinstance(window, tk.Misc) and window.winfo_toplevel() is window:  # not a control inside one
             self._came[str(window)] = time.monotonic()
+            self.seen()
+            if self._last is not None:
+                self._lay[str(window)] = self._last
+
+    def seen(self) -> None:
+        """Where the pointer lies, for as long as Windows tells (``_nowhere``). The bar asks so a few times a second."""
+        at = self.root.winfo_pointerxy()
+        if not self._nowhere(*at):
+            self._last = at
 
     def _rests(self, widget: tk.Misc, event) -> bool:
         """Whether a bar or card came to the pointer, which has not moved since: Tk tells the control under it then that
-        the pointer has entered, as if it had gone there."""
-        here = event.x_root, event.y_root
-        came = self._came.get(str(widget.winfo_toplevel()))
-        if event.type == tk.EventType.Enter and came is not None and time.monotonic() - came < TIP_CAME:
+        the pointer has entered, as if it had gone there. Where somebody else had the screen meanwhile, or it was locked, Tk tells so much
+        later, and at the very spot where the pointer lay: a hand that goes there comes over the control's edge."""
+        here, window = (event.x_root, event.y_root), str(widget.winfo_toplevel())
+        came, lay = self._came.get(window), self._lay.get(window)
+        if event.type == tk.EventType.Enter and came is not None and (
+                time.monotonic() - came < TIP_CAME
+                or (lay is not None and max(abs(here[0] - lay[0]), abs(here[1] - lay[1])) <= scale.px(TIP_STILL))):
             self._resting = here
         rests = self._resting
         if rests is not None and max(abs(here[0] - rests[0]), abs(here[1] - rests[1])) > scale.px(TIP_STILL):
@@ -1514,6 +1575,7 @@ class Tips:
         """``widget``, a control or a window around some, was taken off the screen or destroyed, or its card closes."""
         owner, went = str(self.owner or ""), str(widget)
         self._came.pop(went, None)
+        self._lay.pop(went, None)
         if owner and (owner == went or owner.startswith(went.rstrip(".") + ".")):
             self.hide()
 
@@ -1521,19 +1583,35 @@ class Tips:
         """The control at this point was used: no tip there before the pointer has left it."""
         self.hide()
         part = _part_at(widget, x, y)
-        self._quiet = widget, part, _on_screen(widget, part)
+        self._quiet, self._off = (widget, part, _on_screen(widget, part)), None
         self._keep_looking()
+
+    def news(self) -> None:
+        """Something new shows in the photo, what was marked or a result: the hint gives way, also one that is about to come, and stays
+        away as after a press. It lay just where somebody had to look."""
+        if self.owner is not None and not self._keyed:
+            self._hush(self.owner, *self.root.winfo_pointerxy())
+        else:
+            self.hide()
 
     def answered(self) -> None:
         """F1 opened the guide at what the hint says: it goes, and stays away as after a press."""
         if self.owner is not None:
             self._hush(self.owner, *self.root.winfo_pointerxy())
 
+    def _nowhere(self, x: int, y: int) -> bool:
+        """Whether this is on no screen. Windows says so of a pointer it does not tell about: it shows its lock screen, or asks for
+        an administrator, or somebody else is at the computer. Nobody has moved the pointer then."""
+        return not _inside(self._screen((x, y, x + 1, y + 1)), x, y)
+
     def _hushed(self, x: int, y: int) -> bool:
         """Whether the pointer is still on the control used last: where that was, whatever is there by now, or where it
-        is now (a bar that moved with the pointer). Next to it on the same drawn bar is another control."""
+        is now (a bar that moved with the pointer). Next to it on the same drawn bar is another control. Off it for a moment
+        and back is still on it (TIP_AWAY)."""
         if self._quiet is None:
             return False
+        if self._nowhere(x, y):
+            return True
         widget, part, was = self._quiet
         still = _inside(was, x, y)
         try:
@@ -1543,8 +1621,11 @@ class Tips:
                     still = False  # pressed between the controls of a bar, and now on one of them
         except tk.TclError:
             pass  # built anew since
-        if not still:
-            self._quiet = None
+        now = time.monotonic()
+        if self._off is not None and now - self._off >= TIP_AWAY:
+            self._quiet = self._off = None
+            return False
+        self._off = None if still else self._off or now
         return still
 
     def _keep_looking(self) -> None:
@@ -1556,18 +1637,22 @@ class Tips:
         nothing to the controls inside a frame or a window that is taken off the screen."""
         self._looks = None
         x, y = self.root.winfo_pointerxy()
-        if self.window is not None and not self._there(x, y):
+        if self.window is not None and (self._outdated() or not self._there(x, y)):
             self.hide()
         # A held button keeps it quiet: the release looks again, and one that never comes keeps nothing going.
-        if self.window is not None or (not self._held and self._hushed(x, y)):
+        if self.window is not None or (not self._held and (self._hushed(x, y) or self._quiet is not None)):
             self._keep_looking()
+
+    def _outdated(self) -> bool:
+        """Whether the hint still says why its control is off, and that is on by now (canvas_widgets.enable)."""
+        return bool(getattr(self.text, "reason", "")) and getattr(self.owner, "why", None) == ""
 
     def _there(self, x: int, y: int) -> bool:
         """Whether the pointer is still on the control, and its bar or card is as it was: a line that has come on the
         bar since would lie under the tip."""
         try:
             return bool(self.owner is not None and self.owner.winfo_viewable()
-                        and (self._at is None or _inside(_on_screen(self.owner), x, y, scale.px(TIP_STILL)))
+                        and (self._at is None or self._keyed or _inside(_on_screen(self.owner), x, y, scale.px(TIP_STILL)))
                         and (self._kept is None or self._kept == self._zone()))
         except tk.TclError:
             return False
@@ -1594,6 +1679,12 @@ class Tips:
             self.owner, self.text = owner, text
         self._at = at
         self._timer = self.root.after(TIP_DELAY, lambda: self._rested(place, flipped))
+
+    def point_out(self, owner: tk.Misc, text: str, at: tuple[int, int]) -> None:
+        """The same for a control the keyboard has come to, ``at`` its middle on the screen."""
+        self.hide()
+        self.wait(owner, text, at=at)
+        self._keyed = self.owner is owner
 
     def _rested(self, place, flipped) -> None:
         self._timer = None
@@ -1635,9 +1726,20 @@ class Tips:
             window.geometry(f"+{x}+{y}")
             window.deiconify()
             window.lift()
+            if sys.platform != "win32":
+                self.root.after(TIP_PUT, self._put, window, (x, y))
             self._keep_looking()
         except tk.TclError:  # the panel is closing
             self.hide()
+
+    def _put(self, window: tk.Toplevel, place: tuple[int, int]) -> None:
+        """Once more, where it is not there. Linux tells of a new window's first place, 0, 0, a moment late, and Tk then took that for
+        the one the hint was given: now and then it came up in the corner of the screen."""
+        try:
+            if self.window is window and (window.winfo_rootx(), window.winfo_rooty()) != place:
+                window.geometry("+{}+{}".format(*place))
+        except tk.TclError:
+            pass  # it has gone meanwhile
 
     def _fill(self, window: tk.Toplevel, text: str, guide: bool, pictured: bool) -> bool:
         """Put what the tip says in its window: a hint's title, text, picture (when ``pictured``), why its control is
@@ -1706,7 +1808,10 @@ class Tips:
 
     def _covers(self, place: tuple[int, int], width: int, height: int) -> bool:
         """Whether a tip of this size at ``place`` would lie on another bar or card, but for its rim: a window that has
-        tips itself. One that lets every click through, as the light on the picture, has none."""
+        tips itself. One that lets every click through, as the light on the picture, has none. Or on what is marked in the photo
+        (``_on_marked``)."""
+        if self._on_marked(place, width, height):
+            return True
         rim = scale.px(TIP_GAP)
         left, top, right, bottom = place[0] + rim, place[1] + rim, place[0] + width - rim, place[1] + height - rim
         for window in self.root.winfo_children():
@@ -1715,6 +1820,16 @@ class Tips:
                 if left < box[2] and box[0] < right and top < box[3] and box[1] < bottom:
                     return True
         return False
+
+    def _marked(self) -> tuple[int, int, int, int] | None:
+        """Where on the screen the marked thing lies (``root._roodini_tip_marked``, canvas_bar.Workspace), for the hint of a control that
+        was reached by key. It comes at every step, and nobody has asked for it there. One of the pointer's keeps its place."""
+        find = getattr(self.root, "_roodini_tip_marked", None) if self._keyed else None
+        return find() if callable(find) else None
+
+    def _on_marked(self, place: tuple[int, int], width: int, height: int) -> bool:
+        box = self._marked()
+        return box is not None and place[0] < box[2] and box[0] < place[0] + width and place[1] < box[3] and box[1] < place[1] + height
 
     def _picture(self, name: str) -> tk.PhotoImage | None:
         """A hint's how-to picture at the interface's size, or None without its file. Opened when it is first shown; the
@@ -1781,6 +1896,10 @@ class Tips:
         sides = sorted(((zone[0] - gap - width, level), (zone[2] + gap, level)), key=far)
         places = [place for place in ((x, zone[1] - gap - height), (x, zone[3] + gap), *sides)
                   if left <= place[0] <= right - width and top <= place[1] <= bottom - height]
+        if self._keyed and (marked := self._marked()) is not None:
+            beside = [(there, zone[1] - gap - height) for there in (marked[0] - gap - width, marked[2] + gap)
+                      if left <= there <= right - width and top <= zone[1] - gap - height]
+            places = [place for place in (*places, *beside) if not self._on_marked(place, width, height)] or places
         near = scale.px(TIP_REACH)
         best = next((place for place in places if far(place) <= near), min(places, key=far, default=None))
         if reach is not None:
@@ -1798,7 +1917,7 @@ class Tips:
                 pass
             self._timer = None
         window, self.window = self.window, None
-        self.owner, self.text, self._kept = None, "", None
+        self.owner, self.text, self._kept, self._keyed = None, "", None, False
         if self._topic:
             self._topic = ""
             self._tell_bar("")
@@ -1815,6 +1934,20 @@ def _tips(widget: tk.Misc) -> Tips:
     if tips is None:
         tips = root._roodini_tips = Tips(root)
     return tips
+
+
+def pointer_seen(widget: tk.Misc) -> None:
+    """``Tips.seen``, where this Tk has hints."""
+    tips = getattr(widget._root(), "_roodini_tips", None)
+    if tips is not None:
+        tips.seen()
+
+
+def news(widget: tk.Misc) -> None:
+    """``Tips.news``, where this Tk has hints."""
+    tips = getattr(widget._root(), "_roodini_tips", None)
+    if tips is not None:
+        tips.news()
 
 
 def _same(one: str, other: str) -> bool:
@@ -1865,6 +1998,83 @@ def tip_off(about: str, why: str) -> str:
 def hide_tip(window: tk.Misc) -> None:
     """No tip for a control in ``window`` any longer: its card closes, though the window stays for a moment."""
     _tips(window).gone(window)
+
+
+def point_out(widget: tk.Misc, text: str, at: tuple[int, int]) -> None:
+    """The tip of a control the keyboard has come to, for people who work without a mouse (canvas_keys)."""
+    _tips(widget).point_out(widget, text, at)
+
+
+# ---- Enter, the space bar and Esc: one press, one action ------------------------------------------
+
+ENTER_AGAIN = 1.1  # s: a key that is held down repeats after a second at the latest, and then many times a second
+REPEATS = 60  # ms: on Linux and macOS a key that repeats is let go before each press, which follows at once (canvas_hold)
+ONCE = {"enter": ("Return", "KP_Enter"), "space": ("space",), "escape": ("Escape",)}  # the keys that count once, by Tk's names
+
+
+def enter_counts(widget: tk.Misc) -> bool:
+    """Whether this Enter is a press of its own. One that is still held down repeats, and must not press what has come
+    under the keyboard since."""
+    return key_counts(widget, "enter")
+
+
+def key_counts(widget: tk.Misc, key: str) -> bool:
+    """The same for each of ``ONCE``."""
+    root, now = widget._root(), time.monotonic()
+    before = getattr(root, "_roodini_" + key, None)
+    setattr(root, "_roodini_" + key, now)
+    if getattr(root, "_roodini_ups", None) is None:
+        root._roodini_ups = {}  # the keys that were let go a moment ago: the timer after which that counts
+        for name, codes in ONCE.items():
+            for code in codes:
+                root.bind_all(f"<KeyRelease-{code}>", lambda _event, name=name: _let_go(root, name), add="+")
+    _still_down(root, key)
+    return before is None or now - before > ENTER_AGAIN
+
+
+def _still_down(root: tk.Misc, key: str) -> None:
+    timer = getattr(root, "_roodini_ups", None) and root._roodini_ups.pop(key, None)
+    if timer:
+        root.after_cancel(timer)
+
+
+def _let_go(root: tk.Misc, key: str) -> None:
+    _still_down(root, key)
+    root._roodini_ups[key] = root.after(REPEATS, key_is_up, root, key)
+
+
+def key_is_up(root: tk.Misc, key: str) -> None:
+    _still_down(root, key)
+    setattr(root, "_roodini_" + key, None)
+
+
+def enter_is_up(root: tk.Misc) -> None:
+    key_is_up(root, "enter")
+
+
+def _enter_presses(event) -> str:
+    if enter_counts(event.widget):
+        event.widget.invoke()
+    return "break"
+
+
+def _space_presses(event) -> str:
+    if key_counts(event.widget, "space"):
+        event.widget.invoke()
+    return "break"
+
+
+def enter_presses(widget: tk.Misc) -> None:
+    """From now on Enter presses the button or the switch that has the keyboard, as the space bar does, in every window of
+    this Tk, and either counts once until it is let go. One that does something else with them has a binding of its own,
+    which comes first."""
+    root = widget._root()
+    if not getattr(root, "_roodini_enter_presses", False):
+        root._roodini_enter_presses = True
+        for kind in ("Button", "Checkbutton", "TButton"):
+            for key in ("<Return>", "<KP_Enter>"):
+                root.bind_class(kind, key, _enter_presses)
+            root.bind_class(kind, "<space>", _space_presses)
 
 
 def answer_tip(widget: tk.Misc) -> None:

@@ -334,7 +334,7 @@ class LinkTests(Clean):
         self.assertEqual(engine_link.tool_state(service, "edit", {"comfy_ok": False}).words, "not installed")
         service.engine = "starting"
         starting = engine_link.tool_state(service, "edit", {"comfy_ok": True})
-        self.assertEqual((starting.words, starting.live), ("starting…", True))
+        self.assertEqual((starting.words, starting.live), ("AI is starting", True))
         service.engine = "ComfyUI did not start"
         self.assertEqual(engine_link.tool_state(service, "edit", {}).words, "not answering")
         service.engine = "ready"
@@ -990,7 +990,7 @@ class CanvasComputerTests(Clean):
             self.assertIn("Studio", drawn)
             self.assertIn(words, drawn)
             self.assertLessEqual(drawn[words][2], 153 - 23)  # whole, left of the chevron
-        self.assertEqual(strip.width, 234)
+        self.assertEqual(strip.width, 268)
         self.assertLessEqual(self.bar.fonts.tiny.measure("not answering"), 130 - 42)
         self.assertLessEqual(self.bar.fonts.tiny.measure("connecting…"), 130 - 42)
 
@@ -1305,7 +1305,7 @@ class LayoutTests(unittest.TestCase):
         for width, height in ((1160, 675), (1920, 1080)):
             with self.subTest(width=width):
                 bounds, sizes = (0, 0, width, height), visible_sizes(pc)
-                self.assertEqual(sizes["engine"], (234, 48))
+                self.assertEqual(sizes["engine"], (268, 48))
                 self.assertTrue(canvas_layout.fits(bounds, sizes, canvas_layout.positions(bounds, sizes, {})))
 
 

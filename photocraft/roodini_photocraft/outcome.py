@@ -33,21 +33,47 @@ THIS = "this computer"
 # The buttons a line may offer, most useful first in each Told; the cards map each key to what it does
 # (canvas_say.Line).
 ACTIONS = {
+    "save": "Save a picture…",  # after a Keep (canvas_save)
+    "soft": "Soft shadow",  # under what was cut out onto a plain color (soft_shadow)
+    "folder": "Show in folder",  # the file that was saved
+    "next": "Next photo…",  # and on to the next one (next_photo)
+    "hold": "Hold for original",  # the photo without Roodini's changes, while it is held (canvas_hold)
+    "start": "Start it",  # Roodini's own engine, for now (canvas_start.start_engine)
     "computer": "Choose another computer",
     "setup": "Computer settings",
     "models": "Manage models",
     "model": "Choose model",
     "cloud": "Cloud services",
     "box": "Draw a box",
+    "rect": "Take the whole box",  # where a box held nothing, for something new that has to go there (cut_out)
     "log": "View logs",
     "again": "Try again",
-    "bring": "Bring back",  # the results a Discard or a Keep took out (canvas_results.bring_back)
+    "bring": "Bring back",  # the results a Discard took out (canvas_results.bring_back)
+    "other": "Bring back the other one",  # and the ones a Keep took out
+    "others": "Bring back the others",
+    "shadow": "Keep its shadow",  # one more result, with what was taken along left in the photo (cast.keeps)
+    "reflection": "Keep its reflection",
+    "both": "Keep shadow and reflection",
     "better": BETTER[1],  # one more part of the AI, for something this large (canvas_start.get_better)
+    "mark": "Mark them",  # what stands behind what was removed, where every result has something new in it (point_at.add_more)
     "outline": "Show it",  # PhotoCraft's outline around selections (canvas_bar.NO_OUTLINE, uncover.Uncover.show)
     "undo": "Undo",  # the last pick of the new Select, on its own bar
+    "beside": "Both",  # what it has taken the place of comes back beside it, there too
     "parts": "Add it",  # what hangs on the picked object, there too
     "unmask": "Leave Quick Mask",  # quick_mask.leave
+    "cancel": "Cancel",  # a pick that takes long, there too: Esc reaches it only with the pointer on the picture
+    "plain": "Plain white",  # after Edit's The background: behind the thing, without AI (point_at)
+    "person": "The whole person",  # after Edit's "Point at it" (point_at): what else the click may have meant
+    "all": "All of it",
+    "else": "Something else",  # and once more from the start
+    "point": "Point at it",  # under the results of an edit of the whole photo (changed_place)
+    "strip": "Hide it",  # PhotoCraft's own strip over the photo (gray_strip)
+    "tour": "Show me the other tools",  # once, after the first result that was kept in a photo of one's own (guide_card.tour)
 }
+# Under a removal's results when each has something new in it, a car where the container stood (``newcomer``), with "mark".
+SOMETHING_NEW = "Something new stands there. Mark the things behind it as well and try again."
+# The same where nobody could tell for sure that the result that is left has something new in it.
+MAYBE_NEW = "If something new stands there, mark the things behind it as well and try again."
 # Sentences of the shared core that point at GIMP's menus or files: never shown, and dropped from Details too.
 GIMP_WORDS = ("Filters > Roodini", "Filters > OpenFill", "Engine > Check", "GIMP profile", "Generative Fill Settings",
               "roodini.log", "openfill.log", "Check backend")
@@ -282,6 +308,8 @@ def explain(err: BaseException, *, tool: str = "", app=None, committing: bool = 
     if local and "did not start at" in low:
         return told("The AI engine on this computer did not start. Try again. If it fails again, the log says why.",
                     "log", "again")
+    if local and "is not running at" in low and engine_link.startable(app):
+        return told(engine_link.OWN_OFF, "start", "again")
     if local and "is not running at" in low:
         return told("The AI engine on this computer is not running. Start ComfyUI, or let Roodini start it in "
                     "Computer settings.", "setup", "again")
@@ -313,13 +341,15 @@ def explain(err: BaseException, *, tool: str = "", app=None, committing: bool = 
         return told("This picture is too large for Roodini to read.")
     try:
         from .bridge import BridgeError
-        from .control import ControlError
+        from .control import TOO_OLD, ControlError, unknown
     except Exception:  # noqa: BLE001
         BridgeError = ControlError = ()  # noqa: N806
     if BridgeError and isinstance(err, BridgeError) and "no longer open" in low:
         picture = _closed(text)
         return told(f"“{picture}” was closed while this ran, so nothing was added." if picture
                     else "The picture was closed while this ran, so nothing was added.")
+    if ControlError and isinstance(err, ControlError) and (unknown(err) or text == TOO_OLD):
+        return told(TOO_OLD)
     if ControlError and isinstance(err, ControlError):
         return told("PhotoCraft did not answer, so nothing was added. Try again.", "again")
     from .wevisone import NothingFound, SelectModelMissing
@@ -468,7 +498,7 @@ def progress_line(raw: object, *, index: int = 0, count: int = 1, word: str = ""
     low = text.lower()
     part = word.lower() == "part"
     if low.startswith("running node"):
-        phase, line = ("finishing", "Finishing…") if drawn else ("loading", "Loading the model…")
+        phase, line = ("finishing", "Finishing…") if drawn else ("loading", "Getting ready…")
     elif _STEP.search(text) or low.startswith(("generating", "sampling")):
         phase = "drawing"
         if count > 1:
@@ -487,7 +517,8 @@ def progress_line(raw: object, *, index: int = 0, count: int = 1, word: str = ""
     elif low.startswith("submitting"):
         phase, line = "preparing", "Preparing…"
     elif low.startswith("downloading"):
-        phase, line = "receiving", "Receiving the result…"
+        # On this computer nothing goes over a network, and the word made somebody look for one.
+        phase, line = ("finishing", "Finishing…") if local else ("receiving", "Receiving the result…")
     elif low.startswith(("freeing", "unloading")):
         phase, line = "freeing", f"Freeing memory on {computer}…"
     elif low.startswith(("starting the ai backend", "starting the ai engine")):

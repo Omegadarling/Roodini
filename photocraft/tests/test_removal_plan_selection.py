@@ -22,7 +22,7 @@ from roodini_photocraft import removal_plan, removal_table  # noqa: E402
 from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
 from roodini_photocraft.removal_advice import H3_TIP, TEXTURE_REMOVAL, recommend  # noqa: E402
 from roodini_photocraft.removal_plan import AUTO_REMOVAL, TIP  # noqa: E402
-from roodini_photocraft.service import LAST_METHOD, JobState, Service, selection_share  # noqa: E402
+from roodini_photocraft.service import MORE_METHODS, NOT_RIGHT, JobState, Service, selection_share  # noqa: E402
 
 from roodini.geometry import Rect  # noqa: E402
 from roodini.remote_models import (  # noqa: E402
@@ -227,8 +227,7 @@ class PlanTests(Pinned):
         self.assertEqual(removal_plan.repairs(0.005, FLUX3_AND_QWEN), 1)
         self.assertEqual(removal_plan.tip(FLUX3_AND_QWEN), FLUX3_AND_QWEN_TIP)
         self.assertEqual(removal_plan.size_notice(0.0046, FLUX3_AND_QWEN),
-                         "This selection covers 0.46% of the picture, and for one that size only Qwen of the methods that "
-                         "rated best is installed here.")
+                         "Fewer results than usual: only one of the best methods for something this size is installed here: Qwen.")
 
     def test_the_advice_names_each_size_by_what_this_engine_makes_for_it(self):
         self.assertEqual(removal_plan.by_size(FLUX3_AND_QWEN),
@@ -246,7 +245,7 @@ class PlanTests(Pinned):
                          "1%, none of the methods that rated best is installed here, so Automatic uses H3.")
         self.assertTrue(removal_plan.tip({"lama-big"}).endswith(
             "For a selection covering 1% or more, none of the methods that rated best is installed here, so Automatic uses "
-            "the method the colours and edges around it suggest."))
+            "the method the colors and edges around it suggest."))
         self.assertEqual(removal_plan.tip({FLUX3_KLEIN_ID, LAMA_ID}),
                          "Automatic makes one result, with LaMa, for a selection covering under 1% of the picture and one, with "
                          "FLUX 3, for a selection covering 1% or more. A patch without AI is one more where the surroundings are plain. "
@@ -363,12 +362,12 @@ class AdviceTests(Pinned):
             advice = svc.removal_advice(sorted(installed))
             self.assertEqual((advice["method"], advice["displayMethod"]), (AUTO_REMOVAL, FLUX3_KLEIN_ID))
             self.assertIn("one result, with FLUX 3, for a selection covering 1% or more", advice["tip"])
-            older = "H3" if H3_IMAGE_ID in installed else "the method the colours and edges around it suggest"
+            older = "H3" if H3_IMAGE_ID in installed else "the method the colors and edges around it suggest"
             self.assertTrue(advice["tip"].endswith(f"so Automatic uses {older}."), advice["tip"])
 
     def test_a_hidden_h3_is_not_named(self):
         svc = service({FLUX3_KLEIN_ID, H3_IMAGE_ID}, BOXES[0.03], hidden=(H3_IMAGE_ID,))
-        self.assertTrue(svc.removal_advice([FLUX3_KLEIN_ID, H3_IMAGE_ID])["tip"].endswith("colours and edges around it suggest."))
+        self.assertTrue(svc.removal_advice([FLUX3_KLEIN_ID, H3_IMAGE_ID])["tip"].endswith("colors and edges around it suggest."))
 
     def test_without_a_selection_nothing_changes(self):
         svc = service(FLUX3_AND_QWEN, None)
@@ -447,18 +446,28 @@ class CascadeTests(Pinned):
             svc = service(FLUX3_AND_QWEN, box, chosen=chosen)
             _image, layers = self.remove(svc)
             self.assertEqual((svc.calls, [layer.label for layer in layers]), ([(QWEN21_LIGHTNING_ID, 1)], ["Qwen"]))
-            told = (f"This selection covers {removal_plan.percent(share_of(chosen))} of the picture, and for one that size only "
-                    "Qwen of the methods that rated best is installed here.")
+            told = "Fewer results than usual: only one of the best methods for something this size is installed here: Qwen."
             self.assertEqual(svc.state.notices, [told])
             self.assertIn("one result, with Qwen, for a selection covering under 1%", svc.removal_advice(sorted(FLUX3_AND_QWEN))["tip"])
+
+    def test_where_more_methods_can_be_had_the_note_says_where(self):
+        """"Only LaMa is installed here", and what now? Not on another computer: nothing can be got for it from here. And not
+        while the rest is on its way to this one."""
+        for installed in (FLUX3_AND_QWEN, {FLUX3_KLEIN_ID, H3_IMAGE_ID}):
+            for remote, new, said in ((False, False, True), (True, False, False), (False, True, None)):
+                with self.subTest(installed=sorted(installed), remote=remote, new=new):
+                    svc = service(installed, ROUND[1], chosen=ROUND[0])
+                    svc.app.settings.remote_fibo = remote
+                    with patch.object(type(svc), "beginner", new):
+                        svc._remove_auto(PCImage(svc.bridge, "picture.png", 0), svc.app, 7, 1)
+                    self.assertEqual([MORE_METHODS in text for text in svc.state.notices], [] if said is None else [said])
 
     def test_a_selection_read_smaller_than_its_bounds_gets_the_older_advices_method(self):
         # The advice saw bounds over 1% and planned FLUX 3; the selection itself covers less, where FLUX 3 is not rated.
         svc = service({FLUX3_KLEIN_ID, H3_IMAGE_ID}, ROUND[1], chosen=ROUND[0])
         _image, layers = self.remove(svc, variations=2)
         self.assertEqual((svc.calls, [layer.label for layer in layers]), ([(H3_IMAGE_ID, 2)], ["H3", "H3"]))
-        told = (f"This selection covers {removal_plan.percent(share_of(ROUND[0]))} of the picture, and none of the methods "
-                "that rated best for one that size is installed here, so Automatic used H3.")
+        told = "None of the best methods for something this size is installed here, so Automatic used H3."
         self.assertEqual(svc.state.notices, [told])
         self.assertEqual(svc._removal_older, H3_IMAGE_ID)
         svc = service({FLUX3_KLEIN_ID}, BOXES[0.005])
@@ -487,7 +496,7 @@ class CascadeTests(Pinned):
         self.assertEqual([layer.label for layer in layers], ["FLUX 3"])
         self.assertEqual(len(svc.state.notices), 1)
         self.assertTrue(svc.state.notices[0].startswith("Qwen could not make a result ("), svc.state.notices[0])
-        self.assertTrue(svc.state.notices[0].endswith(f"). {LAST_METHOD}"), svc.state.notices[0])
+        self.assertTrue(svc.state.notices[0].endswith(f"). {NOT_RIGHT}"), svc.state.notices[0])
         svc = service(FLUX3_AND_QWEN, BOXES[0.03], fail={FLUX3_KLEIN_ID})
         _image, layers = self.remove(svc)
         self.assertEqual([layer.label for layer in layers], ["Qwen"])

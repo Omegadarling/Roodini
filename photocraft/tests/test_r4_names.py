@@ -5,7 +5,7 @@
 Computer, model, result, tool and selection, one word each wherever the artist reads: the computer that runs the
 work is never an engine, a server, a source or a backend ("the AI engine" is only the program Roodini installs on
 this computer); results are never choices, variations, repairs or candidates. A model is a few plain words in every
-list, "FLUX 3 · medium and large objects", with its codes (NVFP4, INT8, GGUF…) and its computer in the details. The
+list, "Medium and large objects (FLUX 3)", with its codes (NVFP4, INT8, GGUF…) and its computer in the details. The
 computer list says which computers are on and where they are. Stand-in bars and menus, no network."""
 
 import ast
@@ -67,11 +67,26 @@ class ModelNames(unittest.TestCase):
 
     def test_the_reviews_examples(self):
         shown = names.menu(REMOTE, "remove", (HERE,))
-        self.assertEqual(shown[f"FLUX 3 Image Klein NVFP4 · {HERE}"], "FLUX 3 · medium and large objects")
-        self.assertEqual(shown[f"LaMa (Big-LaMa) · {HERE}"], "LaMa · wires and patterns, fast")
+        self.assertEqual(shown[f"FLUX 3 Image Klein NVFP4 · {HERE}"], "Medium and large objects (FLUX 3)")
+        self.assertEqual(shown[f"LaMa (Big-LaMa) · {HERE}"], "Thin and small things, fast (LaMa)")
         self.assertEqual(shown[TEXTURE_LABEL], "Patch without AI · plain backgrounds, fast")
         self.assertEqual(names.model(f"FIBO 2.0 Edit Turbo NVFP4 · Original · {HERE}", TURBO_ID, "fill", (HERE,)),
-                         "FIBO Turbo · a new or different object, fast")
+                         "A new or different object, fast (FIBO Turbo)")
+
+    def test_the_purpose_comes_first(self):
+        """"RORem? LaMa? An animal and a mattress": five people asked what these names were. What it is for stands before what it is called."""
+        for key, mode, shown, short in (("rorem-sdxl", "remove", "People and things (RORem)", "RORem"), ("default", "remove", "Thin and small things, fast (LaMa)", "LaMa"),
+                                        (TEXTURE_REMOVAL, "remove", "Patch without AI · plain backgrounds, fast", "Patch without AI"),
+                                        ("remote-x", "fill", "My model", "My model"), (None, "remove", "Automatic", "Automatic")):
+            label = {"remote-x": "My model", None: "Automatic"}.get(key, "the full name")
+            self.assertEqual((names.model(label, key, mode), names.brief(label, key, mode)), (shown, short))
+
+    def test_what_is_at_work_is_said_the_same_way(self):
+        """The card of a run knows only the label of the job."""
+        for label, mode, shown in (("RORem (SDXL inpainting, erase-trained) - object removal", "remove", "People and things (RORem)"), ("LaMa", "remove", "Thin and small things, fast (LaMa)"),
+                                   ("Local", "remove", "Patch without AI · plain backgrounds, fast"), ("DreamShaper 8 Inpainting (SD 1.5)", "fill", "All-round, fast (DreamShaper 8)"),
+                                   ("GPT Image (OpenAI)", "fill", "GPT Image (OpenAI)"), ("my dog v2 (SDXL, your file)", "fill", "my dog v2 (SDXL, your file)"), ("", "remove", "")):
+            self.assertEqual(names.made_by(label, mode), shown)
 
     def test_no_list_shows_a_code_or_the_computer(self):
         for mode in ("remove", "fill", "expand", "generate"):
@@ -92,7 +107,7 @@ class ModelNames(unittest.TestCase):
         self.assertEqual(names.model("NVFP4", "remote-x", "fill"), "NVFP4")  # never empty
         # The models Roodini downloads have words of their own, the same in every tool.
         self.assertEqual(names.model("FLUX.1 Fill [dev] GGUF Q4_0 (+ T5 GGUF, CLIP-L, FLUX VAE)",
-                                     "flux1-fill-dev-gguf-q4", "fill"), "FLUX.1 Fill · finest detail, slow")
+                                     "flux1-fill-dev-gguf-q4", "fill"), "Finest detail, slow (FLUX.1 Fill)")
         # Automatic, a cloud model and a word that is no model stay as they are.
         for label, key in (("Automatic", None), ("GPT Image (OpenAI)", "cloud:openai:gpt-image"),
                            ("Choose model…", "")):
@@ -146,20 +161,20 @@ class ModelLists(unittest.TestCase):
         with patch.object(canvas_dropdown.tk, "StringVar", side_effect=lambda _menu, value: value):
             canvas_dropdown._models(ws, menu, lambda action: action)
         radios = {c.kwargs["label"]: c.kwargs for c in menu.add_radiobutton.call_args_list}
-        self.assertIn("FLUX 3 · medium and large objects", radios)
+        self.assertIn("Medium and large objects (FLUX 3)", radios)
         self.assertIn("Patch without AI · plain backgrounds, fast", radios)
         for label in radios:
             self.assertNotIn(HERE, label)
             self.assertNotRegex(label, CODES)
-        radios["FLUX 3 · medium and large objects"]["command"]()
+        radios["Medium and large objects (FLUX 3)"]["command"]()
         ws._method.assert_called_once_with(f"FLUX 3 Image Klein NVFP4 · {HERE}")
-        self.assertEqual(radios["FLUX 3 · medium and large objects"]["value"], f"FLUX 3 Image Klein NVFP4 · {HERE}")
+        self.assertEqual(radios["Medium and large objects (FLUX 3)"]["value"], f"FLUX 3 Image Klein NVFP4 · {HERE}")
 
     def test_the_model_button_and_the_remove_bar(self):
         label = f"Qwen Image 2.1 Lightning v2 RL · {HERE}"
         bar = bar_with(REMOTE, tab="fill", choice=label)
         self.assertEqual(canvas_tools._method_text(bar, 1000),
-                         "Qwen Lightning · colour, material or lettering, fast   ▾")
+                         "Color, material or lettering, fast (Qwen Lightning)   ▾")
         bar = bar_with(REMOTE, tab="remove")
         self.assertEqual(canvas_bar._method_name(bar, f"FLUX 3 Image Klein NVFP4 · {HERE}"), "FLUX 3")
         self.assertEqual(canvas_bar._method_name(bar, TEXTURE_LABEL), "Patch without AI")
@@ -168,7 +183,7 @@ class ModelLists(unittest.TestCase):
     def test_the_more_menu_after_an_automatic_removal(self):
         offers = [(f"FLUX 3 Image Klein NVFP4 · {HERE}", FLUX3_KLEIN_ID, False), (TEXTURE_LABEL, TEXTURE_REMOVAL, True)]
         shown = names.menu({label: method for label, method, _again in offers}, "remove", (HERE,))
-        self.assertEqual(list(shown.values()), ["FLUX 3 · medium and large objects",
+        self.assertEqual(list(shown.values()), ["Medium and large objects (FLUX 3)",
                                                 "Patch without AI · plain backgrounds, fast"])
         self.assertEqual(canvas_dropdown.NO_OTHER_METHOD,
                          "No other method can add a result here. Keep or discard these results.")

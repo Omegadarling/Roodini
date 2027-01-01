@@ -26,13 +26,15 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from . import canvas_actions, canvas_layout, canvas_say, shell_links
+from . import canvas_actions, canvas_layout, canvas_say, scale, shell_links
 from . import setup_words as w
 from .bridge import sample_tab
 from .canvas_pick import photocraft_on_screen
-from .control import ControlError
+from .control import TOO_OLD, ControlError
 from .lent_tool import AT_REST, BRUSH, _offered
+from .make_room import free, on_canvas, put
 from .removal_advice import AUTO
+from .right_tab import in_front, run_if
 from .scale import px
 
 SAMPLES = Path(__file__).with_name("samples")
@@ -59,6 +61,7 @@ LATER = 3.0  # seconds until a task is tried again that something of the person'
 SLOW = 1.5  # seconds after which a photo that is not there yet is spoken of
 TRIES = 3  # for the brush and the view, in each step: a question of PhotoCraft's own can be in their way
 TAKEN = 1.5  # seconds after which another tool in PhotoCraft is the person's own choice, and not one that a key brings for a moment
+FIRST_TOOL = "Move"  # PhotoCraft's, until the person chooses another
 OWN_BRUSH = (0.045, 40, 400)  # of the longer side of a photo; the smallest and the largest, in its pixels
 PICTURES = "{33E28130-4E1E-4676-835A-98395C3BC3BB}"  # Windows' name for the person's Pictures folder
 PHOTOS = ("*.jpg", "*.jpeg", "*.heic", "*.heif", "*.png", "*.webp", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.psd", "*.pcraft")
@@ -105,6 +108,10 @@ def is_sample(tab: Any) -> bool:
     has saved under a name of theirs is theirs."""
     there = sample()
     return there is not None and sample_tab(tab, there.name, there.size)
+
+
+def _sample_in_front(view: dict) -> bool:
+    return is_sample(in_front(view))
 
 
 class NotNow(Exception):
@@ -181,6 +188,14 @@ def led(lesson: dict[str, str], selection: Any) -> bool:
     return there is not None and any(lesson.get(t["key"]) == "going" and covered(selection, t["box"])[0] >= MOST for t in there.tasks)
 
 
+def no_shadow(box: Any) -> bool:
+    """Whether what ``box`` (left, top, right, bottom) marks in the sample is one of its things without a shadow, and nothing much besides."""
+    there = sample()
+    marked = (box[0], box[1], box[2] - box[0], box[3] - box[1]) if box else None
+    return there is not None and any(share >= MOST and times <= MUCH for share, times in (
+        covered(marked, t["box"]) for t in there.tasks if t.get("shadow") is False))
+
+
 def view_for(canvas: tuple, bars: list, box: tuple, size: tuple, card: tuple, reach: float = 0.0, under: float = 0.0) -> dict | None:
     """``{"zoom", "center"}`` for ``ui.set``, so that ``box`` of the picture lies free beside the card and above the bars. None:
     there is no such view, and the picture stays as PhotoCraft opened it.
@@ -215,67 +230,40 @@ def view_for(canvas: tuple, bars: list, box: tuple, size: tuple, card: tuple, re
     return best[1] if best else None
 
 
-def best_view(bounds: tuple, area: tuple, sizes: dict, pins: dict, own: tuple, task: dict, size: tuple, card: tuple) -> dict | None:
+def best_view(bounds: tuple, area: tuple, sizes: dict, pins: dict, own: tuple, task: dict, size: tuple, card: tuple,
+              insets: tuple | None = None) -> dict | None:
     """``view_for`` this window (``bounds``), with everything where it lies once the view is set.
 
     PhotoCraft shows a task bar of its own below the picture, or at the lower edge of its canvas (``area``) where there is no room for
-    it, and Roodini's bars (``sizes``, ``pins``) go above it. So in many windows it would send them right over the thing. ``own`` is that
-    bar's (width, height), (0, 0) for none. What comes out is the first view in which nothing covers the thing, neither the bars nor the
-    results, which are taller; else one in which the bars do not."""
-    insets, reach, best = canvas_layout.insets_for(bounds, area), task["brush"] / 2, (-1, None)
+    it. ``own`` is that bar's (width, height), (0, 0) for none; ``insets`` are the margins the bars keep in the window, when they are
+    known. What comes out is the first view in which the thing lies free, of the bars as they are now and as they are with the results,
+    and that task bar has its place above them; else one in which the thing does."""
+    insets, reach = insets or canvas_layout.insets_for(bounds, area), task["brush"] / 2
     now = {name: (wide, high + (px(GROWS) if name == "remove" else 0)) for name, (wide, high) in sizes.items()}
-    later = {**{name: of for name, of in sizes.items() if name != "remove"}, "results": px(RESULTS)}
 
-    def laid(parts: dict, avoid: list) -> list:
-        points = canvas_layout.positions(bounds, parts, pins, insets=insets, avoid=avoid)
+    def laid(parts: dict, row: tuple | None = None) -> list:
+        points = canvas_layout.positions(bounds, parts, pins, insets=insets, row=row)
         return [canvas_layout._box(points[name], parts[name]) for name in parts]
 
-    x, y, wide, high = task["box"]
-    for under in dict.fromkeys((0, own[1] and own[1] + px(TASK_BAR) + 2)):  # a little more: all of it is rounded
-        view = view_for(area, laid(now, []) + laid(later, []), task["box"], size, card, reach, under)
-        if view is None:
-            continue
-        thing = _on_canvas(view, area, (x - reach, y - reach, x + wide + reach, y + high + reach))
-        left, _top, right, foot = _on_canvas(view, area, (0, 0, *size))
-        beside, top = round((left + right - own[0]) / 2), round(min(foot + px(TASK_BAR), area[3] - own[1] - px(TASK_BAR)))
-        theirs = [(beside, top, beside + own[0], top + own[1])] if own[1] else []
-        free = [canvas_layout._clear(thing, laid(parts, theirs), 0) for parts in (now, later)]
-        rank = 2 if all(free) else 1 if free[0] else 0
-        if rank > best[0]:
-            best = rank, view
-    return best[1]
+    bars = laid(now) + laid({"results": px(RESULTS)}, canvas_layout.row_size(sizes))
+    return ((own[1] and view_for(area, bars, task["box"], size, card, reach, own[1] + px(TASK_BAR) + 2))  # a little more: all of it is rounded
+            or view_for(area, bars, task["box"], size, card, reach))
 
 
 def _on_canvas(view: dict, area: tuple, box: tuple) -> tuple:
     """Where a box of the picture (left, top, right, bottom) lies on the screen with this view."""
-    middle, zoom, center = ((area[0] + area[2]) / 2, (area[1] + area[3]) / 2), view["zoom"], view["center"]
-    return tuple(middle[i % 2] + (n - center[i % 2]) * zoom for i, n in enumerate(box))
+    return on_canvas(view["zoom"], view["center"], ((area[0] + area[2]) / 2, (area[1] + area[3]) / 2), box)
 
 
 def _put(thing: tuple, room: tuple, size: tuple, middle: tuple, zoom: float) -> tuple[list, list]:
     """(the picture's point that lies in the ``middle`` of the canvas, how far the picture was moved to the left and up) when ``thing`` is
     brought into ``room``, with some air around it where there is any."""
-    center, moved = [size[0] / 2, size[1] / 2], [0.0, 0.0]
-    for axis in (0, 1):
-        at, length, low, end = thing[axis], thing[axis + 2], room[axis], room[axis + 2]
-        pad = min(px(AWAY), (end - low - length * zoom) / 2)
-        first = middle[axis] + (at - center[axis]) * zoom - pad
-        last = middle[axis] + (at + length - center[axis]) * zoom + pad
-        moved[axis] = first - low if first < low else last - end if last > end else 0.0
-        center[axis] += moved[axis] / zoom
-    return center, moved
+    return put(thing, room, size, middle, zoom, px(AWAY))
 
 
 def _free(canvas: tuple, used: list) -> list:
     """The largest free rectangles of ``canvas`` beside what lies on it, a gap away from everything."""
-    gap = px(canvas_layout.GAP)
-    left, top, right, bottom = canvas[0] + gap, canvas[1] + gap, canvas[2] - gap, canvas[3] - gap
-    used = [(a - gap, b - gap, c + gap, d + gap) for a, b, c, d in used]
-    xs = sorted({left, right, *(n for u in used for n in (u[0], u[2]) if left < n < right)})
-    ys = sorted({top, bottom, *(n for u in used for n in (u[1], u[3]) if top < n < bottom)})
-    found = [(a, b, c, d) for i, a in enumerate(xs) for c in xs[i + 1:] for j, b in enumerate(ys) for d in ys[j + 1:]
-             if not any(a < u[2] and u[0] < c and b < u[3] and u[1] < d for u in used)]
-    return [f for f in found if not any(g != f and g[0] <= f[0] and g[1] <= f[1] and g[2] >= f[2] and g[3] >= f[3] for g in found)]
+    return free(canvas, used, px(canvas_layout.GAP))
 
 
 class Lesson:
@@ -307,11 +295,13 @@ class Lesson:
         self._theirs: dict[str, Any] = {}  # what the lesson has changed of the person's settings for a while: size, method
         self._lending = self._framing = 0  # tries since the last step
         self._hand = False  # the brush stays in the person's hand while Remove is open (_keep_the_brush)
+        self._first: bool | None = None  # the first photo of the person's own is still to come, and gets the brush too. None: not looked up yet
         self._other = 0.0  # since when PhotoCraft has another tool than the brush that was lent
         self._at: Any = None  # the job and the tool of the last look without a task
         self._used: Any = None  # the selection whose result was kept just now
-        self._framed: tuple[int, int] | None = None  # the size of PhotoCraft's window when the view was set
-        self._size = (0, 0), 0.0  # its size now, and since when
+        self._framed: tuple | None = None  # the size of PhotoCraft's window, and Roodini's Interface size, when the view was set
+        self._away = False  # another tab is in front of the sample
+        self._size: tuple = (0, 0, 0), 0.0  # both now, and since when
         self._jobs: deque[tuple[Callable[[], Any], Callable[[Any, Exception | None], None] | None]] = deque()
         self._guard, self._worker = threading.Lock(), None
 
@@ -326,17 +316,30 @@ class Lesson:
     def look(self, pc: dict, job: dict) -> str:
         """At every look: what the card shows now ("sky.paint"), or "". Words about what is painted wait until the hand has let go."""
         run, front = self.run, pc.get("document")
+        if (self.ws.told or {}).get("text") in (w.OWN_FIRST, w.SHADOW_FIRST):
+            self.ws.told["text"] = self._first_words()  # the tick for shadows was pressed, or the part that finds them has come
         if not self.opening and job.get("state") != "running" and not job.get("variations") and not self.ws.bar.service.layers:
             self._removal_is_over(front, job)
         if (self.ws.told or {}).get("document") in self._gone:
             self.ws.told = None  # "You can bring it back", into a picture that is closed
         if run is None and not self.opening:
+            if self._first is None and self.setup.wish is not None:
+                self._first = self._still_to_come()
+            if self._first and front and not is_sample(front) and not self.choosing:
+                self._came_by_itself(pc, job)
             self._keep_the_brush(pc, job)
             if front and not is_sample(front):
                 self.whole = False  # back at a picture of their own: the person does not follow any more
         if run is None or self.opening:
             return ""
-        said = self._now = step(pc, job, run, self.ws.mode)
+        said = step(pc, job, run, self.ws.mode)
+        if said in ("other_picture", "closed") and front and not is_sample(front) and run.task is not sample().tasks[0]:
+            said = ""  # they have learned how it goes, and are at a photo of their own: nothing calls them back from there
+        self._now = said
+        if front and self._away == is_sample(front):
+            self._away = not self._away
+            if not self._away:
+                self._framed = None  # PhotoCraft has moved the view when that tab came or went, and the thing may lie under the card
         if said in ("working", "keep"):
             self._ours = run.hit, run.task["key"]
         if run.kept:
@@ -407,7 +410,13 @@ class Lesson:
         self._again()
 
     def skip(self, task: str = "") -> None:
-        """Go on without the rest of this task. ``task``: the one the card speaks of, where none runs."""
+        """End the lessons, this task and the one that would follow: whoever wants to go on is shown their own photos next, and nothing
+        that looks like one more lesson. ``task``: the one the card speaks of, where none runs."""
+        now, there = self.run.task["key"] if self.run is not None else task, sample()
+        keys = [t["key"] for t in there.tasks] if there else []
+        for later in reversed(keys[keys.index(now) + 1:] if now in keys else []):  # before this one: no look in between may begin it
+            self.over.add(later)
+            self.setup.lesson(later, "skipped")
         if self.run is not None:
             self._end("skipped")
         elif task:
@@ -488,13 +497,16 @@ class Lesson:
         self.run, self._after = Run(told, serial=self.ws.bar.service.state.snapshot().get("serial", 0)), None
         self._said, self._now, self._next, self._lending, self._framing = "", "", ("", 0.0), 0, 0
         self._shining = self._showing = 0.0
+        self._away = False
         self._gone.clear()
         self.over.discard(told["key"])
         self.setup.lesson(told["key"], "going")
 
     def _end(self, how: str) -> None:
         """This task is over: kept or skipped. PhotoCraft gets back what the lesson had lent or changed."""
-        key, kept, back = self.run.task["key"], how == "done", self._before
+        key, kept, back, brush = self.run.task["key"], how == "done", self._before, self.run.task["brush"]
+        front = self.ws.bar.watcher.snapshot().get("document")
+        elsewhere = not kept and bool(front) and not is_sample(front)  # they have gone on to a photo of their own by themselves
         self.run, self._said, self._now, self.opening, self._shining, self._showing = None, "", "", False, 0.0, 0.0
         self.over.add(key)
         if kept:
@@ -503,9 +515,12 @@ class Lesson:
         self.setup.lesson(key, how)
         service, wish = self.ws.bar.service, self.setup.wish
         lent, waits = service.lent, not kept and (service.busy() or bool(service.layers))
-        self._after, back = (back, None) if waits else (None, back)  # what waits in the sample is kept or thrown away there first
-        # An artist who has only watched gets their own tool back at once.
-        self._hand, self._at = kept and wish is not None and not wish.lesson.get("own"), None
+        # An artist who has only watched gets their own tool back at once, and so does whoever had chosen one before a Skip. Else the brush
+        # stays, as soon as there is a photo of their own to paint in: with Move they would drag it about.
+        hers = (elsewhere or (back is not None and not waits)) and self.ws.mode == "remove" and getattr(lent, "theirs", {}).get("tool", FIRST_TOOL) == FIRST_TOOL
+        new = wish is not None and not wish.lesson.get("own")  # not an artist to whom a removal was only shown
+        self._hand, self._at, self._first = (kept or hers) and new, None, new and not kept and not elsewhere and back is None
+        self._after, back = (back, None) if waits else (None, None if elsewhere else back)  # what waits in the sample is kept or thrown away there first
         if not self._hand and getattr(lent, "use", "") in canvas_actions.BRUSHES:
             lent.want("")
         method, size = self._theirs.pop("method", None), self._theirs.pop("size", None)
@@ -513,6 +528,10 @@ class Lesson:
             self.ws._method(method)
         self.leaving = back is not None and not kept
         self._do(lambda: self._tidy(kept, None if kept else back, None if self._hand else size), lambda _done, _err: self._has_left())
+        if elsewhere and not waits:
+            self._do(self._put_sample_away)
+        if self._hand and not kept:
+            self._do(lambda: self._try(lambda: self._own_brush(brush)))
 
     def _removal_is_over(self, front: Any, job: dict) -> None:
         """Kept or thrown away, or none ran. After a Skip that did not wait for it, the way back is free now."""
@@ -578,10 +597,33 @@ class Lesson:
         else:
             if self._spoken is not None and self.ws.toast is self._spoken:
                 self.ws._drop("toast")  # that it takes a while, or that the one before did not open
-            # The card has gone with its words: they stay above the bar until Remove is pressed.
-            self.ws.told = canvas_say.told(w.S["own"].lines[0], tool="remove", serial=self.ws.bar.service.state.snapshot().get("serial", 0))
-            self._hand, self._at = True, None
+            self._hers_is_here(self.ws.bar.service.state.snapshot())
         self._again()
+
+    def _hers_is_here(self, job: dict) -> None:
+        """The card has gone with its words: they stay above the bar until Remove is pressed."""
+        self.ws.told = canvas_say.told(self._first_words(), tool="remove", serial=job.get("serial", 0))
+        self._hand, self._at, self._first = True, None, False
+
+    def _first_words(self) -> str:
+        """Whether they have to paint the shadow themselves: not where the tick beside these words says that Remove looks for it."""
+        ticked, waits = getattr(self.ws.bar, "remove_cast", None), getattr(self.ws.bar.service, "shadow_waits", None)
+        looks = (ticked is None or bool(ticked.get())) and not (callable(waits) and waits())
+        return w.OWN_FIRST if looks else w.SHADOW_FIRST
+
+    def _still_to_come(self) -> bool:
+        """At the start: the lessons ended on another evening, and the card "Now a photo of yours" stands there again (setup_view.which).
+        Only this window knew that a photo was awaited, so on the next day it came with PhotoCraft's Move tool and without a word."""
+        wish = self.setup.wish
+        return bool(wish.made) and wish.lesson.get("sky") in ("done", "skipped") and wish.lesson.get("person") != "going" and not wish.lesson.get("own")
+
+    def _came_by_itself(self, pc: dict, job: dict) -> None:
+        """She has skipped the lesson, and drags a photo into the window instead of pressing the card's button: it is the same photo, so she
+        gets the same words and the brush. Not when she is at something else by then."""
+        self._first = False
+        if self.ws.mode == "remove" and pc.get("tool") == FIRST_TOOL and job.get("state") != "running" and not job.get("variations"):
+            self._hers_is_here(job)
+            self._do(lambda: self._try(self._own_brush))
 
     def _again(self) -> None:
         self.ws.last_layout = None
@@ -608,7 +650,7 @@ class Lesson:
                 service.bridge.open_sample(there.picture, there.name, fresh=bool(open_ones))
                 self._spent, self._left = set(), [OPENED]
                 for tab in reversed(as_left):  # behind the new one, and nobody has touched it
-                    self._try(lambda tab=tab: service.client.run("file.close", document=tab["index"]))
+                    self._try(lambda tab=tab: service.bridge.close_tab(tab))
         pc = self._until(lambda pc: is_sample(pc.get("document")), OPENING)
         if pc is None:
             raise ControlError("PhotoCraft does not show the sample")
@@ -650,10 +692,21 @@ class Lesson:
         doc = service.client.call("ui.inspect").get("document") or {}
         self._until(lambda pc: (pc.get("document") or {}).get("name") == doc.get("name"))
         self._try(lambda: self._on_ui(lambda: self.ws.navigate("remove") or True))
-        share, least, most = OWN_BRUSH
-        self._try(lambda: self._brush(round(min(most, max(least, share * max(doc["width"], doc["height"]))))))
-        self._theirs.pop("size", None)  # from now on this one is theirs
+        self._try(self._own_brush)
         self._try(self._put_sample_away)
+
+    def _own_brush(self, instead_of: int | None = None) -> None:
+        """The brush in a size that suits the photo in front. ``instead_of``: only while it still has this one, the sample's."""
+        from . import next_step  # it reads OWN_BRUSH here
+
+        ui, (share, least, most) = self.ws.bar.service.client.call("ui.inspect"), OWN_BRUSH
+        doc = ui.get("document") or {}
+        if not doc or (instead_of is not None and (ui.get("selectionBrush") or {}).get("size") != instead_of):
+            return
+        size = round(min(most, max(least, share * max(doc["width"], doc["height"]))))
+        self._brush(size)
+        self._theirs.pop("size", None)  # from now on this one is theirs
+        self.ws.bar.call_soon(next_step.fitted, self.ws.bar, size)  # and a photo of another size gets another
 
     def _paint(self) -> None:
         """Show me: the strokes of the sample's list, as a hand would draw them."""
@@ -674,9 +727,12 @@ class Lesson:
         service, size = self.ws.bar.service, task["brush"]
         with service._operation_lock:
             try:
+                if self.ws.bar.watcher.snapshot().get("brushless") is True:
+                    raise ControlError(TOO_OLD)
                 for stroke in task["strokes"]:
                     for part in _growing(stroke, PIECES):
-                        service.client.run("select.brush", points=part, size=size, mode="add")
+                        if not run_if(service.client, _sample_in_front, "select.brush", points=part, size=size, mode="add")[0]:
+                            return  # they have gone to a photo of their own: nothing is marked in that one
                         time.sleep(STROKE)
             except ControlError:  # an older PhotoCraft: the same as a selection made of a picture
                 self._load(task)
@@ -695,17 +751,22 @@ class Lesson:
         scratch, layer = service.bridge._open(guide, "mask")
         try:
             service.client.run("document.activate", document=index)
-            service.client.run("select.loadSelection", channel="transparency", document=scratch, layer=layer, operation="new")
+            run_if(service.client, _sample_in_front, "select.loadSelection", channel="transparency", document=scratch, layer=layer, operation="new")
         finally:
             service.bridge._close(scratch)
 
-    def _nothing_selected(self) -> None:
+    def _nothing_selected(self, name: str | None = None) -> None:
+        """Take away what is selected in the sample, or in her own photo ``name``. In no other one she may have gone to."""
+        def right(view: dict) -> bool:
+            there = _sample_in_front(view) if name is None else in_front(view).get("name") == name
+            return there and (view.get("document") or {}).get("hasSelection") is not False
+
         service = self.ws.bar.service
         with service._operation_lock:
             if service.busy():
                 return  # a job that has just begun works with what is selected
             try:
-                service.client.run("select.deselect")
+                run_if(service.client, right, "select.deselect")
             except ControlError:
                 pass  # nothing was
 
@@ -747,7 +808,8 @@ class Lesson:
                 return
             for tab in sorted((t for t in service.bridge.documents() if is_sample(t)), key=lambda t: -t["index"]):
                 if self._is_as_left(tab["index"]):
-                    service.client.run("file.close", document=tab["index"])
+                    if not service.bridge.close_tab(tab):
+                        continue  # something has just been done in it
                     self._spent, self._left = set(), [OPENED]
                     self._gone.add(tab["name"])
 
@@ -764,6 +826,7 @@ class Lesson:
         service, pc = self.ws.bar.service, self.ws.bar.watcher.snapshot()
         doc = pc.get("document") or {}
         now = service.client.call("ui.inspect").get("selectionBrush") or {}
+        service.lent.offered = frozenset()  # asked for, as with its button: whatever they hold
         canvas_actions.run_editor(service, "add", pc.get("documentKey") or "", name=doc.get("name"), wait=5.0,
                                   tab=(doc.get("index"), doc.get("path") or ""))
         if size is None:
@@ -887,17 +950,23 @@ class Lesson:
         free = self.ws.mode == "remove" and job.get("state") != "running" and not job.get("variations") and not self.ws.pending
         if free and self._used:
             if pc.get("selection") == self._used:
-                self._do(self._nothing_selected)
+                self._do(lambda name=at[-1]: self._nothing_selected(name))
             self._used = None
         if (free and not lent and self._lending < TRIES and not self.busy and pc.get("documentKey")
-                and not (pc.get("chrome") or {}).get("dialog") and self.ws.bar.tether.down(1) is not True):
+                and not (pc.get("chrome") or {}).get("dialog") and self.ws.bar.tether.down(1) is not True and not self._clicks(pc)):
             self._lending += 1
             self._do(self._brush)
+
+    def _clicks(self, pc: dict) -> bool:
+        """They have clicked the last thing, and can click in this photo too: the brush came into that, and it was over."""
+        from . import next_step  # it stands on this module
+
+        return next_step.clicks_next(self.ws, pc)
 
     def _keep_in_sight(self, now: float) -> None:
         """Nothing is painted yet: when PhotoCraft's window got another size, or PhotoCraft could not be asked at first, the thing may
         lie under a card or beyond the edge. Never while the person works."""
-        size = self.ws.width, self.ws.height
+        size = self.ws.width, self.ws.height, scale.SCALE  # larger letters cover more
         if self._size[0] != size:
             self._size, self._framing = (size, now), 0
         if self._framed != size and now - self._size[1] >= STEADY and self._framing < TRIES:
@@ -905,8 +974,8 @@ class Lesson:
             task = self.run.task
             self._do(lambda: self._frame(task))
 
-    def _view(self, task: dict[str, Any]) -> tuple[tuple[int, int] | None, dict | None]:
-        """(the size of PhotoCraft's window, None when it does not tell its view yet; ``best_view`` in the units of ``ui.set``)."""
+    def _view(self, task: dict[str, Any]) -> tuple[tuple | None, dict | None]:
+        """(the size of PhotoCraft's window and Roodini's, None when it does not tell its view yet; ``best_view`` in the units of ``ui.set``)."""
         ws = self.ws
         ws.last_layout = None
         ws.sync()  # the bars take their places for this tool and this picture
@@ -920,9 +989,13 @@ class Lesson:
         sizes = {name: (strip.width, strip.height) for name, strip in ws.strips.items() if strip.point is not None}
         size, points = px(CARD), {name: ws.strips[name].point for name in sizes}
         at = canvas_layout.corner(ws.bounds, size, "panel:guide", ws.pins, sizes, points, area, avoid)
+        if at is None and ws.guide is not None and ws.guide.point is not None:
+            # With large letters its tallest screen has no room there, but this one has: the balloon lay under it.
+            at, size = ws.guide.point, ws.guide.size
         own = max(((right - left, bottom - top) for left, top, right, bottom in avoid), default=(0, 0))
-        found = best_view(ws.bounds, area, sizes, ws.pins, own, task, sample().size, (*at, at[0] + size[0], at[1] + size[1]) if at else ())
-        return (ws.width, ws.height), {**found, "zoom": round(found["zoom"] * real, 4)} if found else None
+        found = best_view(ws.bounds, area, sizes, ws.pins, own, task, sample().size, (*at, at[0] + size[0], at[1] + size[1]) if at else (),
+                          ws.insets)
+        return (ws.width, ws.height, scale.SCALE), {**found, "zoom": round(found["zoom"] * real, 4)} if found else None
 
     def _in_sight(self, task: dict[str, Any]) -> bool | None:
         """Whether the thing lies free on the screen, off the edge of the canvas, the bars and the cards. None where that is not known."""

@@ -22,7 +22,7 @@ from PIL import Image
 
 from roodini.setup_plan import PARTS
 
-from . import howto, setup_draw, ui
+from . import canvas_start, howto, letters, setup_draw, ui
 from . import setup_words as w
 from .canvas_card import FIELDS, Card
 from .canvas_strip import BG
@@ -35,13 +35,13 @@ from .scale import px
 LESSONS = ("sky", "person")
 # What setup_view has to say between two steps of a lesson. While one runs it is no more than a gap: a job of the person's own, a
 # question of PhotoCraft's.
-BETWEEN = ("waiting", "paused", "own", "own_done", "part")
+BETWEEN = ("waiting", "paused", "own", "part")
 STILL = 4.0  # seconds without a stroke, a press or a word before the lesson goes on by itself with the person
 SILENT = 2.0  # seconds that PhotoCraft may not answer before the card goes
 PICTURES = {"Select": "select", "Edit": "edit", "Expand": "expand", "Generate": "generate"}  # of the pages about the other tools
 DID_NOT_WORK = " ".join((w.S["fault"].title + ".", *w.S["fault"].lines))
 # In place of "That is all there is to it" for whoever has not taken the balloon out: skipped it, or PhotoCraft could not show it.
-MEANWHILE = "While the AI is on its way", "Small things in plain places, such as a sky, can be removed without it. People and busy places need it. It will be here in {soon}."
+MEANWHILE = "While the AI is on its way", "Small things in plain places, such as a sky, can be removed without it. People and busy places need it. Its first part will be here in {soon}."
 
 
 def setup_of(ws: Any) -> Any | None:
@@ -84,9 +84,25 @@ def close(card: Any) -> None:
 
 
 def has_to_come(ws: Any) -> bool:
-    """The person has opened the card, or it leads them: in a small window it then covers PhotoCraft's panels sooner than to wait."""
+    """The person has opened the card, or it leads them: in a small window it then covers PhotoCraft's panels sooner than to wait. So does
+    the one that comes right after a lesson, with the button that opens a photo of theirs. It is taller than those before it, and somebody
+    with larger letters who had just pressed Keep saw no card at all."""
     keeper = _keeper(ws)
-    return keeper is not None and (keeper.setup.opened or keeper.lesson.run is not None)
+    if keeper is None:
+        return False
+    lesson, view = keeper.lesson, keeper.view
+    return bool(keeper.setup.opened or (lesson.run is not None and not keeper.setup.scene.own_photo)
+                or (view is not None and view.key in ("waiting", "own") and lesson.over))
+
+
+def leads(ws: Any) -> bool:
+    """The first removal is under way: it sets PhotoCraft's view itself. While it waits in its own tab, a photo of the person's has room
+    made for it as always."""
+    keeper = _keeper(ws)
+    if keeper is None:
+        return False
+    lesson = keeper.lesson
+    return lesson.opening or lesson.leaving or (lesson.run is not None and is_sample(ws.bar.watcher.snapshot().get("document")))
 
 
 def ring(ws: Any) -> tuple[str, bool]:
@@ -99,6 +115,20 @@ def bar_line(ws: Any) -> str:
     """The Computer bar's second line while a setup is open, "" for its usual one. It belongs to the engine on this computer."""
     keeper = _keeper(ws)
     return keeper.setup.bar_line() if keeper is not None else ""
+
+
+def tour_is_due(ws: Any) -> bool:
+    """Whether the first result has just been kept in a photo of the person's own: its line (canvas_save.kept) offers the pages
+    about the other tools, this once."""
+    keeper = _keeper(ws)
+    return keeper is not None and keeper.tour_is_due()
+
+
+def tour(ws: Any) -> None:
+    """Show me the other tools, on that line."""
+    keeper = _keeper(ws)
+    if keeper is not None:
+        keeper.answer("tools", "")
 
 
 def _keeper(ws: Any) -> Keeper | None:
@@ -134,12 +164,14 @@ class Keeper:
         self.picture: tk.Label | None = None  # above the words on the pages about the other tools
         self.page = 0  # of those
         self.words: list[str] = []  # notices that wait until they can be seen
+        self._press_more: Any = None  # the one that says "Press + More", as long as it is there
         self.asking = False  # Windows' folder window is open, and hangs on the card
         self._scene: tuple | None = None  # what Setup was told last
         self._asks = self._answered = 0  # the looks asked for, and the last one that is over
         self._heard = float("-inf")  # when PhotoCraft answered last
         self._trace, self._still = None, time.monotonic()  # what the person was at, and since when nothing of it has changed
-        self._own = 0  # the last job when the last lesson was over, or the last one kept since: the next in another picture is the person's first
+        self._kept = 0  # the last job whose result was kept: each is looked at once, by the picture that is in front then
+        self.tour = False  # the pages about the other tools are due, on the line about the first result of the person's own
         self._said: set[str] = set()  # the errors written down
         setup.on_change = lambda: ws.bar.call_soon(ws.sync)
         setup.on_asked = lambda: ws.bar.call_soon(self._given_away)
@@ -177,7 +209,7 @@ class Keeper:
             return  # it is busy with something of its own: one look without an answer is no reason to go
         job, front = ws.bar.service.state.snapshot(), pc.get("document")
         scene.connected, scene.dialog = connected, (pc.get("chrome") or {}).get("dialog") is True
-        scene.busy = ws._job_view(job) is not None
+        scene.busy, scene.starts = ws._job_view(job) is not None, getattr(ws.bar.service, "engine", "") == "starting"
         said = self.lesson.look(pc, job)
         # The first removal goes on under a card that the person has opened, and is there again when they close it: its own foot tells
         # them to click the Computer bar.
@@ -189,7 +221,7 @@ class Keeper:
         trace = pc.get("stamp"), pc.get("selectionKey"), pc.get("documentKey"), ws.mode, job.get("serial"), job.get("state")
         if trace != self._trace or ws.bar.tether.down(1, 2) is True or ws.pending or pc.get("menuOpen") or is_pick(ws, job) or self._types():
             self._trace, self._still = trace, now
-        told = (scene.connected, scene.dialog, scene.busy, scene.step, scene.own_photo, scene.sample, scene.patched, tuple(scene.blanks.items()))
+        told = (scene.connected, scene.dialog, scene.busy, scene.starts, scene.step, scene.own_photo, scene.sample, scene.patched, tuple(scene.blanks.items()))
         if told != self._scene:
             self._scene = told
             self._ask()
@@ -205,14 +237,27 @@ class Keeper:
         return (field is not None and field.winfo_class() in FIELDS) or bool(words is not None and words.get().strip())
 
     def _first_of_her_own(self, job: dict, own_photo: bool) -> None:
-        """The first result that was kept in a photo of the person's own, after the lesson: the card says how to go on from there."""
+        """The first result that was kept in a photo of the person's own: they have done it, and the line about it offers to show them the
+        rest. Nobody has to learn it on the sample any more, not on another evening either."""
         wish, serial = self.setup.wish, job.get("serial", 0)
-        if wish is None or not wish.made or wish.lesson.get("sky") not in ("done", "skipped") or self.lesson.run is not None:
-            self._own = serial
-        elif serial > self._own and job.get("ended") in KEPT:
-            self._own = serial  # one that was kept in the sample is over, and says nothing about the photo that is opened next
-            if own_photo and not wish.lesson.get("own"):
-                self.setup.lesson("own", "kept")
+        if job.get("ended") not in KEPT or serial == self._kept:
+            return
+        self._kept = serial  # one that was kept in the sample is over, and says nothing about the photo that is opened next
+        if wish is None or not wish.made or not own_photo:
+            return
+        first = next((task for task in LESSONS if not wish.lesson.get(task)), "")
+        if self.lesson.run is not None or first:
+            self.lesson.skip(first)
+        if not wish.lesson.get("own"):
+            self.setup.lesson("own", "done")
+            self.tour = True
+
+    def tour_is_due(self) -> bool:
+        ws = self.ws
+        front = ws.bar.watcher.snapshot().get("document")
+        self._first_of_her_own(ws.bar.service.state.snapshot(), bool(front) and not is_sample(front))
+        due, self.tour = self.tour, False
+        return due
 
     # ---- the card -----------------------------------------------------------------------------------------------------------------
 
@@ -220,6 +265,11 @@ class Keeper:
         ws = self.ws
         self._go_on()
         self.view = self._shown(self.setup.view())
+        if self.view is not None:
+            first = self.view.key in letters.FIRST
+            asks, keys = letters.offer(ws) if first else (), "\n".join(filter(None, (letters.by_keys(ws), letters.theirs(ws)))) if first else ""
+            if (self.view.letters, self.view.keys) != (asks, keys):
+                self.view = replace(self.view, letters=asks, keys=keys)
         if self.view is None:
             ws._retire("guide", unseen=True)
         elif ws.guide is None:
@@ -237,12 +287,14 @@ class Keeper:
         if view is None:
             return None
         if view.key.startswith(("sky.", "person.")):
+            if scene.own_photo and view.main is not None and view.key.endswith((".other_picture", ".closed")):
+                view = replace(view, main=None, more=(view.main, *view.more))  # no bright button that calls them away from their own photo
             return view if lesson.run is not None and view.key == scene.step else self.view  # a task begins, or has just ended
         if lesson.run is not None and not self.setup.opened and view.key in BETWEEN:
             return self.view if scene.step else None  # Setup has not noted yet that a task has begun
         if view.key == "waiting" and (self.setup.wish is None or self.setup.wish.lesson.get("sky") != "done"):
             title, line = MEANWHILE
-            return replace(view, title=title, lines=[line.format(soon=self.setup.until("small"))])
+            return replace(view, title=title, lines=[line.format(soon=self.setup.until("small")), *view.lines[1:]], tones=("",) * len(view.lines))
         if view.key == "tools":  # each page is a screen of its own, so that the second click of a double click is not for the next one
             last = {"main": view.more[0], "more": ()} if self.page == len(w.TOOLS) - 1 else {}  # nothing comes next: the bright button closes the card
             return replace(view, key=f"tools.{self.page}", **last)
@@ -267,7 +319,7 @@ class Keeper:
 
     def build(self, card: Any) -> Any:
         self.picture = tk.Label(card.body, bg=BG, bd=0)
-        self.drawn = setup_draw.draw(card.body, self.view, self.setup.act, width=setup_draw.CARD)
+        self.drawn = setup_draw.draw(card.body, self.view, self._act, width=setup_draw.CARD)
         self.drawn.frame.pack(side="bottom")
 
         def refresh() -> None:
@@ -277,6 +329,10 @@ class Keeper:
 
         refresh()
         return refresh
+
+    def _act(self, action: str, part: str) -> None:
+        if not letters.pressed(self.ws, action):
+            self.setup.act(action, part)
 
     def _show_tool(self) -> None:
         """The pages about the other tools have a picture above their words."""
@@ -311,6 +367,7 @@ class Keeper:
         if ws.side is not None:
             ws.panel(None)
         self.setup.open(page)
+        ws.keys.setup_asked()
 
     def answer(self, action: str, part: str) -> bool:
         """The buttons that Setup leaves to the window that shows them (setup_run.LESSON_ACTIONS)."""
@@ -319,7 +376,7 @@ class Keeper:
             "show": lambda: lesson.show_me(step), "skip": lambda: lesson.skip(task if task in LESSONS else ""), "restart": lesson.restart,
             "go": lesson.go, "sample": lesson.bring_sample, "activate": lesson.activate, "remove_tool": lesson.back_to_remove,
             "own": lesson.own_photo, "demo": lesson.demo, "tools": lambda: self._turn(0), "next": lambda: self._turn(self.page + 1),
-            "computer": lambda: self.ws.panel("engine"), "paid": lambda: self.ws.panel("cloud"),
+            "computer": lambda: self.ws.panel("engine"), "paid": lambda: self.ws.panel("cloud"), "start_engine": lambda: canvas_start.start_engine(self.ws),
         }.get(action)
         if do is None:
             return False
@@ -360,6 +417,10 @@ class Keeper:
         """A notice that is due, and the card for another computer or a paid service that was chosen before PhotoCraft was there. Only
         while nothing else is to be read, and PhotoCraft is what the person looks at: a notice does not stay."""
         ws, setup, scene = self.ws, self.setup, self.setup.scene
+        if self._press_more is not None and not scene.patched:  # those results were discarded, and there is no + More to press any longer
+            if ws.toast is self._press_more:
+                ws.notice("")
+            self._press_more = None
         while self.view is None and (due := setup.notice()):  # whoever was away reads that all of it is there, and not each part first
             self.words = [due] if due == w.ONCE["all"] else [*self.words, due]
         if ws.side is not None or ws.toast is not None or scene.dialog or self.lesson.run is not None or self.lesson.opening:
@@ -372,10 +433,13 @@ class Keeper:
         words, more = self.words[0] if self.words else "", w.ONCE["more"]
         if not words or self.view is not None or (scene.busy and words != more) or not self._looked_at():
             return
-        if words == more and not scene.patched:
-            words = w.ONCE["small"]  # those results have gone meanwhile
+        if words == more and (not scene.patched or ws.bar.service.results_wait_for_people()):
+            words = w.ONCE["small"]  # those results have gone meanwhile, or this part does no better with something that large
+        if words == w.ONCE["small"]:
+            words = setup.small_is_here()
         del self.words[0]
         ws.notice(words, tone="warn" if words == w.ONCE["needs"] else "ok")
+        self._press_more = ws.toast if words == more else None
 
     def _looked_at(self) -> bool:
         tether = self.ws.bar.tether

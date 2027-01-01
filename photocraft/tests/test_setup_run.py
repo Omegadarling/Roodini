@@ -340,6 +340,49 @@ class TheQuestion(Windows):
             self.assertEqual([rows[key][2] for key in more], ["586 KB", "18 MB"][:len(more)])
             setup.leave()
 
+    def test_the_sum_is_the_one_that_taking_it_off_gives_back(self):
+        """Somebody added the rows up to 13.7 GB, was told 15.6 GB on another card, and asked which is true. Both are: said in one sentence."""
+        def said(setup, page):
+            self.press(setup, page)
+            return " ".join((*setup.view().lines, *setup.view().below))
+
+        def on_drive(words):
+            return re.search(r"then takes ([\d.,]+ [GM]B)", words)[1]
+
+        setup = self.make()
+        setup.start(0)
+        self.key(setup)
+        before = said(setup, "what")
+        rows = sum(float(size.split()[0]) * {"GB": 1, "MB": 1 / 1024, "KB": 0}[size.split()[1]] for _key, _name, size, *_rest in setup.view().table if size)
+        load = re.search(r"Together ([\d.]+) GB to download", before)
+        self.assertAlmostEqual(float(load[1]), rows, delta=0.2)
+        self.assertIn(str(self.app.paths.base.parent.name), before, "and where the settings are")
+        setup.leave()
+        setup = self.begin()
+        self.engine()
+        for model in ALL:
+            self.model(model)
+        self.key(setup)
+        after = said(setup, "what")
+        self.assertEqual(on_drive(after), on_drive(before))
+        self.press(setup, "back")
+        self.press(setup, "service")
+        service = " ".join(setup.view().lines)
+        self.assertIn("Uninstall Roodini for PhotoCraft", service)
+        self.assertIn(f"your settings in {setup_run.short_path(self.base.parent)}", service, "what stays, and where")
+        self.assertIn(f"frees {on_drive(before)}", setup.view().tips["off"], "somebody did not dare press Take the AI off: how much, and does it ask?")
+        self.assertIn("asks once more", setup.view().tips["off"])
+        self.assertIn(on_drive(before), said(setup, "off"))
+
+    def test_what_is_said_of_the_first_part(self):
+        """"Remove uses it from now on": two people took out something large at once, and got fog."""
+        setup = self.begin()
+        self.assertEqual(setup.small_is_here(), "Small things: ready. People and large things: in a while.")
+        with patch.object(setup, "until", return_value="about 3 minutes"):
+            self.assertEqual(setup.small_is_here(), "Small things: ready. People and large things: in about 3 minutes.")
+        setup.wish.got["rorem-sdxl"] = 1.0
+        self.assertEqual(setup.small_is_here(), w.ONCE["small"])
+
     def test_set_it_up_queues_everything_in_order(self):
         setup = self.begin(lesson="")
         self.assertEqual(self.queued(), [ENGINE, *ALL])
@@ -1742,7 +1785,7 @@ class TheEnginesOwnTest(Windows):
         self.assertEqual(self.key(setup), "sky.paint", "never into a lesson")
         setup.lesson("sky", "done")
         self.assertEqual(self.key(setup), "more_now")
-        self.assertIn("It has 8.0 GB. Roodini can also get: removing people", setup.view().lines[0])
+        self.assertIn("It has 8.0 GB. Roodini can also get: removing people and large things", setup.view().lines[0])
         self.assertNotIn(PEOPLE, self.queued(), "she agreed to a size")
         self.press(setup, "more")
         self.key(setup)
@@ -1839,7 +1882,7 @@ class CheckAndRepair(Windows):
         os.utime(dest, (written, written))
         self.press(setup, "check")
         self.assertEqual(self.key(setup), "run")
-        self.assertIn("A file for removing people was damaged. Roodini downloads it again.", setup.view().lines)
+        self.assertIn("A file for removing people and large things was damaged. Roodini downloads it again.", setup.view().lines)
         self.assertEqual((dest.exists(), dest.with_name(dest.name + ".damaged").exists()), (False, False))
         self.assertEqual(self.queued(), [PEOPLE])
 
@@ -2530,7 +2573,9 @@ class BeforePhotoCraft(Windows):
         self.press(setup, "use", "paid")
         self.press(setup, "what")
         self.assertEqual([row[0] for row in setup.view().table], ["photocraft", "python"])
-        self.assertEqual(setup.view().lines, [w.S["what"].lines[0]])
+        [first], (checked, besides) = setup.view().lines, setup.view().below
+        self.assertEqual((first, checked), (w.S["what"].lines[0], w.S["what"].below[0]))
+        self.assertTrue(besides.startswith("Roodini itself is in "), "nor a sum of nothing, but where Roodini is")
 
     def test_the_small_window(self):
         setup = self.begin(window=False)

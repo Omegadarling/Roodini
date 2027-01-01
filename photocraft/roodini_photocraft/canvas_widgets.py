@@ -6,14 +6,26 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-from . import engine_link, ui
-from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, TEXT, WARN, moved  # noqa: F401
+from . import engine_link, scale, ui
+from .canvas_strip import BG, DARK, DIM, DISABLED, FACE, HOVER, LINE, MINT, SLACK, TEXT, WARN, moved  # noqa: F401
+from .howto import hint
 from .scale import px
-from .tips import KEEP_FIRST, NO_PICTURE, NOT_ANSWERING, NOT_CONNECTED, WAIT_CONNECTION, WAIT_EDITOR, WAIT_JOB
+from .tips import (
+    KEEP_FIRST,
+    NO_PICTURE,
+    NOT_ANSWERING,
+    NOT_CONNECTED,
+    TOGGLE_KEYS,
+    WAIT_CONNECTION,
+    WAIT_EDITOR,
+    WAIT_JOB,
+)
 
 FIELD = "#0e171c"
 ACTIVE = "#244a44"
 PLACEHOLDER = DISABLED  # the grey example text in an empty box
+FOCUS = TEXT  # the frame around the control that has the keyboard, on every ground
+GRIP, GRIP_NEAR = "#6d818b", DIM  # of a scroll bar; and with the pointer on it
 PERSISTENT_PANELS = ("engine", "models", "layout", "cloud")
 
 
@@ -33,6 +45,68 @@ def blocked(service, pc=None, pending=False):
     if pc.get("waiting"):
         return NOT_ANSWERING
     return "" if pc.get("documentKey") else NO_PICTURE
+
+
+def rim():
+    """The width of Tk's own frame around a button, in screen pixels; it takes its room from around the words. Windows
+    leaves it out, whatever its width: there ``frame_focus`` draws it."""
+    return 1 if sys.platform == "win32" else max(2, px(2))
+
+
+def frame_focus(widget, beside=0):
+    """On Windows Tk shows the button that has the keyboard with a line of dots as thin as a hair. A frame around it that
+    is seen without a magnifier, as on the bars: at the edge of a dark face, and a little outside of a bright one, where the
+    card's own dark lies between them. ``beside``: so far out at the sides."""
+    if sys.platform != "win32":
+        return
+    root, sides = widget._root(), []
+
+    def hide(_event=None):
+        while sides:
+            sides.pop().destroy()
+
+    def show(_event=None):
+        getattr(root, "_roodini_frame", hide)()  # the last one: never two at a time, whatever Tk has told that one
+        root._roodini_frame = hide
+        hide()
+        bright = widget.cget("bg") == MINT and str(widget.cget("state")) != "disabled"
+        thick = max(2, px(2))
+        far, on = (px(2) + thick, widget.master) if bright else (0, widget.master)
+        while bright and isinstance(on, tk.Frame) and isinstance(on.master, tk.Frame):
+            on = on.master  # the row of the button ends right at it, and would cut the frame off
+        wide = beside + far
+        for where in (dict(y=-far, x=-wide, relwidth=1, width=2 * wide, height=thick),
+                      dict(rely=1, y=far, anchor="sw", x=-wide, relwidth=1, width=2 * wide, height=thick),
+                      dict(x=-wide, y=-far, relheight=1, height=2 * far, width=thick),
+                      dict(relx=1, x=wide, anchor="ne", y=-far, relheight=1, height=2 * far, width=thick)):
+            side = tk.Frame(on, bg=FOCUS, bd=0)
+            side.place(in_=widget, bordermode="outside", **where)
+            side.lift()
+            sides.append(side)
+
+    widget.frame_again = lambda: show() if sides else None  # it has another face now (enable)
+    widget.bind("<FocusIn>", show, add="+")
+    widget.bind("<FocusOut>", hide, add="+")
+    widget.bind("<Destroy>", hide, add="+")
+
+
+def frame_card(window):
+    """The same around a whole card, while the keyboard is on it and on none of its controls: a job's card, where Enter must press
+    nothing. Returns what takes it away; the next frame does so as well."""
+    root, thick = window._root(), max(2, px(2))
+    getattr(root, "_roodini_frame", lambda: None)()
+    sides = [tk.Frame(window, bg=FOCUS, bd=0) for _ in range(4)]
+    for side, where in zip(sides, (dict(relwidth=1, height=thick), dict(rely=1, anchor="sw", relwidth=1, height=thick),
+                                   dict(relheight=1, width=thick), dict(relx=1, anchor="ne", relheight=1, width=thick)), strict=True):
+        side.place(bordermode="outside", **where)
+        side.lift()
+
+    def hide():
+        while sides:
+            sides.pop().destroy()
+
+    root._roodini_frame = hide
+    return hide
 
 
 def spaced(pack):
@@ -206,9 +280,10 @@ def button(parent, text, command, *, tone="", icon="", enabled=True, **pack):
     else:
         options = dict(text=text, command=command, bg=bg, fg=fg, relief="flat",
                        activebackground="#b2f8e9" if tone == "go" else HOVER,
-                       activeforeground=fg, disabledforeground=DISABLED, highlightthickness=1,
-                       highlightbackground=parent["bg"], highlightcolor=MINT, bd=0,
-                       padx=px(11 if text else 7), pady=px(6), cursor="hand2", takefocus=1, font=font,
+                       activeforeground=fg, disabledforeground=DISABLED, highlightthickness=rim(),
+                       highlightbackground=parent["bg"], highlightcolor=FOCUS, bd=0,
+                       padx=px(11 if text else 7) + 1 - rim(), pady=px(6) + 1 - rim(), cursor="hand2", takefocus=1,
+                       font=font,
                        state="normal" if enabled else "disabled")
         # A bright face or a picture must change when the button is switched off. Others keep Tk's own.
         dim = tone in ("go", "active")
@@ -227,7 +302,9 @@ def button(parent, text, command, *, tone="", icon="", enabled=True, **pack):
             if isinstance(b, _AquaButton):
                 b.configure(padx=px(7), pady=px(7))
             else:
-                b.configure(width=px(31), height=px(31))
+                b.configure(width=px(31) + 2 - 2 * rim(), height=px(31) + 2 - 2 * rim())
+    ui.enter_presses(b)
+    frame_focus(b)
     return _place(b, pack)
 
 
@@ -241,7 +318,8 @@ def symbol_button(parent, text, command, **options):
         b.configure(image=b.symbol, compound="center", padx=0, pady=0)
     else:
         b.symbol = tk.PhotoImage(master=b, width=1, height=1)
-        b.configure(image=b.symbol, compound="center", width=px(24), height=px(26), padx=0, pady=0)
+        b.configure(image=b.symbol, compound="center", width=px(24) + 2 - 2 * rim(), height=px(26) + 2 - 2 * rim(),
+                    padx=0, pady=0)
     return b
 
 
@@ -256,6 +334,9 @@ def enable(widget, on, reason="", explain=None):
     widget.why = "" if on else reason
     if (str(widget.cget("state")) == "disabled") == on:
         widget.configure(state="normal" if on else "disabled")
+        again = getattr(widget, "frame_again", None)
+        if again is not None:
+            again()
 
 
 def _reasons(widget, explain):
@@ -289,12 +370,63 @@ def _reasons(widget, explain):
         hint.bind("<ButtonRelease-1>", lambda event: release(event, hint.winfo_x(), hint.winfo_y()), add="+")
 
 
-def popup(button, menu, *, offset=None):
-    """Keep native menu commands alive through Windows' deferred dispatch."""
+def menu_heading(menu, label, font=None):
+    """A line of a list that only says something: what the lines below it are, or why there are none. Windows draws a switched-off line
+    twice, a pixel apart, and on a dark ground that is a blur (Tk's way, no option stops it). So there it is an ordinary line in the quiet
+    colour, which does nothing."""
+    if sys.platform != "win32":
+        menu.add_command(label=label, state="disabled")
+        return
+    menu.add_command(label=label, foreground=DIM, activeforeground=DIM, activebackground=BG, **({"font": font} if font else {}))
+
+
+def _by_keys(button):
+    """Whether somebody works without a mouse now (Workspace._on_keys)."""
+    asked = getattr(button._root(), "_roodini_by_keys", None)
+    return bool(asked is not None and asked())
+
+
+def _bright(menu):
+    """The line the keyboard is on as bright as the frame on the bars, not a shade of the ground. In the lists that open from it, too."""
+    menu.configure(activebackground=MINT, activeforeground=DARK)
+    for child in menu.winfo_children():
+        if isinstance(child, tk.Menu):
+            _bright(child)
+
+
+def _down(times):
+    """Windows opens a menu with no line marked, and nobody sees where the keyboard is. It takes these presses once it is open."""
+    import ctypes
+
+    thread = ctypes.windll.kernel32.GetCurrentThreadId()
+    for _ in range(times):
+        ctypes.windll.user32.PostThreadMessageW(thread, 0x0100, 0x28, 0)  # WM_KEYDOWN, VK_DOWN
+
+
+def _in_use(menu):
+    """The line with the dot, counted as the arrow keys go: they pass over the rules between the lines. None where no line has it."""
+    at, end = 0, menu.index("end")
+    for i in range(0 if end is None else end + 1):
+        kind = menu.type(i)
+        if kind == "radiobutton" and str(menu.getvar(str(menu.entrycget(i, "variable")))) == str(menu.entrycget(i, "value")):
+            return at
+        at += kind != "separator"
+    return None
+
+
+def popup(button, menu, *, offset=None, at=None):
+    """Keep native menu commands alive through Windows' deferred dispatch. ``at``: the line that is in use now, where the keyboard
+    begins; the one with the dot when nothing is said. A menu without one opens with no line marked: a second Enter, or one that is held
+    down, would take whatever stands first in it."""
     def dispose(_event=None):
         # A choice can replace the entire card. Let the root own the cleanup.
         menu._root().after_idle(lambda: menu.winfo_exists() and menu.destroy())
 
+    if _by_keys(button):
+        _bright(menu)
+        at = _in_use(menu) if at is None else at
+        if sys.platform == "win32" and at is not None:
+            _down(1 + at)
     try:
         dx, dy = offset if offset is not None else (0, button.winfo_height())
         menu.tk_popup(button.winfo_rootx() + dx, button.winfo_rooty() + dy)
@@ -427,8 +559,8 @@ def select_on_click(field, when=None):
         root.bind_class(NUMBER_TAGS[0], "<<Paste>>", _number_paste)
 
 
-# The prompt box's height in lines: three, growing with the text to eight. Longer text scrolls inside the box.
-PROMPT_LINES = (3, 8)
+# The prompt box's height in lines: two, growing with the text to eight. Longer text scrolls inside the box.
+PROMPT_LINES = (2, 8)
 # Every edit of a prompt box passes through this Tcl procedure, Tk's own bindings and undo included: it runs the
 # real widget command, and after a change tells Python, which copies the text into the box's variable. A Tcl error
 # stays a Tcl error (a Python callback that raised would surface later, in the main loop).
@@ -442,7 +574,7 @@ proc ::roodini::prompt_proxy {real notify op args} {
 
 
 class PromptText(tk.Text):
-    """The prompt on the Generate and Edit cards: a box of three lines that grows to eight with the text.
+    """The prompt on the Generate and Edit cards: a box of two lines that grows to eight with the text.
 
     Its text is always the value of ``variable`` (a draft in ``Workspace.drafts``), both ways: History, Recent and
     the job read and set the variable as before. Enter calls ``on_enter`` and never adds a line; Shift+Enter does.
@@ -601,7 +733,7 @@ class PromptText(tk.Text):
             self.on_lines(want)
 
     def _enter(self, _event=None):
-        if self.on_enter is not None:
+        if self.on_enter is not None and ui.enter_counts(self):
             self.on_enter()
         return "break"
 
@@ -750,6 +882,7 @@ def _placeholder(field, variable, text):
 
     ``text`` may also be several examples, longest first: the box shows the first that fits it whole, and cuts the
     last one only when none does. A small card, another font or screen scale then still shows a whole example.
+    ``field.other_examples`` puts others in their place.
     """
     examples = (text,) if isinstance(text, str) else tuple(text)
     font = ui.fonts(field).body
@@ -772,6 +905,14 @@ def _placeholder(field, variable, text):
             return
         whole = next((example for example in examples if font.measure(example) <= room), None)
         hint.configure(text=whole if whole is not None else ui.ellipsize(examples[-1], font, room))
+
+    def other(new):
+        nonlocal examples
+        if tuple(new) != examples and hint.winfo_exists():
+            examples = hint.examples = tuple(new)
+            fit()
+
+    field.other_examples = other
 
     def show(*_):
         # The variable, not the box: a value set by code reaches the box after this trace.
@@ -821,7 +962,7 @@ def prompt_tip(field, hint=""):
             clipped = "\n" in text or field.xview() != (0.0, 1.0)
         if text and clipped:
             return text
-        return hint
+        return hint() if callable(hint) else hint
 
     ui.tip(field, current)
 
@@ -830,14 +971,34 @@ def check(parent, text, variable, command=None, **pack):
     b = tk.Checkbutton(parent, text=text, variable=variable, command=command, font=ui.fonts(parent).body,
                        fg=TEXT, bg=parent["bg"], activebackground=parent["bg"], activeforeground=MINT,
                        selectcolor=FIELD, cursor="hand2", highlightthickness=0, bd=0, pady=px(4))
+    ui.enter_presses(b)
+    if sys.platform != "darwin" and scale.SCALE > 1.0:
+        # Tk's own box stays as small as it is, whatever size the letters have. This is the one of the Remove bar.
+        b.box = tuple(ui.tick(on, px(14), parent["bg"], fill, line)
+                      for on, fill, line in ((False, FIELD, DIM), (True, MINT, MINT), (None, FIELD, MINT)))
+        b.configure(indicatoron=False, image=b.box[0], selectimage=b.box[1], tristateimage=b.box[2], compound="left", text="  " + text,
+                    relief="flat", offrelief="flat", overrelief="flat", selectcolor=parent["bg"])
     if sys.platform == "darwin":
         b.configure(takefocus=1, highlightthickness=1, highlightbackground=parent["bg"], highlightcolor=MINT)
+        return _place(b, pack)
+    if sys.platform == "win32":
+        frame_focus(b, beside=px(3))
+        return _place(b, pack)
+    b.configure(highlightthickness=rim(), highlightbackground=parent["bg"], highlightcolor=FOCUS, pady=px(4) - rim())
+    left = pack.get("padx", 3)
+    if isinstance(left, int) and left >= 2:  # the frame takes its room from the space around the switch
+        pack["padx"] = left - 2
     return _place(b, pack)
+
+
+def slider():
+    """How thick a tk.Scale and its handle are: Tk's own figures, in the interface's size."""
+    return {"width": px(15), "sliderlength": px(30)}
 
 
 class Steps(tk.Canvas):
     """A slider with a few places, 0 to ``last``, whose dots get smaller to the right. A click or a drag takes the
-    nearest place, an arrow key the next one, and so does the wheel after a click, until the pointer leaves: a wheel that
+    nearest place, Left and Right the next one, and so does the wheel after a click, until the pointer leaves: a wheel that
     only passes over it is meant for something else. ``command`` is called after the artist has moved it."""
 
     def __init__(self, parent, variable, last, command=None, *, wide=150, **pack):
@@ -846,7 +1007,7 @@ class Steps(tk.Canvas):
         self.variable, self.last, self.command = variable, last, command
         self._clicked = False  # and the pointer has not left it since. The bar never takes the keyboard from PhotoCraft
         self.bind("<Leave>", self._left, add="+")
-        for key, step in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1)):
+        for key, step in (("<Left>", -1), ("<Right>", 1)):  # Up and Down lead off it (Card._arrow_key)
             self.bind(key, lambda _event, step=step: self.move(self.at + step))
         self.bind("<Home>", lambda _event: self.move(0))
         self.bind("<End>", lambda _event: self.move(self.last))
@@ -904,6 +1065,79 @@ class Steps(tk.Canvas):
         self.create_oval(here - r, middle - r, here + r, middle + r, fill=TEXT, outline=MINT, width=px(2))
 
 
+class ScrollBar(tk.Canvas):
+    """A scroll bar in the colours of the cards: Windows draws Tk's own white, whatever colours it is given. Drag it, or
+    click beside its grip for a page. ``command`` and ``set`` are those of a tk.Scrollbar."""
+
+    def __init__(self, parent, *, orient, command, width):
+        self.flat, self.command = orient == "horizontal", command
+        self.span, self.grip, self.near = (0.0, 1.0), None, False
+        super().__init__(parent, bg=BG, bd=0, highlightthickness=0, takefocus=0,
+                         **{"height" if self.flat else "width": width, "width" if self.flat else "height": 1})
+        self.no_drag = True  # a press on it never moves the card
+        for sequence, act in (("<Configure>", self._paint), ("<ButtonPress-1>", self._press), ("<B1-Motion>", self._drag),
+                              ("<ButtonRelease-1>", self._let_go), ("<Enter>", lambda _e: self._over(True)),
+                              ("<Leave>", lambda _e: self._over(False))):
+            self.bind(sequence, act)
+
+    def set(self, first, last):
+        self.span = float(first), float(last)
+        self._paint()
+
+    def get(self):
+        return self.span
+
+    def _room(self):
+        return max(1, self.winfo_width() if self.flat else self.winfo_height())
+
+    def _ends(self):
+        """Where the grip begins and ends: never so short that a hand would miss it."""
+        room, (first, last) = self._room(), self.span
+        length = min(room, max(px(28), (last - first) * room))
+        free = 1 - (last - first)
+        start = first / free * (room - length) if free > 0 else 0
+        return start, start + length
+
+    def _paint(self, *_event):
+        self.delete("all")
+        start, end = self._ends()
+        across = self.winfo_height() if self.flat else self.winfo_width()
+        inset = px(2)
+        size = round(end - start) - 2 * inset, across - 2 * inset
+        if min(size) <= 0:
+            return
+        wide, high = size if self.flat else size[::-1]
+        self.image = ui.rrect(wide, high, min(size) / 2, GRIP_NEAR if self.near or self.grip is not None else GRIP, BG)
+        x, y = (round(start) + inset, inset) if self.flat else (inset, round(start) + inset)
+        self.create_image(x, y, image=self.image, anchor="nw")
+
+    def _over(self, near):
+        self.near = near
+        self._paint()
+
+    def _press(self, event):
+        at, (start, end) = event.x if self.flat else event.y, self._ends()
+        if start <= at < end:
+            self.grip = at - start
+            self._paint()
+        else:
+            self.command("scroll", -1 if at < start else 1, "pages")
+
+    def _drag(self, event):
+        if self.grip is None:
+            return
+        room, (start, end) = self._room(), self._ends()
+        free = room - (end - start)
+        if free > 0:
+            first, last = self.span
+            place = ((event.x if self.flat else event.y) - self.grip) / free
+            self.command("moveto", max(0.0, min(1.0, place)) * (1 - (last - first)))
+
+    def _let_go(self, _event):
+        self.grip = None
+        self._paint()
+
+
 def line(parent):
     rule = tk.Frame(parent, height=max(1, px(1)), bg=LINE)
     rule.pack(fill="x", padx=px(12), pady=px(4))
@@ -923,10 +1157,43 @@ def keep_open(card):
     return KEEP_OPEN if name in PERSISTENT_PANELS else KEEP_MENU if name in ("method", "view") else ""
 
 
+def grip(card, parent):
+    """The left end of a job's card, which stands in the place of the whole toolbar meanwhile: the dots, and the kangaroo
+    that hides Roodini when it is clicked. Pulled by either, the card moves, as the toolbar does."""
+    label(parent, "⠿", color=DIM)
+    joey = tk.Label(parent, image=ui.app_icon(px(22), parent["bg"]), bg=parent["bg"], bd=0, cursor="hand2")
+    joey.pack(side="left", padx=px((3, 5)))
+    joey.steady = True  # a shaky click on him is still one (Card.motion)
+    ui.tip(joey, hint("bar.name", keys=TOGGLE_KEYS))
+
+    def let_go(_event):
+        if card.press is not None and not getattr(card, "dragged", False):
+            card.ws.fold()
+
+    joey.bind("<ButtonRelease-1>", let_go)
+    return joey
+
+
 def header(card, title):
-    head = frame(card.body, padx=9, pady=(6, 0))
+    head = heading(card.body, title, card.close)
+    card.heading = head  # its cross comes last for the keyboard (Card.first)
+    # A card that scrolls shows it all again above what it shows (canvas_card.Card): the title, the cross, what else is there.
+    card.titled, card.in_title = title, []
+    return head
+
+
+def in_title(card, add):
+    """Something more beside the title of ``card``: ``add`` makes it there, and again beside the title that stays while the
+    card scrolls. What it has made."""
+    card.in_title.append(add)
+    return add(card.heading)
+
+
+def heading(parent, title, close):
+    """The dots, the title and the cross of a card, with the line under them."""
+    head = frame(parent, padx=9, pady=(6, 0))
     label(head, "⠿", color=DIM)
     label(head, title, bold=True)
-    button(head, "", card.close, icon="close", tone="flat", side="right")
-    line(card.body)
+    button(head, "", close, icon="close", tone="flat", side="right")
+    line(parent)
     return head

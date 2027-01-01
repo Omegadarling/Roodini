@@ -15,6 +15,7 @@ from tkinter import ttk
 from PIL import Image
 
 from . import ui
+from .later import Reading
 from .selection import MAX_GROW_PIXELS, STALE, TAKES, saved_depth, saved_grow_pixels, valid_grow_pixels
 from .wevisone import DEEPEST
 from .whole import OPTION as WHOLE_OPTION
@@ -432,5 +433,7 @@ class SelectView(tk.Frame):
             params["box"] = target
         try:
             self.bar.service.start("select", params)
+        except Reading:
+            self.bar.canvas_bars.later.wait(lambda: self.submit(action, target))
         except (ValueError, RuntimeError) as exc:
             self.bar._say(str(exc), ui.BAD)

@@ -39,6 +39,12 @@ _straight: Any = None  # made at its first use: it reads Windows' certificates, 
 POLL_TIMEOUT_S = 5.0
 # Cancel removes our prompt from the queue with this limit: a computer that does not answer must not hold the job.
 CANCEL_TIMEOUT_S = 3.0
+# Rests before a finished picture is asked for once more after its connection was closed: what broke one connection
+# (a tunnel, a WLAN) often breaks the next one, made at once, as well. Half a minute in all: a tunnel was away for more than seven
+# seconds, and the finished picture was lost. Cancel ends it at any time.
+VIEW_RESTS = (0.3, 1.0, 2.0, 4.0, 8.0, 15.0)
+# The same before a picture or a job whose connection was closed is sent once more. A job is looked up first.
+SEND_RESTS = (1.0, 2.0, 4.0)
 # ComfyUI stops one prompt by its id (POST /interrupt {"prompt_id": ...}) from this version on. Older or unknown
 # versions only get the queue delete: a bare /interrupt stops whatever runs, also another person's job.
 INTERRUPT_BY_ID = (0, 3, 57)
@@ -268,6 +274,20 @@ class ComfyClient:
         self.timeout = timeout
         self.client_id = client_id or uuid.uuid4().hex
         self.last_failure = ""  # how the last request without an HTTP answer failed (failure_kind)
+        # Asked while the client rests before it tries a closed connection once more: after Cancel it does not try again.
+        self.given_up: Callable[[], bool] | None = None
+
+    def _rest(self, seconds: float) -> None:
+        if self.given_up is None:
+            return time.sleep(seconds)
+        end = time.monotonic() + seconds
+        while True:
+            if self.given_up():
+                raise ComfyApiError("cancelled while the connection was closed")
+            left = end - time.monotonic()
+            if left <= 0:
+                return None
+            time.sleep(min(left, 0.1))
 
     # low level -----------------------------------------------------------
 
@@ -417,7 +437,15 @@ class ComfyClient:
         ).encode()
         body += data
         body += f"\r\n--{boundary}--\r\n".encode()
-        raw = self._request("POST", "/upload/image", bytes(body), f"multipart/form-data; boundary={boundary}")
+        rests = list(SEND_RESTS) if overwrite else []  # the same picture under the same name can go there twice
+        while True:
+            try:
+                raw = self._request("POST", "/upload/image", bytes(body), f"multipart/form-data; boundary={boundary}")
+                break
+            except (ComfyApiError, IncompleteRead) as err:
+                if getattr(err, "status", None) or failure_kind(err) != "closed" or not rests:
+                    raise
+                self._rest(rests.pop(0))
         info = json.loads(raw.decode("utf-8"))
         name = info.get("name", filename)
         sub = info.get("subfolder", subfolder)
@@ -432,13 +460,13 @@ class ComfyClient:
         sent once more, with the name as that ComfyUI writes it."""
         payload = {"prompt": graph, "client_id": self.client_id}
         try:
-            info = self._json("POST", "/prompt", payload)
+            info = self._hand_over(payload)
         except ComfyApiError as err:
             again = _with_the_other_separator(graph, err.node_errors)
             if again is None:
                 raise
             try:
-                info = self._json("POST", "/prompt", {**payload, "prompt": again})
+                info = self._hand_over({**payload, "prompt": again})
             except ComfyApiError:
                 raise err from None  # it is not there under that name either
         if "prompt_id" not in info:
@@ -446,6 +474,42 @@ class ComfyClient:
                 f"/prompt did not return a prompt_id: {info}", payload=info, node_errors=info.get("node_errors")
             )
         return info["prompt_id"]
+
+    def _hand_over(self, payload: dict) -> dict:
+        """POST /prompt. A connection that was closed before the server had answered (a tunnel, a WLAN) says nothing about the
+        job: the server is asked for it, and only one that it does not have is sent once more."""
+        rests = list(SEND_RESTS)
+        while True:
+            try:
+                return self._json("POST", "/prompt", payload)
+            except (ComfyApiError, IncompleteRead) as err:
+                if getattr(err, "status", None) or failure_kind(err) != "closed":
+                    raise
+                known = None
+                while known is None and rests:
+                    self._rest(rests.pop(0))
+                    known = self._job_of(payload["prompt"])
+                if known is None:
+                    raise  # the server does not say: a job is never sent twice blindly
+                if known:
+                    return {"prompt_id": known}
+                self._rest(0)  # Cancel was pressed while the server was asked: not sent again
+
+    def _job_of(self, graph: dict) -> str | None:
+        """The prompt id under which the server has this client's ``graph``, waiting, running or done: "" where it has none, None
+        where it does not answer."""
+        sent = json.loads(json.dumps(graph))
+        try:
+            waiting = self.queue(timeout=POLL_TIMEOUT_S)
+            done = self._json("GET", "/history?max_items=16", timeout=POLL_TIMEOUT_S)  # after the queue: a job goes from there to here
+        except (ComfyApiError, IncompleteRead):
+            return None
+        rows = [*(waiting.get("queue_running") or ()), *(waiting.get("queue_pending") or ()),
+                *(entry.get("prompt") for entry in (done or {}).values() if isinstance(entry, dict))]
+        for row in rows:
+            if isinstance(row, list) and len(row) > 3 and row[2] == sent and (row[3] or {}).get("client_id") == self.client_id:
+                return str(row[1])
+        return ""
 
     # How long the server may stay unreachable while Roodini waits for a result before the job
     # fails. A busy ComfyUI on Windows (a model loading, a large file being written) sometimes
@@ -501,25 +565,29 @@ class ComfyClient:
         query = urlencode({"filename": filename, "subfolder": subfolder, "type": folder_type})
         # Fetching a finished file is safe to repeat. A dropped LAN connection
         # here should not force the artist to run the entire graph again.
-        timeout = max(self.timeout, 120)
+        # A silent server is asked once more; a closed connection is made a few times more, also while nobody
+        # answers at the other end for a moment (a tunnel that is being opened again).
+        timeout = limit = max(self.timeout, 120)
         start = time.monotonic()
-        try:
-            return self._request("GET", f"/view?{query}", timeout=timeout)
-        except (ComfyApiError, IncompleteRead) as error:
-            cause = error
-            if isinstance(error, ComfyApiError):
-                if error.status:
+        rests, dropped, silent = list(VIEW_RESTS), False, False
+        while True:
+            try:
+                return self._request("GET", f"/view?{query}", timeout=limit)
+            except (ComfyApiError, IncompleteRead) as error:
+                kind = "" if getattr(error, "status", None) else failure_kind(error)
+                dropped = dropped or kind == "closed"
+                if kind == "timeout" and not silent:
+                    silent, rest = True, 0.0
+                elif rests and dropped and kind in ("closed", "refused", "unreachable"):
+                    rest = rests.pop(0)
+                else:
                     raise
-                cause = error.__cause__
-                if isinstance(cause, URLError):
-                    cause = cause.reason
-            interrupted = isinstance(cause, (ConnectionResetError, ConnectionAbortedError, TimeoutError, IncompleteRead))
-            if not interrupted and getattr(cause, "winerror", None) != 10060:
-                raise
-            remaining = timeout - (time.monotonic() - start)
-            if remaining < 1:
-                raise
-        return self._request("GET", f"/view?{query}", timeout=min(remaining, max(10, self.timeout)))
+                remaining = timeout - (time.monotonic() - start) - rest
+                if remaining < 1:
+                    raise
+            if rest:
+                self._rest(rest)
+            limit = min(remaining, max(10, self.timeout))
 
     def free(self, unload_models: bool = True, free_memory: bool = True) -> None:
         """Ask the server to release models and VRAM."""

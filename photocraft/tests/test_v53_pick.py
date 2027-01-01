@@ -866,6 +866,25 @@ class ThePicks(Case):
         self.assertEqual(len(self.made), 1)
         self.assertTrue(self.live.on)
 
+    def test_the_click_that_wakes_it_up_is_not_lost(self):
+        """After a click on the tab in front, say, Pick rests, and the bar says to click the picture."""
+        for menu in (None, True):  # and with a menu of PhotoCraft's still open, whose row lay there
+            with self.subTest(menu=menu):
+                self.made.clear()
+                self.picks.running, self.ws._menu = None, None
+                self.begin()
+                self.hand.tell("press", "left", "beside")
+                self.hand.tell("release", "left", "beside")
+                self.looks(1, 0.6)
+                self.assertFalse(self.live.on)
+                self.ws._menu = menu
+                self.click(ON_CUP)
+                self.looks(1)
+                self.assertEqual(self.made, [], "nobody knows yet what lay there")
+                self.looks(1, 0.6)
+                self.assertEqual([(pick.action, pick.lit) for pick in self.made], [] if menu else [("click", CUP)])
+                self.live.hide()
+
     def test_a_pick_that_goes_in_is_no_choice_of_the_artists(self):
         self.begin()
         self.click(ON_CUP)
@@ -1639,11 +1658,11 @@ class TheWindows(Case):
     def test_they_are_tied_and_put_right_above_photocraft(self):
         self.begin()
         self.root.update()
-        windows = self.live.light, self.live.marks
+        windows = self.live.pink, self.live.light, self.live.marks
         self.assertEqual(self.tether.under[-1], windows)
         self.assertEqual(set(self.tether.through), set(windows))
         self.assertTrue(self.live.shown)
-        self.assertEqual([window.geometry() for window in windows], ["784x584+100+100"] * 2)  # not over PhotoCraft's scroll bars
+        self.assertEqual([window.geometry() for window in windows], ["784x584+100+100"] * 3)  # not over PhotoCraft's scroll bars
         self.looks(9, view={"rulers": True})
         self.assertEqual(self.live._box, (118, 118, 884, 684))
 

@@ -51,13 +51,14 @@ from roodini.setup_plan import GB, PART_OF, PARTS, THEIRS, Drive, Facts, Proposa
 from roodini.setup_state import ENGINE, SMALL, Host, Item, Looks, Wish, press, standing
 from roodini.shared_files import held, hold, read_json
 
-from . import brand, gimp_side, photocraft_files, setup_view
+from . import brand, gimp_side, photocraft_files, places, setup_view
 from . import setup_words as w
 from .setup_view import OTHER_WAYS, View, fill, human, join
 
 # Buttons whose own window answers them, through ``Setup.on_action``: the window before PhotoCraft, and the lesson in it.
 WINDOW_ACTIONS = ("photocraft", "pc_page", "pc_update", "pc_alone", "find")
-LESSON_ACTIONS = ("show", "skip", "restart", "go", "sample", "activate", "remove_tool", "own", "demo", "tools", "next")
+LESSON_ACTIONS = ("show", "skip", "restart", "go", "sample", "activate", "remove_tool", "own", "demo", "tools", "next",
+                  "start_engine")
 # Every other button of setup_words is answered here.
 ACTIONS = (
     "start", "place", "folder", "use", "ways", "what", "theirs", "back", "service", "pause", "go_on", "now", "again",
@@ -99,6 +100,7 @@ TICK = 0.5  # and between two glances at the queue of presses
 RETRY = 5.0  # seconds until a press that a full drive or a held file has stopped is tried again
 SLOW = 8.0  # seconds for one small removal from which the first notice says how long it takes
 PATIENT = 15.0  # seconds a graphics card has to answer when it did not in the first three: many a laptop's card sleeps
+A_MINUTE, LITTLE_WHILE, OVERDUE = "about a minute", "a little while", 75.0  # so many seconds the first of them is true
 LOG_LINES = 200
 LESSONS = ("sky", "person", "own")
 BEFORE = 1.0  # in ``Wish.got``: a part that lay in the person's own ComfyUI before Roodini came
@@ -123,6 +125,7 @@ class Scene:
     hold: bool = False  # nothing is queued yet: PhotoCraft's own download comes first, and Roodini has to be in its place
     patched: bool = False  # results made without AI wait on the card: + More would try the same spot
     asleep: bool = False  # tools are still to be tried, but the engine does not run and nobody may start it (try_out)
+    starts: bool = False  # the engine is starting
     blanks: dict = field(default_factory=dict)  # words only the owner knows: {step}, {tool}, {old} ...
 
 
@@ -197,6 +200,7 @@ class Setup:
         self._thread: threading.Thread | None = None
         self._closing = False  # nothing new is begun any more
         self._left = False
+        self._stands = False  # the engine on this computer waits for a press of Start (``_power``)
         self._here = False  # this window shows the setup, and has read what the one before it wrote
         self._unsaved = False  # a look has changed the wish, and could not store it
         self._enough: str | None = None  # the ComfyUI folder in which nothing is missing: its drive is left alone until somebody asks
@@ -209,6 +213,8 @@ class Setup:
         self._view: View | None = None
         self._bar = ""
         self._seen: setup_view.Look | None = None
+        self._minute: dict[str, float] = {}  # part: since when it is said to come in about a minute
+        self._load = 0  # bytes: the sum of the sizes in "What gets installed"
         self._speed = _Speed()
         # what the person has opened and chosen
         self._page, self._back = "", []
@@ -381,7 +387,28 @@ class Setup:
         seconds = setup_view.until(part, look)
         if seconds is not None and all(i.part != part for i in look.items):  # nobody has asked for it yet
             seconds = seconds + look.sizes.get(part, 0) / look.rate if look.rate > 0 else None
-        return f"about {setup_plan.say(seconds)}" if seconds is not None else "a while"
+        said = f"about {setup_plan.say(seconds)}" if seconds is not None else "a while"
+        if said != A_MINUTE:
+            self._minute.pop(part, None)
+            return said
+        # It stood there for more than a minute, twice, in one waiting.
+        return said if time.monotonic() - self._minute.setdefault(part, time.monotonic()) < OVERDUE else LITTLE_WHILE
+
+    def on_its_way(self, part: str) -> str:
+        """How it stands with a ``part`` that is wanted and not here yet, as the last look saw it: "coming" while this setup
+        is getting it, "paused", "needs" where nothing goes on without the person, "" for any other part."""
+        wish, look = self.wish, self._seen
+        if look is None or wish is None or not wish.made or wish.finished or wish.way not in ("here", THEIRS):
+            return ""
+        item = next((i for i in look.items if i.part == part and i.state not in ("done", "removed")), None)
+        if item is None:
+            return ""
+        if wish.paused:
+            return "paused"
+        kind, _key, about = setup_view.trouble(wish, look)
+        # Another part that could not be loaded does not keep this one. The engine does, and so does what only she can end.
+        held = kind == "hard" and (about is None or about.part in (part, setup_view.ENGINE) or about.state != "failed")
+        return "needs" if held or item.state == "failed" else "coming"
 
     def size(self, part: str) -> str:
         """What loading ``part`` takes: "6.5 GB"."""
@@ -428,6 +455,12 @@ class Setup:
     def notice(self) -> str:
         """The words of a notice that is due beside the bar, "" for none. Each comes once, and only while the card is closed."""
         return self._notices.popleft() if self._notices else ""
+
+    def small_is_here(self) -> str:
+        """What is said once the first part has come: what works now, and when the rest does. Asked for when it is said, not when it came."""
+        wish = self.wish
+        waits = wish is not None and any(m in wish.items() and m not in wish.got for m in PARTS["people"])
+        return w.SMALL_FIRST.format(soon=self.until("people")) if waits else w.ONCE["small"]
 
     def next_card(self) -> str:
         """"computer" or "paid", once: chosen before PhotoCraft was there, it still needs its address or its key. The card for that
@@ -727,7 +760,19 @@ class Setup:
         s = self.scene
         return setup_view.Look(window=self.window, connected=s.connected, dialog=s.dialog, busy=s.busy, step=s.step, own_photo=s.own_photo, sample=s.sample, page=self._page,
                                opened=self.opened or self.window, elsewhere=not ours, note=self._notes(), log=self._log, progress=self._progress, blanks=dict(s.blanks), drop=_not_here(),
-                               asleep=s.asleep)
+                               asleep=s.asleep, power=self._power())
+
+    def _power(self) -> str:
+        """Whether the tools find an engine: "starting", "off" where nothing runs and only a press starts it, else ""."""
+        server = self.app.server
+        if self.window or server.may_start or self.app.settings.remote_fibo:
+            self._stands = False
+        else:
+            self._aside("does the engine run", lambda: isinstance(server.own_engine(), dict) and not server.is_healthy(), self._engine_stands, 2.0)
+        return "starting" if self.scene.starts and not self.window else "off" if self._stands else ""
+
+    def _engine_stands(self, still: bool | None) -> None:
+        self._stands = still is True
 
     def _notes(self) -> str:
         return " ".join([*self._stayed.values(), *([self._note] if self._note else [])])
@@ -782,8 +827,12 @@ class Setup:
         first = PART_OF.get(wish.first)
         by_part.sort(key=lambda i: (i.part != ENGINE, i.state not in ("running", "waiting"), i.part != first))  # as the worker takes them
         tested = next((i for i in by_part if i.part == ENGINE and i.state != "done"), None)
-        if tested and wish.engine_dir and comfy_layout(self._comfy_dir(wish)) is not None and str(engine_state(wish.engine_dir).get("fresh") or "") >= wish.fresh:
-            tested.here = self._engine_bytes(wish.build)  # it lies there and is only tested once more: nothing of it is to come
+        if tested and wish.engine_dir and str((said := engine_state(wish.engine_dir)).get("fresh") or "") >= wish.fresh:
+            whole = comfy_layout(self._comfy_dir(wish)) is not None
+            if whole:
+                tested.here = self._engine_bytes(wish.build)  # it lies there and is only tested once more: nothing of it is to come
+            if tested.state != "running" and (whole or said.get("step") in ("parts", "trying")):
+                tested.step = "trying" if whole else said["step"]  # its files are in place: the worker goes on there (comfy_setup._first_step)
         if wish.way == THEIRS:
             gone = self._theirs_is_gone(wish)
             by_part = [setup_view.Item(ENGINE, "removed" if gone else "done"), *(replace(i, state="removed") if gone else i for i in by_part)]
@@ -1005,10 +1054,11 @@ class Setup:
             self._their_page(look)
         elif page == "what":
             models = [m for m in wish.models if m not in wish.left_out]
-            look.blanks["folder"] = _short_path(wish.engine_dir or self._comfy_dir(wish)) if own or models else None  # nothing goes there
+            look.blanks["folder"] = short_path(wish.engine_dir or self._comfy_dir(wish)) if own or models else None  # nothing goes there
             look.table = self._what([ENGINE] if own else [], models)
+            self._together(look, self._size_on_drive(wish, models) if own else sum(map(self._bytes_of, models)))
         elif page == "service":
-            look.blanks["size"] = human(self._engine_bytes(self._build_now(wish)))
+            look.blanks.update(size=human(self._engine_bytes(self._build_now(wish))), all=self._remove_all(), n=human(self._size_on_drive(wish)))
         elif page == "off":
             look.blanks.update(n=human(self._size_on_drive(wish)), gimp=self._gimp_too(wish.engine_dir))
         elif page == "check":
@@ -1080,6 +1130,7 @@ class Setup:
             models = [] if q.way in OTHER_WAYS else list(p.models)
             look.blanks["folder"] = look.blanks["folder"] if models else None  # nothing goes there
             look.table = self._what([ENGINE] if p.engine and models else [], models)
+            self._together(look, (setup_plan.archive_of(p.build, self._manifest())[1] if p.engine and models else 0) + sum(map(self._bytes_of, models)))
 
     def _first_question(self) -> _Question:
         """The way that suits what is there: somebody who works with a ComfyUI of their own is asked about that one."""
@@ -1149,7 +1200,7 @@ class Setup:
         least = setup_plan.KEEP_LEAST + (0 if facts.photocraft else setup_plan.PHOTOCRAFT_ROOM)
         blanks: dict[str, Any] = {
             "can": w.KIND[p.kind], "get": human(p.load) if p.load else None, "time": all_of_it, "first": first, "drive": p.drive or None, "free": room(p.free),
-            "folder": _short_path(p.engine_dir), "version": setup_plan.PHOTOCRAFT_VERSION, "pc": "", "n": room(p.need + least, needed=True)}
+            "folder": short_path(p.engine_dir), "version": setup_plan.PHOTOCRAFT_VERSION, "pc": "", "n": room(p.need + least, needed=True)}
         if not facts.photocraft:
             blanks["pc"] = w.NEW_PC if self._old_photocraft else w.WITH_PC
         says = {"names": join([w.TOOL[part] for part, why in p.not_planned.items() if why == "room"]), "brand": {"amd": "AMD", "intel": "Intel"}.get(facts.vendor, "these"),
@@ -1187,12 +1238,15 @@ class Setup:
         look.blanks["size"] = human(self._engine_bytes(setup_plan.build_for(facts) if facts else "nvidia"))
         if not own:
             look.drop += ("service",)
+        on_drive = setup_plan.archive_of(setup_plan.build_for(facts) if facts else "nvidia", self._manifest())[1] + sum(map(self._bytes_of, there.values()))
         if look.page == "what":
-            look.blanks["folder"] = _short_path(comfy_dir)
+            look.blanks["folder"] = short_path(comfy_dir)
             look.table = self._what([ENGINE] if own else [], list(there.values()))
+            self._together(look, on_drive if own else sum(map(self._bytes_of, there.values())))
+        elif look.page == "service":
+            look.blanks.update(all=self._remove_all(), n=human(on_drive))
         elif look.page == "off":
-            look.blanks.update(n=human(setup_plan.archive_of(setup_plan.build_for(facts) if facts else "nvidia", self._manifest())[1] + sum(map(self._bytes_of, there.values()))),
-                               gimp=self._gimp_too(Path(comfy_dir).parent))
+            look.blanks.update(n=human(on_drive), gimp=self._gimp_too(Path(comfy_dir).parent))
 
     def _ways(self, now: str) -> tuple:
         self._system(None)
@@ -1204,7 +1258,7 @@ class Setup:
             if key == "here" and self._facts is not None and self._facts.sac == 1:
                 says = w.HERE_BLOCKED
             if key == THEIRS:
-                says = fill(says, {"path": _short_path(self._found.path)}) if self._usable() else w.THEIRS_UNFOUND
+                says = fill(says, {"path": short_path(self._found.path)}) if self._usable() else w.THEIRS_UNFOUND
             out.append((key, name, says, key == now, ""))
         return tuple(out)
 
@@ -1229,7 +1283,7 @@ class Setup:
         found = self._found or engine_doctor.Found("nothing")
         usable, facts = self._usable(), self._facts
         says = w.THEIRS[found.kind if found.kind in w.THEIRS else "nothing"]
-        blanks = {"path": _short_path(found.path) if usable else None, "version": found.version, "card": "computer"}
+        blanks = {"path": short_path(found.path) if usable else None, "version": found.version, "card": "computer"}
         if usable and facts:
             if facts.card and facts.vram:
                 blanks["card"] = setup_plan.card_name(facts.card).removeprefix("NVIDIA ")
@@ -1250,8 +1304,8 @@ class Setup:
         parts, facts = {PART_OF[m]: m for m in models if m in PART_OF}, self._facts
         build = self.wish.build if self.wish and self.wish.build else setup_plan.build_for(facts) if facts else "nvidia"
         sizes = {"photocraft": facts.photocraft_bytes if facts else setup_plan.PHOTOCRAFT_BYTES, ENGINE: self._engine_bytes(build), **{p: self._bytes_of(m) for p, m in parts.items()}}
-        there = {"photocraft": self.window, ENGINE: bool(engine), "add-ons": bool(engine or parts), "python": computer.WINDOWS, **dict.fromkeys(PARTS, False), **dict.fromkeys(parts, True)}
-        out = []
+        there = {"photocraft": self.window and not (facts and facts.photocraft), ENGINE: bool(engine), "add-ons": bool(engine or parts), "python": computer.WINDOWS, **dict.fromkeys(PARTS, False), **dict.fromkeys(parts, True)}
+        out, self._load = [], sum(size for key, size in sizes.items() if there[key])
         for key, name, source, license_ in w.WHAT_ROWS:
             if there[key]:
                 out.append((key, name.format(version=setup_plan.PHOTOCRAFT_VERSION), human(sizes[key]) if key in sizes else "", source, license_))
@@ -1260,6 +1314,15 @@ class Setup:
                     if missing:
                         out.append((*w.WHAT_NEEDED[also][:2], size, *w.WHAT_NEEDED[also][2:]))
         return tuple(out)
+
+    def _remove_all(self) -> str:
+        return fill(w.REMOVE_SHORT, {"settings": short_path(self.base.parent)})
+
+    def _together(self, look: setup_view.Look, on_drive: int) -> None:
+        """Over the rows their sizes' sum, and what it takes once unpacked: the number that "Take the AI off" gives back. Somebody added
+        the rows up, got another one than that, and asked which is true."""
+        look.blanks.update(load=human(self._load) if on_drive else None, n=human(on_drive))
+        look.blanks["besides"] = fill(w.BESIDES, {"settings": short_path(self.base.parent), "program": short_path(places.windows_home())})
 
     # ================================================== asked on the side ==================================================
 
@@ -1415,8 +1478,10 @@ class Setup:
             return place[:1].upper() or "C"
         return setup_plan.drive_of(_with_drive_of(self._facts, place), place).said if self._facts else "/"
 
-    def _size_on_drive(self, wish: Wish) -> int:
-        return setup_plan.archive_of(wish.build, self._manifest())[1] + sum(map(self._bytes_of, self._present(self._comfy_dir(wish)).values()))
+    def _size_on_drive(self, wish: Wish, models=None) -> int:
+        """What the AI takes: with the parts that are there, or with ``models`` once they are."""
+        there = self._present(self._comfy_dir(wish)).values() if models is None else models
+        return setup_plan.archive_of(wish.build, self._manifest())[1] + sum(map(self._bytes_of, there))
 
     def _stranger(self, model: str) -> Path | None:
         """The file that has the name of one of a model's, but is not it. Or a link of the person's, for that file or its folder, to a place
@@ -1852,7 +1917,7 @@ class Setup:
                 if self._bar == w.BAR["needs"] and "needs" not in wish.once:
                     wish.once.append("needs")
                     self._notices.append(w.ONCE["needs"])
-            elif shown in ("own", "own_done", "tools"):
+            elif shown in ("own", "tools"):
                 wish.lesson["own"] = "skipped" if shown == "own" else "done"
             elif by_itself or shown == "paused":  # that one would come back at once by itself, and look as if nothing had happened
                 wish.hidden = True
@@ -2238,10 +2303,13 @@ def _short_name(folder: str) -> str:
     return name.value if ctypes.windll.kernel32.GetShortPathNameW(folder, name, 1000) and name.value else folder
 
 
-def _short_path(path: str | Path) -> str:
-    """A path as it fits a sentence: without the way to the person's own folder."""
+def short_path(path: str | Path) -> str:
+    """A path as it fits a sentence: without the way to the person's own folder. Outside Windows "~/" stands for that, as everywhere
+    there: a Mac has a Library of the whole computer too."""
     home = str(Path.home())
-    return str(path)[len(home) + 1:] if str(path).lower().startswith(home.lower() + os.sep) else str(path)
+    if not str(path).lower().startswith(home.lower() + os.sep):
+        return str(path)
+    return ("" if sys.platform == "win32" else "~/") + str(path)[len(home) + 1:]
 
 
 def _free_name(path: Path) -> Path:

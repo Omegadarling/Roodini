@@ -5,21 +5,24 @@ Selection Brush for Paint. The artist's own tool is noted first, also in ``lent-
 A tool the artist chose meanwhile in PhotoCraft stays, whatever is noted.
 
 PhotoCraft remembers the Selection Brush as the tool of the letter L. So the lasso that was there before is noted too,
-and chosen for a moment on the way back.
+and chosen for a moment on the way back. A brush that nobody has asked for (``offered``) leaves them that letter also while
+they have it: with it in the hand PhotoCraft's L changes nothing, and whoever pressed Remove, L and drew an outline got a
+band of pink (``own_letter``).
 
 A change of the tool drops a transform that is under way in PhotoCraft, and a crop that is not applied yet. So the tool
 is neither lent nor given back before that is over. Below, "transform" stands for both."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
 from pathlib import Path
 
-from .control import ControlError
+from .control import TOO_OLD, ControlError
 from .live_rules import IDLE
-from .menu import facts_of
+from .menu import brushless, facts_of
 
 FILE = "lent-tool.json"  # the artist's tool while it is away, for the next session where this one ends without it
 BRUSH = "SelectionBrush"
@@ -51,12 +54,19 @@ class LentTool:
     use: str  # "", "pick", "add", "subtract": what PhotoCraft's tool is lent for now
     refused: bool  # this PhotoCraft does not know the tool that does nothing
     transforming: str  # PhotoCraft's tool while a wish waits for the end of a transform there, else ""
+    # The artist's own tool that was put back last, and when (time.monotonic()); "" where another one was there by then.
+    given: tuple[str, float]
     asked: float  # when PhotoCraft was asked last whether something is being transformed (time.monotonic())
+    # Set for the next ``take``: that brush comes without a press on its button. The tools that stay in the hand instead,
+    # where the artist has taken one of them this very moment.
+    offered: frozenset = frozenset()
+    unasked = False  # the brush they have now came like that
 
     def __init__(self, client, profile=None, busy=lambda: False, log=None):
         self.client, self.busy, self.log = client, busy, log
         self.path = Path(profile) / FILE if isinstance(profile, (str, Path)) else None
         self.use, self.refused = "", False
+        self.given = "", float("-inf")
         self.theirs: dict = {}  # {"tool": the artist's own, "letter": the tool of the letter L before the brush}
         self._lock = threading.RLock()  # one change of the tool at a time
         self._guard, self._news = threading.Lock(), threading.Event()  # of the newest wish
@@ -77,12 +87,19 @@ class LentTool:
 
     def take(self, use: str) -> None:
         """The same at once, in the caller's thread; raises. For canvas_actions.run_editor."""
+        offered, self.offered = self.offered, frozenset()
         with self._guard:
             self._wish, self.transforming = None, ""  # what was wished before is over
         if use:
-            self._lend(use, wait=False)
+            self._lend(use, wait=False, offered=offered)
         elif self._return() is False:
             self.want("")
+
+    def own_letter(self) -> None:
+        """They have pressed L while they have a brush that they have not asked for: they get their lasso, for good. Not where
+        something is wished already: whoever did that waits to hear of it (``want``)."""
+        if self._wish is None:
+            self._ask(self._give_lasso, None)
 
     def menu(self, at, then=None) -> None:
         """The artist's own tool, one of MENUS, and its menu, at this point of PhotoCraft's window. ``want("pick")``
@@ -213,7 +230,7 @@ class LentTool:
         """Whether ``tool``, PhotoCraft's now, is the one it has from Roodini."""
         return tool == (IDLE if self.use == "pick" else BRUSH if self.use in BRUSHES else None)
 
-    def _lend(self, use, wait=True):
+    def _lend(self, use, wait=True, offered=frozenset()):
         """False: not yet, a menu or a dialog of PhotoCraft's is open or something is unfinished there. Nor where the
         artist chose another tool in the middle of a transform: then Pick goes off (live_rules.Turn)."""
         if use == "pick" and self.refused:
@@ -222,11 +239,17 @@ class LentTool:
             self._load()  # before it is written anew
             ui = self._look()
             tool = ui["tool"]
+            if use in BRUSHES and brushless(ui):
+                raise ControlError(TOO_OLD)  # it is not asked for the brush: PhotoCraft would say so in orange
             if wait and (ui.get("dialogs") or facts_of(ui)["menuOpen"] or self._transforms(ui)
                          or self._then not in ("", tool)):
                 return False
-            before = self.use, dict(self.theirs)
-            if not self._is_lent(tool) or not self.theirs:  # the artist's own, also one chosen while another was lent
+            before, still = (self.use, dict(self.theirs)), self._is_lent(tool)
+            if tool in offered and not still:  # so nothing is lent any more
+                self.use, self.theirs = "", {}
+                self._save("")
+                return True
+            if not still or not self.theirs:  # the artist's own, also one chosen while another was lent
                 self.theirs = {} if tool == (IDLE if use == "pick" else BRUSH) else {"tool": tool}
             try:
                 if use == "pick":
@@ -241,11 +264,14 @@ class LentTool:
                     # Never the ordinary Brush or Eraser, which change artwork.
                     self.client.run("tools.select.selectionBrush")
                     self.client.call("ui.set", selectionBrush={"mode": use})
+                    if offered:
+                        self._letter_first()
             except ControlError as err:
                 self.refused = self.refused or (use == "pick" and "unknown tool" in str(err))
                 self.use, self.theirs = before
                 self._save(self.use)
                 raise
+            self.unasked = use in BRUSHES and bool(offered or (self.unasked and still))
             self.use, self._late = use, ("", 0.0)
             return True
 
@@ -257,11 +283,13 @@ class LentTool:
                 return None
             try:
                 ui, own = self._look(), self.theirs.get("tool")
+                self.given = "", time.monotonic()
                 tool = ui["tool"]
                 if own and self._is_lent(tool):
                     if self._transforms(ui):
                         return False
                     self._letter_back()
+                    self.given = own, time.monotonic()  # before a look can show it
                     self._set(own)
                 elif own and self.use == "pick":
                     # Another tool: the artist's choice, or a letter they hold, which gives this one back when it is up.
@@ -273,6 +301,23 @@ class LentTool:
             self._save("")
             return True
 
+    def _give_lasso(self):
+        """False: not yet, something is being transformed with the brush in the hand."""
+        with self._lock:
+            lasso = self.theirs.get("letter", BRUSH)
+            if self.use not in BRUSHES or not self.unasked or lasso == BRUSH:
+                return True
+            ui = self._look()
+            if ui.get("dialogs") or facts_of(ui)["menuOpen"]:
+                return True  # it was written into that, which has opened a moment ago
+            if self._is_lent(ui["tool"]):
+                if self._transforms(ui):
+                    return False
+                self._set(lasso)
+            self.use, self.theirs, self.given = "", {}, ("", time.monotonic())
+            self._save("")
+            return True
+
     def _open_menu(self, at):
         with self._lock:
             own = self.theirs.get("tool")
@@ -281,14 +326,27 @@ class LentTool:
             self._set(own)
             self.client.call("ui.click", x=at[0], y=at[1], button="right")
 
-    def _lasso(self):
-        """The tool of the letter L now."""
+    def _used(self):
+        """The tools used last, the newest first; [] where PhotoCraft does not tell."""
         try:
             tools = self.client.run("prefs.get", path=GROUPS)
         except ControlError:
-            tools = None
+            return []
         tools = tools.get("value") if isinstance(tools, dict) else tools
-        return next((tool for tool in tools if tool in LASSOS), LASSOS[1]) if isinstance(tools, list) else LASSOS[1]
+        return tools if isinstance(tools, list) else []
+
+    def _lasso(self):
+        """The tool of the letter L now."""
+        return next((tool for tool in self._used() if tool in LASSOS), LASSOS[1])
+
+    def _letter_first(self):
+        """After V, say, the letter L chooses the lasso from before the brush: it stands before that one again in PhotoCraft's
+        list, which has noted the brush by now and does not do so again while it is in the hand."""
+        lasso, tools = self.theirs.get("letter", BRUSH), self._used()
+        if lasso != BRUSH and tools:
+            rest = [tool for tool in tools if tool not in (lasso, BRUSH)]
+            with contextlib.suppress(ControlError):
+                self.client.run("prefs.set", values={GROUPS: [lasso, *rest, BRUSH]})
 
     def _letter_back(self):
         """Make the lasso from before the brush the tool of the letter L again: choose it for a moment. PhotoCraft notes

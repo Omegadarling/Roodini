@@ -550,6 +550,24 @@ class TiledGraphTests(unittest.TestCase):
         no_layout = w.build_inpaint(_planned(plan), "i", "m", 9, w.Capabilities(True))
         self.assertNotIn("sampler", no_layout)
 
+    def test_a_new_place_is_laid_out_without_the_thing_in_it(self):
+        """With everything but the dog selected the layout went on with him past his outline."""
+        plan = g.plan_fill(g.Rect(0, 0, 1536, 1024), g.Rect(0, 0, 1536, 1024), g.SD15, "sd15", False, 0.5, layout=True)
+        seen, alone = (
+            w.build_inpaint(_planned(plan, tile_denoise=0.65, place_alone=on), "i", "m", 9, w.Capabilities(True))
+            for on in (False, True)
+        )
+        self.assertNotIn("mask_all", seen)
+        self.assertEqual(alone["mask_all"]["inputs"]["value"], 1.0)
+        self.assertEqual(alone["encode"]["inputs"]["mask"], ["mask_all", 0])
+        self.assertNotIn("prefill", alone)
+        for node in ("main_paste", "t0_crop", "t0_sampler", "t0_paste", w.OUTPUT_NODE):
+            self.assertEqual(alone[node], seen[node])  # the thing comes back before the tiles, which see it
+        small = g.plan_fill(g.Rect(0, 0, 640, 512), g.Rect(0, 0, 640, 512), g.SD15, "sd15", False, 0.5, layout=True)
+        self.assertFalse(small.tiles)
+        graphs = [w.build_inpaint(_planned(small, place_alone=on), "i", "m", 9, w.Capabilities(True)) for on in (False, True)]
+        self.assertEqual(*graphs)  # one pass alone has to see it
+
     def test_removal_tiles_chain_with_hard_masks(self):
         lama = ModelSpec(arch="inpaint_model", inpaint_model="big-lama.pt")
         plan = g.plan_removal(g.Rect(192, 913, 806, 355), g.Rect(0, 0, 1920, 1268))

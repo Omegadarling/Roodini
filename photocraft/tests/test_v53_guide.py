@@ -6,7 +6,10 @@ without the internet. The server of these tests answers on this computer only, a
 import base64
 import hashlib
 import http.client
+import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -120,8 +123,94 @@ class ThePage(unittest.TestCase):
                          sum(1 for line in readme.split("\n") if line.startswith("|") and not re.match(r"\|[ :|-]+\|$",
                                                                                                        line)))
 
+    def test_the_words_people_use_are_for_the_field_alone(self):
+        """They stand in the guide as comments, which GitHub does not show either."""
+        readme, text = guide.README.read_text("utf-8"), " ".join(self.page.text)
+        asked = re.findall(r"<!-- find: ([^<>]+) -->", readme)
+        self.assertGreater(len(asked), 15)
+        self.assertEqual(len(asked), readme.count("<!--"))
+        self.assertEqual([attrs["data-find"] for attrs in self.page.every("a") if "data-find" in attrs], asked)
+        for words in asked:
+            self.assertNotIn(words, text)
+
     def test_built_once(self):
         self.assertIs(guide.page(), self.raw)
+
+
+@unittest.skipUnless(shutil.which("node"), "JavaScript tests use Node.js")
+class Finding(unittest.TestCase):
+    """The field beside the guide, with the guide's own sections. Somebody typed "restore old photo" and "scratch", and was told that nothing
+    was found; "AI" was found in "paint"."""
+
+    @classmethod
+    def setUpClass(cls):
+        page, cls.sections, at = guide.body(guide.README.read_text("utf-8")), [], None
+        also = {m[1]: m[2] or "" for m in re.finditer(r'<a href="#(help-[\w-]+)"(?: data-find="([^"]*)")?>', guide.contents(guide.README.read_text("utf-8")))}
+        for piece in re.split(r"(?=<h[12]>)", page):
+            title = re.match(r"<h[12]>(.*?)</h[12]>", piece)
+            if title and at:
+                cls.sections.append({"topic": at, "title": re.sub(r"<[^>]+>", "", title[1]), "also": also[at], "text": re.sub(r"<[^>]+>", " ", piece[title.end():])})
+            found = [name for name in re.findall(r'<a id="(help-[\w-]+)"></a>', piece) if name in also]
+            at = found[-1] if found else None
+
+    def ask(self, *asked):
+        script = guide.SCRIPT[guide.SCRIPT.index("// ---- finding"):guide.SCRIPT.index("// ---- end of finding")]
+        ran = subprocess.run(["node", "-"], text=True, encoding="utf8", capture_output=True, timeout=20, check=False, input=(
+            f"const sections = {json.dumps(self.sections)};\n{script}\n"
+            f"console.log(JSON.stringify({json.dumps(asked)}.map(a => ranked(a, sections).map(f => [sections[f.i].topic, f.rank]))));"))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        return dict(zip(asked, json.loads(ran.stdout), strict=True))
+
+    def test_it_finds_what_people_type(self):
+        first = {"restore": "old-photos", "restore old photo": "old-photos", "scratch": "old-photos", "scratches": "old-photos", "old photo": "old-photos", "metadata": "privacy",
+                 "brighter": "photocraft", "make it darker": "photocraft", "uninstall": "updates", "16:9": "expand", "shape": "expand", "price": "cloud", "privacy": "privacy",
+                 "storage": "privacy", "crop": "photocraft", "eraser": "remove", "how to save": "results", "faces": "limits", "not running": "trouble", "Select": "select", "administrator": "companies",
+                 "lock": "companies", "firewall": "companies", "exchange": "privacy"}
+        found = self.ask(*first)
+        for words, topic in first.items():
+            with self.subTest(words):
+                self.assertTrue(found[words], "nothing found")
+                self.assertIn("help-" + topic, [name for name, _rank in found[words]][:2])
+        self.assertEqual(found["restore old photo"][0][0], "help-old-photos")
+        self.assertEqual(self.ask("make it darker")["make it darker"], self.ask("darker")["darker"])
+        self.assertTrue(self.ask("how to")["how to"], "with nothing else to go by, the small words count")
+
+    def test_words_are_found_from_their_beginning(self):
+        found = self.ask("AI", "int", "xyzzy", "restore xyzzy", "")
+        ai = [name for name, _rank in found["AI"]]
+        self.assertLess(len(ai), len(self.sections), "it was found in every chapter, in paint and again")
+        for name in ai:
+            section = next(s for s in self.sections if s["topic"] == name)
+            self.assertRegex(" ".join((section["title"], section["also"], section["text"])), r"(?i)(?<!\w)ai")
+        self.assertEqual(found["xyzzy"], [])
+        self.assertEqual(found["restore xyzzy"][0][0], "help-old-photos", "one word that is nowhere does not hide the rest")
+
+    def test_titles_come_first(self):
+        found = self.ask("remove", "layers", "expand")
+        for words, topic in (("remove", "remove"), ("layers", "layers"), ("expand", "expand")):
+            self.assertEqual(found[words][0], ["help-" + topic, 0])
+            ranks = [rank for _name, rank in found[words]]
+            self.assertEqual(ranks, sorted(ranks))
+
+
+class Copies(unittest.TestCase):
+    """The Computer card said that no copies are kept, the guide that Select's masks stay, and PhotoCraft's status bar named a folder
+    that neither knew: "Three statements that do not quite fit, and this is the point an auditor asks about"."""
+
+    def test_the_card_and_the_guide_say_the_same(self):
+        from roodini_photocraft import engine_pictures
+
+        chapter = guide.README.read_text("utf-8").partition('<a id="help-privacy">')[2].partition('<a id="help-cloud">')[0]
+        for said in (engine_pictures.KEEPS_NONE, chapter):
+            self.assertRegex(said, r"[Oo]nly masks that Select made stay, .*until the AI engine starts again\.")
+        self.assertIn("`exchange`", chapter)
+
+    def test_every_paid_service_is_named_for_whoever_blocks_them(self):
+        chapter = guide.README.read_text("utf-8").partition('<a id="help-companies">')[2].partition("<a id=")[0]
+        code = "\n".join(path.read_text("utf-8") for path in guide.PACKAGE.glob("cloud_*.py"))
+        hosts = set(re.findall(r"https://([\w.-]+)", code)) - {"runware.ai"}  # a comment names its documentation
+        self.assertGreater(len(hosts), 6)
+        self.assertEqual({host for host in hosts if f"`{host}`" not in chapter}, set())
 
 
 class ItsText(unittest.TestCase):
@@ -192,6 +281,19 @@ class TheServer(unittest.TestCase):
             self.assertNotIn(b"Roodini works", body)
         self.assertEqual(self.get("/help?key=the-key"), (200, "text/html; charset=utf-8", guide.page()))
 
+    def test_in_the_size_that_is_asked_for(self):
+        larger = self.get("/help?key=the-key&size=150")[2]
+        self.assertEqual(larger, guide.page(150))
+        found = Page(larger)
+        self.assertIn("html{zoom:1.5}", found.sources["style"])
+        self.assertIn("max-width:1290px", found.sources["style"], "one column where two no longer fit")
+        (policy,) = [attrs["content"] for attrs in found.every("meta") if attrs.get("http-equiv")]
+        self.assertIn(base64.b64encode(hashlib.sha256(found.sources["style"].encode()).digest()).decode(), policy)
+        for wrong in ("", "x", "1e9", "99", "-150", "100"):
+            with self.subTest(wrong):
+                self.assertEqual(self.get(f"/help?key=the-key&size={wrong}")[2], guide.page())
+        self.assertEqual(self.get("/help?key=the-key&size=999")[2], guide.page(300))
+
 
 class TheWay(unittest.TestCase):
     """Bar.open_guide, with the real bars over test_canvas_bar's stand-in editor."""
@@ -233,6 +335,38 @@ class TheWay(unittest.TestCase):
         self.assertEqual(self.opened, [
             ("http://127.0.0.1:7878/help?key=abc-DEF_1#help-results", 2, False),  # a new tab, not on Tk's thread
             ("http://127.0.0.1:7878/help?key=abc-DEF_1#help-remove-shadows", 2, False)])
+
+    def test_as_large_as_roodini_s_own_letters(self):
+        """The guide came in the browser's small letters to somebody who had just made Roodini's larger."""
+        from roodini_photocraft import scale
+
+        self.addCleanup(setattr, scale, "SCALE", scale.SCALE)
+        for screen, chosen, size in ((1.0, 1.5, "&size=150"), (1.25, 1.75, "&size=140"), (1.5, 1.5, ""), (1.5, 1.0, "")):
+            with self.subTest(screen=screen, chosen=chosen), patch.object(scale, "screen_scale", return_value=screen):
+                scale.SCALE = chosen
+                self.done.clear()
+                self.bar.open_guide("remove")
+                self.assertTrue(self.done.wait(5))
+                self.assertEqual(self.opened[-1][0], f"http://127.0.0.1:7878/help?key=abc-DEF_1{size}#help-remove")
+
+    def test_from_settings_to_privacy_and_uninstalling(self):
+        """An administrator looked for both in the list of Settings, and found them behind F1 and at the foot of another card."""
+        from roodini_photocraft import canvas_tools
+
+        def buttons(parent):
+            for child in parent.winfo_children():
+                if child.winfo_class() in ("Button", "TButton"):  # on a Mac: a themed one
+                    yield child
+                yield from buttons(child)
+
+        ws = self.fixture.canvas
+        ws.panel("settings")
+        (entry,) = [button for button in buttons(ws.side.window) if str(button["text"]).startswith(canvas_tools.PRIVACY)]
+        entry.invoke()
+        self.assertTrue(self.done.wait(5))
+        self.assertTrue(self.opened[0][0].endswith("#help-privacy"))
+        chapter = guide.README.read_text("utf-8").partition('<a id="help-privacy">')[2].partition('<a id="help-cloud">')[0]
+        self.assertIn("(#help-updates)", chapter, "from there the way to uninstalling")
 
     def test_at_its_top(self):
         self.bar.open_guide()

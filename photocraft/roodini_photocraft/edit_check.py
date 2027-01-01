@@ -22,6 +22,11 @@ DETAIL_FLOOR = 8  # Mean RGB deviation from a one-pixel blur at preview scale.
 # FIBO's six edits that left a red shirt red measured none and 4.3 at most; the least it did, the shirt's print alone in
 # green, 1 in 11 and 8.3 (2026-12-24).
 SEEN, FEW, SLIGHT = 24, 1 / 2000, 6.0
+# Where the model cut something out and left the rest see-through, the photo shows there, and the edges of the thing are drawn
+# anew all round: lines, up to 1 pixel in 230 of the photo. So only what is left of a change without its outer EDGE pixels
+# counts then. That was 1 in 590 at most in nine such pictures, for the shadow of a dog that the model had kept faintly
+# (2026-12-31). SEE_THROUGH: so much of the result shows the photo; it was 40 % at least there, and nothing in every full one.
+SEE_THROUGH, EDGE, FEW_CUT = 0.2, 4, 1 / 400
 
 
 def _mean(image, mask):
@@ -43,8 +48,14 @@ def _preview(visible, layer, crop, size):
     return _composite_crop(visible, None, layer, crop).resize(size, Image.Resampling.BILINEAR)
 
 
-def unchanged(visible, selection, layers) -> bool:
-    """Whether every one of ``layers`` left what is selected as it was."""
+def only_cut_out(visible, selection, layer) -> bool:
+    """Whether the model merely cut something out for ``layer``: what it left see-through shows the photo, and what it drew is
+    the photo, too."""
+    return layer.see_through >= SEE_THROUGH and unchanged(visible, selection, [layer], edges=True)
+
+
+def unchanged(visible, selection, layers, *, edges=False) -> bool:
+    """Whether every one of ``layers`` left what is selected as it was. ``edges``: but for lines drawn anew."""
     core = selection.point([0] * 128 + [255] * 128)
     box = core.getbbox()
     if not box or not layers:
@@ -61,8 +72,10 @@ def unchanged(visible, selection, layers) -> bool:
         change = ImageChops.difference(before, seen(_composite_crop(visible, selection, layer, box)))
         red, green, blue = change.split()
         most = ImageChops.lighter(ImageChops.lighter(red, green), blue).point([0] * SEEN + [255] * (256 - SEEN))
+        if edges:
+            most = most.filter(ImageFilter.MinFilter(2 * EDGE + 1))
         if (max(ImageStat.Stat(change, core).mean) >= SLIGHT
-                or ImageChops.darker(most, core).histogram()[255] > FEW * inside):
+                or ImageChops.darker(most, core).histogram()[255] > (FEW_CUT if edges else FEW) * inside):
             return False
     return inside > 0
 

@@ -470,7 +470,8 @@ class ManagedEngineTests(TempCase):
         class Stop(Exception):
             pass
 
-        with patch.object(downloads, "download_file", side_effect=Stop), self.assertRaises(Stop):
+        room = patch.object(comfy_setup.shutil, "disk_usage", return_value=SimpleNamespace(free=10 ** 12))  # whatever this computer has
+        with room, patch.object(downloads, "download_file", side_effect=Stop), self.assertRaises(Stop):
             comfy_setup.run_setup(manifest, install)
         self.assertFalse((install / manifest.folder).exists())
         self.assertFalse((install / ".openfill-unpacking").exists())

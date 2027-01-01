@@ -321,6 +321,7 @@ class QueuedClickTabTests(hand.Fixture):
         self.service._operation_lock = threading.Lock()
         self.service.client.call.side_effect = self.tabs.call
         self.service.client.run.side_effect = lambda command, **_: self.done.append((command, self.tabs.active))
+        self.ws.measure = None  # half a second after a change it counts what is selected, with commands of its own
         self.show(0)
 
     def show(self, index):

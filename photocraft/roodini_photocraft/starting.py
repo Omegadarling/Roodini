@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 TITLE = "Roodini"
@@ -21,6 +22,7 @@ TEXT = "Starting PhotoCraft with Roodini…"
 DETAIL = "The Roodini toolbars appear in PhotoCraft in a few seconds."
 AGAIN = "Roodini was updated", "The toolbars are back in PhotoCraft in a few seconds."  # PhotoCraft is open already
 WAITS = "Waiting for PhotoCraft…", "The toolbars come as soon as it answers."
+MOMENT = "One moment…", "Roodini opens in a few seconds."  # before the setup's window ("Roodini setup.pyw")
 BG, TEXT_COLOR, DIM = "#202124", "#e8eaed", "#9aa0a6"
 
 _current = None  # the open window's Tk root, or None
@@ -28,9 +30,10 @@ _words: list[Any] = []  # and its two lines
 _first: Any = None  # on macOS: that of the first window, also when it has gone (``on_quit``)
 
 
-def show(text: str = TEXT, detail: str = DETAIL) -> bool:
+def show(text: str = TEXT, detail: str = DETAIL, above: bool = False) -> bool:
     """Put the window up (centred on the main screen, never in front of a dialog's keyboard focus), or give the one that is up
-    these words. True if it shows. With other words it stands for an update too (updates.main)."""
+    these words. True if it shows. With other words it stands for an update too (updates.main). ``above``: over every other window,
+    as nobody has clicked it and the folder it was opened from would hide it."""
     global _current, _first
     if _current is not None:
         with contextlib.suppress(Exception):  # closed by the system: ``pump`` finds that out
@@ -50,6 +53,9 @@ def show(text: str = TEXT, detail: str = DETAIL) -> bool:
         _first = root
     try:
         root.withdraw()
+        if sys.platform == "win32":  # for the windows that come after it too: Tk asks for that before its first one shows
+            with contextlib.suppress(Exception):
+                root.iconbitmap(default=str(Path(__file__).with_name("static") / "joey.ico"))
         root.title(TITLE)
         root.overrideredirect(True)
         root.configure(bg=BG, highlightthickness=1, highlightbackground="#5f6368")
@@ -62,6 +68,8 @@ def show(text: str = TEXT, detail: str = DETAIL) -> bool:
         x = (root.winfo_screenwidth() - width) // 2
         y = (root.winfo_screenheight() - height) // 3
         root.geometry(f"{width}x{height}+{x}+{y}")
+        if above:
+            root.attributes("-topmost", True)
         root.deiconify()
         root.update()
     except Exception:  # noqa: BLE001

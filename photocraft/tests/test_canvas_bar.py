@@ -9,7 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 try:
     import tkinter as tk
@@ -18,7 +18,7 @@ except ImportError as exc:
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
-from roodini_photocraft import canvas_layout, scale, ui  # noqa: E402
+from roodini_photocraft import canvas_bar, canvas_layout, make_room, scale, tips, ui  # noqa: E402
 from roodini_photocraft.bar import Bar  # noqa: E402
 from roodini_photocraft.canvas_strip import SIZES, moved  # noqa: E402
 from roodini_photocraft.engine_routes import EngineRoutes  # noqa: E402
@@ -241,7 +241,7 @@ class CanvasTests(unittest.TestCase):
                                     s.cv.itemcget(item, "text"))
         # The size of the selection is on the Remove bar, never on the picture (round 3, #21).
         self.assertNotIn("selection", self.canvas.strips)
-        self.assertEqual(self.canvas.strips["remove"].state.selection, "Selected: up to 1.8% of the picture")
+        self.assertEqual(self.canvas.strips["remove"].state.selection, "Selected")  # no figure until it is measured
         self.service.start.assert_not_called()
 
     def test_selection_area_is_current_and_remains_legible(self):
@@ -258,20 +258,23 @@ class CanvasTests(unittest.TestCase):
         self.assertIn("300 × 180 pixels", bar._tip(words()))
         self.pc["documentKey"] = "another"
         self.canvas.sync()
-        self.assertEqual(bar.state.selection, "Selected: up to 1.8% of the picture")
-        self.assertIn("measure", bar._tip(words()))
+        self.assertEqual(bar.state.selection, "Selected")
+        self.assertIn("300 × 180 pixels", bar._tip(words()))
         # The bar's dots are its handle; the words refine.
         self.assertIsNone(bar._hit(event(15, 30))[0])
         self.assertEqual(bar._hit(words())[0], "refine")
         self.service.selection_preview.assert_not_called()
 
     def test_move_all_and_reset(self):
-        # Every bar has a background edge to drag by. A press on a control never moves it.
-        for name, s in self.canvas.strips.items():
+        # Every bar has a background edge to drag by, and takes the others along: there is one place for all of them.
+        for s in self.canvas.strips.values():
+            before = {n: strip.point for n, strip in self.canvas.strips.items()}
             s._down(event(3, 20))
-            s._drag(event(3, 20, 15, 23))
-            s._up(event(3, 20, 15, 23))
-            self.assertIn(name, self.canvas.pins)
+            s._drag(event(3, 20, 15, -23))
+            s._up(event(3, 20, 15, -23))
+            self.assertEqual({n: strip.point for n, strip in self.canvas.strips.items()},
+                             {n: (x + 15, y - 23) for n, (x, y) in before.items()})
+            self.assertEqual(set(self.canvas.pins), {canvas_layout.PLACE})
         self.service.start.assert_not_called()
         pins = dict(self.canvas.pins)
         self.assertEqual(json.loads(self.bar.settings_file.read_text(encoding="utf-8"))["canvasPins"], pins)
@@ -281,7 +284,8 @@ class CanvasTests(unittest.TestCase):
         self.assertTrue(canvas_layout.fits(self.canvas.bounds, SIZES, points))
         self.assertEqual(pins, self.canvas.pins)
         self.canvas.reset("remove")
-        self.assertEqual(len(self.canvas.pins), len(SIZES) - 1)  # the one bar: tools, computer and Remove (#20)
+        self.assertFalse(self.canvas.pins)
+        self.canvas.pins.update({canvas_layout.PLACE: [0.2, 0.2], "panel:engine": [0.1, 0.1]})
         self.canvas.reset("engine", all_bars=True)
         self.assertFalse(self.canvas.pins)
         self.assertFalse(moved((0, 0), (3, 3)))
@@ -292,7 +296,7 @@ class CanvasTests(unittest.TestCase):
         s._drag(event(20, 60, 6, 0))
         s._up(event(20, 60, 6, 0))
         self.service.start.assert_not_called()
-        self.assertIn("remove", self.canvas.pins)
+        self.assertIn(canvas_layout.PLACE, self.canvas.pins)
         self.canvas.reset("remove")
         point = s.point
         # A slip of a few pixels on Remove still presses it and leaves the bar where it is.
@@ -300,7 +304,7 @@ class CanvasTests(unittest.TestCase):
         s._drag(event(541, 30, 6, 0))
         s._up(event(541, 30, 6, 0))
         self.assertEqual(s.point, point)
-        self.assertNotIn("remove", self.canvas.pins)
+        self.assertFalse(self.canvas.pins)
         self.service.start.assert_called_once()
         kind, body = self.service.start.call_args.args
         self.assertEqual(kind, "fill")
@@ -432,12 +436,13 @@ class CanvasTests(unittest.TestCase):
         main, side = ws.main, ws.side
         strip = ws.strips["operations"]
         point, pins = strip.point, dict(ws.pins)
-        self.assertEqual(strip._hit(event(22, 21))[0], "visibility")
+        self.assertEqual(strip._hit(event(40, 21))[0], "visibility")
         chord = "Control+Option+O" if sys.platform == "darwin" else "Ctrl+Alt+O"
-        self.assertIn(chord, strip._tip(event(22, 21)))
-        self.assertEqual(strip._hit(event(64, 21))[0], "visibility")
-        strip._down(event(21, 20))
-        strip._up(event(21, 20))
+        self.assertIn(chord, strip._tip(event(40, 21)))
+        self.assertEqual(strip._hit(event(84, 21))[0], "visibility")
+        self.assertIsNone(strip._hit(event(15, 21))[0])  # the dots: there it is only taken hold of
+        strip._down(event(40, 20))
+        strip._up(event(40, 20))
         self.assertTrue(bar.gui_hidden)
         self.assertTrue(ws.active)
         self.assertFalse(bar.canvas_waiting)
@@ -481,9 +486,9 @@ class CanvasTests(unittest.TestCase):
         self.tether.rect.return_value = (0, 0, 970, 650)
         ws.sync()
         strip = ws.strips["operations"]
-        self.assertEqual(strip._hit(event(22, 20))[0], "visibility")
-        strip._down(event(22, 20))
-        strip._up(event(22, 20, 40, 5))
+        self.assertEqual(strip._hit(event(40, 20))[0], "visibility")
+        strip._down(event(40, 20))
+        strip._up(event(40, 20, 40, 5))
         self.assertFalse(bar.gui_hidden)
         bar.toggle_gui()
         self.assertTrue(bar.gui_hidden)
@@ -497,7 +502,7 @@ class CanvasTests(unittest.TestCase):
         ws.navigate("fill")
         ws.drafts["fill"].set("a new skyline")
         field = ws.main.field
-        for name, x in (("operations", 64), ("engine", 211)):  # the two-line Computer bar's close button (round 2)
+        for name, x in (("operations", 64), ("engine", 245)):  # the two-line Computer bar's close button (round 2)
             strip = ws.strips[name]
             strip._down(event(x, 23))
             strip._up(event(x, 23))
@@ -1025,7 +1030,7 @@ class CanvasTests(unittest.TestCase):
         ws.navigate("fill")
         ws.panel("references")
         self.assertTrue(ws.active)
-        self.assertFalse(ws.drafts["fill"].get())
+        self.assertEqual(ws.drafts["fill"].get(), "Pine tree on a hill", "the words go along (words_along)")
         ws.drafts["fill"].set("Add wispy clouds")
         ws.navigate("generate")
         self.assertEqual(ws.drafts["generate"].get(), "Pine tree on a hill")
@@ -1164,6 +1169,52 @@ class CanvasTests(unittest.TestCase):
         service.state.snapshot.return_value.update(state="done", kind="fill", variations=["Edit"], variationSet=batch,
                                                    shown=0, spot=spot)
 
+    def test_a_whole_photo_is_nothing_to_remove(self):
+        """Edit's button The whole photo leaves everything selected, and a press on Remove painted a picture of its own."""
+        pc = self.pc
+        pc.update(selection=[0, 0, 2000, 1500], history=["Open", "Select All"])
+        state = canvas_bar.describe(self.bar, pc, 4, False, "remove")
+        self.assertEqual((state.can_remove, state.remove_reason, state.count), (False, tips.ALL_SELECTED, tips.SELECT_LESS))
+        pc["history"] = ["Open", "Select All", "Inverse", "Selection Brush"]  # a stroke along all four edges
+        self.assertTrue(canvas_bar.describe(self.bar, pc, 4, False, "remove").can_remove)
+
+    def test_the_whole_photo_is_meant_for_edit_alone(self):
+        ws, pc = self.canvas, self.pc
+        with patch.object(ws, "_editor") as asked:
+            for whose, tool, told in (("Ctrl+A", "remove", False), ("the button", "remove", True), ("the button", "select", True),
+                                      ("the button", "expand", False), ("the button", "generate remove", True),
+                                      ("the button", "expand select", True), ("Ctrl+A", "remove select", False)):
+                with self.subTest(whose, tool=tool):
+                    self.assertTrue(ws.navigate("fill"))
+                    if whose == "the button":
+                        ws.take_whole()
+                        asked.assert_called_once_with("all", "doc")
+                    pc.update(selection=[0, 0, 2000, 1500], history=["Open", "Select All"])
+                    asked.reset_mock()
+                    for step in tool.split():  # also with another tool in between
+                        self.assertTrue(ws.navigate(step))
+                    self.assertEqual(asked.call_args_list, [call("deselect", "doc")] if told else [])
+                    asked.reset_mock()
+            # By way of another tool as well: Remove was then off, and nobody had selected anything by hand.
+            for tool in ("remove", "select"):
+                with self.subTest("by way of Expand", tool=tool):
+                    ws.navigate("fill")
+                    ws.take_whole()
+                    ws.navigate("expand")
+                    asked.reset_mock()
+                    ws.navigate(tool)
+                    asked.assert_called_once_with("deselect", "doc")
+                    ws.navigate("expand")
+                    ws.navigate(tool)
+                    asked.assert_called_once()  # what is selected later is theirs
+            # A smaller selection made since then is the person's own.
+            ws.navigate("fill")
+            ws.take_whole()
+            asked.reset_mock()
+            pc.update(selection=[120, 380, 300, 180], history=["Open", "Select All", "Lasso"])
+            ws.navigate("remove")
+            asked.assert_not_called()
+
     def test_view_tools_stay_on_while_results_wait_and_the_size_label_goes(self):
         ws = self.canvas
         ws.sync()
@@ -1179,7 +1230,30 @@ class CanvasTests(unittest.TestCase):
         self.service.state.snapshot.return_value.update(state="idle", variations=[], spot=None)
         ws.sync()
         self.assertIsNotNone(ws.strips["remove"].point)
-        self.assertTrue(ws.strips["remove"].state.selection.startswith("Selected: "))
+        self.assertEqual(ws.strips["remove"].state.selection, "Selected")
+
+    def test_a_card_that_windows_left_elsewhere_goes_to_its_place(self):
+        """Live after Change this one: Edit's card lay over the tools' row for good, as Tk had forgotten where it belongs."""
+        from roodini_photocraft import canvas_card
+
+        ws = self.canvas
+        ws.navigate("fill")
+        ws.sync()
+        card, (x, y) = ws.main, ws.main.point
+        at = [(x, y - 66)]
+        with patch.object(canvas_card.sys, "platform", "win32"), patch.object(card.window, "winfo_viewable", return_value=1), \
+                patch.object(card.window, "winfo_rootx", side_effect=lambda: at[0][0]), \
+                patch.object(card.window, "winfo_rooty", side_effect=lambda: at[0][1]), \
+                patch.object(card.window, "geometry") as moved:
+            ws.sync()
+            self.assertTrue(moved.call_args.args[0].endswith(f"+{x}+{y}"), moved.call_args)
+            for _ in range(10):  # a screen with other figures than the ones asked for: no card that is moved for ever
+                ws.sync()
+            self.assertEqual(moved.call_count, 3)
+            moved.reset_mock()
+            at[0], card._straightened = (x, y), 0
+            ws.sync()
+            moved.assert_not_called()
 
     def test_no_size_label_on_the_picture_during_any_job(self):
         ws, state = self.canvas, self.service.state.snapshot.return_value
@@ -1193,6 +1267,7 @@ class CanvasTests(unittest.TestCase):
 
     def test_the_results_card_moves_off_the_spot_once_per_batch(self):
         ws = self.canvas
+        self.bar.prefs[make_room.PREF] = False  # else the picture moves out from under the card (test_make_room)
         self._waiting_results()
         ws.sync()
         usual = ws.main.point
@@ -1212,7 +1287,7 @@ class CanvasTests(unittest.TestCase):
         ws.main.point = (usual[0], usual[1] - 40)
         ws.pin(ws.main)
         ws.sync()
-        self.assertEqual(ws.main.point[1], usual[1] - 40)
+        self.assertEqual(ws.main.point, (usual[0], usual[1] - 40))
         # Another picture's view tells nothing about this one: the usual place.
         ws.reset("results")
         self.pc["view"] = dict(self.pc["view"], document=[1, "Other.png"], zoom=1.0)
@@ -1224,7 +1299,7 @@ class CanvasTests(unittest.TestCase):
         ws = self.canvas
         self.tether.rect.return_value = (0, 0, 820, 640)
         ws.sync()
-        self.assertEqual(ws.strips["operations"].width, 305)  # five tools (round 3 #20)
+        self.assertEqual(ws.strips["operations"].width, 317)  # five tools (round 3 #20), and the dots (0.57)
         self.assertEqual(ws.strips["remove"].width, 401)
         self.service.state.snapshot.return_value.update(
             state="running", fraction=0.3, elapsed=4, text="Painting", kind="fill", title="Edit")

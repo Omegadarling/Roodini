@@ -162,6 +162,20 @@ class WhoseEngine(OwnEngineCase):
         self.settings.autostart, self.settings.comfy_dir = True, str(self.make(self.root / "her ComfyUI"))
         self.assertTrue(self.manager.is_healthy())  # any ComfyUI is fine where Roodini's own is not in use
 
+    def test_start_was_pressed(self):
+        """The tick for starting it by itself is out. Somebody presses Start: it counts for the session, and the setting stays."""
+        self.settings.autostart = False
+        with mock.patch.object(self.manager, "start", return_value="http://127.0.0.1:8188") as start, \
+                mock.patch.object(self.manager, "is_healthy", return_value=False):
+            with self.assertRaisesRegex(BackendUnavailable, "is not running at"):
+                self.manager.ensure_running()
+            start.assert_not_called()
+            self.manager.asked = True
+            self.assertEqual(self.manager.ensure_running(), "http://127.0.0.1:8188")
+        self.assertEqual((self.manager.may_start, self.settings.autostart), (True, False))
+        self.usual(self.answers([str(self.root / "her ComfyUI" / "main.py")]))
+        self.assertFalse(self.manager.is_healthy(), "and somebody else's on that port is not taken for it")
+
     def test_no_engine_of_roodinis_at_all_is_as_before(self):
         self.usual(self.answers([str(self.root / "her ComfyUI" / "main.py")]))  # she started hers by hand and set nothing
         self.settings.comfy_dir = str(self.root / "Roodini" / "nothing" / ENGINE_FOLDER)

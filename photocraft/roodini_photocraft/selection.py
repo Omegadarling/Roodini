@@ -14,10 +14,13 @@ from PIL import Image, ImageChops
 
 from roodini.supervisor import read_json, write_json
 
-from . import brand, exact
-from .bridge import BridgeError, PCImage, history_steps
+from . import brand, cut_out, exact, marked, right_tab, sides
+from .bridge import BridgeError, PCImage, history_steps, layer_ids
 from .control import ControlError
+from .left_out import LeftOut
 from .local_removal import grow_support
+from .reach import STILL, small, still_there
+from .right_tab import Tab, at_once, run_if
 from .selection_advice import document_key, remember_area
 from .selection_cache import Cut
 from .tips import NO_PICTURE
@@ -60,11 +63,13 @@ NOTHING_TO = {"subtract": "Nothing is selected yet, so there is nothing to take 
               "intersect": "Nothing is selected yet, so there is no overlap to keep."}
 DRAW_FIRST = "Draw a rough selection around the object in PhotoCraft first, with the marquee or the lasso."
 NOT_READ = "Roodini could not read PhotoCraft's selection. Try again."
+NOTHING_YET = "Nothing is selected yet. Click an object first."
 OTHER_PICTURE = "Another picture is in front now, so nothing was selected."
 # A pick that would take the place of what the artist has selected since they clicked (``newer``).
 NEWER = "You selected something else meanwhile, so this pick was left out."
 # A click on a thing this large in the picture may have meant a part of it, so the bar says how to pick one.
 PARTED = 0.05
+OUTLINES = 8  # of the picks that are remembered, of all pictures together: 1.5 MB each (reach.small)
 # What a click takes at each step of the slider (wevisone.at_depth), as the words beside it say.
 TAKES = ("the whole thing", "a part of it", "a smaller part", "the smallest part")
 DEFAULT_GROW_PIXELS = 4
@@ -78,11 +83,12 @@ MASK_ONLY_EDITS = {
     "Rectangular Marquee", "Elliptical Marquee", "Single Row Marquee", "Single Column Marquee", "Selection Brush",
     "Load Selection", "Load Transparency", "Load Layer Mask", "Selection Change", "Make Selection", "Save Selection",
     "Add to Selection", "Subtract from Selection", "Intersect with Selection",
-    "Select All", "Deselect", "Inverse", "Select Inverse", "Reselect", "Select Subject", "Select Sky", "Focus Area",
+    "Select All", "Select Canvas", "Deselect", "Inverse", "Select Inverse", "Reselect", "Select Subject", "Select Sky", "Focus Area",
     "Expand Selection", "Contract Selection", "Border Selection", "Smooth Selection", "Feather Selection",
     "Grow", "Similar", "Color Range", "Transform Selection", "Move Selection", "Select and Mask",
     "Enter Quick Mask", "Exit Quick Mask",
 }
+EVERYTHING = ("Select All", "Select Canvas")  # what Select, All is called; the second one since PhotoCraft 0.25
 # Select and Mask leaves this one name whatever it puts out. As a layer mask or a new layer it changes the picture, and
 # nothing is selected after it (``selection_only``).
 SELECT_AND_MASK = "Select and Mask"
@@ -108,10 +114,19 @@ class Outcome:
     empty: bool = False  # nothing is selected now
     reaches: bool = False  # exact: more than 10% of it lies outside the drawn shape
     large: bool = False  # a lit click on something that is PARTED of the picture or more
+    rough: bool = False  # drawn by hand, some of it at least: a box, or a selection that is not known to be the picks' own
     part: bool = False  # a click or a box that took a part of a thing (wevisone.at_depth)
     no_part: bool = False  # one that was to, but there was none, so it took the whole thing
     words: str = ""
+    # What is selected now is the picture around this thing, "" where it is a thing itself, None where nobody knows
+    # (sides). Of a cut-out: what it was made of.
+    around: str | None = ""
+    named: str = ""  # the thing Edit's words name, where the click lay on it and it was taken ("the red leather jacket")
+    other: tuple | None = None  # and what else the click may have meant: ("person" or "all", a Cut)
+    there: Image.Image | None = None  # and where that thing lies, on a small copy
     matte: Image.Image | None = None  # the found object at the picture's size, for Service.parts
+    layer: int | None = None  # the new layer of a cut-out
+    cut_off: bool = False  # and whether the lower edge of the picture goes through it (cut_out.Done)
 
 
 class Parts(NamedTuple):
@@ -119,6 +134,7 @@ class Parts(NamedTuple):
 
     extra: Cut  # lights up
     whole: Cut  # is loaded with "add"
+    name: str = ""  # what it is, "the shoe", where the model says so
 
 
 def valid_grow_pixels(value):
@@ -166,6 +182,11 @@ def tab_size(row):
 def copies(tabs):
     """The tabs named as the merged copy is, lowest first."""
     return sorted(tab for tab, row in tabs.items() if row.get("name") in COPY_NAMES)
+
+
+def _names(view, index, doc):
+    """Whether the tab ``index`` is in front in a look at PhotoCraft, with a picture of ``doc``'s name."""
+    return (view.get("session") or {}).get("active") == index and (view.get("document") or {}).get("name") == doc.get("name")
 
 
 def newest_copy(tabs, leftovers):
@@ -304,9 +325,10 @@ def newer(operation, anchor, doc):
         raise Refused(NEWER)
 
 
-def still(client, anchor):
-    """The tab in front and its document while they are the picture a pick found (``carries_on``)."""
-    view = client.call("ui.inspect")
+def still(client, anchor, view=None):
+    """The tab in front and its document while they are the picture a pick found (``carries_on``). ``view``: a look at PhotoCraft
+    somebody has taken just now."""
+    view = client.call("ui.inspect") if view is None else view
     doc = view.get("document") or {}
     if not doc:
         raise ValueError(NO_PICTURE)
@@ -382,7 +404,10 @@ class Selection:
     # (``_note``); "" and None while nothing is known.
     document, revision, history, layer, eyes, noted = None, None, (), None, (), ""
     outcome: Outcome | None = None  # what became of the last pick (``run``)
+    outline: tuple | None = None  # (picture's name, size, the outline the picks left in it: reach.small)
+    outlines: tuple = ()  # those before it, the newest first: an Undo or a look at another picture leads back to them
     seen = None  # (the tab in front, its document) as the last ``look`` left them
+    left_out: LeftOut | None = None  # what was taken out of a marking, for the removal after it
 
     def __init__(self, bridge):
         self.bridge = bridge
@@ -567,7 +592,9 @@ class Selection:
         leftovers = len(copies(before))
         home = mine  # the tab to show again once the copy is closed
         try:
-            client.run("image.duplicate", name=COPY_NAME, mergedOnly=True)
+            if not run_if(client, lambda now: _names(now, index, doc), "image.duplicate", name=COPY_NAME, mergedOnly=True)[0]:
+                raise ValueError(STALE)  # the artist chose another tab right before
+            self.bridge.lie_alike()
             front, tabs = self._tabs()
             copy = newest_copy(tabs, leftovers)
             if copy is None or front == index:
@@ -590,9 +617,15 @@ class Selection:
                     self._doubt(target, doc.get("revision"))
                     raise ValueError(STALE)  # not this document as it was a moment ago: nothing of it is saved
                 self._doubted = None
-            client.call("app.save", path=path)
-            if self._tabs()[0] != copy:
-                raise ValueError(STALE)  # another tab came to the front while it was saved
+
+            def its_copy(view):
+                row = right_tab.in_front(view)
+                if row.get("index") != copy or row.get("name") not in COPY_NAMES:
+                    raise ValueError(STALE)
+                return "app.save", {"path": path}
+
+            at_once(client, its_copy)
+            at_once(client, lambda view: its_copy(view) and None)  # nor has another tab come to the front while it was saved
         finally:
             self._close_copy(leftovers, home)
 
@@ -618,7 +651,7 @@ class Selection:
                 if copy is None:
                     break
                 was_front = was_front or front == copy
-                self.bridge._close(copy)
+                self.bridge._close(Tab(copy, tabs[copy].get("name")))
                 front, tabs = self._tabs()
                 copy = newest_copy(tabs, leftovers)
             if not was_front:
@@ -680,9 +713,10 @@ class Selection:
         if params.get("operation") == "intersect" and not doc.get("hasSelection"):
             raise ValueError(NOTHING_TO["intersect"])
 
-    def remember_import(self, index, doc, mask):
+    def remember_import(self, index, doc, mask, shown=None):
         """Only cache the mask for the single new selection step, never a later stroke. Without a ``mask`` the picture
-        alone is still known after the step. Returns PhotoCraft's own description after it, where it gives one."""
+        alone is still known after the step. ``shown``: the mask as far as ``marked`` knows it, where nobody has read it: for
+        the pink, never to select with. Returns PhotoCraft's own description after it, where it gives one."""
         try:
             updated = self.bridge.client.run("document.inspect", document=index)
         except ControlError:
@@ -694,13 +728,14 @@ class Selection:
             if mask is not None and updated.get("hasSelection"):
                 self.matte_key, self.matte = key_for(index, updated), mask
                 remember_area(self.bridge, index, updated, mask)
+            marked.note(self.bridge, index, doc, updated, mask if mask is not None else shown)
         return updated
 
     def _selected(self, index, doc, kept):
         """``doc``'s selection as a mask: the ``kept`` matte when it is this selection's, else read (only the mask is
         written). None when it cannot be read."""
         if kept is None:
-            image = PCImage(self.bridge, doc["name"], index)
+            image = PCImage(self.bridge, doc["name"], index, anchors=layer_ids(doc.get("layers")))
             try:
                 read = self.bridge.capture_selection(image) is True
             except (BridgeError, ControlError, OSError):
@@ -717,9 +752,10 @@ class Selection:
         self.validate(params, (index, doc))
         if action == "grow":
             begin_commit()
-            active(client, key)
             pixels = params["pixels"]
-            client.run("select.modify.expand", radius=pixels)
+            if not run_if(client, lambda now: key_for((now.get("session") or {}).get("active"), now.get("document") or {}) == key,
+                          "select.modify.expand", radius=pixels)[0]:
+                raise ValueError(STALE)
             message = f"Selection grew by {pixels} px."
             if pixels != self.grow_pixels:
                 try:
@@ -728,7 +764,7 @@ class Selection:
                     return f"{message} Could not save this amount for next time."
                 self.grow_pixels = pixels
             return message
-        self.outcome = None
+        self.outcome, taken, other = None, "", None
         # The artist may choose another layer, or select something, while the model looks: the pick still goes in
         # (``carries_on``). A real change to the picture, or another tab in front, drops it with the reason.
         anchor = pick_anchor(client, index, doc)
@@ -750,12 +786,17 @@ class Selection:
             progress(0.05, "Finding the object with WeVisOne-VL…")
             point = params.get("point") if action == "click" else None
             box = params["box"] if action == "box" else None
-            how = {"box": box} if lit is None else {"box": box, "lit": lit}
-            if depth and lit is None:
-                how["depth"] = depth
-            mask = self.model.mask(app, self.source, described or DEFAULT_QUERY, point, progress, cancel, **how)
-            if lit is None:
-                part = getattr(self.model, "part", False) is True
+            named = str(params.get("named") or "") if point is not None and params.get("operation", "replace") == "replace" else ""
+            mask, other = self.model.named_at(app, self.source, named, point, lit, progress, cancel) if named else (None, None)
+            if mask is not None:  # the jacket that Edit's words name, not the woman who wears it
+                lit, part, taken = None, False, named
+            else:
+                how = {"box": box} if lit is None else {"box": box, "lit": lit}
+                if depth and lit is None:
+                    how["depth"] = depth
+                mask = self.model.mask(app, self.source, described or DEFAULT_QUERY, point, progress, cancel, **how)
+                if lit is None:
+                    part = getattr(self.model, "part", False) is True
         if lit is None:  # that took a while
             index, doc = still(client, anchor)
         size = (doc["width"], doc["height"])
@@ -768,9 +809,12 @@ class Selection:
             raise Refused(NOTHING_TO[asked])  # deselected while the model looked
         operation = OPERATIONS[asked] if doc.get("hasSelection") else "new"
         with_parts = missed = False
+        around = getattr(self.model, "around", "") if action == "describe" else ""
+        around = around if isinstance(around, str) else ""
         # Subtract trims a part away: what the model counts as attached to that part is no part of the trim.
+        # Nothing hangs on the picture around something, and what was named is meant alone.
         if (params.get("whole", True) and operation in ("new", "add") and action in ("click", "box", "describe")
-                and self.source.size == size and not part):  # a part is meant without what it hangs on
+                and self.source.size == size and not (part or around or taken)):  # a part is meant without what it hangs on
             # The bin's wheel, the skier's skis, the umbrella in a hand: asked for, they come along.
             progress(0.7, "Looking for parts of the object the selection left out…")
             completed = self.model.whole(app, self.source, mask, described, cancel)
@@ -785,28 +829,49 @@ class Selection:
             same = _history(doc) == anchor["history"] and doc.get("revision") == anchor["revision"]
             return self.matte if same and self.matte_key == key else None
 
+        before = sides.side_of(self.bridge, index, doc)  # a thing, or the picture around one
         load, read = operation, pick_anchor(client, index, doc)
         selected = self._selected(index, doc, kept(doc)) if operation == "subtract" else None
+        # What is added to a loose lasso, or taken from it, does not make it exact.
+        was = selected or kept(doc)
+        rough = operation != "new" and not self._outlines_all(doc, was)
         if selected is not None:
             mask, load = taken_away(selected, mask), "new"  # what is left goes in as the selection
         guide = Image.new("LA", size, (255, 0))  # half the work of a coloured one, and PhotoCraft loads it the same
         guide.putalpha(mask)
         scratch, layer = self.bridge._open(guide, "mask", back=index)
         try:
-            index, doc = still(client, anchor)  # never into another tab the artist has gone to meanwhile
-            newer(operation, read, doc)
-            if load != operation and not still_selected(read, doc):
-                raise ValueError(PICK_STALE)  # selected anew after the selection was read: never written over
-            client.run("select.loadSelection", channel="transparency", document=scratch, layer=layer, operation=load)
+            def fits(view):
+                """In the same moment as the pick goes in: never into another tab the artist has gone to meanwhile."""
+                nonlocal index, doc
+                index, doc = still(client, anchor, view)
+                newer(operation, read, doc)
+                if load != operation and not still_selected(read, doc):
+                    raise ValueError(PICK_STALE)  # selected anew after the selection was read: never written over
+                return True
+
+            run_if(client, fits, "select.loadSelection", channel="transparency", document=scratch, layer=layer, operation=load)
             # A stroke after the import must never acquire the model's old overlay.
-            known_mask = mask if load == "new" else None
-            if load in ("add", "intersect") and kept(doc) is not None:  # as PhotoCraft does it, for what follows
+            known_mask, shown = (mask if load == "new" else None), None
+            if load in ("add", "intersect"):  # as PhotoCraft does it, for what follows
                 meet = ImageChops.screen if load == "add" else ImageChops.multiply
-                known_mask = meet(self.matte, mask)
-            updated = self.remember_import(index, doc, known_mask)
+                if kept(doc) is not None:
+                    known_mask = meet(self.matte, mask)
+                elif (was := marked.of(self.bridge, index, doc)) is not None and was.size == mask.size:  # after an Undo, say
+                    shown = meet(was, mask)
+            updated = self.remember_import(index, doc, known_mask, shown)
         finally:
             self.bridge._close(scratch)
-        self.outcome = self._became(index, doc, updated, action, operation, reaches, lit, described, found)
+        self._remember_outline(doc, operation, mask, selected)
+        self._note_left_out(doc, operation, was, known_mask, found)
+        around = sides.after(operation, before, around)
+        self.outcome = self._became(index, doc, updated, action, operation, reaches, lit, described,
+                                    None if around else found)
+        self.outcome.rough = rough
+        self.outcome.named, self.outcome.other = taken, other
+        if taken:
+            self.outcome.there = small(found)
+        self._now(index, updated, around)
         asked = lit is not None or getattr(self.model, "unasked", False) is not True
         self.outcome.part, self.outcome.no_part = part, depth > 0 and not part and asked
         message = {
@@ -820,6 +885,135 @@ class Selection:
         if missed:
             message += " The computer was too busy to look for attached parts."
         return message
+
+    def _now(self, index, updated, around):
+        """The last pick has left ``around`` selected (``sides``). Known as long as nothing else happened meanwhile."""
+        self.outcome.around = around
+        if self.outcome.key:
+            sides.remember(self.bridge, index, updated, around)
+
+    def plain(self, params, seen, stopped=lambda: False, begin=lambda: None) -> Outcome:
+        """A pick that asks no model (``cut_out.ACTIONS``) in the tab and document ``seen``: PhotoCraft does it, in one
+        step of its History. ``stopped`` and ``begin``: as for ``cut_out.do``."""
+        index, doc = seen
+        action, box = params["action"], params.get("box")
+        operation = params.get("operation", "replace") if action == "rect" else "replace"
+        if action not in ("rect", "shadow") and not doc.get("hasSelection"):
+            raise Refused(NOTHING_YET)
+        matte = self.matte if self.matte_key == key_for(index, doc) else None
+        before = sides.side_of(self.bridge, index, doc)
+        exact = matte is not None and self._fitting(doc.get("name"), matte) is not None
+        try:
+            made = cut_out.do(self.bridge, action, operation, index, doc, box, stopped, begin, params.get("colour") or cut_out.PLAIN,
+                              params.get("joins") is True)
+        except cut_out.NoShadow as err:  # said for a moment: what the line offers, Save a picture and Undo, holds as before
+            raise Refused(str(err)) from err
+        mask = shown = None
+        was = marked.of(self.bridge, index, doc) if matte is None else None
+        if action == "rest":
+            mask, shown = (None if known is None else ImageChops.invert(known) for known in (matte, was))
+        elif action == "rect":
+            size = doc["width"], doc["height"]
+            x, y, width, height = cut_out.pixels(box, size)
+            drawn = Image.new("L", size, 0)
+            drawn.paste(255, (x, y, x + width, y + height))
+            if operation == "replace" or not doc.get("hasSelection"):
+                mask = drawn
+            else:
+                meet = {"add": ImageChops.lighter, "subtract": ImageChops.subtract, "intersect": ImageChops.darker}[operation]
+                mask, shown = (None if known is None or known.size != size else meet(known, drawn) for known in (matte, was))
+        if action == "rest" and mask is not None and exact:  # an outline that is turned around is as exact as it was
+            self._remember_outline(doc, "replace", mask)
+        elif action in ("rest", "rect") and operation == "replace":
+            self._keep_outline(None)  # a box drawn by hand is the outline of nothing
+        updated = self.remember_import(index, doc, mask, shown)  # the picture is the same one but after a cut-out
+        if action in ("rest", "rect"):
+            how = OPERATIONS[operation] if doc.get("hasSelection") else "new"
+            self._note_left_out(doc, how, matte, mask, drawn if action == "rect" else None)
+        if made.joined and _history(doc):
+            doc = {**doc, "history": _history(doc)[:-1]}  # it is one step with the pick before it, and one Undo
+        outcome = self._became(index, doc, updated, action, operation, False, None, "", None)
+        outcome.layer, outcome.cut_off = made.layer, made.cut_off
+        outcome.empty = outcome.empty and action in ("rest", "rect")  # a cut-out uses the selection up as its mask
+        outcome.rough = action == "rect" or (action == "rest" and not exact)  # turned around, a rough lasso is as rough
+        around = before  # what a cut-out was made of
+        if action == "rest":
+            size, bounds = (doc["width"], doc["height"]), (updated or {}).get("selectionBounds")
+            around = sides.turned(before, doc.get("selectionBounds"), bounds, size)
+        elif action == "rect":
+            around = sides.after("new" if operation == "replace" or not doc.get("hasSelection") else operation, before, "")
+        self.outcome = outcome
+        self._now(index, updated, around)
+        return outcome
+
+    def _note_left_out(self, *step) -> None:
+        self.left_out = self.left_out or LeftOut()
+        self.left_out.note(*step)
+
+    def _remember_outline(self, doc, operation, mask, selected=None):
+        """What the picks have outlined by now, for a removal: it needs no wide border there (``reach``). What was drawn
+        by hand before a pick was added to it or taken from it is not part of it. ``selected``: all that was selected
+        before, where it is known."""
+        size, found = (doc.get("width"), doc.get("height")), small(mask)
+        before = self._fitting(doc.get("name"), selected) if selected is not None else None
+        if before is None and operation in ("add", "subtract"):
+            before = self._outline_before(doc)
+        if before is not None and operation == "add":
+            found = ImageChops.lighter(before, found)
+        elif operation == "subtract":  # ``mask`` is what is left of the selection
+            found = None if before is None else ImageChops.darker(before, found)
+        self._keep_outline(None if found is None else (doc.get("name"), size, found))
+
+    def _keep_outline(self, outline):
+        if self.outline is not None:
+            self.outlines = (self.outline, *self.outlines)[:OUTLINES - 1]
+        self.outline = outline
+
+    def _outlines_all(self, doc, selected):
+        """Whether all that is selected in ``doc`` was outlined by the picks. By its bounds where ``selected``, its mask, is
+        not known: to read it takes a moment."""
+        return (self._fitting(doc.get("name"), selected) if selected is not None else self._outline_before(doc, last=False)) is not None
+
+    def _outline_before(self, doc, last=True):
+        """The outline of what was selected in ``doc`` before a pick: the newest one with the selection's bounds, which
+        after an Undo is an older one, else the last pick's, or None without ``last``."""
+        picture, bounds = (doc.get("name"), (doc.get("width"), doc.get("height"))), doc.get("selectionBounds")
+        last = self.outline[2] if last and self.outline is not None and self.outline[:2] == picture else None
+        if not bounds:
+            return last
+        x, y, width, height = bounds
+        longest = max(picture[1])
+
+        def here(outline):
+            # Whether PhotoCraft counts the faint end of a soft edge is not known: either way will do.
+            return any(box is not None and all(abs(edge * longest / max(outline.size) - now) <= longest / 100 for edge, now in zip(
+                box, (x, y, x + width, y + height), strict=True)) for box in (outline.getbbox(), outline.point([0] * 128 + [255] * 128).getbbox()))
+
+        mine = (kept[2] for kept in (self.outline, *self.outlines) if kept is not None and kept[:2] == picture)
+        return next(filter(here, mine), last)
+
+    def outlined(self, name, selection):
+        """The outline of the picks in the picture ``name``, where ``selection`` still has it, or None: the one that is all
+        of it, which after an Undo is an older one, else the last pick's, with paint around it. An older one never counts
+        with paint around it: a large patch painted later over a small thing that was picked once is not that thing."""
+        fits, last = self._fitting(name, selection), self.outline
+        if fits is None and last is not None and last[:2] == (name, selection.size) and still_there(last[2], selection):
+            return last[2]
+        return fits
+
+    def _fitting(self, name, selection):
+        """The outline that is ``selection`` and nothing more or less, of several the one that is nearest to it, or None.
+        The last one alone is not asked: what an Undo brought back can have all of it and more. All of the photo is not the
+        same as all of it but a small thing."""
+        mine = [kept[2] for kept in (self.outline, *self.outlines) if kept is not None and kept[:2] == (name, selection.size)]
+        if not mine:
+            return None
+        solid = [0] * 128 + [255] * 128
+        now = small(selection).point(solid)
+        area = now.histogram()[255]
+        near = {n: ImageChops.difference(outline.point(solid), now).histogram()[255] for n, outline in enumerate(mine)}
+        best = min(near, key=near.get)
+        return mine[best] if near[best] < (1 - STILL) * min(area, now.width * now.height - area) else None
 
     @staticmethod
     def _became(index, doc, updated, action, operation, reaches, lit, words, found):

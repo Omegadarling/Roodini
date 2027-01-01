@@ -696,9 +696,11 @@ class _Scan:
 
 
 def discover(
-    client: ComfyClient, source_label: str = "Local ComfyUI", *, _recent: set[str] | None = None
+    client: ComfyClient, source_label: str = "Local ComfyUI", *, _recent: set[str] | None = None,
+    _known: dict[str, list[ModelEntry]] | None = None,
 ) -> list[ModelEntry]:
-    """Discover each family independently so an unavailable family cannot hide others."""
+    """Discover each family independently so an unavailable family cannot hide others. ``_known``: what the last good
+    answer about each family was. A question that got no answer says nothing about the models: they stay as known."""
 
     def discover_sdxl(selected_client, selected_label):
         # A missing/corrupt optional SDXL registry must not hide FIBO either.
@@ -733,9 +735,14 @@ def discover(
         try:
             for family, _lookup in families:
                 try:
-                    entries.extend(checks[family].result())
+                    found = checks[family].result()
                 except Exception as err:
                     problems.append(f"{family}: {err}")
+                    answered = isinstance(err, BackendUnavailable)  # it said what is missing
+                    found = [] if answered or _known is None else _known.get(family, [])
+                if _known is not None:
+                    _known[family] = found
+                entries.extend(found)
         finally:
             # A failed family's error stays in its future, and its traceback holds this frame and every caller's
             # (a job's pictures, through f_back): a cycle only the garbage collector frees. Drop the futures here.
@@ -751,6 +758,11 @@ def discover(
     return entries
 
 
+# s after the last good answer of a computer during which one that does not come takes no model away: it may be sending
+# a large picture to somebody, or the way to it broke for a moment. A model stood in the list, was gone, and was back.
+STAY_KNOWN = 30.0
+
+
 class RemoteModels:
     def __init__(self, url: str, client: ComfyClient | None = None, *, source_label: str = "Local ComfyUI") -> None:
         self.url = url
@@ -758,7 +770,8 @@ class RemoteModels:
         self.client = client or ComfyClient(url, timeout=5)
         self.entries: list[ModelEntry] = []
         self.error = ""
-        self.checked = 0.0
+        self.checked = self.answered = 0.0
+        self._known: dict[str, list[ModelEntry]] = {}  # by family (discover)
         self._recent: set[str] = set()  # Scheduling hints belong to this endpoint only.
         self.lock = threading.RLock()
 
@@ -771,15 +784,18 @@ class RemoteModels:
         try:
             if not force and time.monotonic() - self.checked < 10:
                 return list(self.entries)
+            silent = False
             try:
                 if not self.client.is_alive(timeout=2):
+                    silent = True
                     raise BackendUnavailable(
                         f"{self.source_label} is not answering. Start ComfyUI and use Engine > Check."
                     )
-                self.entries = discover(self.client, self.source_label, _recent=self._recent)
-                self.error = ""
+                self.entries = discover(self.client, self.source_label, _recent=self._recent, _known=self._known)
+                self.error, self.answered = "", time.monotonic()
             except Exception as err:
-                self.entries = []
+                if not silent or time.monotonic() - self.answered > STAY_KNOWN:
+                    self.entries = []
                 self._recent.clear()
                 self.error = f"Cannot use editing models on {self.source_label} at {self.url}: {err}"
             self.checked = time.monotonic()

@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_v53_bar as slim  # noqa: E402
-from roodini_photocraft import canvas_actions, lent_tool, tips  # noqa: E402
+from roodini_photocraft import canvas_actions, lent_tool  # noqa: E402
 from roodini_photocraft.selection import key_for  # noqa: E402
 
 NOTHING = {"selection": None, "selectionKey": None}
@@ -43,7 +43,7 @@ class TheButtons(slim.SlimRig):
             self.sync()
             with self.subTest(pc=pc), patch.object(self.ws, "_editor") as editor:
                 self.button("Paint").invoke()
-                self.ws.open_tool("remove")
+                self.ws.navigate("remove")  # without the brush that a press on Remove brings (next_step.entered)
                 for size, (brush, _eraser) in BRUSHES.items():
                     self.fixture.tether.rect.return_value = (0, 0, *size)
                     self.sync()
@@ -52,7 +52,7 @@ class TheButtons(slim.SlimRig):
 
     def test_the_eraser_needs_a_selection(self):
         self.arrange(pc=NOTHING)
-        self.ws.open_tool("remove")
+        self.ws.navigate("remove")
         for size, (_brush, eraser) in BRUSHES.items():
             self.fixture.tether.rect.return_value = (0, 0, *size)
             self.arrange(pc=NOTHING)
@@ -60,7 +60,7 @@ class TheButtons(slim.SlimRig):
             with self.subTest(size=size), patch.object(self.ws, "_editor") as editor:
                 self.click(eraser)
                 editor.assert_not_called()
-                self.assertEqual(self.toast(), [tips.NO_SELECTION])
+                self.assertTrue(self.ws.strips["remove"].state.step_lit)  # what to do is said on the bar itself
                 self.arrange()
                 self.sync()
                 self.click(eraser)

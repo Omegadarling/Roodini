@@ -38,7 +38,7 @@ def reference_score(before, after, selection):
         small = picture.crop(crop).convert("RGB").resize(size, Image.Resampling.BOX)
         return quality.Buffer(*size, small.tobytes(), 3)
 
-    mask = check.removal_mask(selection.crop(crop)).resize(size, Image.Resampling.BOX)
+    mask = check.removal_mask(selection.crop(crop), None, check.unit(before.size)).resize(size, Image.Resampling.BOX)
     return quality.edge_persistence(reduced(before), reduced(after), quality.signed_distance(*size, mask.tobytes()))
 
 
@@ -272,7 +272,7 @@ class PreferredOrderTests(unittest.TestCase):
         mask.paste(255, (47, 75, 161, 129))
         wall = Image.new("RGB", auto.SIZE, (92, 92, 92))
         checks = check.RemovalChecks(wall, mask)
-        expanded = check.removal_mask(mask).point([0] * 128 + [255] * 128)
+        expanded = check.removal_mask(mask, None, check.unit(auto.SIZE)).point([0] * 128 + [255] * 128)
         clean = auto.staged(wall, expanded)
         faint = auto.staged(Image.new("RGB", auto.SIZE, (101, 101, 101)), expanded)
         layers = [clean, faint, clean]

@@ -72,6 +72,16 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(keep_order.arrange(EDIT, rows, [], "edit:object").order, [0, 1, 2])
         self.assertEqual(keep_order.arrange(EDIT, rows, [], "edit:look").order, [2, 0, 1])
 
+    def test_something_taken_out_of_the_whole_photo_says_nothing_about_other_edits_of_it(self):
+        """Qwen makes both edits then, so whichever is kept is Qwen's: three of them undid the artist's own order."""
+        pair, whole, away = ["Qwen", "H3"], keep_order.edit_kind("Make it night", 1.0), keep_order.edit_kind("Remove the van", 1.0)
+        self.assertEqual((whole, keep_order.edit_kind("Remove the van", 0.1)), ("edit:whole", "edit:look"))
+        rows = [kept("H3", pair, kind=whole)] * 4 + [kept("Qwen", pair, kind=whole)] + [kept("Qwen", ["Qwen", "Qwen"], kind=away)] * 9
+        ratings = [{"kind": away, "method": "Qwen", "rating": 5}] * 9
+        offer = keep_order.arrange(pair, rows, ratings, whole)
+        self.assertEqual(offer.order, [1, 0])
+        self.assertEqual(offer.note, "H3 is shown first: you kept it 4 of 5 times for this kind of edit.")
+
     def test_a_removal_counts_lines_for_a_selection_the_same_size(self):
         labels = ["RORem", "Qwen"]
         rows = [kept("Qwen", labels, share=0.03)] * 3 + [kept("RORem", labels, share=0.5)] * 9
@@ -235,7 +245,8 @@ class ExpandViewsTests(unittest.TestCase):
 
     def test_the_expand_tool_makes_one_wide_and_one_close_result(self):
         app = outpaints.FakeApp()
-        _svc, _image, layers = self.outpaint(app, both=True)
+        svc, _image, layers = self.outpaint(app, both=True)
+        self.assertIn(" carried the picture on into the new area.", svc.state.notices[0])  # nobody selected anything
         self.assertEqual([layer.label for layer in layers], VIEWS)
         self.assertEqual([call.seed for call in app.seen], [7, 7, 8])
         _svc, _image, layers = self.outpaint(outpaints.FakeApp(), both=False)
@@ -301,7 +312,7 @@ class ExpandMoreTests(unittest.TestCase):
         self.assertEqual(self.bridge.finish.call_count, 2)
         self.assertEqual(len(self.svc.layers), 2)
         self.assertEqual(self.svc.layers[0], first[0])
-        self.assertEqual(self.svc.layers[1].name, "Generative Fill: more beach (2)")
+        self.assertEqual(self.svc.layers[1].name, "Generative Expand: more beach · FIBO Turbo (2)")
         self.assertFalse(self.svc.layers[1].visible)
         self.assertEqual(self.svc._choice_kind, "expand")
         self.assertIs(self.svc._expand_frame, frame)

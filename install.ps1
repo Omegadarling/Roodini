@@ -11,7 +11,7 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -ListModels | -Model <id> [-ComfyDir <dir>]
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -DetectComfy
 #
-# Most people just double-click "Install Roodini.cmd". If no ComfyUI is found on this PC, the
+# Most people just double-click "Install Roodini for GIMP.cmd". If no ComfyUI is found on this PC, the
 # plug-in offers to download one the first time you run Generative Fill.
 #
 # Over OpenFill (before the rename to Roodini): its settings folder <profile>\openfill is never
@@ -380,7 +380,7 @@ if ($ProfileDir) {
             if ($Uninstall) { Write-Host "No GIMP 3.x profile under $base; nothing to uninstall."; exit 0 }
             $exe = Find-GimpExe
             if (-not $exe) {
-                Fail "GIMP 3 does not seem to be installed. Install GIMP 3.2 from https://www.gimp.org/downloads/, then double-click Install Roodini.cmd again."
+                Fail "GIMP 3 does not seem to be installed. Install GIMP 3.2 from https://www.gimp.org/downloads/, then double-click Install Roodini for GIMP.cmd again."
             }
             # GIMP creates its profile folder the first time it starts; make it now so GIMP need not run first.
             $GimpVersion = if ((Split-Path -Leaf $exe) -match 'gimp-(3\.\d+)') { $Matches[1] } else { "3.2" }

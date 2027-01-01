@@ -700,7 +700,8 @@ def make_handler(api: Api) -> type[BaseHTTPRequestHandler]:
                     page = page.replace(b"__INSTALL_GUIDE__", brand.install_guide().encode("ascii"))
                     self._send(200, page.replace(b"__JOEY_PNG__", icon), "text/html; charset=utf-8")
                 elif path == "/help":  # the guide of this version (bar.Bar.open_guide)
-                    self._send(200, guide.page(), "text/html; charset=utf-8")
+                    size = (parse_qs(urlparse(self.path).query).get("size") or [""])[0]
+                    self._send(200, guide.page(min(300, int(size)) if size.isdecimal() and len(size) == 3 else 100), "text/html; charset=utf-8")
                 elif path == "/api/ping":
                     closing = getattr(api, "closing", None)
                     self._json(200, {"ok": True, "version": __version__, "closing": bool(closing and closing())})

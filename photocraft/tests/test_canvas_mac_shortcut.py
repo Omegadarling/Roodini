@@ -298,3 +298,53 @@ class AquaToggleTests(unittest.TestCase):
                         toggle._release(self.event)
                         self.root.after_idle.call_args.args[0]()
                     self.assertEqual(toggle.poll(self.native), tick != 1)
+
+
+class AnEditorThatIsOpenAlready(unittest.TestCase):
+    """On a Mac PhotoCraft keeps no lock. A click on Roodini's icon opened a second one beside the first, which had the pictures."""
+
+    HERE = "  501 S    /Applications/PhotoCraft.app/Contents/MacOS/PhotoCraft"
+    NOT_IT = """  501 S    /Applications/PhotoCraft.app/Contents/MacOS/photocraft-cli
+  502 S    /Applications/PhotoCraft.app/Contents/MacOS/PhotoCraft
+  501 Z    /Applications/PhotoCraft.app/Contents/MacOS/PhotoCraft
+  501 Ss   /Users/me/Applications/PhotoCraft with Roodini.app/Contents/MacOS/PhotoCraft with Roodini
+  501 S    /usr/bin/python3
+  501 S
+"""
+
+    def open(self, *looks):
+        """What each look at the processes shows, one third of a second apart; the last one goes on."""
+        looks, self.clock = list(looks), [0.0]
+
+        def ps(command, **_more):
+            self.assertEqual(command[0], "/bin/ps")
+            return (looks.pop(0) if len(looks) > 1 else looks[0]).encode()
+
+        with patch.object(hotkey.subprocess, "check_output", ps), patch.object(hotkey.os, "getuid", lambda: 501, create=True), \
+                patch.object(hotkey.time, "monotonic", lambda: self.clock[0]), \
+                patch.object(hotkey.time, "sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s)):
+            return hotkey.editor_open()
+
+    def test_only_this_persons_own_window_counts(self):
+        self.assertTrue(self.open(self.NOT_IT + self.HERE))
+        self.assertTrue(self.open(self.HERE.replace("/Applications", "/Users/me/My Apps")))
+        self.assertFalse(self.open(self.NOT_IT))
+        self.assertEqual(self.clock, [0.0])  # nothing there is known at once
+
+    def test_one_that_is_just_ending_is_waited_for(self):
+        self.assertFalse(self.open(self.HERE, self.HERE, self.HERE, self.NOT_IT))
+        self.assertLess(self.clock[0], 1.0)
+
+    def test_no_answer_about_the_processes(self):
+        with patch.object(hotkey.subprocess, "check_output", side_effect=OSError()):
+            self.assertFalse(hotkey.editor_open())
+
+    def test_the_start_asks_for_it_on_a_mac_only(self):
+        from roodini_photocraft import __main__ as start
+
+        with patch.object(hotkey, "editor_open", return_value=True) as asked:
+            with patch.object(sys, "platform", "darwin"):
+                self.assertTrue(start.plain_photocraft_running())
+            with patch.object(sys, "platform", "linux"), patch.dict(os.environ, {"PHOTOCRAFT_CONFIG_DIR": "elsewhere"}):
+                self.assertFalse(start.plain_photocraft_running())
+            asked.assert_called_once()

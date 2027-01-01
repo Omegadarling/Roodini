@@ -319,7 +319,7 @@ class HelpCard(Rig):
         self.assertIn(TOGGLE_KEYS, words)
         self.assertIn(canvas_help.RESULTS, words)
         self.assertEqual(card.version_label.cget("text"), f"Roodini for PhotoCraft {__version__}")
-        self.assertLessEqual(len(canvas_help.TOOLS) + len(canvas_help.SHORTCUTS) + 1, 12)   # about ten lines
+        self.assertLessEqual(len(canvas_help.TOOLS) + len(canvas_help.SHORTCUTS) + 1, 15)  # it stays a card, not a book
 
     def test_a_copy_without_earlier_versions_says_so(self):
         card = self.open_help()
@@ -363,7 +363,7 @@ class HelpCard(Rig):
     def test_settings_lists_help_after_the_other_entries(self):
         self.ws.panel("settings")
         labels = [str(b.cget("text")) for b in widgets(self.ws.side.body, tk.Button) if "›" in str(b.cget("text"))]
-        self.assertEqual(labels[-1], canvas_help.HELP_TITLE + "   ›")
+        self.assertEqual(labels[-2:], [canvas_help.HELP_TITLE + "   ›", canvas_tools.PRIVACY + "   ›"])
         self.assertIs(canvas_tools.HELP_TITLE, canvas_help.HELP_TITLE)
 
 
@@ -373,7 +373,42 @@ class NewsCard(Rig):
         self.assertIsNone(self.ws.side)
         self.assertEqual(json.loads(self.bar.settings_file.read_text(encoding="utf-8"))[versions.SEEN], __version__)
 
+    def test_somebody_who_never_kept_a_result_gets_no_news_of_a_program_they_do_not_know(self):
+        """Four people met "What's new in 0.57.0" before their first photo: Roodini had been started once on their computer, and updated."""
+        profile = self.bar.profile
+        reviews = profile / "canvas-reviews"
+        for name, rows, knows in (("removal-choices.jsonl", ['{"t": 1, "kept": "discard", "offered": ["RORem"]}', '{"t": 2, "ke'], False),
+                                  ("removal-choices.jsonl", ['{"t": 1, "kept": "discard"}', '{"t": 2, "kept": "RORem"}'], True),
+                                  ("removal-choices.jsonl", ['{"t": 1, "kept": "RO', '[1, "kept"]', '{"t": 2, "kept": "RORem"}'], True),
+                                  ("edit-choices.jsonl", ['{"t": 2, "kept": "all"}'], True), (None, [], False)):
+            with self.subTest(name, rows=rows):
+                for old in versions.CHOICES:
+                    (profile / old).unlink(missing_ok=True)
+                if name:
+                    (profile / name).write_text("\n".join(rows), encoding="utf-8")
+                self.bar.prefs.update({"canvasTool": "remove", versions.SEEN: "0.0.1"})
+                self.ws.news_planned = False
+                with patch.object(self.bar.root, "after"):
+                    canvas_help.on_open(self.ws)
+                (profile / "removal-choices.jsonl").write_text('{"kept": "RORem"}', encoding="utf-8")  # kept with this version already
+                self.assertEqual(canvas_help.show_news(self.ws), knows)
+                self.assertEqual(self.bar.prefs[versions.SEEN], __version__)
+                self.ws.panel(None)
+        (profile / "removal-choices.jsonl").unlink()
+        self.assertFalse(versions.has_kept(profile))
+        reviews.mkdir()
+        (reviews / "1.json").write_text("{}", encoding="utf-8")
+        self.assertTrue(versions.has_kept(profile))
+
+    def test_help_leads_to_what_is_new_for_everybody(self):
+        self.ws.panel("help")
+        (new,) = [b for b in widgets(self.ws.side.body, tk.Button) if str(b.cget("text")).startswith(canvas_help.NEWS_LINK)]
+        new.invoke()
+        self.assertEqual(self.ws.side_key, "news")
+        self.assertTrue([t for t in texts(self.ws.side.body) if t.startswith("•")])
+
     def test_after_an_update_three_lines_once_then_help(self):
+        self.ws.knows_roodini = True  # has kept results with the version before
         self.bar.prefs.update({"canvasTool": "remove", versions.SEEN: "0.0.1"})
         self.assertTrue(canvas_help.show_news(self.ws))
         card = self.ws.side
@@ -391,6 +426,7 @@ class NewsCard(Rig):
         self.assertIsNone(self.ws.side)
 
     def test_it_waits_while_another_card_is_open(self):
+        self.ws.knows_roodini = True  # has kept results with the version before
         self.bar.prefs.update({"canvasTool": "remove", versions.SEEN: "0.0.1"})
         self.ws.panel("settings")
         with patch.object(self.bar.root, "after") as after:

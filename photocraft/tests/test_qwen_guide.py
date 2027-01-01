@@ -133,7 +133,7 @@ class AppAsksForTheGuideTests(unittest.TestCase):
         drawn = bytes([0, 63, 255, 0]) * (80 * 64 // 4)
         prepared = bytes([0, 90, 255, 30]) * (80 * 64 // 4)
         app.io.export_selection_mask.return_value = b"selection", drawn
-        app.io.prepare_removal_mask.side_effect = lambda _size, _pixels: prepared
+        app.io.prepare_removal_mask.side_effect = lambda _size, _pixels, **_place: prepared
         app.io.removal_locator.return_value = b"outline guide"
         app.io.insert_results.return_value = []
         entry = SimpleNamespace(name="Qwen", id="qwen", capabilities=("fill", "edit", "remove"))

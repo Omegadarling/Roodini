@@ -3,6 +3,7 @@
 """Toolbar computer menu, using in-memory routes and no live connection."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from roodini_photocraft import canvas_engine as ce
@@ -90,6 +91,41 @@ class EngineMenuTests(unittest.TestCase):
         self.ws.panel.assert_called_once_with("engine")
         self.service.configure_cloud.assert_not_called()
         self.ws.bar._model_picked.assert_not_called()
+
+    def labels(self):
+        menu = Mock()
+        with patch.object(ce.tk, "StringVar", side_effect=lambda _, value: value):
+            ce.engine_menu(self.ws, menu, lambda action: action)
+        return [call.kwargs["label"] for call in menu.method_calls if "label" in call.kwargs]
+
+    def test_this_computer_stands_there_once(self):
+        """It stood there as a heading and as the choice below it, and "Local ComfyUI" read as the same computer a third time."""
+        app = self.service.app
+        app.settings.remote_fibo = False
+        here, own, away = ({"id": i, "name": n, "address": a} for i, n, a in (
+            ("managed", "This computer", ""), ("local", "Local ComfyUI", "http://127.0.0.1:8188"), ("server-1", "Studio", "http://studio:8188")))
+        self.service.routes.sources = {r["id"]: SimpleNamespace(url=r["address"], ssh_alias=None) for r in (own, away)}
+        for engine, servers, current, used, expected in (
+                ({"python": "p"}, [here, own], "managed", False, ["This computer"]),
+                ({"python": "p"}, [here, own], "local", False, ["This computer", "Local ComfyUI"]),
+                ({"python": "p"}, [here, own], "managed", True, ["This computer", "Local ComfyUI"]),
+                (None, [here, own], "managed", False, ["This computer", "Local ComfyUI"]),
+                ({"python": "p"}, [here, own, away], "managed", False, ["This computer", "This computer", "In your network", "Studio"])):
+            self.service.routes.was_used = lambda key, used=used: used and key == "local"  # chosen on another evening, or before the update
+            with self.subTest(engine=bool(engine), current=current, used=used, n=len(servers)), patch.object(ce.engine_link, "mark", return_value=""):
+                app.server.own_engine.return_value = engine
+                self.data.update(sharedId=current, servers=servers)
+                self.assertEqual([x for x in self.labels() if x in ("This computer", "Local ComfyUI", "Studio", *ce.names.PLACES)], expected)
+
+    def test_a_heading_is_not_switched_off_on_windows(self):
+        """Windows draws a switched-off line twice, a pixel apart: on a dark ground it was a blur."""
+        for system, state in (("win32", None), ("darwin", "disabled"), ("linux", "disabled")):
+            menu = Mock()
+            with patch.object(ce.cw.sys, "platform", system):
+                ce.cw.menu_heading(menu, "Computer for every tool")
+            told = menu.add_command.call_args.kwargs
+            self.assertEqual((told["label"], told.get("state")), ("Computer for every tool", state))
+            self.assertEqual(told.get("activebackground"), ce.cw.BG if state is None else None, "nothing lights up under the pointer")
 
     def test_check_uses_active_route_without_leaking_errors(self):
         self.service.app.settings.remote_fibo = False

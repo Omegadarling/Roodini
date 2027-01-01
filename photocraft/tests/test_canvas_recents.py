@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate history is bounded and in memory. No editor or generation calls."""
 
+import dataclasses
 import io
 import sys
 import threading
@@ -87,11 +88,14 @@ class RecentTests(unittest.TestCase):
                 refresh()
             button = holder.winfo_children()[1]
             self.assertIn("Beach", button.tip_text)
-            self.assertIn("Shift-click to use its words again.", button.tip_text)
+            self.assertIn("Shift-click to use its words, shape and references again.", button.tip_text)
             self.assertEqual((button.symbol.width(), button.symbol.height()), (55, 48))  # the batch just made
             refresh()
             self.assertIs(button, holder.winfo_children()[1])
             # A plain click on a picture Roodini cannot show changes nothing and says how to use its prompt.
+            service._canvas_recents = (dataclasses.replace(service._canvas_recents[0], whole=b""),)
+            refresh()
+            button = holder.winfo_children()[1]
             button.invoke()
             self.assertEqual(prompt.get(), "a draft not run yet")
             ws.notice.assert_called_once_with(canvas_recents.NOT_HERE)

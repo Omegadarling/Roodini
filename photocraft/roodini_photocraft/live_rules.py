@@ -80,8 +80,9 @@ class Turn:
     ("transform"): of that PhotoCraft tells only when it is asked (``doubt``, ``rest``, ``over``).
 
     A menu closed without a choice and a click on the tab in front change nothing, so no look ever ends the first two.
-    Then the artist's next click on the picture does (``_tried``): it is no pick, as it can be a row of a submenu. If it
-    changes nothing either, nothing lies there any more, and Pick goes on."""
+    Then the artist's next click on the picture does (``_tried``): it can be a row of a submenu. If it changes nothing
+    either, nothing lies there any more, and Pick goes on. That click was a pick then, where ``tries`` says so: whoever
+    has made it did not know that anything had to be woken up."""
 
     def __init__(self):
         self.on, self.why = False, ""
@@ -95,6 +96,7 @@ class Turn:
         self._point = None  # where that title was pressed
         self._settled = False  # a late look showed no change: nothing says when this is over
         self._tried = False  # since then the artist has clicked on the picture: a late look tells what became of that
+        self.tries, self._woke = None, False  # when such a click was made that may be a pick; whether it was, None until known
         self._titles = False  # PhotoCraft's menu bar has the keyboard (``titles``)
         self._other = None  # ``_since`` when a look first showed another tool than ``_tool``
 
@@ -191,6 +193,8 @@ class Turn:
         if self._settled and act.what == "left" and act.place == "picture":
             self._tried, self._settled, self._base = True, False, self._seen
             self._chosen, self._since, self._last = self._aside == "menu", act.at, act.at
+            if self._aside == "beside" or self._title:  # else it is a panel's own menu, or one that a letter has opened
+                self.tries, self._woke = act.at, None
             return False
         if self._aside == "menu":
             self._chosen, self._since, self._last = True, act.at, act.at  # an open menu can hang over anything
@@ -279,9 +283,10 @@ class Turn:
             self._back()
         elif seen.began >= self._last + SETTLE and (self._chosen or self._aside == "beside"):
             if self._tried and seen.stamp == self._base.stamp and not seen.menu:
+                self._woke = True
                 self._back()
             else:
-                self._settled, self._tried = True, False
+                self._settled, self._tried, self._woke = True, False, False
 
     def _zoomed(self, seen):
         """Whether a row of a menu has changed how the picture lies."""
@@ -292,6 +297,8 @@ class Turn:
         """Whether the press made at ``at`` is a pick: None until a look begun after it has told. One that was made
         before the artist went on, with a tool's letter or in a panel, is one, whatever came of that: PhotoCraft may
         have been busy for a while."""
+        if at == self.tries:
+            return self._woke
         if at < self._clear:
             return True
         if not self.on or self._aside in ("menu", "transform") or self._settled:
@@ -308,10 +315,11 @@ class Turn:
         if not self._aside:
             self._first = at
         self._base = self._seen if self._aside != "menu" or why != "menu" else self._base
-        self._aside, self._settled, self._tried = why, False, False
+        self._aside, self._settled, self._tried, self._woke = why, False, False, self._woke is True
 
     def _back(self):
         self._aside, self._chosen, self._settled, self._tried = "", False, False, False
+        self._woke = self._woke is True
 
 
 class Steady:

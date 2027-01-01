@@ -28,11 +28,12 @@ PAGES = ("ways", "place", "what", "theirs", "service", "off", "taking", "gone", 
 OTHER_WAYS = ("computer", "paid", "none")  # the AI is not on this computer: nothing of it is loaded here
 ASIDE = "aside"  # the step of a part that is here, and put aside while the engine is replaced (setup_state.ASIDE)
 LOADED = ("unpacking", "parts", "trying", ASIDE)  # steps after the last byte has come
+PLACING = 0.5  # putting the engine in place counts as much as loading half of it once more: two minutes in which no byte comes
 OWN_BAR = ("check", "taking", "runtime")  # what takes a while there is not the setup itself
-WITH_ROWS = ("run", "paused", "testing", "ready", "ready_slow", "part", "still", "adopt")
+WITH_ROWS = ("run", "paused", "testing", "ready", "ready_slow", "ready_off", "ready_soon", "part", "still", "adopt")
 TRYING = ("testing", "check")  # what waits until every tool was tried
-MARK = {"ready": "done", "here": "done", "needs": "amber", "stuck": "amber", "held": "amber", "off": "amber",
-        **dict.fromkeys(("getting", "checking", "unpacking", "parts", "trying"), "now")}
+MARK = {"ready": "done", "here": "done", "needs": "amber", "stuck": "amber", "held": "amber", "off": "amber", "idle": "amber",
+        **dict.fromkeys(("starts", "getting", "checking", "unpacking", "parts", "trying"), "now")}
 
 
 @dataclass
@@ -97,6 +98,7 @@ class Look:
     table: tuple = ()  # (key, name, size, from, license): the rows of "what"
     log: tuple = ()  # what Details shows, once it was asked for
     asleep: bool = False  # the tools cannot be tried: the engine does not run, and nobody may start it
+    power: str = ""  # of the engine: "off" while it waits for a press of Start, "starting", else ""
 
 
 @dataclass
@@ -117,6 +119,10 @@ class View:
     choices: tuple = ()
     table: tuple = ()
     log: tuple = ()
+    letters: tuple = ()  # (a quiet question, (action, words), ...): letters.offer
+    keys: str = ""  # and the line under it: letters.by_keys
+    below: tuple = ()  # small lines under the table
+    tips: dict = field(default_factory=dict)  # {action: its hint}, for a hint with a figure in it
 
 
 def ready(part: str, wish: Wish, look: Look) -> bool:
@@ -183,13 +189,14 @@ def which(wish: Wish | None, look: Look) -> str:
     if small and small.state == "done" and proof is False and "part" not in look.told:
         return "part"  # she waits for this one, so it comes by itself; of the others she reads when she opens the card
     works = ready("small", wish, look)
-    if works and not person and look.sample and not look.own_photo:
+    # Skip has ended the lessons (until 0.56 it left out one alone), and a result in a photo of her own is lesson enough.
+    if works and not person and sky != "skipped" and own not in ("kept", "done") and look.sample and not look.own_photo:
         return "person.paint"
-    if small and small.state != "removed" and proof is not False and not works and wish.way in ("here", "theirs") and not look.own_photo and own != "done":
+    if small and small.state != "removed" and proof is not False and not works and wish.way in ("here", "theirs") and not look.own_photo and own not in ("done", "kept"):
         return "paused" if wish.paused else "waiting"
-    if own in ("done", "skipped"):
+    if own in ("done", "skipped", "kept"):  # "kept": up to 0.56 a card said how to save it (now canvas_save's line)
         return ""
-    return "" if look.own_photo and own != "kept" else "own_done" if own == "kept" else "own"
+    return "" if look.own_photo else "own"
 
 
 def home(wish: Wish, look: Look, waits: str = "") -> str:
@@ -210,6 +217,8 @@ def home(wish: Wish, look: Look, waits: str = "") -> str:
         return "testing"
     if any(not wish.proven[p].get("ok") for p in tested):
         return "part"
+    if look.power:
+        return "ready_soon" if look.power == "starting" else "ready_off"
     return "ready_slow" if look.engine.get("cpu") else "ready"
 
 
@@ -219,7 +228,8 @@ def bar_line(wish: Wish | None, look: Look) -> str:
         return ""
     todo = [i for i in look.items if i.state not in ("done", "removed")]
     kind = trouble(wish, look)[0]
-    key = "needs" if kind == "hard" and not wish.paused else "paused" if wish.paused and todo else "stuck" if kind == "soft" else "getting" if todo else ""
+    key = ("needs" if kind == "hard" and not wish.paused else "paused" if wish.paused and todo else "stuck" if kind == "soft" else "" if not todo else
+           "trying" if any(i.state == "running" and i.step == "trying" for i in todo) else "getting")
     return w.BAR[key].format(percent=percent(done_share(look))) if key else ""
 
 
@@ -247,14 +257,24 @@ def loaded(i: Item, size: int) -> int:
 
 
 def done_share(look: Look) -> float:
+    """How far it is, for the bars and the percent. The engine's files are counted while they are put in place: somebody watched the
+    same 17% for two minutes and took it for stuck. An archive that is here whole is no engine in place: after the computer was
+    switched off in the middle of that it is unpacked from its beginning, and until then it counts as at that beginning."""
     have, total = done_bytes(look)
+    for i in look.items:
+        if i.part == ENGINE and i.state != "removed":
+            work = PLACING * look.sizes.get(ENGINE, 0)
+            total += work
+            have += work * (1 if i.state == "done" else 1 - in_place(i) / IN_PLACE)
     return have / total if total else 1.0
 
 
 def until(part: str, look: Look) -> float | None:
     """Seconds until ``part`` is here: everything before it in the queue, and putting the engine in place. None while bytes are to come
-    and nobody knows yet how fast."""
+    and nobody knows yet how fast. One that is here already is not waited for, whatever else the worker is at."""
     left = 0.0
+    if any(i.part == part and i.state == "done" for i in look.items):
+        return left
     for i in look.items:
         if i.state not in ("done", "removed"):
             size = look.sizes.get(i.part, 0)
@@ -265,6 +285,13 @@ def until(part: str, look: Look) -> float | None:
         if i.part == part:
             break
     return left
+
+
+def best_for_people(look: Look) -> str | None:
+    """The line that says when the part for people is here, which comes after the first one. None where it does not come."""
+    wanted = any(i.part == "people" and i.state not in ("done", "removed", "failed") for i in look.items)
+    seconds = until("people", look) if wanted else None
+    return w.FOR_PEOPLE.format(time=f"about {say(seconds)}") if seconds is not None else None
 
 
 def in_place(engine: Item) -> float:
@@ -293,6 +320,8 @@ def state_of(part: str, wish: Wish, look: Look) -> tuple[str, Item | None, float
         return why if (item is None or not wish.asked) and why else "none", item, None
     if item.state == "done":
         proof = wish.proven.get(part)
+        if look.power and not look.window and (part == ENGINE or (proof and proof.get("ok"))):  # no tool is ready without it
+            return "here" if part != ENGINE else "starts" if look.power == "starting" else "idle", item, None
         return ("ready" if part == ENGINE or (proof and proof.get("ok")) else "off" if proof else "driver" if look.engine.get("why") == "driver" and part != "small" else
                 "here" if look.window or not wish.asked else "trying"), item, None
     if item.state == "failed":
@@ -327,24 +356,25 @@ def view(wish: Wish | None, look: Look) -> View | None:
     reason = w.REASON.get(item.why, w.REASON["load"]) if item else w.REASON.get((wish.proven.get(bad) or {}).get("why", ""), w.REASON["empty"]) if bad else ""
     blanks = {
         "done": human(have), "so_far": f" The {human(have)} you have are kept." if have else "", "get": human(total), "left": f"about {say(all_left)} left" if all_left is not None else "the time shows with the next download" if any(i.state == "running" and i.step in LOADED for i in look.items) else "the time shows in a moment",
-        "soon": f"about {say(soon)}" if soon is not None else "a while", "percent": percent(done_share(look)), "name": w.ABILITY[subject],
+        "soon": f"about {say(soon)}" if soon is not None else "a while", "people": best_for_people(look), "percent": percent(done_share(look)), "name": w.ABILITY[subject],
         "size": human(look.sizes.get(subject, 0)), "reason": reason,
         "others": w.OTHERS if bad and not item and others and all((wish.proven.get(p) or {}).get("ok") for p in others) else "", "device": look.engine.get("device_words", "your graphics card"),
         "seconds": str(max(2, round((wish.proven.get("small") or {}).get("seconds", 0)))), "file": item.detail if item else "", **look.blanks,
     }
+    blanks["left_for_all"] = f"{blanks['left']} for all of it" if all_left is not None else blanks["left"]
     blanks.setdefault("host", "huggingface.co")  # the worker names the one it waits for
     blanks.setdefault("card", "your card")
     for name in ("unread", "gimp"):  # lines that only some computers get
         blanks.setdefault(name, "")
-    note = look.note or (w.NOTE["asleep"] if look.asleep and key in TRYING else "")
-    made = screen(key, blanks, drop=look.drop + (() if look.sample else ("demo",)), warn=look.warn, note=note)
+    note = look.note or (w.NOTE["asleep"] if look.asleep and key in TRYING else w.NOTE["idle"] if look.power == "off" and key == "adopt" else "")
+    made = screen(key, blanks, drop=look.drop + (() if look.sample else ("demo",)) + (() if look.power == "off" else ("start_engine",)), warn=look.warn, note=note)
     if key in WITH_ROWS:
         parts = [p for p in ORDER if p in look.sizes or p in look.not_planned]
         made.rows, made.marks = [row(p, wish, look) for p in parts], tuple(MARK.get(state_of(p, wish, look)[0], "") for p in parts)
     made.fraction = look.progress if look.progress is not None and key in OWN_BAR else done_share(look) if key in ("run", "paused", "still", *SOFT.values()) and total else None
     made.details, made.part, made.log = item.detail if item else "", item.part if item else bad, tuple(look.log)
     made.choices, made.table = tuple(look.choices) if key in ("ways", "place") else (), tuple(look.table) if key == "what" else ()
-    if key.startswith(("sky.", "person.")) or key in ("waiting", "own", "own_done", "tools"):
+    if key.startswith(("sky.", "person.")) or key in ("waiting", "own", "tools"):
         made.foot = foot(wish, look, blanks)
     return made
 
@@ -353,10 +383,8 @@ def screen(key: str, blanks: dict, *, drop: tuple = (), warn: tuple = (), note: 
     """One screen of setup_words with its blanks filled in: also for those that only the window before PhotoCraft knows. A blank that
     is None takes its line with it; a line break in a blank makes two lines."""
     x, lines, tones = w.S[key], [], []
-    for line in x.lines:
-        names = re.findall(r"\{(\w+)\}", line)
-        if any(blanks.get(n, "") is None for n in names):
-            continue
+    kept = lambda all_of: [line for line in all_of if not any(blanks.get(n, "") is None for n in re.findall(r"\{(\w+)\}", line))]  # noqa: E731
+    for line in kept(x.lines):
         tone = "strong" if line in ("{can}", "{way}") else "amber" if line[1:-1] in ("amber", "no", *warn) else ""
         for text in fill(line, blanks).split("\n"):
             if text.strip():
@@ -367,7 +395,9 @@ def screen(key: str, blanks: dict, *, drop: tuple = (), warn: tuple = (), note: 
         tones.append("amber")
     button = lambda b: (b[0], fill(b[1], blanks))  # noqa: E731
     more, links = (tuple(button(b) for b in group if b[0] not in drop) for group in (x.more, x.links))
-    return View(key, fill(x.title, blanks), lines, [], None, button(x.main) if x.main and x.main[0] not in drop else None, more, links, tones=tuple(tones))
+    tips = {action: fill(words, blanks) for action, words in w.HINT.items() if "{" in words and action in {b[0] for b in more}}
+    return View(key, fill(x.title, blanks), lines, [], None, button(x.main) if x.main and x.main[0] not in drop else None, more, links, tones=tuple(tones),
+                below=tuple(fill(line, blanks) for line in kept(x.below)), tips=tips)
 
 
 def foot(wish: Wish, look: Look, blanks: dict) -> tuple | None:

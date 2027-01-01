@@ -73,9 +73,9 @@ SIGNATURES = {
     "selection_cache.Cut.image": "(self) -> Image.Image",
     "selection_cache.Cut.clean": "(self) -> Image.Image",
     "wevisone.choose": "(masks, point) -> int | None",
-    "wevisone.steps": "(whole, parts, point) -> list",
+    "wevisone.steps": "(whole, parts, point, *, every=True) -> list",
     "wevisone.WeVisOne.deeper": "(self, app, source, cancel) -> tuple[list[Cut], bool]",
-    "wevisone.WeVisOne.part_at": "(self, app, source, point, cancel) -> Cut | None",
+    "wevisone.WeVisOne.part_at": "(self, app, source, point, cancel, found=None) -> Cut | None",
     "wevisone.WeVisOne.objects": "(self, app, source, cancel) -> list[Cut]",
     "wevisone.WeVisOne.listed": "(self, app, frame, progress, cancel) -> list[Cut]",
     "service.Service.pick": "(self, params: dict, *, wait: float = 10.0) -> Outcome",
@@ -138,10 +138,12 @@ NEEDED = object()
 # The records that go between the parts: each field and what it is when nobody says.
 RECORDS = {
     "selection.Outcome": {"action": NEEDED, "operation": NEEDED, "key": NEEDED, "empty": False, "reaches": False,
-                          "large": False, "part": False, "no_part": False, "words": "", "matte": None},
-    "selection.Parts": {"extra": NEEDED, "whole": NEEDED},
+                          "large": False, "rough": False, "part": False, "no_part": False, "words": "", "around": "", "named": "", "other": None, "there": None,
+                          "matte": None, "layer": None, "cut_off": False},
+    "selection.Parts": {"extra": NEEDED, "whole": NEEDED, "name": ""},
     "pick_queue.Pick": {"action": NEEDED, "operation": "replace", "target": None, "words": "", "lit": None,
-                        "source": None, "picture": (), "tool": "select", "depth": 0, "no_part": False},
+                        "source": None, "picture": (), "tool": "select", "depth": 0, "no_part": False,
+                        "colour": (), "after": None, "joins": False, "wish": "", "named": "", "held": False},
     "pick_queue.Told": {"kind": NEEDED, "pick": None, "outcome": None, "text": "", "at": 0.0},
     "live_rules.Act": {"kind": NEEDED, "what": NEEDED, "at": NEEDED, "place": "", "alt": False, "ctrl": False,
                        "shift": False},
@@ -274,7 +276,7 @@ class OnEverySystem(unittest.TestCase):
 
 class TheHints(unittest.TestCase):
     def test_the_whole_table(self):
-        self.assertEqual(len(howto.HINTS), 248)
+        self.assertEqual(len(howto.HINTS), 304)
         for name, row in howto.HINTS.items():
             with self.subTest(name):
                 self.assertEqual([type(part) for part in row], [str] * 4)
@@ -296,7 +298,7 @@ class TheHints(unittest.TestCase):
         self.assertIsInstance(grow, str)
         self.assertEqual(grow, "Each click makes it 4 px wider all round. Good when a rim of the object is left over.")
         self.assertEqual((grow.title, grow.picture, grow.topic, grow.reason),
-                         ("Grow the selection", "grow", "remove", ""))
+                         ("Make the selection larger", "grow", "remove", ""))
         off = grow.off("Select something first.")
         self.assertEqual((off, off.title, off.reason), (grow, grow.title, "Select something first."))
         self.assertEqual(off.but(pixels=9).reason, off.reason)
@@ -337,8 +339,8 @@ def report(version=NOW, **changes):
 class TheFacts(unittest.TestCase):
     def test_photocraft_at_rest(self):
         expected = {
-            "0.23.1": {"tool": "RectMarquee", "pickMode": None, "quickMask": False, "menuOpen": False, "flat": False},
-            "0.24.6": {"tool": "Lasso", "pickMode": "replace", "quickMask": False, "menuOpen": False, "flat": True},
+            "0.23.1": {"tool": "RectMarquee", "pickMode": None, "quickMask": False, "menuOpen": False, "brush": None, "flat": False},
+            "0.24.6": {"tool": "Lasso", "pickMode": "replace", "quickMask": False, "menuOpen": False, "brush": 200.0, "flat": True},
         }
         self.assertEqual(set(expected), set(REPORTS))
         for version, facts in expected.items():
@@ -391,7 +393,7 @@ class TheFacts(unittest.TestCase):
     def test_a_photocraft_that_reports_nothing(self):
         found = menu.facts_of({})
         self.assertIsInstance(found.pop("stamp"), int)
-        self.assertEqual(found, {"tool": None, "pickMode": None, "quickMask": False, "menuOpen": False, "flat": None})
+        self.assertEqual(found, {"tool": None, "pickMode": None, "quickMask": False, "menuOpen": False, "brush": None, "flat": None})
         self.assertIsNone(menu.facts_of({"tool": 3, "document": None, "distort": None})["tool"])
 
     def test_the_reports_tell_where_the_picture_is(self):
@@ -721,7 +723,12 @@ class APickIsNoJob(Rig):
                     self.assertEqual(self.ws.told["actions"], ("bring",))
                     self.assertIsNone(self.ws.last_error)
                 self.assertEqual(self.toast(), [])  # not "Cancelled. Nothing was changed."
-        self.job("running", serial=8)
+        self.job("running", serial=8)  # Grow: a selection is no run either (Service)
+        self.ws._follow_job(self.service.state.snapshot())
+        self.assertEqual(self.ws.told["actions"], ("bring",))
+        self.job("running")
+        self.job("running", serial=9, kind="fill")
+        self.ws._was_running = False
         self.ws._follow_job(self.service.state.snapshot())
         self.assertIsNone(self.ws.told)  # a real run clears it, also right after a pick
 

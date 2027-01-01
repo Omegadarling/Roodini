@@ -39,6 +39,7 @@ from roodini_photocraft.bridge import (  # noqa: E402
     eight_bit,
     helper_tab,
 )
+from roodini_photocraft.control import ControlError  # noqa: E402
 from roodini_photocraft.menu import SCRATCH_NAME, Watcher  # noqa: E402
 from roodini_photocraft.selection import Selection, key_for  # noqa: E402
 from roodini_photocraft.service import JobState, Service  # noqa: E402
@@ -222,6 +223,8 @@ class Editor:
                            "layer.layerMask.revealSelection", "layer.setProps", "layer.moveTo", "layer.select",
                            "edit.contentAwareFill"):
                 return {}
+        if command == "history.options":  # an older PhotoCraft
+            raise ControlError("engine.execute: unknown command `history.options`")
         raise AssertionError(f"unexpected command {command}")
 
 
@@ -337,7 +340,7 @@ class ColourModeTests(BridgeCase):
         return pc, bridge, image, notes
 
     def test_a_picture_that_cannot_take_a_layer_is_named_before_any_work(self):
-        for mode, words in (("Indexed", "indexed colours"), ("Bitmap", "Bitmap"), ("Multichannel", "Multichannel")):
+        for mode, words in (("Indexed", "indexed colors"), ("Bitmap", "Bitmap"), ("Multichannel", "Multichannel")):
             pc, bridge = self.rig(mode=mode)
             image = self.image(bridge)
             pc.log.clear()
@@ -349,7 +352,7 @@ class ColourModeTests(BridgeCase):
             self.assertEqual(describe_error(caught.exception), str(caught.exception))
             # One look at the tab in front, the job's picture: nothing brought forward, copied or saved.
             self.assertEqual(pc.log, [("ui.inspect", {})])
-        self.assertEqual(INDEXED, "This picture uses indexed colours. Choose Image > Mode > RGB Color, then try again.")
+        self.assertEqual(INDEXED, "This picture uses indexed colors. Choose Image > Mode > RGB Color, then try again.")
 
     def test_a_picture_no_longer_in_front_is_asked_for_by_its_tab(self):
         pc, bridge = self.rig(mode="Indexed")
@@ -619,7 +622,7 @@ class NewImageNameTests(BridgeCase):
         second = bridge.new_image_from_pngs([self.png("blue")], "Generate: A fox", None)
         self.assertEqual((first.name, second.name), ("Generate A fox.png", "Generate A fox 2.png"))
         canvas_batch._active(pc)  # the Recent pictures find the new image: one tab has its name
-        bridge._close(first.index)
+        pc.run("file.close", document=first.index)
         third = bridge.new_image_from_pngs([self.png("green")], "Generate: A fox", None)
         self.assertEqual(third.name, "Generate A fox.png")
         self.assertEqual(pc.clashes, [])

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 
@@ -482,6 +483,31 @@ PROMPT_PADDING = 0.5
 # selection is shrunk 2.4x and comes back soft. A 2x context keeps the
 # selection near 1:1 while still giving the model surroundings to continue.
 REMOVAL_MODEL_PADDING = 0.5
+
+
+# In a photo of a camera those wide surroundings are most of the picture, and a model that draws at one or four megapixels
+# drew a branch over a bird's wing at 26 % of the photo's resolution, although 1300 of its 6000 px were marked. Where a
+# removal would be drawn at less than CLEAR, its surroundings get smaller, down to NEAR times the selection's larger side.
+CLEAR = 0.7
+NEAR = 0.35
+
+
+def removal_padding(
+    selection: Rect, image: Rect, profile: ModelProfile, sized: Callable[[int, int], tuple[int, int]] | None = None
+) -> float:
+    """The margin for a removal in one pass (``context_rect``), as a multiple of the selection's larger side: the usual
+    one, or as much less as the model needs to draw at ``CLEAR``. ``sized``: the size the model draws a crop at, where
+    that is not its profile's ``working_size``."""
+
+    def drawn(padding: float) -> float:
+        crop = context_rect(selection, image, profile, padding)
+        if sized is None:
+            return working_size(crop.width, crop.height, profile).scale
+        width, height = sized(crop.width, crop.height)
+        return min(width / crop.width, height / crop.height)
+
+    narrower = (REMOVAL_PADDING - step / 20 for step in range(round((REMOVAL_PADDING - NEAR) * 20) + 1))
+    return next((padding for padding in narrower if drawn(padding) >= CLEAR), NEAR)
 
 
 def fill_padding(removal: bool, prompt_free_model: bool = False) -> float:

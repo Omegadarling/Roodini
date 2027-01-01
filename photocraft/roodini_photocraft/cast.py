@@ -26,7 +26,8 @@ touch the selection, which is what the first prototype did, attached the wrong t
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
@@ -40,8 +41,9 @@ OPTION = "Include shadows and reflections"  # the Remove option's label, on the 
 SECONDS = 30.0  # all the questions of one removal together; past that it goes ahead without them
 # What the artist is told when nothing was taken along, so the shadow, if there is one, stays: the look-up asked and
 # found none, a hand-picked cloud model does not look, or the computer could not be asked (``missed``).
-ADD_IT = "If you can see one, add it to the selection."
-NOT_FOUND = "No shadow or reflection was found. " + ADD_IT
+# While results wait nothing can be painted, so each says what comes first.
+ADD_IT = "If you see one, keep the result first, then paint over the shadow and press Remove it."
+NOT_FOUND = "No shadow was found. " + ADD_IT
 CLOUD_NO_SHADOW = "This cloud model does not look for shadows. " + ADD_IT
 NAME_PROMPT = "What is the main object in this image? Answer with a short noun phrase."
 KINDS = ("shadow", "reflection")
@@ -101,16 +103,46 @@ PENUMBRA = 0.08   # the find is grown by this share of the square root of its ar
 # lasso instead of 18, and nothing wrong was added because of it. Only where no name leads back does it ask, two
 # questions more: 2 to 4 seconds. A selection whose name leads back (89 of the 101 exact ones) is asked as before.
 LOOSE = True
+MOSTLY = 0.75  # of a matte that must be selected for it to stand for the object itself (``Cast.own``)
 INSIDE = 0.9
 LOOSE_MIN = 0.05
+# What a painted person holds (``held``). The model finds a tray only when it is asked for by itself and close up: "the man
+# together with everything held by him" in the whole picture was the man alone. Asked about twelve painted things it named
+# a tray, a carrier bag, a string and a leash, and for a container, a truck and a calendar the thing itself.
+HOLDS = "everything the {name} is holding or carrying"
+# Only somebody holds something. Asked about a tangle of cables, the starter model named the plug and the whole wall socket, and
+# both went three times, also after the paint near them had been rubbed out. The words are those of the model's own answer.
+SOMEBODY = {
+    "person", "persons", "people", "man", "men", "woman", "women", "boy", "boys", "girl", "girls", "child", "children", "kid",
+    "kids", "baby", "babies", "toddler", "lady", "ladies", "gentleman", "guy", "guys", "couple", "family", "crowd", "figure",
+    "waiter", "waitress", "bride", "groom", "worker", "player", "cyclist", "biker", "rider", "driver", "runner", "jogger",
+    "walker", "pedestrian", "photographer", "soldier", "officer", "policeman", "fireman", "firefighter", "chef", "cook",
+    "baker", "nurse", "doctor", "teacher", "student", "dancer", "singer", "musician", "guitarist", "clown", "tourist",
+    "hiker", "skier", "surfer", "swimmer", "farmer", "fisherman", "vendor", "seller", "shopper", "customer", "guest",
+    "server", "bartender", "animal", "dog", "dogs", "puppy", "cat", "cats", "kitten", "monkey", "ape", "horse", "elephant",
+    "bird", "parrot", "bear", "squirrel",
+}
+HELD = 0.15    # of the thing's size at most: a skateboard under a cat is a thing of its own
+# Of what it holds, this much must be painted over (the tray 0.32, the others 0.6 and more): whoever paints a mother and
+# keeps off the baby on her arm means it.
+CUT = 0.2
+CLOSE_UP = 1024  # px of the longer side the close-up is brought to
+
+
+def is_one(name: str) -> bool:
+    """Whether what was marked is a shadow or a reflection itself, by the ``name`` the model gave it."""
+    return any(kind in name.lower() for kind in KINDS)
 
 
 def missed(why: str, computer: str) -> str:
     """Why no shadow was looked for: the computer Select uses was "off" (not answering), "busy", or cannot run
-    Select at all ("model"). ``computer`` is its name, or "this computer"."""
+    Select at all ("model"), or the part of the setup that finds shadows had not come when the removal began ("coming").
+    ``computer`` is its name, or "this computer"."""
     name = computer[:1].upper() + computer[1:]
+    if why == "coming":
+        return "The part that finds shadows was not here yet. " + ADD_IT
     if why == "model":
-        return f"No shadow was looked for: {computer} cannot run Select. " + ADD_IT
+        return f"No shadow was looked for: the part that finds shadows is not on {computer}. " + ADD_IT
     if why == "off":
         if computer.lower() == "this computer":
             # Not "This computer is not answering" (live, round 4 follow-up): it is the AI engine on it that is off.
@@ -129,20 +161,52 @@ class Cast:
     put both names on one place). ``name``: the model's name for the object, "" when none led back to
     the selection. ``looked``: how the look-up ended, for what the artist is told: "found", "none" (asked, nothing
     taken), "unnamed" (no name led back), "covered" (what it found is already selected), "whole" (the selection is
-    most of the picture) or "" (not looked). ``outline``: the object inside a loose selection (LOOSE), else None."""
+    most of the picture) or "" (not looked). ``outline``: the object inside a loose selection (LOOSE), else None.
+    ``own``: the object itself as the model outlined it for its name, where most of it is selected, as large as the
+    picture: what a brush has missed of it is known from that (``reach.completed``). ``held``: what it holds and the paint
+    has cut through, the same size, or None."""
 
     mask: Image.Image | None = None
     words: str = ""
     name: str = ""
     looked: str = ""
     outline: Image.Image | None = None
+    own: Image.Image | None = None
+    held: Image.Image | None = None
+
+
+# The words for what is only the object's own edge (rim). A dark smudge lay where a mug had stood, and "Its edge and shadow
+# were removed too" stood under it.
+EDGE = "edge"
+SHADOW_LEFT = "If you still see its shadow, keep the result first, then paint over the shadow and press Remove it."
+# Where the edge went along with something Roodini has no name for: half a mast stood there, and nothing said what to do.
+A_PART_LEFT = "If a part of it is still there, keep the result first, then paint over that part and press Remove it."
 
 
 def notice(words: str) -> str:
-    """What the artist is told when more than the selection was removed."""
+    """What the artist is told when more than the selection was removed. It stands under the results, where the tick for
+    shadows is nowhere to be seen: the button beside it (``keeps``) makes one with the shadow left in."""
+    if words == EDGE:
+        return A_PART_LEFT
     several = " and " in words
-    return (f"Its {words} {'were' if several else 'was'} removed too. "
-            f"Untick “{OPTION}” to keep {'them' if several else 'it'}.")
+    return f"Its {words} {'were' if several else 'was'} removed too."
+
+
+def keeps(words: str) -> str:
+    """The button that makes one more result, with what ``words`` name left in the photo (``outcome.ACTIONS``); "" where
+    they name neither a shadow nor a reflection."""
+    if words.startswith(EDGE):
+        return ""
+    return "both" if " and " in words else next((kind for kind in KINDS if kind in words), "")
+
+
+def along(layers) -> str:
+    """What the results ``layers`` took out along with the thing, in ``Cast.words``; "" where that was no shadow and no
+    reflection, or where one of them has left it in already."""
+    if any(getattr(layer, "spared", False) is True for layer in layers):
+        return ""
+    said = (getattr(layer, "cast", "") for layer in layers if getattr(layer, "line", False) is not True)  # a cable's goes with it
+    return next((words for words in said if isinstance(words, str) and keeps(words)), "")
 
 
 def _solid(mask: Image.Image, level: int = 128) -> Image.Image:
@@ -506,7 +570,64 @@ def _faint_reflection(found: dict[str, list[dict]]) -> list[tuple[str, dict]]:
 
 
 def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lambda: False,
-         answers: list | None = None, *, automatic: bool = False) -> Cast:
+         answers: list | None = None, *, automatic: bool = False, painted: bool = False, shadows: bool = True) -> Cast:
+    """``_find``, with the object itself (``Cast.own``). ``painted``: the selection was made by hand, so what the object
+    holds is looked for as well (``held``). Without ``shadows`` nothing else is asked."""
+    notes = answers if answers is not None else []
+    found = _find(image, selection, ask, segment, cancelled, notes, automatic=automatic, shadows=shadows)
+    own = found.outline
+    if own is None:
+        for note in notes:
+            rows = note.get("each") or () if note.get("leads_back") else ()
+            for matte, row in zip(note.get("mattes") or (), rows, strict=False):
+                if row["counted"] == "whole" and row["inside"] >= MOSTLY:
+                    own = matte if own is None else ImageChops.lighter(own, matte)
+    if own is not None and own.size != image.size:
+        own = own.resize(image.size, Image.Resampling.BILINEAR)
+    holds = None
+    if painted and own is not None and somebody(found.name) and not cancelled():
+        try:
+            holds = held(image, selection, own, found.name, segment)
+        except Exception as err:  # noqa: BLE001 - the time all the questions share is over, or the engine: the rest stands
+            if isinstance(err, GenerationCancelled) or cancelled():
+                raise
+            notes.append({"question": "held", "failed": str(err)})
+    return replace(found, own=own, held=holds)
+
+
+def somebody(name: str) -> bool:
+    """Whether what the model calls ``name`` can hold something: "a man in a suit", not "a chair with a dog on it"."""
+    head = re.split(r"\b(?:on|in|at|with|next|near|beside|behind|under|before|against|and)\b", name.lower())[0]
+    return not SOMEBODY.isdisjoint(re.findall(r"[a-z]+", head))
+
+
+def held(image: Image.Image, selection: Image.Image, own: Image.Image, name: str, segment) -> Image.Image | None:
+    """What the object ``own`` holds and the paint has cut through, as a mask of the size of ``image``, or None: the tray
+    on a waiter's hand stayed in the air above the lawn. What the paint only touches was left out on purpose (``CUT``)."""
+    box = ImageChops.lighter(_solid(selection), _solid(own)).getbbox()
+    margin = round(max(box[2] - box[0], box[3] - box[1]) * 0.25)
+    box = (max(0, box[0] - margin), max(0, box[1] - margin), min(image.width, box[2] + margin), min(image.height, box[3] + margin))
+    view = image.convert("RGB").crop(box)
+    larger = CLOSE_UP / max(view.size)
+    if larger > 1:
+        view = view.resize(tuple(max(1, round(side * larger)) for side in view.size), Image.Resampling.BICUBIC)
+    view = model_frame(view)
+    painted, thing = (_solid(mask.crop(box).resize(view.size, Image.Resampling.BILINEAR)) for mask in (selection, own))
+    near, most, taken = _dilate(painted, 2), HELD * _count(thing), None
+    for matte in segment(view, HOLDS.format(name=name)):
+        for piece in pieces(_solid(matte), touching=near):
+            cut = _count(ImageChops.darker(piece, painted)) >= CUT * _count(piece)
+            if cut and _count(piece) <= most and ImageChops.subtract(piece, near).getbbox() is not None:
+                taken = piece if taken is None else ImageChops.lighter(taken, piece)
+    if taken is None:
+        return None
+    whole = Image.new("L", image.size)
+    whole.paste(taken.resize((box[2] - box[0], box[3] - box[1]), Image.Resampling.BILINEAR), box[:2])
+    return whole
+
+
+def _find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lambda: False,
+          answers: list | None = None, *, automatic: bool = False, shadows: bool = True) -> Cast:
     """The selected object's shadow and reflection in ``image`` (RGB) for ``selection`` (L), both canvas-sized.
 
     ``ask(picture, question)`` returns the selection model's answer in words, ``segment(picture,
@@ -551,6 +672,8 @@ def find(image: Image.Image, selection: Image.Image, ask, segment, cancelled=lam
         notes.append({"question": "loose", "name": name, "loose": True})
     if not name:
         return Cast(looked="unnamed")
+    if not shadows:
+        return Cast(name=name, outline=outline)
     small = _small(frame)
     low = _solid(chosen.resize(small.size, Image.Resampling.BILINEAR))
     if low.getbbox() is None:

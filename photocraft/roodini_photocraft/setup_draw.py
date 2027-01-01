@@ -18,11 +18,11 @@ from typing import Any, NamedTuple
 from PIL import Image, ImageDraw
 
 from . import canvas_widgets as cw
-from . import scale, ui
+from . import letters, scale, ui
 from . import setup_words as w
 from .canvas_strip import BG, DARK, DIM, FACE, HOVER, LINE, MINT, SLACK, TEXT, WARN, near
 from .canvas_widgets import ACTIVE, FIELD
-from .howto import Hint
+from .howto import Hint, hint
 from .scale import px, unpx
 from .setup_view import View
 
@@ -95,6 +95,7 @@ class Drawn:
         for sequence, handler in (("<Motion>", self._move), ("<Leave>", lambda _e: self._over(None)), ("<ButtonPress-1>", self._press), ("<ButtonRelease-1>", self._release),
                                   ("<Tab>", lambda _e: self._go(1)), ("<Shift-Tab>", lambda _e: self._go(-1)), ("<Return>", self._enter), ("<KP_Enter>", self._enter),
                                   ("<space>", self._space), ("<Escape>", lambda _e: self.escape()), ("<Up>", lambda _e: self._choose(-1)), ("<Down>", lambda _e: self._choose(1)),
+                                  ("<Left>", lambda _e: self._go(-1)), ("<Right>", lambda _e: self._go(1)),
                                   ("<FocusIn>", lambda _e: self._draw()), ("<FocusOut>", lambda _e: self._draw()), ("<MouseWheel>", self._wheel)):
             cv.bind(sequence, handler)
         if str(cv.tk.call("tk", "windowingsystem")) == "x11":
@@ -309,6 +310,14 @@ class Drawn:
         self._draw()
         return "break"
 
+    def come_to(self, key: tuple) -> None:
+        """The keyboard onto the spot with this ``key``, or onto the one in its place: the same card was here at another size."""
+        spot = next((s for s in self.spots if s.key == key), None) or next((s for s in self.spots if s.action in letters.STEP), None)
+        if spot is not None:
+            self._at, self._ring = spot.key, True
+            self._show(spot)
+            self._draw()
+
     def _show(self, spot: Spot) -> None:
         """Scroll until the keyboard's place is in sight."""
         top, bottom = self.cv.yview()
@@ -316,7 +325,7 @@ class Drawn:
             self.cv.yview_moveto(max(0.0, (spot.y - 20) / self.height))
 
     def _enter(self, _event: Any = None) -> str:
-        if not self._calm():
+        if ui.enter_counts(self.cv) and not self._calm():
             spot = next((s for s in self.spots if self._ring and s.key == self._at), None)
             if spot is not None and spot.kind != "choice":
                 self._use(spot)
@@ -326,17 +335,18 @@ class Drawn:
 
     def _space(self, _event: Any = None) -> str:
         spot = next((s for s in self.spots if self._ring and s.key == self._at), None)
-        if spot is not None and not self._calm():
+        if ui.key_counts(self.cv, "space") and spot is not None and not self._calm():
             self._use(spot)
         return "break"
 
     def _choose(self, step: int) -> str:
-        """The arrows move the dot."""
+        """Up and Down move the dot; where there is none they go on as Tab does."""
         keys = [c[0] for c in self.view.choices]
-        if keys:
-            self._chosen = keys[max(0, min(len(keys) - 1, (keys.index(self._chosen) if self._chosen in keys else 0) + step))]
-            self._at = next((s.key for s in self.spots if s.kind == "choice" and s.part == self._chosen), self._at)
-            self._draw()
+        if not keys:
+            return self._go(step)
+        self._chosen = keys[max(0, min(len(keys) - 1, (keys.index(self._chosen) if self._chosen in keys else 0) + step))]
+        self._at = next((s.key for s in self.spots if s.kind == "choice" and s.part == self._chosen), self._at)
+        self._draw()
         return "break"
 
     # ---- pressing ----------------------------------------------------------------------------------------------------------------------
@@ -366,7 +376,9 @@ class Drawn:
         """What a button does. In the card it is a hint like every other one of Roodini's, with the way to its place in the guide (F1);
         before PhotoCraft there is no F1."""
         spot = self._spot(event) if event is not None else None
-        words = w.HINT.get(spot.action, "") if spot else ""
+        words = self.view.tips.get(spot.action) or w.HINT.get(spot.action, "") if spot else ""
+        if spot is not None and spot.action in letters.STEP:
+            return hint("size." + spot.action)
         if not words or self.window:
             return words
         lesson = self.view.key.startswith(("sky.", "person.")) or spot.action == "demo"
@@ -497,6 +509,7 @@ class _Page:
             self.bar(y + 5, self.v.fraction)
             y += 20
         y = self.steps(y)
+        y = self.letters(y)
         y = self.buttons(y)
         y = self.links(y)
         y = self.foot(y)
@@ -582,6 +595,8 @@ class _Page:
             look = self.spot("link", "link", key + ".license", license_, x, y, wide, 15)
             self.link(x, y + 7, license_, wide, look)
             y += 21
+        for words in self.v.below:
+            y = self.wrap(self.pad, y + 4, words, self.inner, "tiny", DIM, 15)
         return y + (4 if self.v.table else 0)
 
     def link(self, x: float, y: float, words: str, wide: float, look: str) -> None:
@@ -634,6 +649,31 @@ class _Page:
             self.link(x, y + 9, words, wide, look)
             x += wide + 18
         return y + (26 if self.v.links else 0)
+
+    def letters(self, y: float) -> float:
+        """The question whether the letters are too small. Not in the smallest type: it is for somebody who cannot read that. Over the
+        buttons: at the next size there is nothing to press where the pointer rests, and not Skip."""
+        if not self.v.letters:
+            return y
+        question, *ways = self.v.letters
+        x = self.pad
+        self.text(x, y + 11, question, "body", DIM)
+        x += self.measure(question) + 12
+        for action, words in ways:
+            wide = self.measure(words)
+            look = self.spot("link", action, "", words, x - 5, y, wide + 10, 23)
+            self.text(x, y + 11, words, "body", MINT if look else TEXT)
+            self.specs.append(("rule", x, y + 20, wide, MINT if look else UNDERLINE))
+            if look == "ring":
+                self.box(x - 5, y, wide + 10, 23, BG, 7, MINT)
+                self.text(x, y + 11, words, "body", MINT)
+            x += wide + 16
+        if not self.v.keys:
+            return y + 31
+        y += 25
+        for line in self.v.keys.split("\n"):  # what else helps whoever needs larger letters
+            y = self.wrap(self.pad, y, line, self.inner, color=DIM)
+        return y + 8
 
     def foot(self, y: float) -> float:
         if not self.v.foot:

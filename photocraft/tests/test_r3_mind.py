@@ -9,6 +9,7 @@ test_auto_removal and test_auto_edit. The cards are built in a withdrawn Tk wind
 import queue
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -126,7 +127,7 @@ class BringBackTests(survive.Rig):
         self.assertEqual(svc.aside_words(), ASIDE_WORDS("kept", 2))
         svc.bring_back()
         self.assertEqual([layer.rgba for layer in svc.layers], others)
-        self.assertEqual(svc.state.variations, ["Object Removal (1)", "Object Removal (2)"])
+        self.assertEqual(svc.state.variations, ["Object Removal · RORem (1)", "Object Removal · RORem (2)"])
         self.assertIsNotNone(pc.row(kept.id))  # the kept result stays as it was
         self.assertEqual(len(svc.layers), 2)
 
@@ -379,11 +380,11 @@ class ProgressCardTests(TkCase):
 
     def test_it_is_offered_once_a_candidate_is_finished(self):
         refresh, actions = self.card(stage=(1, 3), candidates_done=1)
-        preview, cancel = actions.winfo_children()[:2]
-        self.assertIn("Cancel", cancel["text"])
+        preview, cancel = (next(child for child in actions.winfo_children() if words in child["text"]) for words in ("review", "Cancel"))
         use = self.offered(actions)
         self.assertEqual(use["text"], "Stop and use this one")
-        self.assertEqual(actions.winfo_children()[:2], [preview, cancel])  # where the earlier tests find them
+        buttons = [child for child in actions.winfo_children() if child in (preview, use, cancel)]
+        self.assertEqual(buttons, [preview, use, cancel])  # as the arrow keys go through them: from left to right
         slaves = actions.pack_slaves()
         self.assertEqual(slaves.index(use), slaves.index(preview) + 1)  # beside Preview, away from Cancel
         self.assertEqual(self.ui.tip_of(use), hint("job.finished"))
@@ -414,6 +415,36 @@ class ProgressCardTests(TkCase):
         self.service.use_finished.side_effect = RuntimeError(NOTHING_FINISHED)
         self.offered(actions).invoke()
         self.ws.notice.assert_called_once_with(NOTHING_FINISHED)
+
+
+    def test_no_percentage_while_nothing_is_counted(self):
+        """"0%" stood there for two minutes on a busy computer, and the card looked dead."""
+        refresh, actions = self.card(stage=(0, 2))
+        percent = actions.winfo_children()[2]
+        track = next(c for c in actions.master.winfo_children() if isinstance(c, self.tk.Canvas))
+        said = lambda: " ".join(w["text"] for w in actions.master.winfo_children() if isinstance(w, self.tk.Label) and w.winfo_manager())  # noqa: E731
+        state = self.service.state
+        self.assertEqual(percent["text"], "40%")
+        state.fraction, places = 0.0, set()
+        for elapsed, words in ((2.0, ""), (20.5, canvas_results.ABOUT_A_MINUTE), (72.5, canvas_results.FIRST_TIME.lower()), (185.0, canvas_results.TAKES_LONGER)):
+            state.started = time.time() - elapsed
+            with patch.object(JobState, "snapshot", lambda s, real=JobState.snapshot, at=elapsed: {**real(s), "elapsed": at}):
+                refresh()
+            places.add(track.coords(track.find_all()[-1])[0])
+            self.assertEqual(percent["text"], "", elapsed)
+            self.assertIn(words, said().lower() if words else said())
+            self.assertEqual("minute" in said() or "longer" in said(), bool(words), elapsed)
+        self.assertGreater(len(places), 1, "the bar moves, so that one sees that it goes on")
+        state.text = "Starting the AI engine (the first time takes about a minute)..."  # that minute is said once
+        for elapsed in (20.5, 72.5):
+            with patch.object(JobState, "snapshot", lambda s, real=JobState.snapshot, at=elapsed: {**real(s), "elapsed": at}):
+                refresh()
+            self.assertFalse("minute" in said() or "longer" in said(), said())
+        state.text = ""
+        state.fraction = 0.02
+        refresh()
+        self.assertEqual(percent["text"], "2%")
+        self.assertNotIn("minute", said())
 
 
 class ResultsCardTests(TkCase):

@@ -41,24 +41,27 @@ from roodini.backend import GenerationCancelled
 from roodini.geometry import Rect, cover_box, flatten_over_mean, plan_native_removal
 from roodini.workflow import txt2img_crops
 
-from . import brand, layer_scope, profiles, qwen_guide
+from . import brand, edit_plan, layer_scope, left_out, profiles, qwen_guide, reach
 from .control import NOT_RUN_PATIENCE_S, ControlClient, ControlError
-from .layer_steps import keep_out, let_in
+from .layer_steps import all_steps, keep_out, knows_single, let_in, single_steps
 from .local_removal import (
     SMOOTH_DIRECTIONS,
     grow_support,
-    removal_mask,
     smooth_background,
     smooth_directions,
     texture_donors,
 )
+from .reach import part_of, removal_mask, unit
 from .removal_blend import blend_reconstruction, match_h3_lighting
 from .removal_structure import structured_background
 from .removal_variations import distinct_repairs, render_views
+from .right_tab import RUN, TURNS, Tab, at_once, command, in_front, same_tab
 from .selection_advice import remember_area
 
 # How often a mask is tried before a job's result fails (see ``_add_mask``).
 MASK_ATTEMPTS = 4
+READS = 3  # and how often a picture is read before Roodini gives up, where another tab keeps coming to the front
+KEPT_LEAVING = "Another photo came to the front again and again. Leave this one in front for a moment, then try again."
 
 # PhotoCraft lists every file it opens under Recent Files. The helper pictures Roodini opens there take the lowest free
 # of a few fixed names per kind, "Roodini layer.png", "Roodini layer 2.png" and so on (``_free_name``), so the list
@@ -79,14 +82,14 @@ PHOTO_ROOM, HELD_S = "photo-", 5.0
 
 # PhotoCraft cannot add a layer to a picture in these colour modes (``_colour_mode``): a job stops before any work.
 NO_LAYERS = {
-    "indexed": "This picture uses indexed colours. Choose Image > Mode > RGB Color, then try again.",
+    "indexed": "This picture uses indexed colors. Choose Image > Mode > RGB Color, then try again.",
     "bitmap": "This picture is in Bitmap mode. Choose Image > Mode > Grayscale, then try again.",
     "multichannel": "This picture is in Multichannel mode. Change it to RGB Color under Image > Mode, then try again.",
 }
 # Roodini reads and makes RGB pictures. PhotoCraft converts the result into these modes; said once per picture.
 CONVERTED = {
-    "cmyk": "This picture uses CMYK colours. Roodini makes the result in RGB, and PhotoCraft converts it to CMYK.",
-    "lab": "This picture uses Lab colours. Roodini makes the result in RGB, and PhotoCraft converts it to Lab.",
+    "cmyk": "This picture uses CMYK colors. Roodini makes the result in RGB, and PhotoCraft converts it to CMYK.",
+    "lab": "This picture uses Lab colors. Roodini makes the result in RGB, and PhotoCraft converts it to Lab.",
 }
 
 
@@ -100,7 +103,7 @@ def helper_tab(name: object, stem: str | None = None) -> bool:
 def helper_name(name: object) -> bool:
     """Whether ``name`` is a tab Roodini opens for itself: a helper picture (``helper_tab``), or the copies it reads
     the canvas and the selection through ("Roodini export", "Roodini mask")."""
-    return helper_tab(name) or name in brand.EXPORT_TABS or name in brand.MASK_TABS
+    return helper_tab(name) or (isinstance(name, str) and brand.COPY_TAB.fullmatch(name) is not None)
 
 
 # A helper tab that could not be closed while a dialog was open, and that the artist then worked in (``sweep``).
@@ -233,6 +236,12 @@ def history_steps(before: list, now: list) -> list | None:
     return None
 
 
+def _where_it_lies(doc: dict) -> tuple[list[int], tuple[int, int]] | None:
+    """The bounds of what is selected in ``doc``, and the size of the picture (``PCImage.lay``); None with nothing selected."""
+    bounds = doc.get("selectionBounds") if doc.get("hasSelection") else None
+    return (list(bounds), (doc.get("width"), doc.get("height"))) if bounds else None
+
+
 @dataclass(eq=False)
 class PCLayer:
     """A layer Roodini made: its pixels, and its id in PhotoCraft once it is in the document."""
@@ -251,9 +260,22 @@ class PCLayer:
     mask: bytes | None = None
     selection: bytes | None = None  # the job's selection (canvas-sized), for a "selection" mask built later
     label: str = ""  # the method that made it, shown with its thumbnail (removals)
+    method: str = ""  # a removal: that method's own name, which + More and the next removal in this photo go by
     # The share of the picture's resolution it was drawn at, where known (App.generative_fill tells ``drawn_at``):
     # under 1 the model drew it smaller and it was enlarged to fit. The review card shows it (sharpness.figure).
     drawn: float | None = None
+    looks: str | None = None  # "blurry" beside what lies around it, "" where it is as sharp, None where nobody has looked (``blur``)
+    found: object = None  # what the look for the added thing found out about it (``added.Found``)
+    see_through: float = 0.0  # the share of what it covers where the model left its picture see-through: the photo shows there
+    line: bool = False  # a removal of only the thin line under a wide brush (``scratch``)
+    line_rest: bool = False  # and of what else was painted over with it (``scratch.Line.rest``)
+    # The shadow or reflection that was taken out along with the thing (``cast.Cast.words``); with ``spared`` the one that
+    # was left in, because the artist wanted it ("Keep its shadow").
+    cast: str = ""
+    spared: bool = False
+    anew: bool = False  # an edit of the whole photo that painted all of it anew (``changed_place.finish``)
+    relative: bool = False  # made after another result (``relatives``)
+    new_thing: bool = False  # something new seems to stand where the thing was (``RemovalChecks.replacements``)
     # The folder it is in once it is in the document (``_take_ids``): its group, or the chosen layer's folder when it
     # went in above a layer inside one (``LayerPlace``); None at the top level.
     parent: int | None = None
@@ -324,6 +346,7 @@ class PCImage:
     # "This layer and what is below it": where the job reads and its results go (``LayerPlace``). None is "Whole
     # picture": the whole canvas is read and the results go on top, exactly as before.
     place: LayerPlace | None = None
+    look: object = None  # what looks for the added thing in this job's results (``added.Look``)
     # The canvas as this job first read it and ``shift`` then: what the results card shows as the original
     # (spot.Review). The very picture the read made, never copied; let go at the job's end (``discard``).
     source: tuple[Image.Image, tuple[int, int]] | None = None
@@ -332,10 +355,20 @@ class PCImage:
     # whatever is selected in the picture by then.
     chosen: Image.Image | None = None
     given: bool = False
+    # The outline Roodini's own Select left in the picture (``reach.small``), where the job's selection still has it
+    # (Service._know_outline): a removal keeps a narrow border there.
+    exact: Image.Image | None = None
+    marked: Image.Image | None = None  # the selection with what a brush missed of the object (Service._complete)
+    stays: Image.Image | None = None  # what the removal leaves alone beside it (``left_out``, Service._leave_beside)
+    things: tuple | None = None  # (the marking, the things Select's model saw around it), for the look at the results (``beside``, ``newcomer``)
+    line: object = None  # the thin line that was found under a wide brush (``scratch.Line``, Service._take_line)
     # For an Expand that stopped partway (Service._take_back): the History its first new canvas went on, the History its
     # last read of the picture found with ``steps`` then, and the size it last gave the canvas (``resize_canvas``).
     below: list[str] | None = None
     read: tuple[list[str], int] | None = None
+    # Where the selection lay that this job read, its bounds as PhotoCraft gives them, and the size of the picture then:
+    # whether it is the same one still (Service._used_marking). None when the job read none.
+    lay: tuple[list[int], tuple[int, int]] | None = None
     canvas: tuple[int, int] | None = None
     # Generate's "Whole picture" with a selection (round 3 #26): the job sees no selection, so its new layer covers
     # the whole canvas and gets no mask. Only Generate sets it.
@@ -348,8 +381,7 @@ class PCImage:
     picked: tuple[int, list[PCLayer]] | None = None
 
     def _inspect(self) -> dict:
-        self.bridge.activate(self)
-        return self.bridge.client.run("document.inspect")
+        return self.bridge.run_in(self, "document.inspect")
 
     def get_width(self) -> int:
         return int(self._inspect()["width"])
@@ -412,6 +444,7 @@ class PhotoCraftBridge:
         self.notify = notify or (lambda _text: None)
         self.on_region: Callable[[tuple[int, int, int, int]], None] | None = None
         self.before_open: Callable[[], None] | None = None
+        self.sign: Callable[[str], str] = str  # a layer's name with the method that made it (Service._sign)
         # Called before Roodini opens a helper tab or copy (``_open``, ``_read_snapshot``, ``capture_selection``):
         # the service waits there while PhotoCraft shows a dialog, so no helper tab is opened that cannot be closed.
         self.before_helpers: Callable[[], None] | None = None
@@ -420,6 +453,8 @@ class PhotoCraftBridge:
         self._names = itertools.count(1)
         self._known_images: WeakSet[PCImage] = WeakSet()
         self._noted_modes: set[tuple[str, str]] = set()  # (picture, mode) whose conversion was said (check_mode)
+        self._photos: list[tuple[str, frozenset[int], Path]] = []  # what ``open_photo`` opened (``photo_file``)
+        self.listed = False  # PhotoCraft has opened a file of Roodini's own, and lists it on its start page (recent_files)
         self.exchange.mkdir(parents=True, exist_ok=True)
 
     # session ------------------------------------------------------------------
@@ -488,14 +523,13 @@ class PhotoCraftBridge:
             return None
 
     def put_back(self, front: dict | None) -> None:
-        """Bring the picture ``behind`` found to the front again. One that was closed or renamed meanwhile is left."""
-        if front is None:
+        """Bring the picture ``behind`` or ``gone_to`` found to the front again. One that was closed or renamed meanwhile is left."""
+        if not front:
             return
         with contextlib.suppress(ControlError):
-            named = [d for d in self.documents() if d.get("name") == front.get("name") and _tab_path(d) == _tab_path(front)]
-            tab = next((d for d in named if d.get("index") == front.get("index")), named[0] if len(named) == 1 else None)
+            tab = self._like(front, self.documents())
             if tab is not None:
-                self.client.run("document.activate", document=int(tab["index"]))
+                self._show(tab)
 
     def confirm(self, image: PCImage) -> dict:
         """Before Roodini writes to ``image`` or decides about its results: its tab, checked to still hold one of its
@@ -532,11 +566,216 @@ class PhotoCraftBridge:
         rows = {row["id"]: row for row in flat_tree(doc["layers"]) if type(row.get("id")) is int}
         return rows, list(doc.get("history") or [])
 
+    # How the picture in front lies in PhotoCraft's window (the watcher's view), None where nobody can say.
+    lies: Callable[[], dict | None] = staticmethod(lambda: None)
+
+    def lie_alike(self) -> None:
+        """A helper copy of the picture has just come to the front, for a moment. PhotoCraft shows it as a new picture, in the
+        middle of its canvas, while the picture itself has made room for the toolbars (make_room) or was moved by the
+        artist: shown in the same place, nothing jumps. A photo somebody has gone to meanwhile is not moved."""
+        view = self.lies()
+        if not isinstance(view, dict):
+            return
+
+        def decide(now: dict) -> tuple[str, dict] | None:
+            alike = {"zoom": view["zoom"], "center": list(view["center"])}
+            return ("ui.set", alike) if helper_name(in_front(now).get("name")) else None
+
+        with contextlib.suppress(ControlError, KeyError, TypeError):  # it is only a moment
+            self._at_once(decide)
+
     def activate(self, image: PCImage) -> None:
         session = self.session()
         d = self._find(image, session)
+        self._see(in_front({"session": session}))
         if d.get("index") != session.get("active"):
-            self.client.run("document.activate", document=d["index"])
+            self._show(d)
+
+    def run_in(self, image: PCImage | Tab, command: str, /, **params):
+        """One command in ``image``, or in a helper tab of Roodini's. PhotoCraft gives every command to the tab in front, and in a large
+        photo each takes a second or more: somebody can have clicked another tab since the last one, and what is meant for this photo
+        would hit that one. Where another one was in front ``gone_to`` tells its tab, for ``put_back`` once all of it is done."""
+        return self._in(image, RUN, lambda _view: {"command": command, "params": params})
+
+    def _at_once(self, decide: Callable[[dict], tuple[str, dict] | None]):
+        before = None
+
+        def anew(view: dict) -> tuple[str, dict] | None:
+            nonlocal before
+            if before is not None:  # what the last look came to was not sent: nothing of it has happened
+                self._person, self._shown = before
+            before = self._person, self._shown
+            return decide(view)
+
+        return at_once(self.client, anew, lambda: {"session": self.session()})
+
+    def _in(self, where: PCImage | Tab | None, method: str, params: Callable[[dict], dict]):
+        """``method`` with what ``params`` makes of a look at PhotoCraft, in the same moment in which that look finds ``where`` in front
+        (``right_tab``); it is brought there where it is not. None: whatever is in front, for a command that names its tabs. Tabs among
+        the parameters are given by the number they have in that look."""
+        there = False
+
+        def decide(view: dict) -> tuple[str, dict]:
+            nonlocal there
+            session = view.get("session") or {}
+            front = session.get("active")
+            index = front if where is None else self._number(where, view)
+            there = index == front
+            self._see(in_front(view))
+            if not there:
+                return self._bring(index, view)
+            told = params(view)
+            if method == RUN:
+                given = {key: self._number(value, view) if isinstance(value, Tab) else value for key, value in told["params"].items()}
+                told = {**told, "params": given}
+            return method, told
+
+        for _turn in range(TURNS):
+            reply = self._at_once(decide)
+            if there:
+                return reply
+        if isinstance(where, PCImage):
+            self.put_back(self.gone_to(where))
+        raise BridgeError(KEPT_LEAVING)
+
+    def _number(self, where: PCImage | Tab, view: dict) -> int:
+        """The number the tab of ``where`` has in this look at PhotoCraft (``ui.inspect``)."""
+        session = view.get("session") or {}
+        docs = session.get("documents") or []
+        if isinstance(where, Tab):
+            named = [d["index"] for d in docs if d.get("name") == where.name]
+            if int(where) in named or not docs:
+                return int(where)
+            if len(named) == 1:
+                return int(named[0])  # a tab before it was closed
+            raise BridgeError(f"the picture '{where.name}' that Roodini opened is no longer open in PhotoCraft")
+        found = self._find(where, session)
+        if where.anchors and sum(d.get("name") == where.name for d in docs) > 1:  # another one of that name may have come to its place
+            if found.get("index") != session.get("active"):
+                same = self._holds(where, found)
+            else:
+                layers = (view.get("document") or {}).get("layers")
+                same = not layers or not where.anchors.isdisjoint(layer_ids(layers))
+            if not same:
+                found = self._locate(where, docs)
+        return int(found["index"])
+
+    def _made(self, where: PCImage | Tab, name: str, base: str, /, **params) -> Tab:
+        """The tab that ``name``, a command run in ``where``, opens for Roodini. It is called ``base``, or "``base`` 2" and so on beside
+        another one, and known by the number and the name PhotoCraft answers with, never by being in front."""
+        asked = ""
+
+        def told(view: dict) -> dict:
+            nonlocal asked
+            taken = {str(d.get("name") or "").casefold() for d in (view.get("session") or {}).get("documents") or []}
+            names = itertools.chain([base], (f"{base} {number}" for number in itertools.count(2)))
+            asked = next(name for name in names if name.casefold() not in taken)
+            return {"command": name, "params": {**params, "name": asked}}
+
+        reply = self._in(where, RUN, told)
+        self._shown = None  # the new tab is in front from now on
+        made = reply.get("document") if isinstance(reply, dict) else None
+        if type(made) is int:
+            return Tab(made, reply.get("name") or asked)
+        named = [d["index"] for d in self.documents() if d.get("name") == asked]  # a PhotoCraft that does not tell
+        if len(named) != 1:
+            raise BridgeError("PhotoCraft did not open the copy Roodini reads the picture through")
+        return Tab(named[0], asked)
+
+    def _copy(self, where: PCImage | Tab, merged: bool = True) -> Tab:
+        """A copy of ``where`` in a tab of its own, in front for a moment."""
+        made = self._made(where, "image.duplicate", brand.EXPORT_TAB, mergedOnly=merged)
+        self.lie_alike()
+        return made
+
+    def _saved(self, tab: Tab, stem: str) -> str:
+        """Save the helper tab ``tab`` as a file of the exchange folder: its name there. PhotoCraft saves the tab in front. That it is
+        this one is seen right before. Where that was perhaps not in the same moment, and another one is there afterwards, it is saved
+        once more. Else not: a large photo takes a second, and who sees their tab go clicks it again and again."""
+        for _turn in range(READS):
+            rel = self._file(stem)
+            self._in(tab, "app.save", lambda _view, rel=rel: {"path": rel})
+            if getattr(self.client, "together", False) is True:
+                return rel
+            session = self.session()
+            if self._number(tab, {"session": session}) == session.get("active"):
+                return rel
+            self._forget(rel)
+        raise BridgeError(KEPT_LEAVING)
+
+    # Where somebody is while Roodini brings one tab after the other to the front: in the photo that was there last without having been
+    # brought there by Roodini (``_shown``, its place, name and file).
+    _person: dict | None = None
+    _shown: tuple | None = None
+
+    def _see(self, front: dict) -> None:
+        """``front``: the tab in front in a look at PhotoCraft."""
+        if front and not helper_name(front.get("name")) and self._key(front) != self._shown:
+            self._person, self._shown = front, None
+
+    def _show(self, row: dict) -> None:
+        self._shown = self._key(row)
+        self.client.run("document.activate", document=int(row["index"]))
+
+    @staticmethod
+    def _key(row: dict) -> tuple:
+        return row.get("index"), row.get("name"), _tab_path(row)
+
+    def _bring(self, index: int, view: dict) -> tuple[str, dict]:
+        """The command that brings the tab ``index`` of a look at PhotoCraft to the front, for Roodini's own work."""
+        row = next((d for d in (view.get("session") or {}).get("documents") or [] if d.get("index") == index), None)
+        self._shown = self._key(row) if row is not None else None
+        return command("document.activate", document=int(index))
+
+    def gone_to(self, image: PCImage) -> dict | None:
+        """The tab somebody has gone to while Roodini worked in ``image`` or in a helper tab for it, {} where they are in ``image``
+        itself, None where it is not known. It is forgotten with that: what comes next begins anew."""
+        gone, self._person, self._shown = self._person, None, None
+        return {} if gone is not None and (gone.get("index"), gone.get("name")) == (image.index, image.name) else gone
+
+    def _home(self, image: PCImage) -> None:
+        """Before Roodini's helper tabs are closed: the picture itself is in front again, or the one somebody has gone to meanwhile. A
+        closed tab in front would show the last open picture for a moment."""
+        def decide(view: dict) -> tuple[str, dict] | None:
+            front = in_front(view)
+            self._see(front)
+            there = self._like(self._person, (view.get("session") or {}).get("documents") or [])
+            goal = there["index"] if there is not None else self._number(image, view)
+            return command("document.activate", document=int(goal)) if front.get("index") != goal else None
+
+        self._at_once(decide)
+        self.gone_to(image)
+
+    def _put_away(self, image: PCImage, *tabs: int) -> None:
+        """Close the helper ``tabs``. PhotoCraft shows one of the other open pictures when the tab in front is closed, and nobody has gone
+        to that one: so ``image`` is in front first, unless somebody is in a photo already."""
+        def decide(view: dict) -> tuple[str, dict] | None:
+            self._see(in_front(view))
+            return self._bring(self._number(image, view), view) if helper_name(in_front(view).get("name")) else None
+
+        with contextlib.suppress(BridgeError, ControlError):  # closed meanwhile, or a dialog is open: the tabs go all the same
+            self._at_once(decide)
+        for tab in tabs:
+            self._close(tab)
+
+    @staticmethod
+    def _like(row: dict | None, docs: list[dict]) -> dict | None:
+        """The open tab that ``row``, of an earlier look at PhotoCraft, describes; None where it was closed or renamed since."""
+        named = [d for d in docs if row is not None and d.get("name") == row.get("name") and _tab_path(d) == _tab_path(row)]
+        return next((d for d in named if d.get("index") == row.get("index")), named[0] if len(named) == 1 else None)
+
+    def close_tab(self, row: dict) -> bool:
+        """Close the tab that ``row``, of a look at PhotoCraft, describes, without asking: only while it is still at its place and nothing
+        was done in it since (``same_tab``). Whether it was."""
+        done = False
+
+        def decide(view: dict) -> tuple[str, dict] | None:
+            nonlocal done
+            done = same_tab(row, (view.get("session") or {}).get("documents") or [])
+            return command("file.close", document=int(row["index"])) if done else None
+
+        self._at_once(decide)
+        return done
 
     def has_image(self, image: PCImage) -> bool:
         try:
@@ -603,6 +842,7 @@ class PhotoCraftBridge:
 
     def _open_path(self, rel: str) -> str:
         """``rel`` (in the exchange folder) as app.open wants it: relative to the read root."""
+        self.listed = True
         return os.path.relpath(self.exchange / rel, self.read_root).replace(os.sep, "/")  # PhotoCraft wants /
 
     def open_sample(self, picture: Path, name: str, *, fresh: bool = False) -> int:
@@ -642,6 +882,7 @@ class PhotoCraftBridge:
         if near:
             with lock:
                 self.open_file(str(path))
+                self._remember_photo(path)
             return
         for room in self.exchange.glob(PHOTO_ROOM + "*"):
             if room.is_dir() and _left_behind(room):
@@ -649,14 +890,35 @@ class PhotoCraftBridge:
         room = Path(tempfile.mkdtemp(prefix=PHOTO_ROOM, dir=self.exchange))
         try:
             shutil.copyfile(path, room / path.name)
+            self.listed = True
             with lock:
                 self.client.call("app.open", path=os.path.relpath(room / path.name, self.read_root).replace(os.sep, "/"))
+                self._remember_photo(path)
         finally:
             end = time.monotonic() + HELD_S
             shutil.rmtree(room, ignore_errors=True)
             while room.exists() and time.monotonic() < end:
                 time.sleep(0.1)
                 shutil.rmtree(room, ignore_errors=True)
+
+    def _remember_photo(self, path: Path) -> None:
+        """PhotoCraft does not know the file of a picture that Roodini opened (its tab has no path). Its layers, whose ids no
+        other picture has, lead back to it: a new file of it belongs beside the photo (``photo_file``)."""
+        with contextlib.suppress(BridgeError, ControlError, KeyError, TypeError, ValueError):
+            session = self.session()
+            tab = next(d for d in session.get("documents") or [] if d.get("index") == session.get("active"))
+            if str(tab.get("name")).casefold() == path.name.casefold():
+                doc = self.client.run("document.inspect", document=int(tab["index"]))
+                self._photos.append((path.name.casefold(), frozenset(layer_ids(doc.get("layers"))), path))
+
+    def photo_file(self, tab: dict, doc: dict) -> Path | None:
+        """The file the open picture ``tab`` came from: the one PhotoCraft names, or the photo Roodini opened there; None
+        where neither is known. ``doc``: its ``document.inspect``."""
+        named = _tab_path(tab)
+        if named:
+            return Path(named)
+        ids = layer_ids(doc.get("layers"))
+        return next((path for _name, mine, path in reversed(self.__dict__.get("_photos") or []) if mine & ids), None)
 
     def open_file(self, path: str) -> dict:
         """Open an image the user picked (inside the read root) in PhotoCraft."""
@@ -685,7 +947,12 @@ class PhotoCraftBridge:
         with _NAMING:
             rel = self._write(image, stem)
             try:
-                opened = self.client.call("app.open", path=self._open_path(rel))
+                def decide(view: dict, path: str = self._open_path(rel)) -> tuple[str, dict]:
+                    self._see(in_front(view))  # from where the helper tab takes them
+                    return "app.open", {"path": path}
+
+                opened = self._at_once(decide)
+                self._shown = None
                 if back is not None:
                     with contextlib.suppress(ControlError):  # the caller looks who is in front before it goes on
                         self.client.run("document.activate", document=back)
@@ -693,7 +960,7 @@ class PhotoCraftBridge:
                 self._forget(rel)
             index = self._opened(opened, rel, show=back is None)
         try:
-            layers = (self.client.run("layer.list", document=index) or {}).get("layers") or []
+            layers = (self._told("layer.list", document=index) or {}).get("layers") or []
             if not layers:
                 raise BridgeError("PhotoCraft opened an empty document")
         except BaseException:
@@ -708,39 +975,55 @@ class PhotoCraftBridge:
         before."""
         named = reply.get("name") if isinstance(reply, dict) else None
         names = {str(named or rel).casefold(), rel.casefold()}
-        session = self.session()
-        tabs, front = session.get("documents") or [], session.get("active")
-        if not tabs:
-            return int(front)
-        mine = [d for d in tabs if str(d.get("name") or "").casefold() in names]
-        if len(mine) > 1:  # another tab of that name came up meanwhile: the one in front, if it is one of them
-            mine = [d for d in mine if d.get("index") == front] or mine
-        if not mine:
-            raise BridgeError(f"the picture '{named or rel}' that Roodini opened is no longer open in PhotoCraft")
-        if len(mine) > 1:
-            raise BridgeError(f"more than one tab in PhotoCraft is named '{named or rel}'")
-        index = int(mine[0]["index"])
-        if show and index != front:
-            self.client.run("document.activate", document=index)
-        return index
+        found: list[int] = []
+
+        def decide(view: dict) -> tuple[str, dict] | None:
+            session = view.get("session") or {}
+            tabs, front = session.get("documents") or [], session.get("active")
+            if not tabs:
+                found[:] = [int(front)]
+                return None
+            mine = [d for d in tabs if str(d.get("name") or "").casefold() in names]
+            if len(mine) > 1:  # another tab of that name came up meanwhile: the one in front, if it is one of them
+                mine = [d for d in mine if d.get("index") == front] or mine
+            if not mine:
+                raise BridgeError(f"the picture '{named or rel}' that Roodini opened is no longer open in PhotoCraft")
+            if len(mine) > 1:
+                raise BridgeError(f"more than one tab in PhotoCraft is named '{named or rel}'")
+            found[:] = [Tab(mine[0]["index"], mine[0].get("name") or rel)]
+            self._see(in_front(view))
+            return command("document.activate", document=int(found[0])) if show and found[0] != front else None
+
+        self._at_once(decide)
+        return found[0]
 
     def _close(self, index: int) -> None:
-        """Close a helper tab; never raises. A close PhotoCraft refuses (a dialog was open) is noted for ``sweep``, but
-        only for a tab with one of Roodini's helper names, so no tab of the artist's is ever closed later."""
-        try:
-            self.client.run("file.close", document=index)
-        except ControlError:
-            self._remember_leftover(index)
+        """Close a helper tab; never raises. PhotoCraft closes whatever has the number it is told, without asking, and with all that was
+        not saved: so in the same moment the tab is found by its name (``Tab``), and one that bears none of Roodini's helper names stays
+        open, whatever its number. A close PhotoCraft refuses (a dialog was open) is noted for ``sweep``."""
+        row = None
 
-    def _remember_leftover(self, index: int) -> None:
+        def decide(view: dict) -> tuple[str, dict] | None:
+            nonlocal row
+            self._see(in_front(view))
+            row = self._helper_row(index, (view.get("session") or {}).get("documents") or [])
+            return command("file.close", document=int(row["index"])) if row is not None else None
+
         try:
-            row = next((d for d in self.documents() if d.get("index") == index), None)
-        except Exception:  # noqa: BLE001 - nothing known about it: nothing is closed later
-            return
-        name = str(row.get("name") or "") if isinstance(row, dict) else ""
-        if helper_name(name):
-            leftovers = self.__dict__.setdefault("_leftovers", [])
-            leftovers.append((int(index), name, int(row.get("revision") or 0)))
+            self._at_once(decide)
+        except ControlError:
+            if row is not None:
+                leftovers = self.__dict__.setdefault("_leftovers", [])
+                leftovers.append((int(row["index"]), str(row["name"]), int(row.get("revision") or 0)))
+
+    @staticmethod
+    def _helper_row(index: int, docs: list[dict]) -> dict | None:
+        """The row of the helper tab ``index`` in a look at PhotoCraft; None where it is gone, or cannot be told from another one."""
+        row = next((d for d in docs if d.get("index") == int(index)), None)
+        if isinstance(index, Tab) and (row is None or row.get("name") != index.name):
+            named = [d for d in docs if d.get("name") == index.name]
+            row = named[0] if len(named) == 1 else None
+        return row if row is not None and helper_name(row.get("name")) else None
 
     def sweep(self) -> bool:
         """Close the helper tabs whose close PhotoCraft refused (``_close``), now that it may take commands again. Each
@@ -760,7 +1043,8 @@ class PhotoCraftBridge:
                 self.notify(LEFT_OPEN.format(name=name))
                 continue
             try:
-                self.client.run("file.close", document=int(row["index"]))
+                if not self.close_tab(row):  # another tab was closed in this moment: at the next look
+                    left.append((int(row["index"]), name, revision))
             except ControlError:
                 left.append((int(row["index"]), name, revision))
         self._leftovers = left
@@ -821,6 +1105,8 @@ class PhotoCraftBridge:
             doc = image._inspect()  # a host that takes no document: the tab in front, once it is the picture's
         doc = doc if isinstance(doc, dict) else {}
         tree, active = doc.get("layers"), doc.get("activeLayer")
+        if isinstance(tree, list) and tree and "activeLayer" in doc and active is None:
+            return None  # none is chosen, as after a click beside a layer with the Move tool: all that shows is meant
         if not isinstance(tree, list) or active is None:
             if not self.__dict__.get("_said_no_tree"):
                 self._said_no_tree = True
@@ -884,10 +1170,22 @@ class PhotoCraftBridge:
         pinned = getattr(image, "pinned", False) is True
         if pinned and "doc" in image.facts:
             return image.facts["doc"]
-        doc = image._inspect()
+        doc = image.bridge.seen_from_afar(image) if pinned and isinstance(image.bridge, PhotoCraftBridge) else None
+        if doc is None:
+            doc = image._inspect()
         if pinned and isinstance(doc, dict):
             image.facts["doc"] = doc
         return doc
+
+    def seen_from_afar(self, image: PCImage) -> dict | None:
+        """``document.inspect`` of ``image`` while somebody is in another picture, which stays in front: a job that only wanted to know
+        the color mode brought its own photo there. None where ``image`` is in front itself, or PhotoCraft's answer is not about it."""
+        session = self.session()
+        row = self._find(image, session)
+        if row.get("index") == session.get("active"):
+            return None
+        doc = self.client.run("document.inspect", document=int(row["index"]))
+        return doc if isinstance(doc, dict) and doc.get("name") == row.get("name") else None
 
     def check_mode(self, image: PCImage) -> None:
         """At the start of a job, before any work: stop on a picture that cannot take a new layer (``NO_LAYERS``), and
@@ -947,9 +1245,12 @@ class PhotoCraftBridge:
         if image._snapshot and image._snapshot[0] == revision:
             return image._snapshot[1], image._snapshot[2]
         self._helpers_ok()
-        self.activate(image)
-        doc = self.client.run("document.inspect")
+        self.gone_to(image)  # from now on
+        doc = image._inspect()
+        if getattr(image, "pinned", False) is True:
+            image.facts.setdefault("doc", doc)  # asked for later, it would bring this photo to the front again (``_facts``)
         image.read = list(doc.get("history") or []), image.steps
+        image.lay = _where_it_lies(doc)
         given = getattr(image, "given", False) is True  # + More has its selection already (PCImage.chosen)
         has_selection = bool(doc.get("hasSelection")) and not given
         # Left out of what the job sees: + More's earlier results, and in "This layer and what is below it" the
@@ -958,14 +1259,12 @@ class PhotoCraftBridge:
         excluded = tuple(image.excluded_layers)
         hidden = tuple(dict.fromkeys(excluded + (tuple(place.hide) if place is not None else ())))
         original_layers = self._flat_layers(image) if hidden else []
-        self.client.run("image.duplicate", name=brand.EXPORT_TAB, mergedOnly=not hidden)
-        duplicate = int(self.session().get("active"))
+        duplicate = self._copy(image, merged=not hidden)
         scratch = [duplicate]  # every document opened here, closed again on every path
-        visible_rel = self._file("visible")
         mask_rel = None
         try:
             if hidden:
-                copied_layers = self._layer_rows()
+                copied_layers = self._layer_rows(duplicate)
 
                 def structure(rows):
                     return [(row.get("name"), row.get("depth"), row.get("kind")) for row in rows]
@@ -980,20 +1279,16 @@ class PhotoCraftBridge:
                         if layer_id in excluded:
                             raise BridgeError("A previous variation is missing from the document.")
                         raise ReadChanged(layer_scope.READ_CHANGED)
-                    # Layer commands act on the tab in front: only ever the copy's (a click may bring another).
-                    if self.session().get("active") != duplicate:
-                        raise ReadChanged(layer_scope.READ_CHANGED)
-                    self.client.run("layer.setProps", layer=copied_ids[layer_id], visible=False)
+                    self.run_in(duplicate, "layer.setProps", layer=copied_ids[layer_id], visible=False)
                 # A PNG save of a layered document flattens it and PhotoCraft shows a notice over the artist's work
                 # each time; a merged copy of the copy saves quietly. The layered copy stays open to host the selection.
-                self.client.run("image.duplicate", name=brand.EXPORT_TAB, mergedOnly=True)
-                scratch.append(int(self.session().get("active")))
-            self.client.call("app.save", path=visible_rel)
+                scratch.append(self._copy(duplicate))
+            visible_rel = self._saved(scratch[-1], "visible")
             if has_selection:
                 mask_rel = self._save_selection(image, duplicate, scratch)
         finally:
             try:
-                self.activate(image)  # first: a closed tab in front would show the last open picture for a moment
+                self._home(image)
             finally:
                 self._close_scratch(scratch)
         visible = self._read(visible_rel).convert("RGBA")
@@ -1008,18 +1303,14 @@ class PhotoCraftBridge:
             image.source = (visible, tuple(image.shift))
         return visible, selection
 
-    def _save_selection(self, image: PCImage, host: int, scratch: list[int]) -> str:
+    def _save_selection(self, image: PCImage, host: Tab, scratch: list[int]) -> str:
         """Save ``image``'s selection as a mask PNG (its exchange name; 16-bit from a 16-bit document, which ``_read``
         makes 8-bit) through ``host``, a same-size scratch document. The mask document is added to ``scratch`` for the
         caller to close."""
-        self.activate(image)
-        self.client.run("select.saveSelection", name=brand.SELECTION_CHANNEL, document=host)
-        self.client.run("document.activate", document=host)
-        self.client.run("channel.duplicate", channel=brand.SELECTION_CHANNEL, document="new", name=brand.MASK_TAB)
-        scratch.append(int(self.session().get("active")))
-        mask_rel = self._file("mask")
-        self.client.call("app.save", path=mask_rel)
-        return mask_rel
+        self.run_in(image, "select.saveSelection", name=brand.SELECTION_CHANNEL, document=host)
+        scratch.append(self._made(host, "channel.duplicate", brand.MASK_TAB, channel=brand.SELECTION_CHANNEL, document="new"))
+        self.lie_alike()
+        return self._saved(scratch[-1], "mask")
 
     def _close_scratch(self, scratch: list[int]) -> None:
         for index in sorted(scratch, reverse=True):  # the highest first: closing a tab moves the ones after it
@@ -1029,25 +1320,63 @@ class PhotoCraftBridge:
         """Keep the document's selection as ``image.selection`` (canvas-sized, 8-bit, 255 = selected) without saving
         or reading the picture: only the mask is written. False, and no selection kept, when nothing is selected."""
         self.commit(image)
+        if getattr(image, "given", False) is True and image.chosen is not None:  # + More: the one its first results were made with
+            image.selection = image.chosen.tobytes()
+            return True
         self._helpers_ok()
-        self.activate(image)
+        self.gone_to(image)  # from now on
         image.selection = None
-        doc = self.client.run("document.inspect")
+        doc = image._inspect()
         if not doc.get("hasSelection"):
             return False
+        image.read, image.lay = (list(doc.get("history") or []), image.steps), _where_it_lies(doc)
         # The merged copy only hosts the selection's channel (the same size as the canvas); it is never saved.
-        self.client.run("image.duplicate", name=brand.EXPORT_TAB, mergedOnly=True)
-        scratch = [int(self.session().get("active"))]
+        scratch = [self._copy(image)]
         try:
             mask_rel = self._save_selection(image, scratch[0], scratch)
         finally:
             try:
-                self.activate(image)  # first: a closed tab in front would show the last open picture for a moment
+                self._home(image)
             finally:
                 self._close_scratch(scratch)
         mask = self._read(mask_rel).convert("L")
         remember_area(self, image.index, doc, mask)
         image.selection = mask.tobytes()
+        return True
+
+    def read_whole(self, image: PCImage) -> Image.Image:
+        """The picture as it is seen, for a file of the artist's own (save_picture): what its visible layers come to, in
+        full size, with its colour profile (``info``), in the colours PhotoCraft writes. Nothing is kept of it here."""
+        self._helpers_ok()
+        self.gone_to(image)  # from now on
+        scratch = [self._copy(image)]
+        try:
+            rel = self._saved(scratch[0], "visible")
+        finally:
+            try:
+                self._home(image)
+            finally:
+                self._close_scratch(scratch)
+        return self._read(rel)
+
+    def unmark(self, image: PCImage, own: bool) -> None:
+        """Take the marking away (Deselect) once its results are kept. ``own``: the newest History state is the kept
+        result's, and the two become one, so that one Undo takes the result back and the marking is there again."""
+        before = self.history(image)
+        if not self.deselect(image):
+            return
+        after = self.history(image)
+        if own and len(after) > 2 and history_added(after, before, 1) is not None:
+            self.collapse(image, len(after) - 2, before[-1])
+        image._snapshot = None
+
+    def deselect(self, image: PCImage) -> bool:
+        """Take away what is selected in ``image``. Where nothing is, PhotoCraft is not asked: it refuses, and writes so in orange at
+        the foot of its window. Whether there was something."""
+        doc = image._inspect()
+        if isinstance(doc, dict) and doc.get("hasSelection") is False:
+            return False
+        self.run_in(image, "select.deselect")
         return True
 
     def export_region(self, image: PCImage, rect: Rect, transparent_outside: bool = False) -> tuple[bytes, bytes]:
@@ -1096,7 +1425,7 @@ class PhotoCraftBridge:
         context = plan_native_removal(target, Rect(0, 0, *visible.size)).context
         box = (context.x, context.y, context.right, context.bottom)
         source = visible.crop(box)
-        alpha = removal_mask(selection.crop(box))
+        alpha = self.removal_border(image, selection.crop(box), box[:2])
         results = self._sample_texture(
             image, source, alpha, variations, seed, progress, cancelled, smooth_only=smooth_only, follow_surroundings=True
         )
@@ -1134,8 +1463,47 @@ class PhotoCraftBridge:
             images, Image.frombytes("RGBA", size, rgba), Image.frombytes("L", size, mask) if mask is not None else None
         )
 
-    def prepare_removal_mask(self, size, pixels: bytes) -> bytes:
-        return removal_mask(Image.frombytes("L", size, pixels)).tobytes()
+    def prepare_removal_mask(self, size, pixels: bytes, image: PCImage | None = None, origin=(0, 0), own=None) -> bytes:
+        """What a removal repaints and shows: ``pixels``, the selection in the crop of ``size`` at ``origin`` of
+        ``image``, with its border (``reach``). ``own``: the border the person has set on the Generation card, as
+        (px it grows, px it fades), which then counts instead."""
+        selection = Image.frombytes("L", size, pixels)
+        if own:
+            kept = getattr(image, "_snapshot", None)
+            pixel = unit(kept[1].size) if isinstance(kept, tuple) and len(kept) == 3 else 1.0
+            return left_out.sparing(reach.set_by_hand(selection, *own), PhotoCraftBridge._stays(image, size, origin), selection, pixel).tobytes()
+        return self.removal_border(image, selection, origin).tobytes()
+
+    @staticmethod
+    def _stays(image: PCImage | None, size, origin) -> Image.Image | None:
+        """What a removal leaves alone in the crop of ``size`` at ``origin`` (``PCImage.stays``)."""
+        stays = getattr(image, "stays", None)
+        return stays.crop((*origin, origin[0] + size[0], origin[1] + size[1])) if isinstance(stays, Image.Image) else None
+
+    def prepare_edit_mask(self, size, pixels: bytes, image: PCImage | None = None, origin=(0, 0), own=None) -> bytes:
+        """What an edit by a starter model repaints and shows. The picture around something (everything but the dog, a
+        sky) never grows into what was left out: that is what must stay, and the paws of a dog are so narrow that a
+        border from both sides ate them. Drawn across the photo it fades on the inside, and along an outline it keeps the
+        soft edge it has (``reach.follows``). Any other selection gets a removal's border, because the old thing's
+        outline must go too."""
+        kept = getattr(image, "_snapshot", None)
+        whole = kept[2] if isinstance(kept, tuple) and len(kept) == 3 else None
+        if whole is None or not edit_plan.around_something(getattr(image, "widened", None) or whole):
+            return self.prepare_removal_mask(size, pixels, image, origin, own)
+        if isinstance(getattr(image, "exact", None), Image.Image) or reach.follows(kept[1], whole):
+            return pixels
+        width = own[1] * 2 / 3 / unit(whole.size) if own else reach.DRAWN
+        return reach.inward(Image.frombytes("L", size, pixels), width, unit(whole.size)).tobytes()
+
+    @staticmethod
+    def removal_border(image: PCImage | None, selection: Image.Image, origin=(0, 0)) -> Image.Image:
+        """``selection``, a crop of the job's at ``origin``, with its border: narrow where the job knows an exact
+        outline (``PCImage.exact``), and none where something stays as it is (``PCImage.stays``)."""
+        kept = getattr(image, "_snapshot", None)
+        whole = kept[1].size if isinstance(kept, tuple) and len(kept) == 3 else selection.size
+        box = (origin[0], origin[1], origin[0] + selection.width, origin[1] + selection.height)
+        border = removal_mask(selection, part_of(getattr(image, "exact", None), whole, box), unit(whole))
+        return left_out.sparing(border, PhotoCraftBridge._stays(image, selection.size, origin), selection, unit(whole))
 
     def blend_removal_results(self, clean_plate: bytes, mask: bytes, proposals: list[bytes], *, h3=False) -> list[bytes]:
         with Image.open(_io.BytesIO(clean_plate)) as image:
@@ -1205,6 +1573,7 @@ class PhotoCraftBridge:
         guide.putalpha(support)
         first_seed = secrets.randbits(32) if seed < 0 else seed
         results = []
+        self.gone_to(image)  # from now on
         # Opened as masks and a layer, so they share those kinds' few fixed names (_write) and Recent Files entries.
         mask_doc, mask_layer = self._open(guide, "mask")
         donor_doc = None
@@ -1219,33 +1588,37 @@ class PhotoCraftBridge:
                     raise GenerationCancelled("Object removal cancelled.")
                 progress(index / variations, f"{progress_label} ({index + 1}/{variations})...")
                 scratch, layer = self._open(source, "layer")
-                rel = self._file("removal result")
+                rel = ""
                 try:
                     options = {"sampling": "auto"}
                     if donor_doc is not None:
-                        self.client.run(
-                            "select.loadSelection", channel="transparency", layer=donor_layer, document=donor_doc
+                        self.run_in(
+                            scratch, "select.loadSelection", channel="transparency", layer=donor_layer, document=donor_doc
                         )
-                        self.client.run("select.saveSelection", name=brand.SAMPLES_CHANNEL, document=scratch)
+                        self.run_in(scratch, "select.saveSelection", name=brand.SAMPLES_CHANNEL, document=scratch)
                         options = {"sampling": "custom", "channel": brand.SAMPLES_CHANNEL}
-                    self.client.run("select.loadSelection", channel="transparency", layer=mask_layer, document=mask_doc)
-                    self.client.run(
+                    self.run_in(scratch, "select.loadSelection", channel="transparency", layer=mask_layer, document=mask_doc)
+                    self.run_in(
+                        scratch,
                         "edit.contentAwareFill",
                         layer=layer,
                         output="current",
                         seed=(first_seed + index) % (1 << 64),
                         **options,
                     )
-                    self.client.call("app.save", path=rel)
+                    rel = self._saved(scratch, "removal result")
                     results.append((self.exchange / rel).read_bytes())
                 finally:
-                    self._forget(rel)
+                    if rel:
+                        self._forget(rel)
                     self._close(scratch)
         finally:
-            if donor_doc is not None:
-                self._close(donor_doc)
-            self._close(mask_doc)
-            self.activate(image)
+            try:
+                self._home(image)
+            finally:
+                if donor_doc is not None:
+                    self._close(donor_doc)
+                self._close(mask_doc)
         return results
 
     # writing ------------------------------------------------------------------------
@@ -1297,6 +1670,8 @@ class PhotoCraftBridge:
         image.pending = layers
         image.pending_group = base_name if group_variations and len(images) > 1 else ""
         image.layers.extend(layers)
+        if getattr(image, "look", None) is not None:
+            image.look.take(self, layers)
         return layers
 
     @staticmethod
@@ -1306,6 +1681,22 @@ class PhotoCraftBridge:
         for layer in layers:
             if isinstance(layer, PCLayer):
                 layer.drawn = float(share)
+
+    @staticmethod
+    def see_through(layers: list, parts: list[bytes]) -> None:
+        """What App.generative_fill tells an editor that wants to know: ``parts``, a small picture for each of ``layers``,
+        white where the photo shows instead of what the model drew (``PCLayer.see_through``)."""
+        for layer, data in zip(layers, parts, strict=True):
+            if not isinstance(layer, PCLayer):
+                continue
+            with Image.open(_io.BytesIO(data)) as im:
+                part = im.convert("L")
+            shown = Image.new("L", part.size, 255)
+            if layer.mask_kind == "pixels" and layer.mask is not None:
+                shown = Image.frombuffer("L", (layer.origin.width, layer.origin.height), layer.mask, "raw", "L", 0, 1)
+                shown = shown.resize(part.size, Image.Resampling.BOX)
+            counts = part.histogram(shown)
+            layer.see_through = sum(level * n for level, n in enumerate(counts)) / 255 / max(1, sum(counts))
 
     def layer_rgba(self, layer: PCLayer) -> bytes:
         return layer.rgba
@@ -1320,22 +1711,20 @@ class PhotoCraftBridge:
         place = getattr(image, "place", None)
         scratch, _ids, top = self._build(image, [layer], "")
         try:
-            self.activate(image)
-            joins = layer_scope.joins_clip(self._tree(), layer.id)
-            self.client.run("layer.select", layer=layer.id)
+            joins = layer_scope.joins_clip(self._tree(image), layer.id)
+            self.run_in(image, "layer.select", layer=layer.id)
             copied = self._copy_in(image, scratch, top)
         finally:
-            self._close(scratch)
-            self.activate(image)
+            self._put_away(image, scratch)
         if place is not None and place.clip and not joins and layer.group is None:
             self._clip(image, copied, place)
-        self.client.run("layer.delete", layer=layer.id)
+        self.run_in(image, "layer.delete", layer=layer.id)
         image.steps += 2  # the copy and the deletion
         if place is not None and place.anchor == layer.id:
             place.anchor = copied
         layer.id = copied
         image.anchors.add(copied)
-        self.client.run("layer.select", layer=copied)
+        self.run_in(image, "layer.select", layer=copied)
 
     def _mask_image(self, image: PCImage, layer: PCLayer, size: tuple[int, int]) -> Image.Image | None:
         """The canvas-sized 8-bit mask ``layer`` gets before PhotoCraft grows or feathers it."""
@@ -1380,13 +1769,11 @@ class PhotoCraftBridge:
                     ids.insert(0, layer_id)
                 else:
                     try:
-                        copied = self.client.run("layer.copyToDocument", document=scratch, source=index,
-                                                 layers=[layer_id])
+                        copied = self._told("layer.copyToDocument", document=scratch, source=index, layers=[layer_id])
                     finally:
                         self._close(index)  # also when the copy was refused: no layer tab is left open
                     ids.insert(0, int((copied or {}).get("layers", [0])[0]))
             assert scratch is not None
-            self.client.run("document.activate", document=scratch)
             masks: dict[tuple, list[int]] = {}
             for layer, layer_id in zip(layers, ids, strict=True):
                 key = (layer.mask_kind, layer.grow, layer.feather, id(layer.mask))
@@ -1401,23 +1788,21 @@ class PhotoCraftBridge:
                 rgba.putalpha(mask)
                 mask_doc, mask_layer = self._open(rgba, "mask")
                 try:
-                    self.client.run("document.activate", document=scratch)
                     for layer_id in targets:  # adding a mask uses the selection up, so load it for each
                         self._add_mask(scratch, layer_id, kind, grow, feather, mask_doc, mask_layer)
                 finally:
                     self._close(mask_doc)
-                    self.client.run("document.activate", document=scratch)
             for layer, layer_id in zip(layers, ids, strict=True):
-                self.client.run("layer.setProps", layer=layer_id, name=layer.name, visible=layer.visible)
+                self.run_in(scratch, "layer.setProps", layer=layer_id, name=layer.name, visible=layer.visible)
             top = ids[0]
             if group_name:
-                top = int((self.client.run("layer.new.group", name=group_name) or {}).get("layer"))
+                top = int((self.run_in(scratch, "layer.new.group", name=group_name) or {}).get("layer"))
                 for layer_id in reversed(ids):  # "into" puts it at the top of the group
-                    self.client.run("layer.moveTo", layer=layer_id, target=top, position="into")
+                    self.run_in(scratch, "layer.moveTo", layer=layer_id, target=top, position="into")
             return scratch, ids, top
         except BaseException:
             if scratch is not None:
-                self._close(scratch)
+                self._put_away(image, scratch)
             raise
 
     def _add_mask(
@@ -1432,14 +1817,13 @@ class PhotoCraftBridge:
         loaded again and tried a few times before giving up."""
         for attempt in range(MASK_ATTEMPTS):
             try:
-                self.client.run("document.activate", document=scratch)
-                self.client.run("select.loadSelection", channel="transparency", layer=mask_layer, document=mask_doc)
+                self.run_in(scratch, "select.loadSelection", channel="transparency", layer=mask_layer, document=mask_doc)
                 if kind == "selection":
                     if grow > 0:
-                        self.client.run("select.modify.expand", radius=int(grow), applyAtCanvasBounds=False)
+                        self.run_in(scratch, "select.modify.expand", radius=int(grow), applyAtCanvasBounds=False)
                     if feather > 0:
-                        self.client.run("select.modify.feather", radius=float(feather), applyAtCanvasBounds=False)
-                self.client.run("layer.layerMask.revealSelection", layer=layer_id)
+                        self.run_in(scratch, "select.modify.feather", radius=float(feather), applyAtCanvasBounds=False)
+                self.run_in(scratch, "layer.layerMask.revealSelection", layer=layer_id)
                 return
             except ControlError:
                 if attempt == MASK_ATTEMPTS - 1:
@@ -1449,20 +1833,25 @@ class PhotoCraftBridge:
     def _copy_in(self, image: PCImage, scratch: int, layer_id: int) -> int:
         """Copy ``layer_id`` from the scratch document into ``image``, above its active layer:
         one step in the document's history. The copy's id."""
-        target = self._find(image)
-        copied = self.client.run(
-            "layer.copyToDocument", document=int(target["index"]), source=scratch, layers=[layer_id]
-        )
+        copied = self._told("layer.copyToDocument", document=image, source=scratch, layers=[layer_id])
         ids = (copied or {}).get("layers") or []
         if not ids:
             raise BridgeError("PhotoCraft did not report the copied layer")
         return int(ids[0])
 
+    def _told(self, name: str, /, **tabs):
+        """An engine command that names its tabs, whatever is in front: each by the number it has in the same moment."""
+
+        def params(view: dict) -> dict:
+            given = {key: self._number(value, view) if isinstance(value, (Tab, PCImage)) else value for key, value in tabs.items()}
+            return {"command": name, "params": given}
+
+        return self._in(None, RUN, params)
+
     def commit(self, image: PCImage) -> None:
         """Put the pending results into the document in one step, on top of the stack."""
         landed = getattr(image, "landed", None)
         if landed is not None:  # copied by an earlier try that was refused after the copy: only the ids are left
-            self.activate(image)
             self._take_ids(image, *landed)
             image.landed = None
             return
@@ -1481,36 +1870,30 @@ class PhotoCraftBridge:
             image.steps += 1  # the copy is one History state
             image.landed = (layers, group_name, copied)
         finally:
-            self._close(scratch)
-            if copied is None:
-                self.activate(image)
+            self._put_away(image, scratch)
         try:
-            self.activate(image)
             self._take_ids(image, layers, group_name, copied)
         except ControlError as err:  # a click or a lost reply just after the copy
             if self.modal(err):
                 raise  # a dialog: the service waits for it and tries again, which only takes the ids
-            self.activate(image)
             self._take_ids(image, layers, group_name, copied)
         image.landed = None
 
     def _copy_on_top(self, image: PCImage, scratch: int, top: int) -> int:
-        self.activate(image)
         rows = self._flat_layers(image)
         self._note_choice(image, rows)
         top_layer = self._top_layer(image, rows)
         reopen = None
         try:
             if top_layer is not None:
-                reopen = self._shut(rows, top_layer)
+                reopen = self._shut(image, rows, top_layer)
                 image.picked = top_layer, image.pending
-                self.client.run("layer.select", layer=top_layer)  # not a history step
+                self.run_in(image, "layer.select", layer=top_layer)  # not a history step
             return self._copy_in(image, scratch, top)
         finally:
             if reopen is not None:
                 try:
-                    self.activate(image)  # layer commands act on the document in front
-                    self.client.run("layer.setExpanded", layer=reopen, expanded=True)
+                    self.run_in(image, "layer.setExpanded", layer=reopen, expanded=True)
                 except (BridgeError, ControlError):
                     pass  # it stays closed, with the result above it
 
@@ -1534,17 +1917,17 @@ class PhotoCraftBridge:
             return self._copy_on_top(image, scratch, top)
         place.target = target
         # As the layers lie now: the artist may have moved an earlier result, or clipped a layer to it, during the job.
-        tree = self._tree()
+        tree = self._tree(image)
         scope = layer_scope.resolve(tree, target, self.result_groups(image.name))
         if scope is not None:
             place.below, place.clip, place.base = scope.below, scope.clip, scope.base
         # The set's earlier result, when it is still there, so the next one lands above it.
         anchor = next((i for i in (place.anchor, place.below) if i in ids), target)
         joins = layer_scope.joins_clip(tree, anchor)
-        reopen = self._shut(rows, anchor, nested=True) if self._folder(rows, anchor) is not None else None
+        reopen = self._shut(image, rows, anchor, nested=True) if self._folder(rows, anchor) is not None else None
         try:
             image.picked = anchor, image.pending
-            self.client.run("layer.select", layer=anchor)  # not a history step
+            self.run_in(image, "layer.select", layer=anchor)  # not a history step
             copied = self._copy_in(image, scratch, top)
         except ControlError as err:
             if self.modal(err) or len(self._flat_layers(image)) != len(rows):
@@ -1555,8 +1938,7 @@ class PhotoCraftBridge:
         finally:
             if reopen is not None:
                 try:
-                    self.activate(image)
-                    self.client.run("layer.setExpanded", layer=reopen, expanded=True)
+                    self.run_in(image, "layer.setExpanded", layer=reopen, expanded=True)
                 except (BridgeError, ControlError):
                     pass  # it stays closed, with the result above it
         place.anchor = copied
@@ -1574,14 +1956,14 @@ class PhotoCraftBridge:
         """Clip ``layer`` to the clip base under it, as a layer added there in PhotoCraft is: one History state more
         (``PCImage.steps``; the job's steps are made one). A host that refuses leaves it unclipped and says so."""
         try:
-            self.client.run("layer.createClippingMask", layer=layer)
+            self.run_in(image, "layer.createClippingMask", layer=layer)
         except ControlError as err:
             if self.modal(err):
                 self.notify(layer_scope.NOT_CLIPPED.format(base=place.base or place.name))
                 return
             try:  # a host whose command takes no layer: the selected one
-                self.client.run("layer.select", layer=layer)
-                self.client.run("layer.createClippingMask")
+                self.run_in(image, "layer.select", layer=layer)
+                self.run_in(image, "layer.createClippingMask")
             except ControlError:
                 self.notify(layer_scope.NOT_CLIPPED.format(base=place.base or place.name))
                 return
@@ -1615,7 +1997,7 @@ class PhotoCraftBridge:
         k = siblings.index(copied)
         return k + 1 < len(siblings) and siblings[k + 1] == below
 
-    def _shut(self, rows: list[dict], layer: int, nested: bool = False) -> int | None:
+    def _shut(self, image: PCImage, rows: list[dict], layer: int, nested: bool = False) -> int | None:
         """Close ``layer``, the top of the stack, when it is a folder that may be open. A copy goes first inside the
         active layer when that is an open folder, under the folder's eye, opacity and mask, so a hidden folder hides
         the result; a closed folder takes the copy above it. Opening and closing a folder is view state, not a history
@@ -1624,20 +2006,20 @@ class PhotoCraftBridge:
         if folder is None:
             return None
         # Open or closed: in the list on newer hosts, else in document.inspect, else not known.
-        expanded = folder["expanded"] if "expanded" in folder else self._expanded(layer, nested)
+        expanded = folder["expanded"] if "expanded" in folder else self._expanded(image, layer, nested)
         if expanded is False:
             return None
         try:
-            self.client.run("layer.setExpanded", layer=layer, expanded=False)
+            self.run_in(image, "layer.setExpanded", layer=layer, expanded=False)
         except ControlError:
             return None
         return layer if expanded is True else None
 
-    def _expanded(self, layer: int, nested: bool = False) -> bool | None:
-        """Whether ``layer``, a folder at the top level of the document in front (with ``nested``, at any depth), is
+    def _expanded(self, image: PCImage, layer: int, nested: bool = False) -> bool | None:
+        """Whether ``layer``, a folder at the top level of ``image`` (with ``nested``, at any depth), is
         open as ``document.inspect`` reports it; None when that is not known."""
         try:
-            tree = (self.client.run("document.inspect") or {}).get("layers") or []
+            tree = (image._inspect() or {}).get("layers") or []
         except ControlError:
             return None
         rows = flat_tree(tree) if nested else tree
@@ -1663,7 +2045,7 @@ class PhotoCraftBridge:
         self._remember_target(image, layers)
         visible = next((layer for layer in layers if layer.visible), None)
         if visible is not None:
-            self.client.run("layer.select", layer=visible.id)
+            self.run_in(image, "layer.select", layer=visible.id)
 
     def _top_layer(self, image: PCImage, rows: list[dict] | None = None) -> int | None:
         """The topmost layer outside any group, so a result lands on top of the stack (``rows``: ``layer.list`` rows
@@ -1778,11 +2160,9 @@ class PhotoCraftBridge:
             if choice is None:
                 return False
             if doc.get("activeLayer") != choice:
-                front = self.session().get("active")
-                self.activate(image)
-                self.client.run("layer.select", layer=choice)
-                if type(front) is int and front != image.index:
-                    self.client.run("document.activate", document=front)
+                front = self.behind(image)
+                self.run_in(image, "layer.select", layer=choice)
+                self.put_back(front)
         except Exception:  # noqa: BLE001 - PhotoCraft refused, or an odd reply: the choice stays as it is
             return False
         return True
@@ -1809,16 +2189,16 @@ class PhotoCraftBridge:
         return picture.getchannel("A").getextrema()[0] == 255
 
     def _flat_layers(self, image: PCImage) -> list[dict]:
-        self.activate(image)
-        return self._layer_rows()
+        return self._layer_rows(image)
 
-    def _layer_rows(self) -> list[dict]:
-        reply = self.client.run("layer.list", flat=True) or {}
+    def _layer_rows(self, where: PCImage | Tab | None = None) -> list[dict]:
+        """The layers of ``where``, top first; of the picture in front without it."""
+        reply = (self.client.run("layer.list", flat=True) if where is None else self.run_in(where, "layer.list", flat=True)) or {}
         return list(reply.get("layers") or [] if isinstance(reply, dict) else reply)
 
-    def _tree(self) -> object:
-        """The layer tree of the document in front as ``document.inspect`` has it, which also says what is clipped."""
-        doc = self.client.run("document.inspect")
+    def _tree(self, image: PCImage) -> object:
+        """The layer tree of ``image`` as ``document.inspect`` has it, which also says what is clipped."""
+        doc = image._inspect()
         return doc.get("layers") if isinstance(doc, dict) else None
 
     def reorder_variations(
@@ -1836,44 +2216,57 @@ class PhotoCraftBridge:
         if getattr(image, "place", None) is not None and any(layer.group is None for layer in ordered):
             # Bring to Front would lift a result above the layers that stay on top of it: keep the order instead.
             raise BridgeError("the results stay where they are, directly above the chosen layer")
-        self.activate(image)
         for layer in reversed(ordered):
             if layer.group is not None:
-                self.client.run("layer.moveTo", layer=layer.id, target=int(layer.group), position="into")
+                self.run_in(image, "layer.moveTo", layer=layer.id, target=int(layer.group), position="into")
             else:
-                self.client.run("layer.arrange.bringToFront", layer=layer.id)
+                self.run_in(image, "layer.arrange.bringToFront", layer=layer.id)
             image.steps += 1
         for layer in ordered:
-            self.client.run("layer.setProps", layer=layer.id, name=layer.name, visible=layer.visible)
+            self.run_in(image, "layer.setProps", layer=layer.id, name=layer.name, visible=layer.visible)
             image.steps += 1
-        self.client.run("layer.select", layer=ordered[0].id)
+        self.run_in(image, "layer.select", layer=ordered[0].id)
         return ordered
 
     def history(self, image: PCImage) -> list[str]:
         """The document's history (its step labels, oldest first)."""
-        self.activate(image)
-        return list((self.client.run("document.inspect") or {}).get("history") or [])
+        return list((image._inspect() or {}).get("history") or [])
 
     def rewind(self, image: PCImage, state: int) -> None:
-        """Take the document back to before history step ``state`` (it and every later step go)."""
-        self.activate(image)
-        self.client.run("history.deleteState", state=int(state))
+        """Take the document back to before history step ``state`` (it and every later step go). Not even an Undo brings them back."""
+        all_steps(self.client)
+        self.run_in(image, "history.deleteState", state=int(state))
         image._snapshot = None
 
     def collapse(self, image: PCImage, since: int, name: str) -> None:
         """Make history steps ``since``.. one step named ``name``: a snapshot of the document as
         it is, the steps taken back, and the snapshot selected (PhotoCraft adds that as one
-        step). The snapshot itself is deleted afterwards (the document does not change)."""
-        self.activate(image)
-        snap = (self.client.run("history.newSnapshot", name=name, **{"from": "fullDocument"}) or {})["snapshot"]
-        self.client.run("history.deleteState", state=int(since))
+        step). The snapshot itself is deleted afterwards (the document does not change).
+
+        Where PhotoCraft can take single steps out from the middle (``layer_steps.single_steps``), the snapshot is selected first:
+        then the picture is never seen without what the steps have made, and its view stays where it is."""
+        all_steps(self.client)  # an option that is still to be put back
+        snap = (self.run_in(image, "history.newSnapshot", name=name, **{"from": "fullDocument"}) or {})["snapshot"]
+        with single_steps(self.client) as single:
+            if single:
+                many = len(self.history(image)) - int(since)
+                self.run_in(image, "history.selectSnapshot", snapshot=snap)
+                end = len(self.history(image)) - 1  # a full History has dropped its oldest state for it
+                with contextlib.suppress(ControlError):  # refused halfway: a step more in the History, and the picture is right
+                    for state in range(end - 1, max(0, end - many - 1), -1):
+                        self.run_in(image, "history.deleteState", state=state)
+        if single:
+            self.run_in(image, "history.deleteSnapshot", snapshot=snap)
+            image._snapshot = None
+            return
+        self.run_in(image, "history.deleteState", state=int(since))
         try:
-            self.client.run("history.selectSnapshot", snapshot=snap)
+            self.run_in(image, "history.selectSnapshot", snapshot=snap)
         except ControlError:
             # Once more; if that fails too the snapshot stays in the History panel, so the
             # result can still be brought back by hand.
-            self.client.run("history.selectSnapshot", snapshot=snap)
-        self.client.run("history.deleteSnapshot", snapshot=snap)
+            self.run_in(image, "history.selectSnapshot", snapshot=snap)
+        self.run_in(image, "history.deleteSnapshot", snapshot=snap)
         image._snapshot = None
 
     def tidy(self, image: PCImage, layers: list[PCLayer], keep: PCLayer | None = None, name: str = "") -> int:
@@ -1885,7 +2278,7 @@ class PhotoCraftBridge:
         while it still has Roodini's name. Several steps are made one ("Keep result") only when the History shows
         exactly those steps, so no step of the artist's is folded in. Returns the History states it left."""
         before = self.history(image)
-        rows = {row["id"]: row for row in self._layer_rows() if type(row.get("id")) is int}
+        rows = {row["id"]: row for row in self._flat_layers(image) if type(row.get("id")) is int}
         kept = keep.id if keep is not None and keep.id in rows else None
         doomed = {layer.id for layer in layers if layer.id in rows and layer.id != kept}
         groups = {layer.group for layer in layers if layer.group in rows}
@@ -1896,27 +2289,24 @@ class PhotoCraftBridge:
                 continue  # the artist switched the folder off: the kept result stays hidden in it
             if all(child in doomed or child == kept for child in inside):
                 if kept in inside:
-                    self.client.run("layer.moveTo", layer=kept, target=group, position="above")
-                    made += 1 + self._clip_as(kept, group)
+                    self.run_in(image, "layer.moveTo", layer=kept, target=group, position="above")
+                    made += 1 + self._clip_as(image, kept, group)
                 gone.add(group)
 
         if kept is not None and name and keep.name != name and rows[kept].get("name") == keep.name:
-            self.client.run("layer.setProps", layer=kept, name=name)
+            self.run_in(image, "layer.setProps", layer=kept, name=name)
             keep.name = name
             made += 1
         # A folder goes selected together with every layer in it: PhotoCraft deletes a folder alone only after asking
         # (its Delete Group dialog), but a folder and all its layers go at once, in one step.
         targets = sorted(doomed - gone) + sorted(gone)
         if targets:
-            try:
-                self.client.run("layer.select", layers=targets)  # exactly these selected: not a History step
-            except ControlError:  # a host without the multi-select: one deletion per layer, made one step below
-                for layer_id in targets:  # the layers first, so each folder is empty when it goes
-                    self.client.run("layer.delete", layer=layer_id)
-                made += len(targets)
-            else:
-                self.client.run("layer.delete")  # every selected layer, one step
+            if self._delete_together(image, targets):
                 made += 1
+            else:  # one deletion per layer, made one step below
+                for layer_id in targets:  # the layers first, so each folder is empty when it goes
+                    self.run_in(image, "layer.delete", layer=layer_id)
+                made += len(targets)
         if made > 1:
             after = self.history(image)
             dropped = history_added(after, before, made)
@@ -1926,20 +2316,44 @@ class PhotoCraftBridge:
         if kept is not None:
             if keep.group in gone:
                 keep.group = None
-            self.client.run("layer.select", layer=kept)
+            self.run_in(image, "layer.select", layer=kept)
         image._snapshot = None
         return made
 
-    def _clip_as(self, layer: int, folder: int) -> int:
+    def _delete_together(self, image: PCImage, targets: list[int]) -> bool:
+        """Select exactly ``targets`` in ``image``, which is no History step, and delete what is selected: one step. That command names no
+        layer. So PhotoCraft is asked in the same moment whether these are the selected ones still: a click in the Layers panel, or on
+        another tab, may have chosen others. False where nothing was deleted: a PhotoCraft without that selection, or one click after
+        the other."""
+        for _turn in range(READS):
+            try:
+                self.run_in(image, "layer.select", layers=targets)
+            except ControlError:
+                return False
+            sent = False
+
+            def decide(view: dict) -> tuple[str, dict] | None:
+                nonlocal sent
+                chosen = (view.get("document") or {}).get("selectedLayers")
+                sent = (self._number(image, view) == (view.get("session") or {}).get("active")
+                        and (not isinstance(chosen, list) or sorted(chosen) == sorted(targets)))
+                return command("layer.delete") if sent else None
+
+            self._at_once(decide)
+            if sent:
+                return True
+        return False
+
+    def _clip_as(self, image: PCImage, layer: int, folder: int) -> int:
         """``layer`` was moved out of ``folder``, to above it: clip it when the folder is. PhotoCraft does so itself
         between two layers of a clip, but above the topmost it leaves the layer free, and a kept result would show
         outside the layer it was made for. The History steps that took (0 or 1). A refusal is said and stops nothing."""
-        tree = self._tree()
+        tree = self._tree(image)
         clipped = {row.get("id"): row.get("clipped") for row in flat_tree(tree)}
         if clipped.get(folder) is not True or clipped.get(layer) is not False:
             return 0
         try:
-            self.client.run("layer.createClippingMask", layer=layer)
+            self.run_in(image, "layer.createClippingMask", layer=layer)
         except ControlError:
             self.notify(layer_scope.NOT_CLIPPED.format(base=layer_scope.resolve(tree, folder).base))
             return 0
@@ -1950,7 +2364,21 @@ class PhotoCraftBridge:
         one step. The kept layer is built first, from the job's stored pixels and selection (the
         live selection does not matter), and only then is the job's step taken back, so a
         failure while building leaves the variations as they were. Should the copy fail after
-        that, the variations are put back (one step again) before the error is raised."""
+        that, the variations are put back (one step again) before the error is raised.
+
+        Meanwhile the photo is seen as it was: "for one moment the red balloon came back". So where PhotoCraft can do without
+        (``collapse``), the others are taken out beside the chosen one, which stays where it is, and nothing is built."""
+        if knows_single(self.client):
+            before = self.history(image)
+            self.note_choice(image, layers)
+            made = self.tidy(image, layers, chosen, name)
+            after = self.history(image)
+            since = max(1, since - (history_added(after, before, made) or 0))  # a full History lost its oldest
+            if len(after) - since > 1:
+                with contextlib.suppress(BridgeError, ControlError):  # two steps; the result is kept all the same
+                    self.collapse(image, since, name)
+            chosen.group, chosen.visible = None, True
+            return
         kept = PCLayer(
             None,
             name,
@@ -1982,15 +2410,14 @@ class PhotoCraftBridge:
                 raise
         finally:
             image.home = home  # the rewind chose the layer the job's copy went above, not the artist
-            self._close(scratch)
-            self.activate(image)
+            self._put_away(image, scratch)
         if image.steps > clipped_before:  # the copy was clipped as well: still one step for the kept result
             try:
                 self.collapse(image, since, name)
             except (BridgeError, ControlError):
                 pass  # two steps; the result is kept all the same
         chosen.id, chosen.group, chosen.visible, chosen.name = copied, None, True, name
-        self.client.run("layer.select", layer=copied)
+        self.run_in(image, "layer.select", layer=copied)
         image._snapshot = None
 
     def _restore(self, image: PCImage, layers: list[PCLayer]) -> None:
@@ -2012,8 +2439,7 @@ class PhotoCraftBridge:
         """The variations picker: only ``layers[index]`` visible, from the eyes as the document has them, so a result
         the artist switched on in PhotoCraft's Layers panel goes off too (no History step: ``layer_steps.keep_out``)."""
         self.commit(image)
-        self.activate(image)
-        eyes = {row.get("id"): row.get("visible") for row in self._layer_rows()}
+        eyes = {row.get("id"): row.get("visible") for row in self._flat_layers(image)}
         keep_out(self.client)
         try:
             for i, layer in enumerate(layers):
@@ -2021,20 +2447,19 @@ class PhotoCraftBridge:
                     continue
                 want, eye = i == index, eyes.get(layer.id)
                 if (eye if isinstance(eye, bool) else layer.visible) != want:  # a reply without eyes: as Roodini left it
-                    self.client.run("layer.setProps", layer=layer.id, visible=want)
+                    self.run_in(image, "layer.setProps", layer=layer.id, visible=want)
                 layer.visible = want
         finally:
             let_in(self.client)
         if layers[index].id is not None:
-            self.client.run("layer.select", layer=layers[index].id)
+            self.run_in(image, "layer.select", layer=layers[index].id)
 
     def resize_canvas(self, image: PCImage, new_w: int, new_h: int, off_x: int, off_y: int) -> None:
         """Grow or crop the canvas; ``off_x``/``off_y`` is where the old (0, 0) lands."""
         self.commit(image)
-        self.activate(image)
         if not image.steps:  # what the job's own steps will lie on, with all the artist did until now
             image.below = self.history(image)
-        self.client.run("image.crop", x=-int(off_x), y=-int(off_y), width=int(new_w), height=int(new_h))
+        self.run_in(image, "image.crop", x=-int(off_x), y=-int(off_y), width=int(new_w), height=int(new_h))
         image.steps += 1
         image.canvas = int(new_w), int(new_h)
         image.shift = (image.shift[0] + int(off_x), image.shift[1] + int(off_y))
@@ -2078,9 +2503,10 @@ class PhotoCraftBridge:
         image = self.track(PCImage(self, str(opened.get("name") or rel), index))
         base = (self.client.run("document.inspect", document=index) or {}).get("activeLayer")
         layer_ids = [base]
+        base_name = self.__dict__.get("sign", str)(base_name)  # the tab is called after the words alone
         first_name = base_name if len(images) == 1 else f"{base_name} (1)"
         if base is not None:
-            self.client.run("layer.setProps", layer=base, name=first_name)
+            self.run_in(image, "layer.setProps", layer=base, name=first_name)
         # The pictures as layers of the new picture, with their pixels, for Generate's results card (round 3 #26).
         made = [PCLayer(base, first_name, Rect(0, 0, first.width, first.height), first.tobytes())]
         for number, data in enumerate(images[1:], start=2):
@@ -2093,11 +2519,9 @@ class PhotoCraftBridge:
             )
             scratch, _ids, top = self._build(image, [extra], "")
             try:
-                self.activate(image)
                 layer_ids.append(self._copy_in(image, scratch, top))
             finally:
-                self._close(scratch)
-                self.activate(image)
+                self._put_away(image, scratch)
             extra.id = layer_ids[-1]
             made.append(extra)
         image.layers = made
@@ -2105,7 +2529,7 @@ class PhotoCraftBridge:
         if transfer:
             transfer("Finishing in PhotoCraft…")
         if base is not None:
-            self.client.run("layer.select", layer=base)
+            self.run_in(image, "layer.select", layer=base)
         on_image = getattr(self, "on_canvas_image", None)
         if on_image:
             on_image(images, image, tuple(layer_ids))
@@ -2139,20 +2563,21 @@ class PhotoCraftBridge:
 
     def close_picture(self, image: PCImage) -> None:
         """Close a picture Generate made, without saving (Discard on its results card). It is found again by its tab
-        and a layer it is known to hold (``confirm``), so no other picture is ever closed."""
-        d = self.confirm(image)
-        self.client.run("file.close", document=int(d["index"]))
+        and a layer it is known to hold (``confirm``), and closed only while that tab is as it was then (``close_tab``),
+        so no other picture is ever closed."""
+        for _turn in range(READS):
+            if self.close_tab(self.confirm(image)):
+                return
+        raise BridgeError(KEPT_LEAVING)
 
     def select_all(self, image: PCImage) -> None:
         """Select the whole of ``image`` (Change this one: the kept picture goes to Edit with all of it selected)."""
-        self.activate(image)
-        self.client.run("select.all")
+        self.run_in(image, "select.all")
         image._snapshot = None
 
     def select_mask(self, image: PCImage, layer: PCLayer) -> None:
         """Select what the mask of ``layer`` shows (Change this one on a picture made inside a selection)."""
-        self.activate(image)
-        self.client.run("select.loadSelection", channel="mask", layer=layer.id)
+        self.run_in(image, "select.loadSelection", channel="mask", layer=layer.id)
         image._snapshot = None
 
     def discard(self, image: PCImage) -> None:
@@ -2164,11 +2589,12 @@ class PhotoCraftBridge:
         self._remember_target(image, image.layers)
         image.selection = None
         image._snapshot = None
-        image.widened = None
+        image.widened = image.line = None
         image.painted = None
         image.landed, image.pinned, image.facts = None, False, {}
-        image.source = image.chosen = image.below = image.read = None
+        image.source = image.chosen = image.below = image.read = image.lay = None
         image.given = False
+        image.look = None  # it holds the image: a job that failed has put nothing in order
 
 
 def default_profile() -> Path:

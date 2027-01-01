@@ -338,6 +338,10 @@ SEEN = "seenVersion"   # bar.json: the version whose news the artist has seen
 # bar.json keys that only an artist's own use writes: without any of them (and without SEEN) this is a first start.
 USED = ("canvasTool", "prompts", "canvasPins", "canvasGrow", "canvasRemember", "canvasCompact", "editModel",
         "generateModel")
+# Files in the profile that every Keep in a photo of one's own writes a line into (Service._log_choice).
+CHOICES = ("removal-choices.jsonl", "edit-choices.jsonl")
+WRITES = ("prompts", "generateModel")  # bar.json keys that a picture made with Generate leaves: it writes no line there
+BEFORE, HANDED = "canvasFromBefore", "0.57.0"  # bar.json: they knew a version older than the one that hands them the brush
 NEWS_LINES = 3
 SHORT = 50  # a first sentence shorter than this takes the next one along
 
@@ -403,15 +407,55 @@ def news(text: str, version: str, seen: str | None = None, count: int = NEWS_LIN
     return lines
 
 
-def news_due(prefs: dict, version: str = __version__) -> bool:
+def _keeps(row: str) -> bool:
+    """Whether this line of CHOICES tells of a result that was kept. One that was cut off, when the computer went out while it was
+    written, tells nothing, and the lines after it still do."""
+    try:
+        kept = json.loads(row).get("kept") if '"kept"' in row else None
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(kept, str) and kept != "discard"
+
+
+def has_kept(profile: Path) -> bool:
+    """Whether somebody has kept a result with Roodini in this ``profile``, or given one stars: they know it as it was."""
+    for name in CHOICES:
+        try:
+            with (Path(profile) / name).open(encoding="utf-8", errors="replace") as rows:
+                if any(_keeps(row) for row in rows):
+                    return True
+        except OSError:
+            continue  # not there: the other file may tell
+    try:
+        return any((Path(profile) / "canvas-reviews").glob("*.json"))
+    except OSError:
+        return False
+
+
+def knows(prefs: dict, profile: Path) -> bool:
+    """Whether they know Roodini: they have kept a result, or have only ever used Generate."""
+    return any(prefs.get(key) for key in WRITES) or has_kept(profile)
+
+
+def from_before(prefs: dict, known: bool) -> bool:
+    """Whether they knew (``known``) Roodini before HANDED, when the brush came only with a press on its button. Noted once: SEEN
+    tells of the newest version as soon as its news was shown."""
+    seen = prefs.get(SEEN)
+    if known and (not isinstance(seen, str) or version_key(seen) < version_key(HANDED)):
+        prefs[BEFORE] = True
+    return prefs.get(BEFORE) is True
+
+
+def news_due(prefs: dict, version: str = __version__, *, knows: bool = True) -> bool:
     """Whether this start should show what is new, recording the version where nothing needs showing.
 
-    A first start (none of USED) and a start of an older version than the one seen record ``version`` and show
-    nothing. A start after an update shows it; the caller records SEEN once it is shown."""
+    A first start (none of USED), a start of an older version than the one seen and somebody who has never used Roodini for
+    a picture of their own (not ``knows``) record ``version`` and show nothing. A start after an update shows it; the caller records
+    SEEN once it is shown."""
     seen = prefs.get(SEEN)
     if seen == version:
         return False
-    if (seen is None and not any(key in prefs for key in USED)) or (
+    if not knows or (seen is None and not any(key in prefs for key in USED)) or (
             isinstance(seen, str) and version_key(seen) > version_key(version)):
         prefs[SEEN] = version
         return False

@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
@@ -18,6 +18,7 @@ MAX_REFERENCES = 15
 MAX_UPLOAD = 16 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_PIXELS = 40_000_000
+SMALL = 160  # the longer side of the small picture that the list shows, in pixels
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class Reference:
     width: int
     height: int
     png: bytes
+    small: bytes = field(default=b"", compare=False, repr=False)  # a PNG for the list, made where the file is read
 
     def row(self):
         return {"id": self.id, "name": self.name, "width": self.width, "height": self.height}
@@ -51,7 +53,12 @@ def decode_reference(name: str, data: bytes) -> Reference:
             cleaned.info.clear()
             output = io.BytesIO()
             cleaned.save(output, format="PNG")
-            return Reference(uuid4().hex, name, cleaned.width, cleaned.height, output.getvalue())
+            seen = Image.new("RGB", cleaned.size, "white")
+            seen.paste(cleaned, (0, 0), cleaned.getchannel("A") if has_alpha else None)
+            seen.thumbnail((SMALL, SMALL), Image.Resampling.LANCZOS)
+            small = io.BytesIO()
+            seen.save(small, format="PNG")
+            return Reference(uuid4().hex, name, cleaned.width, cleaned.height, output.getvalue(), small.getvalue())
     except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise ValueError(f"Could not read {name}. Choose a valid PNG, JPEG or WebP image.") from exc
 
@@ -68,6 +75,15 @@ class ReferenceImages:
     def snapshot(self) -> tuple[bytes, ...]:
         with self._lock:
             return tuple(item.png for item in self._items)
+
+    def items(self) -> tuple[Reference, ...]:
+        with self._lock:
+            return tuple(self._items)
+
+    def put(self, items) -> None:
+        """These and no others, as they were for an earlier run."""
+        with self._lock:
+            self._items = list(items)
 
     def add(self, name, data):
         return self._append([decode_reference(name, data)])

@@ -339,8 +339,8 @@ class CardTests(unittest.TestCase):
         refresh = self.ce._local_models(self.card, self.card.body)
         refresh()
         texts = self.texts()
-        self.assertIn(names.CATALOG[INT8], texts)
-        self.assertIn(names.CATALOG[BF16], texts)
+        self.assertIn(names.purpose_first(names.CATALOG[INT8]), texts)
+        self.assertIn(names.purpose_first(names.CATALOG[BF16]), texts)
         self.assertNotIn("Switch to Generate, Edit or Remove to manage its models.", texts)
         downloads = self.buttons("Download")
         self.assertEqual(len(downloads), 2)
@@ -354,8 +354,8 @@ class CardTests(unittest.TestCase):
         self.facts["rows"] = [select_row(INT8, installed=True), select_row(BF16)]
         refresh = self.ce._local_models(self.card, self.card.body)
         refresh()
-        self.assertIn(names.CATALOG[INT8], self.texts())
-        self.assertNotIn(names.CATALOG[BF16], self.texts())  # Installed is shown first when one is there
+        self.assertIn(names.purpose_first(names.CATALOG[INT8]), self.texts())
+        self.assertNotIn(names.purpose_first(names.CATALOG[BF16]), self.texts())  # Installed is shown first when one is there
         trash = [w for w in children(self.card.body)
                  if isinstance(w, tk.Button) and not w.cget("text").strip() and w.cget("image")]
         self.assertTrue(trash)

@@ -10,11 +10,16 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 from roodini import quality
 from roodini.geometry import Rect, plan_native_removal
 
-from . import removal_plan, removal_tone, small_repair
-from .local_removal import removal_mask
+from . import removal_plan, removal_tone, scratch, small_repair
+from .reach import part_of, removal_mask, thin, unit
+from .rim import _ring_mean
 
 SIDE = 192  # the longer side of the context the check looks at
 DETAIL_DROP = 0.10  # at least ten percentage points less fine detail than the surroundings
+PATCH = 7  # levels: in an even sky a place that differs by as much is seen. Results where nothing was to be seen differed by 5 at most
+# A painter's repair beside an eraser's (``invented``), on ground with less fine detail than PLAIN: levels apart, and the
+# share of the hole that is as far apart.
+PLAIN, APART, A_THING = 0.30, 30, 0.2
 
 
 def _composite_crop(visible: Image.Image, selection: Image.Image | None, layer, crop) -> Image.Image:
@@ -117,6 +122,24 @@ def _detail_share(picture: Image.Image, sample: Image.Image) -> float | None:
     hist = residual.histogram(mask=sample)
     count = sum(hist)
     return sum(hist[8:]) / count if count >= 64 else None
+
+
+def _apart(one: Image.Image, other: Image.Image) -> Image.Image:
+    """How far two pictures are apart at each pixel, in the channel where that is most."""
+    red, green, blue = ImageChops.difference(one, other).split()
+    return ImageChops.lighter(ImageChops.lighter(red, green), blue)
+
+
+def _ground(context: Image.Image, core: Image.Image, step: int = 16) -> Image.Image:
+    """``context`` with the colours around ``core`` carried into it, a ring at a time: what plain ground would look like."""
+    known, picture = ImageChops.invert(core.point([0] + [255] * 255)), context
+    while known.getextrema()[0] == 0:
+        near, cover = _ring_mean(picture, known, step)
+        reached = cover.point(lambda v: 255 if v >= 24 else 0)
+        if ImageChops.subtract(reached, known).getbbox() is None:
+            break  # nothing around it at all
+        picture, known = Image.composite(picture, near, known), ImageChops.lighter(known, reached)
+    return picture
 
 
 def _rim(core: Image.Image, *, inside: bool = False) -> Image.Image:
@@ -233,12 +256,16 @@ def _restores_texture(context, core, leader, alternative):
 class RemovalChecks:
     """Reuse the original crop and prepared mask across all the repairs of one unchanged selection."""
 
-    def __init__(self, visible: Image.Image, selection: Image.Image | None):
+    def __init__(self, visible: Image.Image, selection: Image.Image | None, exact: Image.Image | None = None,
+                 line: scratch.Line | None = None):
+        """``exact``: the outline Roodini's Select found, as the repairs' own border knows it (``reach``). ``line``: the
+        thin line that is what the selection was made for."""
         self.visible = visible
         self.selection = selection
+        self.line = line
         self._samples = []
         self.box = selection.getbbox() if selection is not None else None
-        self.window = None
+        self.window, self.thin = None, False
         if self.box is None:
             return
         left, top, right, bottom = self.box
@@ -246,7 +273,12 @@ class RemovalChecks:
         self.crop = (ctx.x, ctx.y, ctx.right, ctx.bottom)
         scale = min(1.0, SIDE / max(ctx.width, ctx.height))
         self.size = (max(8, round(ctx.width * scale)), max(8, round(ctx.height * scale)))
-        mask = removal_mask(selection.crop(self.crop)).resize(self.size, Image.Resampling.BOX)
+        pixel, chosen = unit(visible.size), selection.crop(self.crop)
+        known = part_of(exact, selection.size, self.crop)
+        # A scratch across a face, a wire before mountains: what it runs over is supposed to be there still, so a repair
+        # that keeps the old picture's lines is the good one.
+        self.thin = thin(chosen, visible.size)
+        mask = removal_mask(chosen, known, pixel).resize(self.size, Image.Resampling.BOX)
         # Only selected pixels contribute to the score. Keep their one-pixel neighbours for the
         # gradient and the distance to the first unselected pixel. Crop *after* reducing so a
         # small mark on a large canvas still uses exactly the original samples and edge distances.
@@ -286,8 +318,37 @@ class RemovalChecks:
             self._samples.append((layer, small))
         return small
 
-    def object_remains(self, layer) -> bool:
+    def patch_shows(self, layer, smooth) -> int:
+        """By how many levels ``layer`` differs, where it differs most, from ``smooth``, the surroundings carried on without AI. That one
+        is made only where they are very even, such as a clear sky, and there every difference is a patch one sees."""
         if self.window is None:
+            return 0
+        one, other = (self._sample(each).filter(ImageFilter.GaussianBlur(1.5)) for each in (layer, smooth))
+        red, green, blue = ImageChops.difference(one, other).split()
+        counts = ImageChops.lighter(ImageChops.lighter(red, green), blue).histogram(mask=self.core)
+        left = 0.02 * sum(counts)
+        for level in range(255, 0, -1):
+            left -= counts[level]
+            if left < 0:
+                return level
+        return 0
+
+    def even_first(self, layers: list, smooth) -> list:
+        """``layers`` in their order, but none first whose patch shows in an even sky while another's does not: that one is what
+        somebody keeps who does not look at all of them. Nothing is taken out. ``smooth`` is one of them."""
+        shown = []
+        for at, layer in enumerate(layers):
+            shown.append(0 if layer is smooth else self.patch_shows(layer, smooth))
+            if shown[at] < PATCH:
+                return [layer, *layers[:at], *layers[at + 1:]]
+        return layers
+
+    def object_remains(self, layer) -> bool:
+        if self.line is not None:  # not whether the picture under the brush has changed, but whether the line has gone
+            box = scratch.around(self.line, self.visible.size)
+            return scratch.left(self.line.mask.crop(box), self.visible.crop(box),
+                                _composite_crop(self.visible, self.selection, layer, box), max(1.0, unit(self.visible.size)), self.line.sure)
+        if self.window is None or self.thin:
             return False
         value = self._persistence(self._sample(layer))
         return value is not None and value > quality.STILL_THERE
@@ -296,6 +357,42 @@ class RemovalChecks:
         if self.box is None:
             return False
         return _guide_left(self.visible, self.selection, layer, self.box)
+
+    def invented(self, layer, eraser) -> bool:
+        """Whether a painter's repair ``layer`` put a thing of its own on plain ground: a stone where a mug stood on a
+        table. A large part looks quite different from what an ``eraser`` made there, and it is the painter's that stands
+        out from the ground around the hole: where the eraser left a dark smear, the painter's clean table is the good
+        one. In a busy scene the two differ in any case, and the painter's is often the better one (cars behind a
+        container).
+
+        Tried on 27 repairs: things covered 0.22 to 0.53 of the hole on plain ground, clean ones 0.00 to 0.16, and two
+        with a dark wedge 0.23 and 0.26. A post before a door, 0.16 wide, gets through. All of the things stood out from
+        the ground more than the eraser's repair did."""
+        if self.window is None or self.thin or not (getattr(layer, "rgba", None) and getattr(eraser, "rgba", None)):
+            return False
+        nearby = _surrounding_detail(self.context, self.core)
+        if nearby is None or nearby >= PLAIN:
+            return False
+        a, b = (self._sample(one).filter(ImageFilter.BoxBlur(2)) for one in (layer, eraser))
+        apart = self._where_apart(a, b)
+        if apart is None:
+            return False
+        ground = _ground(self.context, self.core)
+        return ImageStat.Stat(_apart(a, ground), apart).mean[0] > ImageStat.Stat(_apart(b, ground), apart).mean[0]
+
+    def _where_apart(self, a, b) -> Image.Image | None:
+        """Where in the hole two repairs look quite different, or None where that is too little for a thing."""
+        apart = ImageChops.darker(_apart(a, b).point(lambda v: 255 if v >= APART else 0), self.core)
+        large = ImageStat.Stat(apart).sum[0] > A_THING * max(1.0, ImageStat.Stat(self.core).sum[0])
+        return apart if large else None
+
+    def differ(self, layer, eraser) -> bool:
+        """Whether a painter's repair and an eraser's are so far apart that one of them can have a thing in it that the
+        other has not. On any ground, unlike ``invented``: it only says where it is worth asking (``newcomer``)."""
+        if self.window is None or self.thin or not (getattr(layer, "rgba", None) and getattr(eraser, "rgba", None)):
+            return False
+        a, b = (self._sample(one).filter(ImageFilter.BoxBlur(2)) for one in (layer, eraser))
+        return self._where_apart(a, b) is not None
 
     def replacements(self, layers, methods) -> set[int]:
         """Compare only independent methods, never seeds from the same model."""

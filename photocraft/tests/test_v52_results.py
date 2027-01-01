@@ -372,6 +372,16 @@ class BringBackAfterExpandTests(Rig):
         self.assertEqual((svc._choice_kind, len(svc.layers)), ("expand", 2))
         return svc, pc, before, pc.look()
 
+    def test_its_layers_are_called_an_expand_on_every_computer(self):
+        """0.57: another computer makes the new border as an Edit, and the layers said "Generative Fill"."""
+        for engine in ("shared", "own"):
+            with self.subTest(engine):
+                _svc, pc, *_ = self.expanded(engine)
+                folder = pc.artist["layers"][0]
+                names = [folder["name"], *(row["name"] for row in folder["children"])]
+                self.assertEqual([name.split(":")[0].split(" · ")[0].removesuffix(" (1)").removesuffix(" (2)") for name in names],
+                                 ["Generative Expand"] * 3, names)
+
     def test_discard_then_bring_back_enlarges_the_picture_again_with_the_same_pixels(self):
         for engine in ("shared", "own"):
             with self.subTest(engine=engine):
@@ -399,7 +409,7 @@ class BringBackAfterExpandTests(Rig):
         svc.show_variation(1)
         self.assertNotEqual(pc.look()[1], after[1])  # the other result shows
         svc.keep("selected")
-        self.assertEqual(pc.root_names(), names)
+        self.assertEqual(pc.root_names(), ["Generative Expand · m", *names[1:]])  # m: the model these jobs run with
         self.assertEqual(pc.look()[0], after[0])
 
     def test_again_and_again_also_with_more_results(self):
@@ -690,11 +700,12 @@ class BringBackAfterGenerateTests(Rig):
         self.assertEqual([layer.rgba for layer in svc.layers], [other])
         self.assertEqual(len(pc.docs[1]["layers"]), 2)
 
-    def test_change_this_one_does_not_offer_the_others(self):
+    def test_change_this_one_offers_the_others(self):
+        """"The other three foxes are gone from the list!" It had not said so, and nothing brought them back (0.57)."""
         svc, _pc = self.generated()
         svc.bridge.select_all = Mock()
         svc.change_this_one()
-        self.assertEqual(svc.aside_words(), "")
+        self.assertEqual(svc.aside_words(), "The other result was taken out. You can bring it back until you run again.")
 
 
 class MoreStaysOnTests(Rig):
@@ -1362,7 +1373,7 @@ class ResultCountTests(unittest.TestCase):
         bar._advice = {"status": "ready", "method": removal_plan.AUTO_REMOVAL, "key": "sel", "tip": ""}
         bar.go.disabled = False
         with patch.object(auto_removal.removal_table, "SIZES", auto_removal.TABLE):
-            for extra, words in ((), "≈ 2 results"), (((IDEOGRAM46_INT8_ID, "Ideogram"),), "≈ 3 results"):
+            for extra, words in ((), "about 2 results"), (((IDEOGRAM46_INT8_ID, "Ideogram"),), "about 3 results"):
                 facts["models"] = {"fill": [], "remove": [*models, *extra]}
                 self.assertEqual(canvas_bar.describe(bar, pc, ws.pixels, False).count, words)
         del bar, ws, pc, facts, fixture

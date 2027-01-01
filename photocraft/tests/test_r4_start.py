@@ -101,9 +101,9 @@ class FirstLookTests(unittest.TestCase):
 
     def test_before_the_first_look_own_engine_says_starting_not_ready(self):
         state = engine_link.tool_state(self.service(), "edit", {})
-        self.assertEqual((state.state, state.words, state.live), (engine_link.STARTING, "starting…", True))
+        self.assertEqual((state.state, state.words, state.live), (engine_link.STARTING, "AI is starting", True))
         self.assertEqual(state.sentence, engine_link.OWN_LOOKING)
-        self.assertEqual(engine_link.tool_state(self.service(), "remove", {}).words, "starting…")
+        self.assertEqual(engine_link.tool_state(self.service(), "remove", {}).words, "AI is starting")
 
     def test_after_the_look_or_for_another_tool_as_before(self):
         self.assertEqual(engine_link.tool_state(self.service(), "edit", {"comfy_ok": True, "rows": []}).state,
@@ -113,7 +113,7 @@ class FirstLookTests(unittest.TestCase):
         self.assertEqual(engine_link.tool_state(self.service("ready"), "edit", {}).state, engine_link.READY)
         self.assertEqual(engine_link.tool_state(self.service("starting"), "edit", {}).sentence,
                          engine_link.OWN_SENTENCES[engine_link.STARTING])
-        self.assertEqual(engine_link.tool_state(self.service(), "select", {}).words, "starting…")  # as the others, 0.52
+        self.assertEqual(engine_link.tool_state(self.service(), "select", {}).words, "AI is starting")  # as the others, 0.52
 
 
 # What is missing, and what to start with ---------------------------------------------------------------------------

@@ -3,7 +3,8 @@
 """While results wait, nothing of Roodini's or PhotoCraft's covers the changed spot: the selection outline is hidden,
 and put back after Keep or Discard.
 
-Show Selection Edges is a global PhotoCraft setting (``view.show.selectionEdges`` toggles it). Roodini hides it only
+Show Selection Edges (``view.show.selectionEdges`` toggles it) was one setting for all pictures in an older PhotoCraft.
+Today each picture has its own, so what was hidden in one is put back when that one is in front (``_away``). Roodini hides it only
 for the results' picture in front, checks that the flag really flipped, and records what it hid in ``uncover.json``
 so a crash, or a PhotoCraft closed while results wait, is mended at the next start. The artist's own choice always
 wins: showing the outline again, a new selection or another picture in front ends Roodini's part in it.
@@ -97,6 +98,12 @@ class Uncover:
         if self.log is not None:
             self.log.info(text, *args)
 
+    def _away(self, ui: dict) -> bool:
+        """Whether the picture whose outline Roodini hid is open behind another one, whose own outline says nothing of it."""
+        name = ((self.record.get("edges") or {}).get("document") or [None, None])[1]
+        tabs = (ui.get("session") or {}).get("documents") or []
+        return name is not None and _front(ui)[1] != name and any(tab.get("name") == name for tab in tabs)
+
     def hidden(self) -> bool:
         return "edges" in self.record
 
@@ -114,7 +121,7 @@ class Uncover:
                 ui = self.client.call("ui.inspect") or {}
                 if _front(ui) != (getattr(image, "index", None), getattr(image, "name", None)):
                     return False
-                self._due = False
+                self._due = self._due and self._away(ui)
                 view = ui.get("view") or {}
                 bounds = _bounds(ui)
                 if bounds and view.get("extras") is not False and _edges(ui) is True and "edges" not in self.record:
@@ -168,15 +175,18 @@ class Uncover:
         self._bare = self._bare + 1 if bare else 0
         if not self.record or self.busy():
             return False
-        if self._due:
-            return not ui.get("dialogs")  # PhotoCraft refuses every command while one is open
         edges = self.record.get("edges")
+        possible = shown is True or _bounds(ui) is not None  # without a selection PhotoCraft refuses the command
+        if shown is True and self._away(ui):
+            return False  # the other picture's own
+        if self._due:
+            return not ui.get("dialogs") and (edges is None or possible)  # it refuses every one while a dialog is open
         if edges is not None:
             if shown is True:
                 self.record.pop("edges")  # the artist showed it again
-            elif shown is False and (list(_front(ui)) != list(edges.get("document") or [])
-                                     or _bounds(ui) != edges.get("bounds")):
-                # Another picture in front, or a new selection: the setting is global, so show it at once.
+            elif shown is False and possible and (list(_front(ui)) != list(edges.get("document") or [])
+                                                  or _bounds(ui) != edges.get("bounds")):
+                # Another picture in front, or a new selection: where the setting is one for all, show it at once.
                 try:
                     self.client.run(EDGES)
                 except ControlError as err:
@@ -217,6 +227,10 @@ class Uncover:
                 return
             try:
                 ui = self.client.call("ui.inspect") or {}
+                if _edges(ui) is True and self._away(ui):
+                    self._due = True  # when its picture is in front again
+                    self._save()
+                    return
                 if "edges" in self.record and _edges(ui) is False:
                     self.client.run(EDGES)
                 self.record.pop("edges", None)  # shown again, by Roodini or by the artist: never toggled twice

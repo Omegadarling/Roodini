@@ -37,6 +37,7 @@ import math
 from PIL import Image, ImageChops, ImageFilter, ImageMath
 
 from .local_removal import grow_support
+from .reach import dilate, erode
 
 # Longer side of the working copy: enough to see a 9 px rim on a 2500 px picture, fast at 6000 px.
 WORK = 512
@@ -70,6 +71,21 @@ THICK = 1.8
 CAP = 0.40
 # Less than this share of the selection is noise, not a rim worth widening for.
 MIN_SHARE = 0.01
+# A fringe lies along the outline. A piece with more area than this times the square of the length it touches the
+# selection with sticks out from it: the wall socket above a painted cable, a line of the skirting board. Measured on
+# eighteen selections in photos of beginners: fringes 0.04 to 0.39, such tongues 1.7 to 26, and the socket 0.66 to 150
+# by the width of the brush.
+TONGUE = 0.5
+SPECK = 12  # px of the working copy: smaller pieces are left as they are
+# And a fringe is smooth inside: a shade, or the thing's own surface. A piece with sharp lines there (more than SHARP
+# levels off the average around, on more than THING of its inside) has something else in it: the socket's plug, beside a
+# wider brush. Measured: that piece 0.21, fringes 0.00 to 0.03.
+SHARP, THING = 12, 0.1
+# And what is much darker in it than the rest (by more than DARK levels) is a fringe itself. With more painted around it the
+# same plug was a twentieth of a broad soft shade on the wall: a black tongue there, 9 to 40 times the square of what it
+# touches, by five widths of the brush. No fringe of the eighteen selections had any such patch; where two shades lie over
+# each other it is 60 levels darker.
+DARK = 70
 # The sloped surface (see _plane) must also say a pixel stands out, by GAIN times its own
 # variation plus this many levels. Lower than FLOOR because the plane is worked in floats, without
 # the few levels of 8-bit rounding the flat average carries where the ring is a small part of its
@@ -315,6 +331,59 @@ def _grow_capped(seed: Image.Image, within: Image.Image, steps: int, cap: float)
     return added, capped
 
 
+def _fringes(added: Image.Image, inside: Image.Image, image: Image.Image, reach: int, surface: Image.Image) -> Image.Image:
+    """``added`` without the pieces that are no fringe of ``inside`` (TONGUE, THING, DARK). ``reach``: how far out the thing's
+    own missed edge may lie, whose line is no other thing's. ``surface``: what it lies on."""
+    bounds = added.getbbox()
+    if bounds is None:
+        return added
+    left, top, right, bottom = bounds
+    small = added.crop(bounds)
+    pieces, touching = small.load(), inside.filter(ImageFilter.MaxFilter(3)).crop(bounds).load()
+    deep = ImageChops.subtract(erode(ImageChops.lighter(added, inside), 2), dilate(inside, reach + 2)).crop(bounds).load()
+    luma = image.convert("L")
+    sharp = ImageChops.difference(luma, luma.filter(ImageFilter.BoxBlur(2))).crop(bounds).load()
+    darker = ImageChops.subtract(surface.convert("L"), luma).crop(bounds).load()
+    width, height = right - left, bottom - top
+
+    def _sticks_out(piece) -> bool:
+        """Whether something much darker in ``piece`` runs away from the thing instead of along it."""
+        middle = sorted(darker[at] for at in piece)[len(piece) // 2]
+        rest = {at for at in piece if darker[at] > middle + DARK}
+        while rest:
+            patch, touch = [rest.pop()], 0
+            for i, j in patch:  # grows while it is read
+                touch += touching[i, j] > 0
+                for at in ((i + a, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                    if at in rest:
+                        rest.remove(at)
+                        patch.append(at)
+            if len(patch) > SPECK and len(patch) > TONGUE * touch * touch:
+                return True
+        return False
+
+    seen: set[tuple[int, int]] = set()
+    for y in range(height):
+        for x in range(width):
+            if not pieces[x, y] or (x, y) in seen:
+                continue
+            piece, touch = [(x, y)], 0
+            seen.add((x, y))
+            for i, j in piece:  # grows while it is read
+                touch += touching[i, j] > 0
+                for at in ((i + a, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                    if 0 <= at[0] < width and 0 <= at[1] < height and pieces[at] and at not in seen:
+                        seen.add(at)
+                        piece.append(at)
+            within = [sharp[at] > SHARP for at in piece if deep[at]]
+            if len(piece) > SPECK and (len(piece) > TONGUE * touch * touch or sum(within) > max(4, THING * len(within)) or _sticks_out(piece)):
+                for at in piece:
+                    pieces[at] = 0
+    kept = Image.new("L", added.size)
+    kept.paste(small, bounds[:2])
+    return kept
+
+
 def _cleared(side: float) -> float:
     """How far past the selection removal_mask already clears, in picture px (see removal_mask)."""
     reach = max(2, min(32, round(side * 0.045)))
@@ -433,6 +502,7 @@ def find(picture: Image.Image, selection: Image.Image, trace: dict | None = None
         sloped = _plane(image, surface, ring, radius, ImageChops.darker(band, plain), inside, g + r1)
         allowed = ImageChops.darker(allowed, stands_out(sloped, PLANE_FLOOR)[0])
     added, capped = _grow_capped(inside, allowed, g + r1 + 1, count * CAP)
+    added = _fringes(added, inside, image, reach, surface)
     share = added.histogram()[255] / count
     if trace is not None:
         trace.update(box=box, image=image, inside=inside, band=band, ring=ring, surface=surface, sloped=sloped,

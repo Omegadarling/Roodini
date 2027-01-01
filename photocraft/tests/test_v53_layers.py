@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 import test_v52_results as paper  # noqa: E402
-from roodini_photocraft import cloud_jobs, layer_scope, recolor  # noqa: E402
+from roodini_photocraft import cloud_jobs, layer_scope, made_with, recolor  # noqa: E402
 from roodini_photocraft.bridge import PCImage, PhotoCraftBridge, layer_ids  # noqa: E402
 from roodini_photocraft.cloud_settings import PROVIDERS  # noqa: E402
 from roodini_photocraft.control import ControlError  # noqa: E402
@@ -455,8 +455,9 @@ class Desk(paper.Paper):
         return siblings[k + 1]["id"] if k + 1 < len(siblings) else None
 
     def lines(self):
-        """The Layers panel, top first: "name", with "(clipped)" and, in a folder, two spaces before it."""
-        return ["  " * depth + row["name"] + (" (clipped)" if row.get("clipped") else "")
+        """The Layers panel, top first: "name", with "(clipped)" and, in a folder, two spaces before it. Without the method
+        that a result's name ends with (test_made_with): where the layers lie is what is told here."""
+        return ["  " * depth + made_with.unsigned(row["name"]) + (" (clipped)" if row.get("clipped") else "")
                 for row, depth, _ in self.rows(self.artist["layers"])]
 
 
@@ -549,7 +550,7 @@ class Rig(paper.Rig):
         return [n for n, box in enumerate(self.SPOTS) if picture.crop(box).tobytes() != photo.crop(box).tobytes()]
 
     def chosen(self, pc):
-        return pc.row(pc.artist["active"])["name"]
+        return made_with.unsigned(pc.row(pc.artist["active"])["name"])
 
     def shows(self, pc, spot=0):
         """Whether the artist sees the result of a job on ``spot``: all of it looks different from before the job."""
@@ -630,7 +631,7 @@ class PlaceTests(Rig):
                     self.assertEqual(len(pc.artist["history"]), before + 1, pc.artist["history"])
                     done.append(count)
                 rows = pc.artist["layers"]
-                self.assertEqual([row["name"] for row in rows], ["Sale", "Curves 1", *["Object Removal"] * 3, "Photo"])
+                self.assertEqual([made_with.unsigned(row["name"]) for row in rows], ["Sale", "Curves 1", *["Object Removal"] * 3, "Photo"])
                 self.assertEqual([bool(row.get("clipped")) for row in rows], [False, True, True, True, True, False])
                 # The newest on top: each was made on the picture with the ones before it.
                 ids = [row["id"] for row in rows[2:5]]
@@ -812,7 +813,7 @@ class ChoiceTests(Rig):
                     view = self.remove(svc, pc, spot)
                     self.assertEqual((view.button, view.line), (
                         "Photo and below", "Sale stays on top of the result." if dragged else
-                        "Sale and Object Removal stay on top of the result."))
+                        "Sale and Object Removal · RORem stay on top of the result."))
                     self.assertEqual((self.repaired(svc), shown(self.saw(svc))), (list(range(spot)), set()))
                     svc.keep("selected")
                     self.assertEqual(self.chosen(pc), "Photo")

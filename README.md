@@ -1,18 +1,20 @@
 <div align="center">
 
+# [Download Roodini for Windows](https://github.com/Omegadarling/Roodini/releases/latest/download/Roodini-for-PhotoCraft-Windows.zip)
+
+### [Install on a Mac](docs/install.md#photocraft-on-macos) · [Install on Linux](docs/install.md#linux)
+
+On Windows: open the downloaded file, then the folder in it, and double-click **Install Roodini for PhotoCraft**. That gets everything else.<br>On a Mac and on Linux it takes some steps in the Terminal, and you set up the program that runs the AI yourself.<br>You need neither the green **Code** button nor any of the files listed on this page: those are for people who build Roodini.
+
 <img src="photocraft/roodini_photocraft/static/joey.png" width="104" height="104" alt="Mint kangaroo and joey beneath an orange sun">
 
-# Roodini
+Roodini takes people and things out of your photos, changes them, makes a photo larger and makes new pictures. It is free, the AI runs on your own computer, and it works inside the free photo editor PhotoCraft.
 
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) ![Python + ComfyUI](https://img.shields.io/badge/made%20with-Python%20%2B%20ComfyUI-orange.svg)
+[Guide with pictures](photocraft/README.md) · [Questions about your privacy](photocraft/README.md#help-privacy) · [Roodini for GIMP 3](docs/install.md#roodini-for-gimp-3)
 
-*AI tools inside your image editor: select, remove, edit, expand and generate. On your own computer.*
+<img src="photocraft/roodini_photocraft/help/first-removal.jpg" width="820" alt="Three steps: a person on a beach and the shadow, painted over in pink; the green button Remove it; and the beach without both.">
 
-**[Download for Windows](https://github.com/Omegadarling/Roodini/releases/latest/download/Roodini-for-PhotoCraft-Windows.zip)** · [Linux and macOS](docs/install.md#linux) · [Guide for PhotoCraft](photocraft/README.md) · [Setup for GIMP 3](docs/install.md#roodini-for-gimp-3)
-
-<img src="photocraft/roodini_photocraft/help/first-removal.jpg" width="820" alt="Three steps: a loose outline around a person on a beach, the green Remove button, and the beach without the person and the shadow.">
-
-<img src="photocraft/roodini_photocraft/help/edit-result.jpg" width="820" alt="Before, a grey sofa. After, the same sofa in dark green velvet, with its cushions unchanged.">
+<img src="photocraft/roodini_photocraft/help/edit-result.jpg" width="820" alt="Before, a gray sofa. After, the same sofa in dark green velvet, with its cushions unchanged.">
 
 </div>
 

@@ -33,12 +33,14 @@ from . import brand, canvas_cloud, edit_plan, engine_link, generate_size, layer_
 from . import generate as gen
 from .cast import OPTION as CAST_OPTION
 from .edit_plan import AUTO_EDIT
+from .edit_plan import plan as plan_edit
 from .howto import hint
+from .later import Reading
 from .menu import Watcher
 from .modelinfo import choose_card_line, hardware_line, tell_states
 from .removal_advice import AUTO, SCENE_PLACEHOLDER, removal_scenes, selection_hint
 from .scale import px
-from .selection_advice import area_label
+from .selection_advice import all_selected, area_label
 from .service import REMOVE_SELECTION, TEXTURE_LABEL, TEXTURE_REMOVAL, Service
 from .tips import CONTROLS, TOGGLE_KEYS
 from .ui import ACCENT, BAD, BG, CW, DIM, LABEL_W, LINE, OK, PAD, PANEL, TEXT, WARN, W, photo
@@ -71,6 +73,7 @@ PLACEHOLDERS = {
 }
 TOUCHPAD = ("TouchpadScroll", "39")  # the type of that event, by its name or as Tkinter tells one it does not know
 TURN = 40  # design pixels that two fingers move for one turn of a wheel
+SAVE_LASTS = 120.0  # seconds a save may still take when PhotoCraft is closed: 24 megapixels as PNG need two to four on a fast computer
 NO_SELECTION = "Select an area first: Marquee, Lasso or Object Selection."
 SETUP_TIPS = {  # the setup card's buttons, by label
     "Choose folder": CONTROLS["setup.folder"],
@@ -107,9 +110,11 @@ def removal_choices(facts: dict[str, Any], *, existing_server: bool = False) -> 
     models = facts.get("models") or {}
     removers = list(models.get("remove", []))
     if existing_server:
-        choices = {name: model_id for model_id, name in removers if model_id == H3_IMAGE_ID}
-        choices[TEXTURE_LABEL] = TEXTURE_REMOVAL
-        choices.update({name: model_id for model_id, name in removers if model_id != H3_IMAGE_ID})
+        # H3 last: it builds the place from pieces of the rest of the picture, which is right on a lawn and puts a
+        # second head into a crowd.
+        choices = {TEXTURE_LABEL: TEXTURE_REMOVAL}
+        for last in (False, True):
+            choices.update({name: model_id for model_id, name in removers if (model_id == H3_IMAGE_ID) == last})
         return choices
     ids = {model_id for model_id, _name in removers}
     painters = [(i, n) for i, n in models.get("fill", []) if i not in ids]
@@ -131,15 +136,10 @@ def removal_choices(facts: dict[str, Any], *, existing_server: bool = False) -> 
     return {**out, **texture} if default else {**texture, **out}
 
 
-def fill_choices(facts: dict[str, Any], *, existing_server: bool = False) -> dict[str, str]:
-    """Fill's model menu: every installed fill model, then the removal models (with an
-    empty prompt they remove; LaMa and MAT ignore a prompt, erasers use their own)."""
-    models = facts.get("models") or {}
-    out = {name: model_id for model_id, name in models.get("fill", [])}
-    for model_id, name in () if existing_server else models.get("remove", []):
-        if model_id not in out.values():
-            out.setdefault(name, model_id)
-    return out
+def fill_choices(facts: dict[str, Any]) -> dict[str, str]:
+    """Edit's model menu: every installed model that can paint. Those that only remove (LaMa, MAT, RORem) are Remove's:
+    they ignore what is written, and somebody who asked for a white background got their mug taken out."""
+    return {name: model_id for model_id, name in (facts.get("models") or {}).get("fill", [])}
 
 
 def expand_margins(width: int, height: int, preset: tuple[int, int] | None) -> tuple[int, int, int, int]:
@@ -311,15 +311,17 @@ class Refresher:
             return facts if self._running(app) else {**facts, **self._of_engine(found)}
         facts["engine_rows"] = found.get("rows") or []
         facts["rows"] = [row for row in facts["engine_rows"] if "select" in (row.get("capabilities") or ())]
-        facts.update({key: found[key] for key in ("current", "pending", "download", "running") if key in found})
+        facts.update({key: found[key] for key in ("current", "pending", "download", *self.OF_THE_ENGINE) if key in found})
         facts["select_model"] = self._select_model(app, facts["rows"])
         return facts
+
+    OF_THE_ENGINE = ("running", "startable", "resting", "asked")  # whether it runs, and what to do if not
 
     @staticmethod
     def _of_engine(found: dict[str, Any]) -> dict[str, Any]:
         """What a look says about Roodini's own engine itself, which is as true for Select: that none is installed, or
         whether it runs."""
-        keys = ("comfy_ok", "comfy_problem", "gpu_vendor") if found.get("comfy_ok") is False else ("running",)
+        keys = ("comfy_ok", "comfy_problem", "gpu_vendor") if found.get("comfy_ok") is False else Refresher.OF_THE_ENGINE
         return {key: found[key] for key in keys if key in found}
 
     def _select_model(self, app, rows) -> bool | None:
@@ -460,7 +462,7 @@ class Refresher:
         from roodini import catalog as cat
         from roodini.config import comfy_layout, comfy_problem
 
-        app = app or self.service.app_for(self.mode)
+        app, asked = app or self.service.app_for(self.mode), time.monotonic()
         comfy_ok = app.settings.remote_fibo or comfy_layout(app.settings.comfy_dir) is not None
         facts: dict[str, Any] = {
             "comfy_ok": comfy_ok,
@@ -511,10 +513,13 @@ class Refresher:
                 }
         facts["starter_missing"] = [r["id"] for r in rows if r["id"] in STARTER and not r["installed"]]
         facts["rows"] = rows
-        if not app.settings.remote_fibo and getattr(app.settings, "autostart", True) is False:
+        if (not app.settings.remote_fibo and getattr(app.settings, "autostart", True) is False
+                and getattr(app.server, "asked", False) is not True):
             # Nothing starts this computer's engine for a job (Start the AI engine with PhotoCraft is off): whether it
             # runs now, so the Computer bar never says "ready" for one that is stopped (engine_link._own).
-            facts["running"] = self._running(app)
+            facts.update(running=self._running(app), startable=engine_link.startable(app), asked=asked)
+        elif not app.settings.remote_fibo:
+            facts.update(resting=self._rests(app), asked=asked)
         if app.settings.remote_fibo:
             self._hardware, self._vendor = f"{app.source_label()} · ComfyUI", ""
         elif self._hardware is None or self._vendor is None or not getattr(self, "_hw_tried", False):
@@ -541,6 +546,17 @@ class Refresher:
         try:
             return bool(app.server.is_healthy())
         except Exception:  # noqa: BLE001 - not answering is what the bar says
+            return False
+
+    @staticmethod
+    def _rests(app) -> bool:
+        """Roodini's own ComfyUI does not run now, and starts by itself when a tool needs it: stopped when idle, or by hand. Its
+        port is asked only where nobody looks after one that runs, and a closed port answers at once. Never raises."""
+        from roodini.comfy_api import ComfyClient
+
+        try:
+            return not app.server.read_state() and not ComfyClient(app.server.url(), timeout=1.0)._loopback_port_open()
+        except Exception:  # noqa: BLE001 - not known, so nothing is said about it
             return False
 
     def _gpu_vendor(self) -> str:
@@ -600,6 +616,7 @@ class Bar:
             self.prefs.pop(retired, None)
         self.calls: queue.Queue = queue.Queue()  # actions from other threads
         self.refresher = Refresher(service, profile / "bar-models.json")
+        service.on_engine = self.refresher.wake.set  # the engine runs now, or does not: the bars say so at once
         self.wrap = CW
         self.colors = {"BG": BG, "OK": OK, "BAD": BAD, "DIM": DIM, "TEXT": TEXT, "WARN": WARN}
         # The screen's real pixels before the first window (Windows), so Roodini's letters are as sharp as
@@ -629,6 +646,8 @@ class Bar:
         self._aqua_toggle = None
         self.tab = tk.StringVar(value="fill")
         self.variations = tk.IntVar(value=max(1, min(5, int(self.prefs.get("variations", 1)))))
+        # Whether somebody has pressed a number. A 1 was stored for everybody up to 0.56, also for whoever never did.
+        self.count_chosen = self.variations.get() > 1 or self.prefs.get("variationsChosen") is True
         self.model_choice = tk.StringVar(value="")
         self.target = tk.StringVar(value="image")
         self.size_name = tk.StringVar(value="1:1")
@@ -638,11 +657,15 @@ class Bar:
         self._thumbs_for: tuple = ()
         self._model_ids: dict[str, str] = {}
         self._cloud_picks: dict[str, str] = {}  # Explicit, per-tool choices for this session only.
+        self._model_tool = ""  # the tool (canvas_cloud.task) whose model ``model_choice`` is
+        # What is chosen for a tool but missing from its list now, and what stands there meanwhile (canvas_cloud.extend).
+        self._gave_way: dict[str, tuple[str, str]] = {}
         self._last_state = ""
         self._note: tuple[str, str, str] | None = None  # (text, colour, the context it replaced)
         self._shown: dict[str, Any] = {}  # what each part last showed, so a tick changes only what changed
         self._help_topic, self._help_shows = "", False  # the last hint's section of the guide, and whether it shows
         self._in_front = False  # PhotoCraft or Roodini, at the last tick (_mind_the_front)
+        self._saves_at_the_end, self._save_until, self.not_saved = [], 0.0, ""  # _a_save_goes_on
         self.root._roodini_help = self._help_key
         self.root.bind_all("<F1>", self._help_here, add="+")
         for used in ("<KeyPress>", "<ButtonPress>"):
@@ -741,6 +764,7 @@ class Bar:
             self.remove_scene = AUTO
         self._advice = {}
         self._quick_remove = ""
+        self._quick_free = False  # that removal waits for a press on Remove where a paid service may get the picture
         self.scene_choices = {}
         self.remove_cast = ui.Checkbox(m, CAST_OPTION, CW)
         # Both panels share this choice (web.Api.options). This panel's own file is where older builds kept it.
@@ -860,7 +884,7 @@ class Bar:
         self._attach_tips()
         root.bind("<Escape>", lambda _e: self.service.cancel() if self.service.busy() else None)
         self.select_tab("fill")
-        self.pick_variations(self.variations.get())
+        self.var_seg.set(self.variations.get())
         self.pick_size("1:1")
         self._update_target()
 
@@ -967,6 +991,17 @@ class Bar:
             except tk.TclError:
                 # Older Aqua needs room for its standard title bar controls.
                 self._pill_width = px(100)
+
+    def new_size(self) -> None:
+        """Another Interface size: the letters, and Joey with his window. The bars and cards are the workspace's."""
+        scale.setup(self.root, self.prefs)
+        old = self.pill
+        self._build_pill()
+        ui.tip(self.pill_canvas, lambda _event: self._pill_tip())
+        old.destroy()
+        if self.tied and self.tether.attach(self.pill):
+            self._pill_owner = self.tether.hwnd
+            self.pill.attributes("-topmost", False)
 
     def _pill_press(self, event) -> None:
         self._pill_grab = (event.x_root, event.y_root, self.pill.winfo_x(), self.pill.winfo_y())
@@ -1116,6 +1151,10 @@ class Bar:
                 self.toggle_gui()
             if self.tether.pressed("help") is True:
                 self._show_help()
+            bars = getattr(self, "canvas_bars", None)
+            if bars is not None:
+                bars._alone(bars.keys.step)
+                bars._alone(bars.later.step)
             while True:
                 fn, args = self.calls.get_nowait()
                 fn(*args)
@@ -1201,7 +1240,7 @@ class Bar:
                 return
             if action == "remove":
                 if self.remove_scene == AUTO:
-                    self._quick_remove = self.watcher.snapshot().get("selectionKey") or ""
+                    self._quick_remove, self._quick_free = self.watcher.snapshot().get("selectionKey") or "", False
                 else:
                     ws.invoke("go", None, None)
         elif action in ("engine", "models", "settings", "generation"):
@@ -1321,13 +1360,48 @@ class Bar:
     def variation_count(self, mode: str) -> int:
         """Do not carry a hidden batch size into Remove or Expand.
 
-        Automatic still compares its own repair candidates independently.
+        Automatic still compares its own repair candidates independently. In Edit it makes as many as suit the words, until somebody
+        has pressed a number.
         """
-        return 1 if mode in ("remove", "expand") or self.single_result_edit(mode) else self.variations.get()
+        if mode in ("remove", "expand") or self._one_from_a_service or self.single_result_edit(mode):
+            return 1
+        automatic = mode == "fill" and not self.count_chosen and self._model() == AUTO_EDIT
+        return self._automatic_count() if automatic else self.variations.get()
+
+    _one_from_a_service = False  # while it is asked whether the next run may go to a paid service, which makes one result
+
+    def _service_may_make_it(self, pc: dict, words: str) -> bool:
+        """Whether Automatic may use a paid service for this Edit (canvas_cloud.automatic_route). That makes one result, and is never
+        asked where more are wanted: for whoever has allowed it and never pressed a number everything stays as it was."""
+        from . import canvas_reach
+
+        bars = getattr(self, "canvas_bars", None)
+        if bars is None or not canvas_cloud._allowed(self, True) or getattr(self.service, "layers", None):
+            return False
+        self._one_from_a_service = True
+        try:
+            return bool(canvas_cloud.automatic_route(self, "fill", pc, prompt=words, values=canvas_reach.sent(self, "fill", bars.settings["fill"]),
+                                                     references=bool(self.references.current_rows()), whole=canvas_cloud.whole_edit(self, pc, prompt=words)))
+        finally:
+            self._one_from_a_service = False
+
+    def _automatic_count(self) -> int:
+        """How many results Automatic makes of an Edit by itself (edit_plan.plan). No mask is asked for: the number is sent along,
+        and the service makes just so many (Service._edit_candidates)."""
+        pc, drafts = self.watcher.snapshot(), getattr(getattr(self, "canvas_bars", None), "drafts", None)
+        words = drafts["fill"].get() if isinstance(drafts, dict) else ""
+        if self._service_may_make_it(pc, words):
+            return 1
+        whole = all_selected(getattr(self.service, "bridge", None), pc)
+        key = words, whole, frozenset(self._model_ids.values())
+        if getattr(self, "_counted", (None, 0))[0] != key:
+            self._counted = key, len(plan_edit(words, 1.0 if whole else 0.5, key[2]))
+        return max(1, min(5, self._counted[1]))
 
     def pick_variations(self, n: int) -> None:
         self.variations.set(n)
         self.var_seg.set(n)
+        self.count_chosen = self.prefs["variationsChosen"] = True
         self.prefs["variations"] = n
 
     def _option_changed(self, name: str, value: bool | int) -> None:
@@ -1464,8 +1538,7 @@ class Bar:
         self._fill_models()
 
     def _model_picked(self, label: str) -> None:
-        """The Model select: the model picked becomes the active one (Remove keeps its own
-        choice; a removal model picked in Fill is used for that run only)."""
+        """The Model select: the model picked becomes the active one (Remove keeps its own choice)."""
         selected = self._model_ids.get(label)
         if self.tab.get() == "remove":
             self.remove_scene = ""
@@ -1477,9 +1550,12 @@ class Bar:
             self._cloud_picks[tool] = selected
         else:
             self._cloud_picks.pop(tool, None)
+        outside = canvas_cloud.manual(selected) or (tool == "outpaint" and self.tab.get() == "fill")
+        if self.tab.get() == "fill" and not outside:  # first: _fill_models follows it
+            self.prefs["editModel"] = AUTO if selected == AUTO_EDIT else ""  # a picked model ends Automatic
         self.model_choice.set(label)
         self._fill_models()
-        if canvas_cloud.manual(selected) or (tool == "outpaint" and self.tab.get() == "fill"):
+        if outside:
             return  # Do not install a cloud model, or alter the local Edit preference.
         if self.tab.get() == "remove":
             self.prefs["removal"] = label
@@ -1490,8 +1566,6 @@ class Bar:
             self.prefs["generateModel"] = model_id or ""
             self._save_prefs()
             return
-        if self.tab.get() == "fill":
-            self.prefs["editModel"] = AUTO if model_id == AUTO_EDIT else ""  # a picked model ends Automatic
         facts = self.refresher.get()
         available = facts.get("models") or {}
         edit_models = {i for i, _n in available.get(self.tab.get(), [])}
@@ -1510,8 +1584,10 @@ class Bar:
         if self.go.disabled:
             if self.needs_computer() and not self.computer().live:
                 # PhotoCraft's own Remove entry has no button to explain itself: say why nothing starts.
+                from . import canvas_start
+
                 bars = getattr(self, "canvas_bars", None)
-                if bars is not None:
+                if bars is not None and not canvas_start.say_off(bars):
                     bars.notice(self.computer().sentence)
             return
         kind, prompt = self.tab.get(), self.prompt.get().strip()
@@ -1609,6 +1685,13 @@ class Bar:
                           else self.creation_params(prompt))
                 body.update(prompt=prompt, negative="", target=self.target.get(), **fields)
                 self.service.start("txt2img", body)
+        except Reading:
+            bars = self.canvas_bars
+            if kind == "remove" and self.remove_scene == AUTO:  # it may have to look at the selection again by then
+                bars.later.wait(lambda free=self._quick_free: bars._remove_picked(free=free))
+            else:
+                bars.later.wait(lambda: self.generate(canvas=canvas))
+            return
         except Exception as err:  # noqa: BLE001
             self._say(str(err), BAD)
             return
@@ -1705,9 +1788,13 @@ class Bar:
             return False
 
     def _help_here(self, _event) -> str | None:
-        """F1 in one of Roodini's own windows, where nothing takes the key before Tk does."""
+        """F1 in one of Roodini's own windows, where nothing takes the key before Tk does. Without a hint it is about the control that
+        has the keyboard: its hint may have gone just before the press, and then nothing happened."""
         if not self._help_shows:
-            return None
+            topic = self.canvas_bars.keys.topic()
+            if not topic:
+                return None
+            self._help_topic = topic
         self._show_help()
         return "break"
 
@@ -1721,7 +1808,8 @@ class Bar:
         that came with this version (guide.py), so it needs no internet, and opens while a job runs or results wait."""
         address, _, key = self.page_url.partition("/?key=")
         if key and not brand.env("NO_BROWSER"):
-            url = f"{address}/help?key={key}#help-{topic or 'top'}"
+            larger = scale.letters()  # whoever made Roodini's letters larger cannot read a page in the usual ones either
+            url = f"{address}/help?key={key}{f'&size={larger}' if larger > 100 else ''}#help-{topic or 'top'}"
             # Off Tk's thread: a browser that has to start first may keep the call waiting.
             threading.Thread(target=webbrowser.open, args=(url, 2), name="Roodini guide", daemon=True).start()
 
@@ -1814,7 +1902,7 @@ class Bar:
             wanted = next((name for name, i in choices.items() if i == first), "")
         else:
             choices = (
-                fill_choices(shown_facts, existing_server=self.service.app_for(tab).settings.remote_fibo)
+                fill_choices(shown_facts)
                 if tab == "fill"
                 else {name: i for i, name in models.get(tab, [])}
             )
@@ -1824,9 +1912,17 @@ class Bar:
                 choices = {AUTO: AUTO_EDIT, **choices}
                 if self.prefs.get("editModel", AUTO) == AUTO:
                     wanted = AUTO
-        if tab == "fill" and canvas_cloud.task(self) == "outpaint" and choices:
+        tool = canvas_cloud.task(self)
+        if self._model_tool and tool != self._model_tool:  # on a shared engine Expand has Edit's tab, but not its choice
+            self.model_choice.set("")
+        self._model_tool = tool
+        if tool == "outpaint" and tab == "fill" and choices:
             # The shared engine always uses its automatic band planner for Expand.
             choices, wanted = {AUTO: AUTO_EDIT}, AUTO
+        elif (tool == "edit" and wanted == AUTO and self.model_choice.get() not in ("", AUTO)
+                and not self._cloud_picks.get(tool)):
+            # Another one can stand there only because Automatic was not offered for a moment (canvas_cloud.extend).
+            self.model_choice.set(AUTO)
         computer = self.computer()
         # While the computer does not answer (or its models are not read yet) the picked model or method stays: the
         # list is not known, so nothing falls back to Local or to the first model. So does a method the artist picked
@@ -1854,7 +1950,7 @@ class Bar:
         elif not names:
             has_options = bool(
                 all_models.get(gen.CAPABILITY if tab == gen.KIND else tab)
-                or (tab in ("fill", "remove") and (all_models.get("remove") or all_models.get("fill")))
+                or (tab == "remove" and all_models.get("fill"))
             )
             shown = "No models shown" if has_options else NO_MODELS
         else:
@@ -2074,7 +2170,12 @@ class Bar:
                 self._quick_remove = ""
             elif not self.go.disabled:
                 self._quick_remove = ""
-                self.generate(canvas=True)
+                from . import part_wait  # it stands on the cards
+
+                if (ws := getattr(self, "canvas_bars", None)) is not None and part_wait.asks(ws):
+                    pass  # the line under the bar has the question
+                elif not (self._quick_free and canvas_cloud.automatic_route(self, "remove", self.watcher.snapshot())):
+                    self.generate(canvas=True)
         self._update_setup(facts)
         from .panels import visibility_key
         hidden = visibility_key(self.service.app.settings)
@@ -2330,12 +2431,33 @@ class Bar:
         except Exception as err:  # noqa: BLE001 - nothing that would keep Roodini from closing
             print("the prompt boxes were not kept:", err)
 
+    def _a_save_goes_on(self) -> bool:
+        """Save a picture… is still at it. PhotoCraft may be closed by now and its layers gone with it: that file is all there will be, so
+        Roodini ends after it, ``SAVE_LASTS`` seconds later at the most. ``not_saved`` has what to say if it came to nothing."""
+        from . import canvas_save
+
+        goes, now = canvas_save.unfinished(self.service), time.monotonic()
+        if goes and not self._saves_at_the_end:
+            self._save_until = now + SAVE_LASTS
+        self._saves_at_the_end += [save for save in goes if save not in self._saves_at_the_end]
+        self.not_saved = next((save.lost for save in self._saves_at_the_end if not save.saved), "")
+        waits = bool(goes) and now < self._save_until
+        if waits:  # the toolbars of a PhotoCraft that has gone would lie on the desktop: only the card that says "Saving…" stays
+            stays = getattr(self.canvas_bars.side, "window", None)
+            for window in self.root.winfo_children():
+                if isinstance(window, tk.Toplevel) and window is not stays:
+                    window.withdraw()
+        return waits
+
     def run(self, alive, *, editor_pid=None) -> bool:
         """Tk's loop until ``alive()`` turns false (PhotoCraft closed), or until the person quits Roodini on a Mac: then True."""
         gc.disable()  # from here on ``_tidy`` alone collects
         quits: list[bool] = []
 
         def ends() -> None:
+            if self._a_save_goes_on() is True:
+                self.root.after(200, ends)
+                return
             self._keep_for_update()
             self._save_prefs()
             self.root.destroy()

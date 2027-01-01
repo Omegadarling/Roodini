@@ -29,12 +29,15 @@ ORIGINAL_DEICONIFY = tk.Wm.deiconify  # the Canvas fixture stubs it: the example
 from roodini_photocraft import (  # noqa: E402
     canvas_actions,
     canvas_cloud,
+    canvas_engine,
+    canvas_layout,
     canvas_select,
     canvas_strip,
     cloud_settings,
     cloud_view,
     edit_plan,
     generate,
+    next_step,
     selection,
     ui,
     web,
@@ -45,7 +48,7 @@ from roodini_photocraft.cloud_settings import CloudSettings  # noqa: E402
 from roodini_photocraft.edit_plan import AUTO_EDIT  # noqa: E402
 from roodini_photocraft.removal_advice import AUTO  # noqa: E402
 from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from roodini_photocraft.tips import NO_PICTURE  # noqa: E402
+from roodini_photocraft.tips import NO_PICTURE, SELECTED  # noqa: E402
 
 SHORT = "May use fal.ai (paid) · sends the whole picture"
 LONG = "This may use fal.ai (paid) and send the whole picture."
@@ -148,7 +151,7 @@ def drawn(strip):
 
 
 class CompactRemoveBarSaysItIsPaid(PaidRig):
-    """Below 1160 x 675 px, or with Compact toolbar ticked, the Remove bar is the compact one. Before an Automatic
+    """Below 1160 x 560 px, or with Compact toolbar ticked, the Remove bar is the compact one. Before an Automatic
     removal that may go to fal.ai, it must say so on screen, as the full bar does."""
 
     def test_a_third_row_holds_the_line_before_the_run(self):
@@ -183,17 +186,17 @@ class CompactRemoveBarSaysItIsPaid(PaidRig):
     def test_while_nothing_is_selected_the_row_says_what_remove_waits_for(self):
         self.bar.prefs["canvasCompact"] = True
         strip = self.automatic_removal(box=None)
-        self.assertIn(("Make a selection", canvas_strip.DIM), drawn(strip))
+        self.assertIn((next_step.PAINT, canvas_strip.TEXT), drawn(strip))
         self.assertEqual(strip.height, canvas_strip.COMPACT_PAID[1])
         self.assertFalse(strip.state.paid)
 
-    def test_without_a_paid_route_the_compact_bar_keeps_two_rows(self):
+    def test_without_a_paid_route_the_third_row_says_what_to_do(self):
         self.bar.prefs["canvasCompact"] = True
         self.cloud.configure({"allow_automatic": False})
         strip = self.automatic_removal(box=None)
-        self.assertEqual((strip.width, strip.height), (401, 102))  # as before
+        self.assertEqual((strip.width, strip.height), canvas_strip.COMPACT_PAID)
         self.assertNotIn("paid", " ".join(text for text, _ in drawn(strip)))
-        self.assertNotIn(strip.state.count, [text for text, _ in drawn(strip)])  # no third row
+        self.assertNotIn(strip.state.count, [text for text, _ in drawn(strip)])  # no word of a price
 
     def test_without_a_paid_route_a_selection_gets_the_third_row_for_its_size(self):
         # Round 3 (#21): the size left the picture; on the compact bar it is the third row, without the count.
@@ -202,7 +205,7 @@ class CompactRemoveBarSaysItIsPaid(PaidRig):
         strip = self.automatic_removal()
         self.assertEqual((strip.width, strip.height), canvas_strip.COMPACT_PAID)
         texts = [text for text, _ in drawn(strip)]
-        self.assertTrue(any(text.startswith("Selected: up to 36.0%") for text in texts), texts)
+        self.assertIn(SELECTED, texts)  # not measured yet: no figure of the rectangle around it
         self.assertNotIn("paid", " ".join(texts))
         self.assertNotIn(strip.state.count, texts)
 
@@ -234,7 +237,7 @@ class SelectionBadgeHandle(Fixture):
         bar._down(handle)
         bar._drag(event(15, 30, 20, 9))
         bar._up(event(15, 30, 20, 9))
-        self.assertIn("remove", self.ws.pins)
+        self.assertIn(canvas_layout.PLACE, self.ws.pins)
         self.service.selection_preview.assert_not_called()
 
 
@@ -369,7 +372,7 @@ class ConversionNote(Fixture):
         self.assertEqual(self.ws.told["text"], "The engine stopped.")
 
     def test_other_notes_stay_where_they_were(self):
-        self.snapshot(notices=["Part of the object may remain. Check the result before keeping it."])
+        self.snapshot(notices=["Part of it may still be there."])
         self.assertIsNone(self.ws.toast)
 
 
@@ -409,7 +412,8 @@ class OneWordingForTheCost(Fixture):
                                                   "providers": {"fal": fal}}
         self.ws.panel("cloud")
         card = [w.cget("text") for w in widgets(self.ws.side.body, tk.Label)]
-        self.assertIn("Charges may apply.", card)
+        self.assertIn(canvas_engine.PRICES, card)
+        self.assertTrue(canvas_engine.PRICES.startswith("Charges may apply. "), "and who knows how much")
         self.assertIn("Cloud models you add can send prompts to enabled providers.", card)
         panel = cloud_view._switch(tk.Frame(self.bar.root), "Cloud services", Mock())
         older = [cloud_view.NOTICE, ui.tip_of(panel, None)]

@@ -368,7 +368,7 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual([layer.label for layer in layers], ["FIBO Preserve", "FIBO Preserve", "FIBO Replace"])
         self.assertEqual(svc.calls, [(QWEN21_LIGHTNING_ID, 1), (TURBO_ID, 2), (TURBO_ID, 1)])
         self.assertEqual([layer.name for layer in layers], [f"Generative Fill ({n})" for n in (1, 2, 3)])
-        self.assertIn("Qwen could not make an edit", svc.state.notices[0])
+        self.assertRegex(svc.state.notices[0], r"^Qwen could not make an edit \(.+\)\. Automatic went on to the next model\.$")
         self.assertEqual(image.pending, layers)
 
     def test_when_every_model_fails_the_first_reason_is_reported(self):
@@ -404,7 +404,7 @@ class AutomaticTests(unittest.TestCase):
             self.assertEqual(helper.called, fits)
             self.assertEqual(svc.bridge.chosen, original)
             self.assertEqual(image.widened.getpixel((72, 95)) > 128, fits)
-            self.assertEqual("between the selected letters" in " ".join(svc.state.notices), fits)
+            self.assertEqual("between the letters" in " ".join(svc.state.notices), fits)
 
     def test_local_color_keeps_original_selection_and_follows_all_the_normal_choices(self):
         for allowed, negative, extra in ((True, "", 1), (False, "", 0), (True, "no changes to sleeves", 0)):

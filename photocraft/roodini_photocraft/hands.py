@@ -12,6 +12,7 @@ import ctypes as c
 import sys
 import threading
 import time
+import weakref
 from collections import deque
 from ctypes import wintypes as w
 
@@ -45,8 +46,25 @@ class _LastInput(c.Structure):
     _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
 
 
+_ASKING = weakref.WeakSet()  # every _Windows there is
+_TELLING = threading.RLock()
+
+
+def ask(user, code):
+    """GetAsyncKeyState. That a key or button was pressed since the last question Windows tells only once, whoever asks first,
+    and several ask here: Pick, the keys, the menus. So everybody hears of it (``_Windows.tapped``)."""
+    with _TELLING:
+        answer = user.GetAsyncKeyState(code)
+        if answer & 1:
+            for one in _ASKING:
+                one.tapped.add(code)
+        return answer
+
+
 class _Windows:
     """What is asked of Windows, all of it only read. Functions of its own, so nobody else's settings change."""
+
+    away = False  # Windows shows another screen than the one with the programs
 
     def __init__(self, tether):
         self.tether = tether
@@ -61,7 +79,9 @@ class _Windows:
         self.timer = c.WinDLL("winmm")
         self.cursor, self.last = _CursorInfo(), _LastInput()
         self.own = c.WinDLL("kernel32").GetCurrentProcessId()
-        self.tapped = set()  # buttons that were down between two questions
+        self.tapped = set()  # what was pressed since the last question about it
+        with _TELLING:
+            _ASKING.add(self)
         self.pane = None  # pen.Pane, made when a pen is used for the first time; False where Windows refused it
 
     def begin(self):
@@ -83,13 +103,14 @@ class _Windows:
         over = time.perf_counter() + seconds
         while time.perf_counter() < over:
             time.sleep(GLANCE)
-            self.tapped.update(code for code in BUTTONS.values() if self.user.GetAsyncKeyState(code) & 0x8001)
+            self.tapped.update([code for code in BUTTONS.values() if ask(self.user, code) & 0x8001])
 
     def state(self, code):
         """(down now, pressed since the last question) of a key or mouse button."""
-        answer, tapped = self.user.GetAsyncKeyState(code), code in self.tapped
-        self.tapped.discard(code)
-        return bool(answer & 0x8000), bool(answer & 1) or tapped
+        with _TELLING:  # else somebody else's answer could come in between, and count as one more press
+            answer, tapped = ask(self.user, code), code in self.tapped
+            self.tapped.discard(code)
+        return bool(answer & 0x8000), tapped
 
     def others(self):
         """Whether one of OTHERS is down or was pressed since the last question."""
@@ -102,8 +123,20 @@ class _Windows:
     def pointer(self):
         """(x, y, CURSORINFO.flags: whether Windows shows a pointer; pen.SHOWN)."""
         self.cursor.size = c.sizeof(self.cursor)  # each time: Windows clears it, and then refuses the next question
-        self.user.GetCursorInfo(c.byref(self.cursor))
+        there = bool(self.user.GetCursorInfo(c.byref(self.cursor)))
+        if there and self.away:
+            self._forget()
+        self.away = not there
         return self.cursor.point.x, self.cursor.point.y, self.cursor.flags
+
+    def _forget(self):
+        """Another screen of Windows' was shown, such as its question whether a program may change this computer, or the one where
+        somebody signs in. What was pressed there was no press here, and Windows would tell of it now: it counted as a click beside
+        the picture, and Pick rested as if a menu were open."""
+        for code in range(1, 0xFF):
+            self.user.GetAsyncKeyState(code)
+        with _TELLING:
+            self.tapped.clear()
 
     def pens(self):
         """(this computer has a pen, its screen takes fingers)."""
@@ -145,6 +178,10 @@ class _Windows:
         """Whether PhotoCraft has the keyboard: its main window, or another of its own."""
         window, main = self.user.GetForegroundWindow(), self.tether.hwnd
         return bool(window and main) and (window == main or self._process(window) == self._process(main))
+
+    def main(self):
+        """The same for its main window alone: not one of Windows' in which it asks for the name of a file."""
+        return bool(self.tether.hwnd) and self.user.GetForegroundWindow() == self.tether.hwnd
 
     def last_input(self):
         """When Windows last heard of any input: a number that changes with each."""

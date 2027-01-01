@@ -33,7 +33,7 @@ STARTING, NOT_INSTALLED, CLOUD = "starting", "not installed", "cloud"
 # running while Start the AI engine with PhotoCraft was off): no model for the tool, or nothing that starts it.
 NO_MODELS, NOT_RUNNING = "no models", "not running"
 # The second line of the Computer bar.
-WORDS = {READY: "ready", CONNECTING: "connecting…", NOT_ANSWERING: "not answering", STARTING: "starting…",
+WORDS = {READY: "ready", CONNECTING: "connecting…", NOT_ANSWERING: "not answering", STARTING: "AI is starting",
          NOT_INSTALLED: "not installed", CLOUD: "cloud service", NO_MODELS: "no model yet",
          NOT_RUNNING: "not running"}
 DEAD_AFTER = 10.0  # seconds of failing requests, with no answer in between
@@ -61,19 +61,24 @@ OWN_SENTENCES = {
     NOT_INSTALLED: "No AI engine is installed on this computer yet.",
     NOT_ANSWERING: "The AI engine on this computer did not start. See Computer settings.",
     NO_MODELS: "The AI engine on this computer has no model yet. Get one in Settings > Manage models.",
-    # outcome's words for the same failure, so the bar and a failed job say one thing
+    # outcome's words for the same failure, so the bar and a failed job say one thing. This one is a ComfyUI of the person's own
+    # (OWN_OFF is for the engine that Roodini has put here, which it can start itself).
     NOT_RUNNING: "The AI engine on this computer is not running. Start ComfyUI, or let Roodini start it in Computer "
                  "settings.",
 }
+# In the bar they stand under "This computer": "off" alone was said of the computer, at which somebody was sitting.
+OWN_OFF, OFF = "The AI engine on this computer is off.", "AI is off"
+RESTS, RESTING = "The AI engine on this computer starts by itself when you use a tool. That takes about half a minute.", "AI is resting"
 OWN_NO_TOOL_MODEL = ("The AI engine on this computer has no model for this tool yet. Get one in Settings > Manage "
                      "models.")
 OWN_NO_SELECT_MODEL = "Select needs its model on this computer. Get it in Settings > Manage models."
 # While the setup of the AI on this computer is under way (setup_words.BAR gives the bar's second line).
-SETTING_UP = {"getting": "Roodini is setting up the AI on this computer.", "paused": "The setup of the AI on this computer is paused.",
+SETTING_UP = {"getting": "Roodini is setting up the AI on this computer.", "trying": "Roodini is trying out the AI on this computer. That takes about a minute.",
+              "paused": "The setup of the AI on this computer is paused.",
               "stuck": "The setup of the AI on this computer is waiting.", "needs": "The setup of the AI on this computer needs you."}
-# The models of each tool on Roodini's own engine (bar.Refresher.look's "models", by capability): Edit's list also
-# offers the removal models (bar.fill_choices), and Edit's computer is Expand's.
-TOOL_MODELS = {"generate": ("txt2img",), "edit": ("fill", "expand", "edit", "remove"), "remove": ("remove",)}
+# The models of each tool on Roodini's own engine (bar.Refresher.look's "models", by capability). Edit's computer is
+# Expand's.
+TOOL_MODELS = {"generate": ("txt2img",), "edit": ("fill", "expand", "edit"), "remove": ("remove",)}
 # Before the toolbars' first look at Roodini's own engine: Roodini is starting, nothing is known yet.
 OWN_LOOKING = "Roodini is starting. It is looking for the AI engine on this computer."
 
@@ -352,6 +357,22 @@ class Computer:
     remote: bool = False
     tone: str = ""  # the state whose colour and mark the Computer bar shows, where that is not ``state``
     setup: str = ""  # the key of setup_words.BAR while the setup is under way
+    startable: bool = False  # Roodini's own engine is off, and starts when somebody presses Start (canvas_start.start_engine)
+
+
+def startable(app) -> bool:
+    """Whether the engine of ``app`` is the one Roodini has put on this computer, so that Roodini may start it when asked. A ComfyUI of
+    the person's own is theirs to start: they know with which options, and whether it runs elsewhere already."""
+    try:
+        return isinstance(app.server.own_engine(), dict)
+    except Exception:  # noqa: BLE001 - not known: then nothing is offered
+        return False
+
+
+def _seen_since(service, facts: dict) -> bool:
+    """Whether what the toolbars saw of the engine is from after its last start: a look from before it says "off" of one that runs."""
+    since, asked = getattr(service, "engine_since", 0.0), facts.get("asked")
+    return not isinstance(since, float) or not isinstance(asked, float) or asked >= since
 
 
 def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = "") -> Computer:
@@ -392,12 +413,14 @@ def tool_state(service, mode: str, facts: dict | None = None, *, cloud: str = ""
     if mode != "select" and state == READY and facts.get("cached"):
         state = CONNECTING  # it answers, but its models have not been read since Roodini started
     live = state == READY and (mode == "select" or fresh)
+    words, tone = WORDS[state], ""
     if state == READY and not live:
         sentence = (NO_ANSWER_NOW if link.failing() else MODELS_UNREAD).format(name=link.label)
+        words, tone = WORDS[CONNECTING], CONNECTING  # "ready" stood beside that sentence: "Which one is true?"
     else:
         sentence = link.sentence(state)
-    return Computer(state, WORDS[state], sentence, link.label, link.url, link.episode,
-                    link.quiet() if state == NOT_ANSWERING else 0.0, live, True)
+    return Computer(state, words, sentence, link.label, link.url, link.episode,
+                    link.quiet() if state == NOT_ANSWERING else 0.0, live, True, tone)
 
 
 def _no_model(facts: dict, mode: str) -> str:
@@ -460,8 +483,12 @@ def _own_engine(service, app, mode: str, facts: dict, *, unread: bool = False) -
         return Computer(STARTING, WORDS[STARTING], OWN_LOOKING, OWN, "own")
     elif missing := _no_model(facts, mode):
         return Computer(NO_MODELS, WORDS[NO_MODELS], missing, OWN, "own")
-    elif facts.get("running") is False:
+    elif facts.get("running") is False and _seen_since(service, facts):
+        if facts.get("startable") is True:
+            return Computer(NOT_RUNNING, OFF, OWN_OFF, OWN, "own", live=False, startable=True)
         state = NOT_RUNNING  # a job would fail at once: it waits, as for a computer that does not answer
+    elif facts.get("resting") is True and _seen_since(service, facts):
+        return Computer(READY, RESTING, RESTS, OWN, "own")
     else:
         state = READY
     return Computer(state, WORDS[state], OWN_SENTENCES[state], OWN, "own",

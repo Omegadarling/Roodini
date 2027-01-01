@@ -277,7 +277,7 @@ class TheCardFollowsTests(Rig):
         self.assertEqual(len(pc.artist["history"]), len(before))
         self.assertEqual(pc.artist["history"][:-1], before[:-1])
         self.assertEqual(pc.parent(kept.id), None)
-        self.assertEqual(pc.row(kept.id)["name"], "Object Removal")
+        self.assertEqual(pc.row(kept.id)["name"], "Object Removal · RORem")
         self.assertFalse({layer.id for layer in layers[1:]} & ids_in(pc.artist))
         self.assertNotIn(kept.group, ids_in(pc.artist))  # no empty folder left behind
 
@@ -374,8 +374,8 @@ class TheCardFollowsTests(Rig):
         before = list(pc.artist["history"])
         svc.keep("selected")
         self.assertEqual(pc.artist["history"], [*before, "Keep result"])
-        self.assertEqual((pc.parent(kept.id), pc.row(kept.id)["name"]), (None, "Object Removal"))
-        self.assertEqual(pc.root_names(), ["Object Removal", "Logos", "Background"])
+        self.assertEqual((pc.parent(kept.id), pc.row(kept.id)["name"]), (None, "Object Removal · RORem"))
+        self.assertEqual(pc.root_names(), ["Object Removal · RORem", "Logos", "Background"])
 
 
 class DiscardIsOneStepTests(Rig):

@@ -7,6 +7,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass
 
+from . import later
 from .layer_steps import LayerSteps
 from .selection import key_for
 
@@ -30,7 +31,7 @@ def _active(client, view=None):
     name = doc.get("name")
     tabs = [tab for tab in session.get("documents") or [] if tab.get("name") == name]
     if (index is None or not name or len(tabs) != 1 or tabs[0].get("index") != index
-            or doc.get("revision") is None or doc.get("activeLayer") is None):
+            or doc.get("revision") is None or "activeLayer" not in doc):
         raise ValueError(_CHANGED)
     tab = tabs[0]
     identity = (index, name, tab.get("path"), tab.get("id"), doc.get("width"), doc.get("height"))
@@ -91,7 +92,7 @@ def capture(service, image, ids):
 
 def switch(service, batch, choice):
     """Run off Tk. Never activate a document, reconstruct a stack, or delete a layer."""
-    if not service._operation_lock.acquire(blocking=False):
+    if not later.take(service._operation_lock):
         raise ValueError("Wait for Roodini to finish before switching pictures.")
     try:
         if service.busy() or service.layers:

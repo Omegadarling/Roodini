@@ -458,7 +458,8 @@ class SnapshotTests(QuietTestCase):
         bridge._read_snapshot(image)
         self.assertEqual(len(pc.calls("image.duplicate")), 1)
 
-    def test_another_tab_in_front_before_the_hide_stops_without_touching_the_artists_layers(self):
+    def test_another_tab_in_front_before_the_hide_changes_neither_the_read_nor_the_artists_layers(self):
+        """The copy comes to the front again (right_tab). Until 0.57 the run stopped there."""
         pc, bridge = self.photocraft(layers=2, selection=chosen())
         image = PCImage(bridge, "photo.png", 0)
         image.place = LayerPlace(1, "Layer 1", hide=(2,))
@@ -471,9 +472,8 @@ class SnapshotTests(QuietTestCase):
             return reply
 
         pc.run = run
-        with self.assertRaises(BridgeError) as caught:
-            bridge._read_snapshot(image)
-        self.assertEqual(str(caught.exception), layer_scope.READ_CHANGED)
+        visible, _selection = bridge._read_snapshot(image)
+        self.assertEqual(visible.getpixel((0, 0)), (30, 60, 200, 255))  # the red layer above is not in it
         self.assertEqual([e for e in pc.calls("layer.setProps") if e[3] == "artist"], [])
         self.assertEqual([doc.kind for doc in pc.docs], ["artist"])
 

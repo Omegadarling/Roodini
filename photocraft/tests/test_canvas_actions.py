@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Canvas command tests with an in-memory control client and no editor."""
 
+import re
 import sys
 import threading
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import Mock, call
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
+from roodini_photocraft import canvas_actions  # noqa: E402
 from roodini_photocraft.canvas_actions import SELECT_AND_MASK, grow_selection, run_editor  # noqa: E402
 from roodini_photocraft.control import ControlError  # noqa: E402
 from roodini_photocraft.selection import key_for  # noqa: E402
@@ -40,7 +42,9 @@ class CanvasActionTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.client.reset_mock()
                 run_editor(self.service, action, self.key)
-                self.assertEqual(self.client.mock_calls, [call.call("ui.inspect"), call.run(command)])
+                # What changes the picture is run together with a look whether it is in front still (right_tab).
+                looks = [call.call("ui.inspect")] * (2 if action in ("undo", "redo") else 1)
+                self.assertEqual(self.client.mock_calls, [*looks, call.run(command)])
                 self.assertFalse(self.lock.locked())
 
     def test_the_brushes_are_lent(self):
@@ -58,6 +62,30 @@ class CanvasActionTests(unittest.TestCase):
         self.assertEqual(self.client.mock_calls,
                          [call.call("ui.inspect"), call.call("ui.menu.invoke", id="select.selectAndMask")])
         self.assertFalse(self.lock.locked())
+
+    def test_a_slider_without_a_chosen_layer(self):
+        """He had clicked into the photo with PhotoCraft's Move tool. No layer was chosen any more, "Open it" said that PhotoCraft did not open
+        it, and in PhotoCraft's menu it was grey."""
+        light, one = canvas_actions.photocraft_itself.LIGHT, [{"id": 7, "name": "Background", "children": []}]
+        for layers, chosen, said in ((one, 7, ""), (one, None, ""), ([*one, {"id": 8, "name": "Object Removal"}], None, canvas_actions.NO_LAYER),
+                                     ([{"id": 7, "name": "Group", "children": one}], None, canvas_actions.NO_LAYER), ([], None, canvas_actions.NOT_THERE.format(where=light.where))):
+            with self.subTest(layers=len(layers), chosen=chosen):
+                state, ran = {"chosen": chosen, "open": []}, []
+
+                def call(method, state=state, layers=layers, **params):
+                    if method == "ui.inspect":
+                        return {"document": {"name": "castle.jpg", "layers": layers, "activeLayer": state["chosen"]}, "dialogs": state["open"]}
+                    if state["chosen"] is None:
+                        raise ControlError("ui.menu.invoke: the command is not available")
+                    state["open"] = [params["id"]]
+
+                client = SimpleNamespace(call=call, run=lambda command, state=state, ran=ran, **params: (ran.append(command), state.update(chosen=params["layer"])))
+                if said:
+                    with self.assertRaisesRegex(ValueError, re.escape(said)):
+                        canvas_actions._open(client, light.where)
+                else:
+                    canvas_actions._open(client, light.where)
+                    self.assertEqual((state["open"], ran), ([light.menu], [] if chosen else ["layer.select"]))
 
     def test_select_and_mask_pressed_twice_or_refused(self):
         """A second press comes before the bars make way for the dialog the first one opened: that is no error."""

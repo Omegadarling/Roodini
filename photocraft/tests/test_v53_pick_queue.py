@@ -90,6 +90,8 @@ class Model:
         self.asked, self.go, self.answers, self.found = [], None, {}, CUP
         self.ready, self.objects = Mock(), Mock(return_value=[])
         self.whole = Mock(side_effect=lambda _app, _source, matte, _words, _cancel: matte)
+        self.name_of = Mock(return_value="")
+        self.named_at = Mock(return_value=(None, None))
 
     def mask(self, _app, _source, query, point, _progress, cancel, *, box=None, lit=None):
         self.asked.append("lit" if lit is not None else query if point is None and box is None else point or box)
@@ -148,7 +150,7 @@ class Case(unittest.TestCase):
         doc, index = ui["document"], ui["session"]["active"]
         if not doc:
             return {"connected": True, "document": None}
-        return {"connected": True, "documentKey": key_for(index, doc), "selection": doc["selectionBounds"],
+        return {"connected": True, "documentKey": key_for(index, doc), "selection": doc["selectionBounds"], "history": tuple(doc["history"]),
                 "quickMask": doc["quickMask"], "document": {"name": doc["name"], "width": doc["width"],
                                                             "height": doc["height"], "index": index,
                                                             "path": tab_file(ui)}}
@@ -274,7 +276,8 @@ class TheLine(Case):
         self.svc.pick({"action": "click", "operation": "replace", "point": [0.4, 0.4], "lit": Cut(SPOON),
                        "source": self.svc.selection.source})
         self.assertEqual(self.selected(), SPOON.tobytes())
-        self.assertLessEqual(asked.count("ui.inspect"), 9, asked)
+        # Two of them are together with a command in the same frame (ControlClient.at_once), which costs nothing.
+        self.assertLessEqual(asked.count("ui.inspect"), 11, asked)
 
     def test_a_pick_after_a_pick_never_says_stale(self):
         """Each finds the revision, the selection and its key changed by the one before it."""

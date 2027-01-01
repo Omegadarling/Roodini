@@ -9,11 +9,14 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from . import canvas_say, canvas_start, outcome, quick_mask, ui
+from . import canvas_say, canvas_start, later, outcome, point_at, quick_mask, ui, whats_next
 from . import canvas_widgets as cw
 from .bridge import helper_tab
+from .control import TOO_OLD
 from .howto import hint
 from .local_removal import _dilate
+from .pick_queue import Pick
+from .right_tab import run_if
 from .scale import px
 from .selection import PICK_STALE, PICTURE_CHANGED, STALE, TAKES, active, key_for, saved_depth
 from .selection_advice import picture_key
@@ -97,13 +100,44 @@ def _request(bar, action, key, target=None, operation=None):
     return params
 
 
+def _when_it_is_here(ws, words, operation):
+    """Select's part has come: this card looks for the words that waited, or the line of picks, where it is gone."""
+    still = ws.bar.select_view_panel.query.get().strip() == words
+    if ws.mode == "select" and ws.main is not None and not _slim(ws) and still:
+        _submit(ws.main, "describe", ws.bar.watcher.snapshot().get("documentKey"), operation=operation)
+    else:
+        ws.picks.add(Pick("describe", operation, words=words))
+
+
 def _submit(card, action, key, target=None, operation=None):
     bar = card.bar
     ws = card.ws
     if getattr(ws, "_selecting", False):
         return
+    if action == "describe":
+        from . import part_wait  # it stands on the cards
+
+        words, how = bar.select_view_panel.query.get().strip(), operation or bar.select_view_panel.operation
+        if words and part_wait.hold(ws, "select", "select", lambda _how: _when_it_is_here(ws, words, how)):
+            ws.sync()
+            return
+    if (action == "box" and (operation or bar.select_view_panel.operation) == "replace"
+            and point_at.as_drawn(ws, action, target)):
+        ws.panel(None)
+        ws.picks.add(Pick("rect", target=target))
+        ws.sync()
+        return
+
+    def asked():
+        """The request, with the thing that Edit's words name where they point at it (point_at): a click means that,
+        as on the picture itself."""
+        found, named = _request(bar, action, key, target, operation), ""
+        if action == "click" and found["operation"] == "replace":
+            named = point_at.named(ws, target, found["depth"])
+        return {**found, "named": named} if named else found
+
     try:
-        params = _request(bar, action, key, target, operation)
+        params = asked()
     except ValueError as exc:
         ws.notice(outcome.refusal(exc))
         return
@@ -114,13 +148,20 @@ def _submit(card, action, key, target=None, operation=None):
         ws._selecting = None
         if error:
             raise ValueError(error)
-        if params != _request(bar, action, key, target, operation):
+        if params != asked():
             raise ValueError("You changed an option. Press Select again.")
         # A stroke may have been added while the editor was preparing its preview.
         panel = getattr(ws, "_refiner", None)
         if panel and not panel.can_leave():
             return
-        bar.service.start("select", params)
+        begin(panel)
+
+    def begin(panel):
+        try:
+            bar.service.start("select", params)
+        except later.Reading:
+            ws.later.wait(lambda: begin(panel))
+            return
         if action == "describe":
             ws._searched = params["query"], bar.service.state.snapshot().get("serial")
         if panel is not None and panel.card is card and action in ("click", "box"):
@@ -181,6 +222,9 @@ def _brush(card, action="add"):
     ws, key = card.ws, card.bar.watcher.snapshot().get("documentKey")
     if not key:
         ws.notice(NO_PICTURE)
+        return
+    if card.bar.watcher.snapshot().get("brushless") is True:
+        ws.notice(TOO_OLD)  # and not that it is on
         return
     if getattr(ws, "_refiner", None) is not None:
         if not ws._refiner.can_leave():
@@ -253,7 +297,10 @@ def build(card):
         choices[op] = cw.button(row, op.title(), pick, expand=True, fill="x", padx=1)
         about = hint("select." + op)
         ui.tip(choices[op], about.but(about.split(" Quicker:")[0]))  # the preview knows no Shift and no Alt
-    takes(card, area, small=small, pady=(6, 0))
+    row = takes(card, area, small=small, pady=(6, 0)).master
+    if small:
+        row = cw.frame(area, pady=(6, 0))
+    offers = whats_next.add(card, row, side="right", padx=1)
     cw.line(area).configure(width=px(270 if small else 630))
     row = cw.frame(area)
     whole = cw.check(row, "Include attached parts", view.whole.var)
@@ -268,6 +315,8 @@ def build(card):
     def select(_event=None):
         """Enter and Select. With words, always a search of the whole picture for them, whatever dot or box the Refine
         card holds. Without, the dot or box made there, or the arrow to make one with (also after a miss)."""
+        if _event is not None and not ui.enter_counts(entry):
+            return "break"  # held down since the press that led here
         panel, words = getattr(ws, "_refiner", None), view.query.get().strip()
         if panel and not words and panel.tool in ("box", "click") and panel.fresh:
             panel.submit()
@@ -317,6 +366,7 @@ def build(card):
             cw.enable(button, not why, why, ws.notice)
         why = why or ("" if pc.get("selection") else NO_ROUGH)
         cw.enable(inside, not why, why, ws.notice)
+        offers(pc)
 
     def cleanup():
         # A layout change rebuilds the fields in the same card. Its preview
@@ -364,11 +414,15 @@ def _composite(source, matte, mode):
     return image
 
 
+def _is(view, index, key) -> bool:
+    return (view.get("session") or {}).get("active") == index and key_for(index, view.get("document") or {}) == key
+
+
 def _apply(service, key, mask):
     """Load the complete draft as one undoable selection, never painting a layer."""
     if not mask.getbbox():
         raise ValueError("The draft is empty. Undo a stroke or reset the mask.")
-    if not service._operation_lock.acquire(blocking=False):
+    if not later.take(service._operation_lock):
         raise RuntimeError("PhotoCraft is busy. Try again in a moment.")
     try:
         if service.busy() or service.layers:
@@ -402,8 +456,10 @@ def _apply(service, key, mask):
             client.run("document.activate", document=index)
             if our_copy() != scratch:
                 raise ValueError(STALE)
-            active(client, key)
-            client.run("select.loadSelection", channel="transparency", document=scratch, layer=layer, operation="new")
+            went_in, _ = run_if(client, lambda now: _is(now, index, key), "select.loadSelection",
+                                channel="transparency", document=scratch, layer=layer, operation="new")
+            if not went_in:  # they have gone to another photo
+                raise ValueError(STALE)
             selection.remember_import(index, doc, mask)
         finally:
             copy = our_copy()
@@ -518,6 +574,7 @@ class _Refiner:
         self.preview.bind("<ButtonRelease-1>", self.release)
         # Include focus on sliders or toolbar buttons. Card.close would drop every stroke.
         getattr(card, "window", self.preview).bind("<Escape>", self._escape_panel)
+        card.own_escape = self._escape_panel
         self.hint = cw.label(area, "", small=True, color=cw.DIM, side="top", pady=3)
         self.hint.configure(wraplength=px(PREVIEW[0]), justify="center")
         self.adjust = cw.frame(area)

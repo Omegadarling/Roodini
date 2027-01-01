@@ -7,6 +7,154 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.57.0] - 2027-01-01
+
+Easier for people who use it for the first time.
+
+### 0.57.0
+
+- The toolbar stays where you put it, on Windows your photo makes room for it, and its button **Save a picture…** writes a new file beside your photo.
+- **Remove** says what comes next, and only the thing you marked changes. The face or the door handle beside it stays as it is.
+- With nothing selected, **Generate** now makes a new picture, until you choose **New layer** once.
+
+Twenty simulated beginners had tried 0.56.1 with a mouse, a photo and a wish each, and many of them, with a few new ones, tried unfinished versions of 0.57.0 in three more rounds. These are the repairs of what stopped or misled them:
+
+**The toolbar and your photo**
+
+- The toolbar has one place. It stays where you put it, for every tool, while a job runs and when the results are there. Pull it by any part of it, also by its name.
+- On Windows your photo makes room: it is shown a little smaller and higher, so that the toolbar lies beside it. When you hide Roodini, the photo gets its size back. A view that you have chosen yourself is never touched. **Settings › Toolbar placement** switches this off.
+- On Windows the toolbar goes out of sight while a menu of PhotoCraft is open. **Tab** hides it together with PhotoCraft's panels.
+- "Selected: 4.6% of the picture" is measured now. It could say "up to 63%" for a few thin lines. The small cross beside it takes the selection away.
+- When PhotoCraft's own gray strip lies on your photo after a stroke or while results wait, a line offers once to hide it, and says how it comes back (Windows).
+- What the line beside the bar says of one photo is not shown over another one. It is there again after **Cancel** and **Grow**.
+- Results at 100%: the place that has changed comes beside their card, not under it (Windows).
+
+**Larger letters**
+
+- **Letters too small?** stands on the first cards and in **Help and shortcuts**, with a button **Larger** beside it. One press takes the next size at once, and the same card stays open. It then names the keys for working without a mouse, and the place where PhotoCraft's own letters are made larger. In **Settings**, **Interface size** is the first entry.
+- The tools keep their names. Where there is no room for them beside the icons, they stand under them.
+- On a 4K screen at 200% there are sizes up to 300%.
+- The guide opens in the same larger letters.
+- On a Mac the letters grow too. Up to 0.56.1 only the bars and cards around them did.
+
+**Remove**
+
+- With nothing marked the bar says **Paint over what should go**, with a button **or click on it**. After a click there, **Click one more** marks the next thing. **Remove** stays lit meanwhile, with **Remove it** in its place, and **Point at it** stays in **Edit** in the same way. If you clicked what went last, you can click at once in the next photo too (Windows). The brush is in your hand as soon as you press **Remove** in the toolbar, in a size that suits the photo. One of PhotoCraft's own selection tools stays in your hand, and **L** still gives you your lasso (on macOS and Linux **Shift+L**). Whoever has used Roodini before on macOS or Linux takes the brush with its button, as always.
+- The button that does it is called **Remove it**. Two buttons of one name made people press the wrong one.
+- After a single dot the bar offers **Take the whole thing**. After a ring it says that the inside is marked too, and offers **Only the ring**: PhotoCraft's brush fills a ring (Windows).
+- Only the thing you marked changes, with what it holds and a narrow border. The border was up to 48 pixels wide and took the face under a scratch, the handle of the car in front or the leg of the table along.
+- Paint over a scratch, a cable or another thin line with any brush: only the line goes, and the face it runs across stays. Where Roodini is not sure, it shows both: the line alone, and all you painted over. **+ More** has **All I painted over** and **Only the thin line** too.
+- With the models that Roodini downloads, Automatic makes its two results in two different ways. They were nearly the same.
+- Automatic no longer puts a new car where the old one stood: Roodini looks for that and leaves such a result out. When every result has something new in it, because more of the same stands behind, a line says so, and **Mark them** marks what stands behind as well.
+- A result that is much blurrier than another one no longer comes first. Messages about results that you cannot see are gone.
+- "Its shadow was removed too" has a button **Keep its shadow**: one more result that leaves it in.
+- On Windows the arrow keys no longer push the marked piece of the photo by a pixel while a removal runs or its results wait.
+- While a better part of the AI is still on its way, a line beside **Remove it** says *Rough now, good in about 4 minutes*, but only where that matters. **Remove it** then asks: **Wait, then remove it** goes on by itself when that part is here, and **Do it now, roughly** does not wait. The tick for shadows says when they can be found.
+- On your own ComfyUI a removal in a large photo comes out sharper: the method is shown no more around the thing than it needs. Where a place is too large for that, the bar says so before you start: *about 3 results, drawn at 41%*.
+- **+ More** begins with two plain lines: **Another try**, and **Another way, not tried yet**. The methods with their names stand below, under **Or choose the way yourself**.
+- Once you have kept a removal, the next one in the same photo begins with the method that made it.
+- The car, the person or the cup right beside what you marked keeps its edge, such as the red of a tail light, and what you took out of the marking with the minus or the eraser stays as it is.
+- The dark shade under a thing that lies on a table goes along, also where leaves make it green. A green stump stayed beside the vase.
+- A branch as thick as an arm is no thin line any more: no result takes out only the light along it.
+
+**Keep and save**
+
+- **Save a picture…** writes a new file beside your photo, such as *Lake edited.jpg*, in full size, with the date and place of the photo, also of a TIFF. Hidden layers and old small pictures in the photo's file do not go along. It never replaces a file without asking. It has a button of its own on the toolbar, and stands in **Settings** and in the line that comes after **Keep**. That line also says that your photo's own file is as it was. After results you discard it still knows that your picture is saved.
+- **Before and after** saves both versions side by side in one picture, with these two words on them if you like.
+- **Say in the file that AI was used** adds a note for people and programs, such as *Edited with AI: Roodini (LaMa) painted over parts of this photo*. It is off at first.
+- **Save a picture…** remembers whether you took JPG or PNG. After saving, the line names the button to press when PhotoCraft asks once more: **Don't Save**. It does so only while the new file shows all of the picture, and not after **Before and after** alone. **Next photo…** beside it opens another one from the same folder. On Windows a small card stands below that question as well, and names the file your picture is in.
+- After a click on **Save a picture…** in the line under the bar the cursor is in the name, and **Enter** saves.
+- A tall picture that is shown whole stays in the middle when its results come. It jumped into a corner.
+- The new file stands first on PhotoCraft's start page, and Roodini's own helper pictures no longer stand there.
+- Two photos with the same name are no longer mixed up, and after PhotoCraft's own **Save As** the line, **Before and after** and the date of the photo stay with the picture.
+- While a result is kept, the photo no longer shows its old state for a moment, and after an Expand the view stays where you put it.
+- The selection is gone after **Keep**, so the next edit does not land in the old place.
+- New layers say how they were made, such as *Object Removal · RORem*.
+
+**Results**
+
+- **Hold for original** shows your photo as it was before all of Roodini's changes, in the photo itself, for as long as you hold the button. It is there after **Keep** too.
+- **Compare** shows the original and the result side by side, the whole photo when Roodini has changed it before. **Before this step** shows the place that has just changed, and a number shows another result. Turn the mouse wheel to come closer. **Show what changed** draws a thin line around it.
+- **Left** and **Right** show the result before or the next one.
+- A small picture says **blurry** or **a bit blurry** where the new part looks softer than what lies around it, whatever made it. It said "40%", also on results that looked sharp, and nothing on a smear.
+- With Ideogram 4.6 on your own ComfyUI, the hint before a large removal and the line after it say what helps against soft spots: take out a small one once more.
+- **Try again** under the results tries at once. After an Automatic removal **+ More** begins with **Another try**. The first new result is shown at once, and the notes under the results speak of all of them.
+- When you add something to the whole photo, take something away or give one thing another color, only the place that has changed is shown. The rest is your own photo. After any other edit of the whole photo a line says so: look at faces and small things.
+- If you add something and it is missing in one of the results, that one comes last. A result that comes out as another picture is made once more. If that is another picture too, it comes last, and a line says so.
+- When you change the table under a plate or the wall behind somebody, no dark ring of the old one lies around them any more (larger models).
+- An edit with Qwen Image 2.1 no longer comes out speckled in magenta.
+
+**Select, Edit and Expand**
+
+- **What now?** in Select says what you can do with a selected thing: remove it, change it, cut it out with no background or on white, or select everything else.
+- On Windows what you have picked is tinted pink. When a click has taken the place of an earlier pick, **Both** brings that one back beside it.
+- Type *the background*, and everything around the main thing is selected. What carries that thing stays too: the skateboard under the cat, the plate under the salmon, the umbrella in the hand.
+- A box finds small parts too: the vent of a mask, a buckle, or a piece of a hose as far as the box goes. If nothing in the whole photo fits it, Roodini looks into the box itself.
+- **The smallest part** is one piece now, not both hoses of a mask and its straps with them. Where the AI cannot tell the edge of a part, Roodini looks closer at that place. A click on a part leaves out crumbs that lie far from it.
+- After a click only the selection shows, until the mouse moves on to something else (Windows).
+- A flower that is selected by its head offers its stem and leaves.
+- When finding takes much longer than the last time, a line says so and what you can do instead of waiting, and Roodini asks once more by itself if that computer has nothing else to do.
+- On Windows a box where nothing was found can be used itself, for something new in an empty sky: **Take the whole box**.
+- **Edit** without a selection has three buttons: **Point at it**, **The background** and **The whole photo**. The models that only remove are no longer offered there. **Point at it** knows the thing that your words name: with *make the red jacket green* a click on the sleeve takes the jacket, not the woman. With *make the windows blue* a click on one takes all of them.
+- With the models that Roodini downloads, an edit of **The whole photo** paints another picture. The card now asks first: **Point at it**, or **Run it all the same**.
+- What you wrote goes along from **Generate** to **Edit** and back until you keep a result. The box on the card of a running job is empty, for what comes next; the words that run come back when it was cancelled or you discard the results. Results wait until you have written there, or press **Show them**, and no letter goes to PhotoCraft when a box goes away.
+- When your words name another thing than the one that is still selected from before, **Edit** asks before it runs: *You wrote the cat, but something else is selected*. While something is selected, **Point at it** stands beside it.
+- The number of results that is lit is the number you get. With Automatic it is the one that suits your words until you press another: **1** gives one result.
+- After **The background** there is a button **Plain white**. On macOS and Linux, Select's card says meanwhile that it looks, with **Cancel**, and where it is not clear what stands in front it opens the small preview for your click.
+- For the models that paint what they read, Roodini takes what you do not want out of your words. It reads lists (*remove the car, bin and sign*), what shall come instead, and *remove the red eyes* more carefully.
+- Write *plain white background*, *put the mug on black* or *cut out the dog* into Edit, and a bright button does exactly that. Your thing stays as it is.
+- **Soft shadow** then puts one under it, without AI. It is drawn from the outline, on a layer of its own. Write *a soft shadow under the mug* for the same button.
+- *No*, *without* and *instead of* work: what you do not want is no longer painted.
+- Write *make the photo brighter*, and Edit says where PhotoCraft does that, with a button that opens it. Most of the models that Roodini downloads would paint another picture.
+- After **Keep** the box for your words is empty for the next wish. The up arrow brings the words back.
+- **Expand** has a list of shapes: 16:9, 3:2, 4:3, 1:1, 4:5 and 9:16. With several parts it says how long the rest takes. The line with the sizes is no longer cut off.
+
+**Generate**
+
+- With a photo open, Generate begins with **New image**. A line has the way to **Edit** for whoever wants to change that photo, and words such as *put sunglasses on the cat* are asked about: **Change my photo** or **Make a new picture**. What you choose yourself, **New image** or **New layer**, stays chosen.
+- The shapes have words, such as *Upright 2:3, a postcard*.
+- All results of a run are seen at once, up to five. **Change this one** offers **Bring back the others**.
+- **+ More** is there after Generate too: as many again from the same words, or more like the one you see, with the same character, style and colors. After an edit of the whole photo **More like 2** does that.
+- The list of **Reference** pictures shows them small, with their numbers, and the gray example says how to name them: *the cat from image 1 in front of the castle from image 2*.
+- The hint of the size says what it is good for in print.
+- **Bring back** after a discarded new picture is offered with another photo open too.
+- A click on a picture under **Recent** opens it, also when it was closed or taken out. **Shift-click** brings back its shape and its references with the words.
+
+**Keys**
+
+- On Windows **Enter** starts Remove after painting and keeps the result you see, **Esc** closes the card that is open, and PhotoCraft's shortcuts go on working after a click on Roodini.
+- **Ctrl+Alt+K** leads to the toolbar for people who work without a mouse (not on a Mac). There is always one white frame, and the arrows go where they point. **F1** opens the guide for the button that has it. After **Keep** the frame is on **Save a picture…**. While **Select** looks for something it leads to **Cancel**.
+- After a search in **Select** the words are marked and the cursor stays with them while the pointer is on Roodini, so the next words replace them. They went to PhotoCraft as shortcuts.
+- A key that is held down a moment too long counts once: one press of **Esc** closes one card, and never the job behind it.
+- A press that comes while Roodini looks at the picture waits for that and is then carried out. Before, you read *Try again in a moment*.
+- A hint gives way when something new shows in your photo.
+- After a click on a tab or a panel of PhotoCraft the first click on the picture in **Select** picks again. It only woke **Pick** up.
+
+**The start and the AI engine**
+
+- The setup window comes up in front of the folder it was opened from, and stays there until you have pressed something. A small window, *One moment…*, comes at once.
+- **Put it on white**, **The background**, **Point at it** and words to find no longer send you to **Manage models** while the setup is at work. They say when their part is here, wait for it and then go on by themselves.
+- When you double-click a photo on PhotoCraft's start page, the second click no longer leaves a dot on it.
+- **Skip** and the cross end the lessons. Whoever has kept a result in a photo of their own gets no second lesson. **What's new** comes by itself only to people who have used Roodini before.
+- When the AI engine is off, the message has a button **Start it**.
+- The setup says which part is ready and when the next one comes. Its percentage moves while the engine is unpacked, and does not run ahead after a restart.
+- The first find says at once that it takes one to two minutes, and why. On a computer that others use too, the toolbar says when their jobs come first.
+- Lists say what a method is good for first, then its name: *People and things (RORem)*. **+ More** says for which one your marking is too large, or the place not plain enough.
+- The guide has new chapters on old photos and dust, on saving, on privacy, for companies, and on what PhotoCraft does itself. Its search finds words from their beginning. **Settings › Privacy and uninstalling** leads there.
+- **What gets installed** begins with plain sentences. **Take the AI off** says how much room that makes, and that Roodini asks once more.
+
+**Repaired**
+
+- Another photo is never touched. When you clicked another tab while Roodini read a picture, it could close that other photo, with work that was not saved. Now Roodini closes only the helper tabs it has opened itself, every step goes into the photo it is meant for, and the tab you clicked is in front afterwards.
+- On a Mac an update could stop with "The new version does not start on this computer", because macOS had ended the short trial of it. It is tried again now.
+- A picture you save is finished when you close PhotoCraft at once, or press **Update now**.
+- In photos of 12 megapixels or more the small picture of a result could say *Preview unavailable*, and **Compare** that there is no copy of the original, although there was one.
+- A finished result was lost when the connection to another computer broke while it was fetched. Roodini asks for it again.
+- On a Mac, Roodini notices a PhotoCraft that is open without it, as it does on Windows and Linux. It opened a second one.
+- With a PhotoCraft older than 0.24, which has no Selection Brush, **Remove** says *Circle it with the lasso*. What needs a newer one says so in one plain sentence.
+- A method that you had chosen in Edit could change by itself when a busy computer did not answer in time. A model could go from the list and come back.
+- **Stop and use this one**, or a computer that stopped answering, could take a finished result along.
+
 ## [0.56.1] - 2026-12-30
 
 An update comes back in the PhotoCraft you have open.

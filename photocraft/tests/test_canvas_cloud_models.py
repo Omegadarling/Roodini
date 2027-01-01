@@ -52,7 +52,7 @@ class CloudModelTests(unittest.TestCase):
         return choices[text]
 
     def choose(self, label, name):
-        def invoke(_, menu):
+        def invoke(_, menu, **_more):
             menu.invoke(name)
             menu.destroy()
         with patch.object(canvas_widgets, "popup", side_effect=invoke):
@@ -220,6 +220,26 @@ class CloudModelTests(unittest.TestCase):
         kind, params = self.service.start.call_args.args
         self.assertEqual((kind, params["model"]), ("fill", MODEL))
         self.assertEqual(params["_canvas_request"].margins, (0, 0, 120, 0))
+
+    def test_expand_shows_the_whole_name_of_its_model(self):
+        """The purpose stands first, so the button cut the name: two models read "A new or different object, fast (FIBO Tur…"."""
+        from roodini.remote_models import QWEN21_LIGHTNING_ID, TURBO_HERETIC_ID, TURBO_ID
+
+        self.enable()
+        models = {TURBO_ID: "FIBO Turbo", TURBO_HERETIC_ID: "FIBO Turbo, fewer refusals", QWEN21_LIGHTNING_ID: "Qwen Lightning"}
+        self.service.app.settings.remote_fibo = False
+        self.bar.refresher.get()["models"]["expand"] = [(key, f"{name} (full)") for key, name in models.items()]
+        self.ws.navigate("expand")
+        shown = set()
+        for name in models.values():
+            self.bar.model_choice.set(f"{name} (full)")
+            self.ws.sync()
+            self.ws.main.refresh()
+            texts = [b.cget("text") for b in self.widgets(tk.Button, main=True) if b.cget("text").endswith("▾")]
+            found = [text for text in texts if name in text]
+            self.assertEqual(len(found), 1, texts)
+            shown.update(found)
+        self.assertEqual(len(shown), 3)
 
     def test_switching_models_keeps_advanced_draft_and_refreshes_cloud_controls(self):
         self.enable()

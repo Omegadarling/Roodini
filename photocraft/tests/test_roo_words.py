@@ -23,7 +23,6 @@ from roodini_photocraft import (  # noqa: E402
     canvas_recents,
     canvas_results,
     canvas_start,
-    canvas_tools,
     engine_link,
     engine_pictures,
     layer_scope,
@@ -104,20 +103,19 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(canvas_help.VERSION_LINE.format(version="0.49.0"), "Roodini for PhotoCraft 0.49.0")
         self.assertEqual(canvas_help.STAYED.format(running="0.49.0"), "Roodini stays on 0.49.0.")
         self.assertTrue(canvas_help.CONFIRM.startswith("Roodini starts {previous} the next time it starts."))
-        self.assertIn(("Remove", "Select something and click Remove. Roodini paints in the background where it was."),
+        self.assertIn(("Remove", "Paint over something or click on it, then press Remove it. Roodini paints in the background where it was."),
                       canvas_help.TOOLS)
         self.assertIn((tips.TOGGLE_KEYS, "Hide Roodini or show it again."), canvas_help.SHORTCUTS)
         self.assertEqual((canvas_start.MENU, setup_words.HOME), ("Set up Roodini…", "Set up Roodini"))
         self.assertEqual((starting.TITLE, starting.TEXT, starting.DETAIL),
                          ("Roodini", "Starting PhotoCraft with Roodini…",
                           "The Roodini toolbars appear in PhotoCraft in a few seconds."))
-        self.assertEqual(canvas_tools.INTERFACE_NEXT, "Roodini uses the new size the next time it starts.")
         self.assertTrue(canvas_recents.NOT_HERE.startswith("Roodini can't show this picture from here."))
         self.assertEqual(canvas_results.NO_ORIGINAL, "Roodini has no copy of the original for these results.")
 
     def test_messages(self):
         self.assertEqual(engine_pictures.KEEPS.format(size="3 KB", computer="Desk"),
-                         "Roodini keeps 3 KB of old pictures on Desk.")
+                         "Roodini keeps 3 KB of its own working copies on Desk. Your photos are not among them.")
         self.assertEqual(engine_link.OWN_LOOKING, "Roodini is starting. It is looking for the AI engine on this "
                                                   "computer.")
         self.assertEqual(layer_scope.PICTURE_TIP,

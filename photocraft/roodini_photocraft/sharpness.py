@@ -3,10 +3,11 @@
 """How sharp a result comes out: the share of the picture's resolution the model draws it at.
 
 Each model draws at its own working size: about one megapixel for FIBO and Qwen, four for FLUX 3 Klein and H3. A crop
-larger than that is drawn smaller and the result is enlarged to fit, so it looks soft at 100% zoom. On the artist's
+larger than that is drawn smaller and the result is enlarged to fit, so it looks blurry at 100% zoom. On the artist's
 pictures wider than 3,000 px every result since 8 December was drawn at 25% to 69%, and nothing on screen said so.
 Now the cards say so before a run whose sharpest result falls under ``SOFT``, and a result drawn under ``SHOWN``
-carries its figure on the review card.
+carries a word for it on the review card ("a bit blurry", ``word``) and the figure in its hint: a bare "40%" was taken for
+how far it is, for a mark, or for how sure the AI is, and of "a bit soft" people asked whether that is good.
 
 The figures come from the sizes the jobs ask for: ``edit_scale`` follows App.generative_fill (a test holds the two
 together), Expand the outpaint planner and Generate workflow.txt2img_size (generate_size.layer). A result's own figure
@@ -32,6 +33,7 @@ from roodini.backend import (
 from roodini.config import model_visible
 
 from . import edit_plan, outpaint
+from .removal_plan import FAMILIES
 
 SOFT = 0.70    # a run whose sharpest result is drawn under this share is said to be soft before it starts
 SHOWN = 0.85   # a result drawn under this share shows its figure (Expand plans for 0.9 and lands at 0.86 or more)
@@ -42,9 +44,16 @@ GENERATE_LINE = "This picture will be drawn at {} and enlarged to fit. A smaller
 GENERATE_TIP = "{model} draws this layer at {width} × {height} px."
 EXPAND_LINE = "The new area will be drawn at {}. Expand in two smaller steps for more detail."
 EXPAND_NOTICE = "The new area is deep, so it was drawn at {}. Add the space in two smaller steps for more detail."
-ENLARGED = "A result drawn below 100% is enlarged to fit and looks soft at 100% zoom."
+ENLARGED = "A result drawn below 100% is enlarged to fit and looks blurry at 100% zoom."
 DRAWN = "Drawn at {} of the picture's resolution and enlarged to fit."
 THUMB_TIP = "{} · drawn at {} of the picture's resolution"
+BIT_SOFT, VERY_SOFT = "a bit blurry", "blurry"
+# Beside the number of results of a removal. Never "a smaller area": he painted over a fifth of the branch, and it came back.
+REMOVAL_LINE = "{count}, drawn at {drawn}"
+REMOVAL_TIP = ("This place is large, so the AI draws it at {} of the photo's resolution and enlarges it. It can look blurry at 100% zoom. "
+               "Paint over all of the thing all the same: what is left of it can bring it back.")
+# Only where it is here. Feathers went over once more came out finer with it each time, and softer with FLUX 3, RORem and LaMa.
+SHARPER_TIP = " If a spot is soft afterwards, keep the result, paint over that spot alone and take it out again with Ideogram 4.6."
 
 # The size each edit model draws a crop at (App.generative_fill). The SDXL edits go by their profile's working size.
 _DRAWN = {
@@ -77,9 +86,21 @@ def figure(drawn) -> str:
     return f"{percent(share)}%"
 
 
-def caption(label: str, drawn) -> str:
-    """"Qwen · 58%": a result's label and, where it shows, its figure."""
-    return " · ".join(part for part in (label, figure(drawn)) if part)
+def word(drawn, looks: str | None = None) -> str:
+    """How sharp a result is, in a word: ``looks``, as it was seen in the photo (``blur``). Where nobody has looked, by what it was
+    drawn at: BIT_SOFT under SHOWN of the picture's resolution, VERY_SOFT under SOFT; "" where it is as sharp as it gets, or not
+    known."""
+    if isinstance(looks, str):
+        return looks
+    share = known(drawn)
+    if not figure(drawn):
+        return ""
+    return BIT_SOFT if percent(share) >= round(SOFT * 100) else VERY_SOFT
+
+
+def caption(label: str, drawn, looks: str | None = None) -> str:
+    """"Qwen · blurry": a result's label and, where it shows, how sharp it is (``word``)."""
+    return " · ".join(part for part in (label, word(drawn, looks)) if part)
 
 
 def share_of(label: str, bounds, picture) -> float:
@@ -179,6 +200,57 @@ def edit_line(preview: Preview | None) -> tuple[str, str]:
     if len(preview.steps) == 1:
         return line, ENLARGED
     return line, " · ".join(f"{label} {percent(share)}%" for label, share in preview.steps) + ". " + ENLARGED
+
+
+def removal_scale(template: str, picture, selection, *, profile: geometry.ModelProfile) -> float | None:
+    """The share of the picture's resolution a removal with ``template`` is drawn at on a shared engine, as App.generative_fill
+    sizes it, or None where it cannot be told."""
+    image = geometry.Rect(0, 0, int(picture[0]), int(picture[1]))
+    target = geometry.Rect(*(int(value) for value in selection)).intersect(image)
+    if target.is_empty():
+        return None
+    if template == "lama_rmbg":
+        crop = geometry.plan_native_removal(target, image).context
+        return min(1.0, 1536 / max(crop.width, crop.height))
+    padding, sized = geometry.REMOVAL_PADDING, _DRAWN.get(template)
+    if template in workflow.REMOVAL_SIZES:
+        padding = geometry.removal_padding(target, image, profile, sized)
+    elif sized is None:
+        return None
+    crop = geometry.context_rect(target, image, profile, padding)
+    if sized is None:
+        return min(1.0, geometry.working_size(crop.width, crop.height, profile).scale)
+    width, height = sized(crop.width, crop.height)
+    return min(1.0, width / crop.width, height / crop.height)
+
+
+@lru_cache(maxsize=64)
+def _sharpest(picture, selection, models) -> float | None:
+    """The sharpest removal of ``selection`` with ``models``, (template, profile) each."""
+    found = [removal_scale(template, picture, selection, profile=profile) for template, profile in models]
+    return max(found) if found and None not in found else None
+
+
+def removal_line(app, pc, methods, count: str) -> tuple[str, str]:
+    """What stands beside **Remove it** in place of ``count``, the number of results, and its hint, where the sharpest of them,
+    made with ``methods``, is drawn under SOFT; ("", "") for any other removal, and where it cannot be told (as ``line_for``)."""
+    try:
+        doc, bounds = pc.get("document") or {}, pc.get("selection")
+        picture = doc.get("width"), doc.get("height")
+        if (app.settings.remote_fibo is not True or not methods or not bounds or len(bounds) != 4
+                or not all(isinstance(side, int) and side > 0 for side in picture)):
+            return "", ""
+        entries = {entry.id: entry for entry in app.catalog}
+        models = tuple((entries[method].template or "", app.profile_for(ModelSpec(arch=entries[method].arch, template=entries[method].template or "")))
+                       for method in methods)
+        share = _sharpest(picture, tuple(int(value) for value in bounds), models)
+        if share is None or share >= SOFT:
+            return "", ""
+        drawn = f"{percent(share)}%"
+        sharper = SHARPER_TIP if set(methods) & set(FAMILIES["ideogram"]) else ""
+        return REMOVAL_LINE.format(count=count, drawn=drawn), REMOVAL_TIP.format(drawn) + sharper
+    except Exception:  # noqa: BLE001 - a hint before the run must never stop the bar
+        return "", ""
 
 
 def edit_models(app) -> dict[str, tuple[str, str]]:

@@ -37,7 +37,7 @@ class TransferTests(unittest.TestCase):
         svc._what_changed = Mock(return_value="")
         svc._one_step = Mock()
         bridge.before_open = svc._begin_commit
-        bridge.session = lambda: {"active": 0}
+        bridge.session = lambda: {"active": 0, "documents": [{"index": 0, "name": "New"}]}
         bridge.client.run.return_value = {"activeLayer": 7}
         bridge._build = Mock(return_value=(12, [11], 11))
         bridge._close = Mock()
@@ -72,7 +72,7 @@ class TransferTests(unittest.TestCase):
             self.generate()
         state = self.svc.state
         self.assertEqual(state.state, "done", state.message)
-        record.assert_called_once_with(self.svc, self.pngs, "Colors")
+        record.assert_called_once_with(self.svc, self.pngs, "Colors", made=canvas_recents.Made(tab="New", layers=(7, 12, 13, 14, 15)))
         # Round 3 #26: the pictures wait on the results card; Recent switches them only after Keep all.
         bind.assert_not_called()
         document, ids = self.svc.image, tuple(layer.id for layer in self.svc.layers)
@@ -156,7 +156,7 @@ class TransferTests(unittest.TestCase):
         card = SimpleNamespace(body=tk.Frame(root), bar=bar, ws=SimpleNamespace(width=1200))
         refresh = canvas_results.progress(card)
         head, _, _, actions = card.body.winfo_children()
-        title = head.winfo_children()[1]
+        title = head.winfo_children()[2]  # after the dots and the kangaroo
         _, cancel, percent = actions.winfo_children()
         self.assertEqual(percent["text"], "99%")
         state.transfer = "Preparing images for PhotoCraft…", 0, 0

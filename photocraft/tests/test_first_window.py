@@ -10,6 +10,7 @@ import contextlib
 import gc
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -1466,6 +1467,27 @@ class Drawn(Case):
         self.pump(window)
         window._enter(None)
         self.assertEqual(before.pressed, ["start"])
+
+    def test_the_second_click_of_a_double_click_does_not_go_through(self):
+        """"Getting things ready" has fewer lines than the question. The window shrank under a second click on "Set it up", which then
+        went to the folder that lay behind it. The pages before that press stay as large as they are."""
+        blanks = dict(can="This computer can do all of it.", get="15.3 GB", time="50 minutes", first="2 minutes", pc=fw.w.WITH_PC, amber="",
+                      drive="C", free="214 GB", step="Installing Roodini")
+        for action, stays in (("start", True), ("ways", False)):
+            with self.subTest(action):
+                before, window = self.window(fw.page("plan", **blanks))
+                question = window.root.winfo_height()
+                window._since -= fw.ENTER_AFTER
+                window.act(action)
+                self.assertEqual(before.pressed, [action])
+                before._page = fw.page("getting", **blanks)
+                with patch.object(window.root, "geometry") as sized:
+                    before.on_change()
+                    self.pump(window)
+                self.assertLess(window.root.winfo_reqheight(), question, "else this test says nothing")
+                high = int(re.match(r"\d+x(\d+)", sized.call_args.args[0])[1])
+                self.assertEqual(high, question if stays else window.root.winfo_reqheight())
+                self.destroy(window)
 
     def test_escape_goes_back_or_closes(self):
         closed = []

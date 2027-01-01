@@ -164,6 +164,7 @@ class ServerManager:
         self._log_from = 0  # where the engine's log began to be about its last start
         self._elsewhere = ""  # where Roodini's own engine was found running, although this profile did not start it
         self._last_task = 0  # the number of the last task
+        self.asked = False  # somebody has pressed Start: see ``may_start``
 
     # state ---------------------------------------------------------------
 
@@ -235,6 +236,12 @@ class ServerManager:
             self.log.info("stop requested for backend pid %s", state.get("server_pid"))
         return True
 
+    @property
+    def may_start(self) -> bool:
+        """Roodini starts the engine on this computer whenever it is needed: the setting says so, or somebody has pressed Start in
+        this session, which leaves the setting alone."""
+        return bool(self.settings.autostart) or self.asked
+
     # health --------------------------------------------------------------
 
     def url(self) -> str:
@@ -270,7 +277,7 @@ class ServerManager:
         """The ComfyUI in use answers at ``url``. Where Roodini starts its own engine, or still puts it in place, a ComfyUI
         that somebody else runs on that port is not it, and knows nothing of Roodini's models."""
         client = ComfyClient(url or self.url())
-        ours = self.settings.autostart and not self.settings.remote_fibo
+        ours = self.may_start and not self.settings.remote_fibo
         if ours and setup_state.under_construction(self.settings.comfy_dir):
             return False
         own = self.own_engine() if ours else None
@@ -346,7 +353,7 @@ class ServerManager:
                 f"AUTOMATIC1111 WebUI is not answering at {self.settings.a1111_url}. "
                 "Start it with --api, or switch the backend to ComfyUI in the settings."
             )
-        if not self.settings.autostart:
+        if not self.may_start:
             raise BackendUnavailable(
                 f"ComfyUI is not running at {url}. Start ComfyUI yourself, or turn on 'Start backend "
                 "automatically' in Filters > Roodini > Generative Fill Settings, then press Check backend."

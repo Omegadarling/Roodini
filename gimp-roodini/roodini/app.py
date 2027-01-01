@@ -112,6 +112,10 @@ NO_SELECTION_MESSAGE = (
 )
 
 
+# For a model that takes no soft mask (workflow.wants_hard_mask): all that shows of the result, however faintly, is made
+# by the model, and nothing it leaves shows through.
+HARD_MASK = bytes(255 if value >= 8 else 0 for value in range(256))
+
 GENERATE_SIZE = (1024, 1024)  # Generate's picture when no image is open and no size was given
 
 
@@ -979,6 +983,14 @@ class App:
         "lighting and color as the area around it, nothing added"
     )
     REMOVAL_NEGATIVE = "object, button, logo, text, watermark, person, blurry, smudge, artifacts, seam"
+    # The small painters (SD 1.5) read single words, and "continuation" is none that keeps a place empty. With these the
+    # painter put something of its own there 4 times in 27 instead of 9 (nine markings, three seeds each).
+    SMALL_REMOVAL_PROMPT = (
+        "empty background, deserted, nothing there, only the plain surroundings, same material, texture and lighting"
+    )
+    SMALL_REMOVAL_NEGATIVE = REMOVAL_NEGATIVE + (
+        ", animal, dog, cat, furniture, table, toy, vehicle, food, fruit, ball, vase, plant pot, box, bag, statue"
+    )
     # Qwen Image 2.1's removal: the host's guide (``io.removal_locator``) shows the object's place cleared and outlined
     # in red. With the object only tinted red, Qwen left it in place far more often.
     QWEN_REMOVAL_PROMPT = (
@@ -987,6 +999,26 @@ class App:
         "the scene behind it. Continue the existing background surfaces, shapes, edges and lighting across the gap. "
         "The red outline is only a guide and must not appear in the result. Return the clean photograph."
     )
+
+    @staticmethod
+    def _lama_scale(width: int, height: int, mask: bytes, megapixels: float) -> float:
+        """The share of the picture's resolution LaMa works at when one pass may take ``megapixels`` (0: no limit)."""
+        from .comfy_nodes import plan
+
+        rows = [y for y in range(height) if b"\xff" in mask[y * width:(y + 1) * width]] if megapixels else []
+        if not rows:
+            return 1.0
+        lines = [mask[y * width:(y + 1) * width] for y in rows]
+        left, right = min(line.find(b"\xff") for line in lines), max(line.rfind(b"\xff") for line in lines) + 1
+        hole = plan.Box(left, rows[0], right - left, rows[-1] + 1 - rows[0])
+        return plan.plan_native(width, height, hole, int(megapixels * 1e6), workflow.NATIVE_LAMA_OVERLAP).scale
+
+    def _own_border(self, mask: geometry.MaskParams, removal: bool) -> tuple[int, int] | None:
+        """(px it grows, px it fades) where the person has changed the repaint margin or the edge softness, else None."""
+        fresh, keys = Settings(), ("grow_percent", "feather_percent", "grow", "feather")
+        if all(getattr(self.settings, key) == getattr(fresh, key) for key in keys):
+            return None
+        return geometry.layer_mask_grow(mask, removal), mask.feather_image
 
     def removal_model_available(self) -> cat.ModelEntry | None:
         """An installed prompt-free removal model (LaMa/MAT), best first."""
@@ -1063,6 +1095,10 @@ class App:
             yield self
         finally:
             self.job_options = before
+
+    def _named(self, kind: str, prompt: str) -> str:
+        """The name of a job's layers: with the words as the person wrote them (``written``), where the model got others."""
+        return _layer_name(kind, str((getattr(self, "job_options", None) or {}).get("written") or prompt))
 
     def _job_padding(self, removal: bool, prompt_free: bool) -> float:
         """How much of the picture around the selection a fill sees, as a share of the selection's size: the job's
@@ -1187,13 +1223,16 @@ class App:
             and model.effective_template in workflow.REFINE_TEMPLATES
             and float(self.settings.refine_denoise) > 0
         )
+        padding = fibo_context_percent / 100.0 if fibo_edit else self._job_padding(removal_intent, model.prompt_free)
+        if remote_removal and padding == geometry.REMOVAL_PADDING and model.effective_template in workflow.REMOVAL_SIZES:
+            padding = geometry.removal_padding(target, full, profile, workflow.REMOVAL_SIZES[model.effective_template])
         plan = geometry.plan_fill(
             target,
             full,
             profile,
             model.arch,
             removal_intent,
-            (fibo_context_percent / 100.0 if fibo_edit else self._job_padding(removal_intent, model.prompt_free)),
+            padding,
             refine=refine,
             layout=False if selection_edit or remote_removal else float(self.settings.tile_denoise) < 1.0,
             layout_min_scale=float(self.settings.layout_min_scale),
@@ -1260,8 +1299,22 @@ class App:
         layer_grow = geometry.layer_mask_grow(mp, removal_intent)
         color_match = geometry.color_match_strength(target, ctx, full, removal_intent)
         prefill_style, prefill_mode = geometry.prefill_for(removal_intent, strength, model.arch)
+        # An editor with a rule of its own for a removal's border (PhotoCraft's bridge; GIMP's io has none) prepares the
+        # mask: the selection with its border, which the model repaints and the result shows. Nothing is grown after that.
+        prepared = remote_removal or (
+            removal_intent and not selection_edit and hasattr(self.io, "prepare_removal_mask")
+        )
+        # The same for an edit with a model that repaints its mask with a border of its own: the editor may know better
+        # what lies beside the selection (PhotoCraft's bridge: all of the picture but the dog must not grow into the dog).
+        prepare_edit = None if removal_intent or selection_edit else getattr(self.io, "prepare_edit_mask", None)
+        if prepare_edit is not None:
+            prepared = True
+        # What somebody has set on the Generation card counts as it always did; left alone, the shape decides.
+        own_border = self._own_border(mp, removal_intent) if prepared and not remote_removal else None
         if selection_edit or remote_removal:
             layer_grow, color_match = 0, 0.0
+        elif prepared:
+            layer_grow = 0
         if model.prompt_free:
             prompt, negative = "", ""
         elif model.eraser:
@@ -1285,22 +1338,24 @@ class App:
             negative = ""
         elif removal_intent:
             # Empty prompt on a generation model: ask for background, not "anything".
-            prompt = self.REMOVAL_PROMPT
-            negative = (negative + ", " if negative.strip() else "") + self.REMOVAL_NEGATIVE
+            small = model.effective_template == "sd15_inpaint"
+            prompt = self.SMALL_REMOVAL_PROMPT if small else self.REMOVAL_PROMPT
+            unwanted = self.SMALL_REMOVAL_NEGATIVE if small else self.REMOVAL_NEGATIVE
+            negative = (negative + ", " if negative.strip() else "") + unwanted
             strength = 1.0
         self.log.info(
-            "fill: selection=%s context=%s working=%dx%d scale=%.2f mask(grow=%d/%dpx feather=%d/%dpx "
-            "layer grow=%dpx) prefill=%s/%s color_match=%.1f model=%s template=%s",
+            "fill: selection=%s context=%s working=%dx%d scale=%.2f mask(%s) prefill=%s/%s color_match=%.1f model=%s "
+            "template=%s",
             target,
             ctx,
             ws.width,
             ws.height,
             ws.scale,
-            mp.grow_image,
-            mp.grow_work,
-            mp.feather_image,
-            mp.blur_work,
-            layer_grow,
+            f"the border set in the settings: grow={own_border[0]} feather={own_border[1]}"
+            if own_border
+            else "a border by the shape of the selection"
+            if prepared
+            else f"grow={mp.grow_image}/{mp.grow_work}px feather={mp.feather_image}/{mp.blur_work}px layer grow={layer_grow}px",
             prefill_style,
             prefill_mode,
             color_match,
@@ -1327,10 +1382,14 @@ class App:
         if remote_removal and 0 not in mask_raw:
             raise BackendError("Leave some background outside the selection so Roodini can reconstruct it.")
         selection_raw = mask_raw   # the selection as drawn, before a removal prepares it
-        if remote_removal:
-            mask_raw = self.io.prepare_removal_mask(ctx.size, mask_raw)
+        if prepared:
+            prepare = prepare_edit or self.io.prepare_removal_mask
+            mask_raw = prepare(ctx.size, mask_raw, image=image, origin=(ctx.x, ctx.y), **({"own": own_border} if own_border else {}))
+        layer_mask = mask_raw if prepared else None
+        if prepared:
+            if workflow.wants_hard_mask(model.effective_template):
+                mask_raw = mask_raw.translate(HARD_MASK)  # all that shows, however faintly, is repainted
             mask_png = png.encode(ctx.width, ctx.height, mask_raw, 1)
-        layer_mask = mask_raw if remote_removal else None
         if qwen_removal:
             reference_images = (self.io.removal_locator(ctx.size, image_rgba, mask_raw, selection_raw),)
         if selection_edit and auto_feather and auto_feather_percent > 0:
@@ -1377,8 +1436,8 @@ class App:
             model=model,
             sampling=sampling,
             mode="fill",
-            grow=0 if remote_removal else mp.grow_work,
-            feather=0 if remote_removal else mp.blur_work,
+            grow=0 if prepared else mp.grow_work,
+            feather=0 if prepared else mp.blur_work,
             prefill=self.settings.prefill,
             prefill_style=prefill_style,
             prefill_mode=prefill_mode,
@@ -1386,16 +1445,18 @@ class App:
             fibo_edit_mode=fibo_mode if fibo_edit else "preserve",
             reference_images=reference_images,
             h3_removal=h3_removal,
+            whole_picture=bool((getattr(self, "job_options", None) or {}).get("whole_picture")),
+            place_alone=bool((getattr(self, "job_options", None) or {}).get("place_alone")),
             tiles=plan.tiles,
             refine_tiles=plan.refine_tiles,
             refine_denoise=float(self.settings.refine_denoise),
             tile_denoise=float(self.settings.tile_denoise) if plan.layout else 1.0,
-            full_grow=mp.grow_image,
-            full_blur=min(mp.grow_image, mp.feather_image),
+            full_grow=0 if prepared else mp.grow_image,
+            full_blur=0 if prepared else min(mp.grow_image, mp.feather_image),
         )
         title = "Object Removal" if remove or model.prompt_free or model.eraser else "Generative Fill"
         # A removal's prompt is Roodini's own (an eraser's trigger words, or "background"): not in the name.
-        name = _layer_name(title, "" if removal_intent else prompt)
+        name = _layer_name(title, "") if removal_intent else self._named(title, prompt)
         runner = self.runner_cls(
             self, title, model_display_name(entry.name) if entry else model.checkpoint, interactive=self.interactive
         )
@@ -1448,7 +1509,7 @@ class App:
                 images,
                 ctx,
                 name,
-                0.0 if selection_edit or remote_removal else float(mp.feather_image),
+                0.0 if selection_edit or prepared else float(mp.feather_image),
                 self.paths.temp,
                 **layer_options,
             )
@@ -1460,7 +1521,13 @@ class App:
             # An editor that shows it on each result (PhotoCraft's bridge; GIMP's io has none) is told how much of the
             # picture's resolution the results were drawn at: the tiles' scale where they draw the detail, all of it
             # with a refine pass at full resolution.
-            drawn_at(layers, 1.0 if plan.refine_tiles else min(1.0, plan.tile_scale if plan.tiles else ws.scale))
+            share = 1.0 if plan.refine_tiles else min(1.0, plan.tile_scale if plan.tiles else ws.scale)
+            if model.native_lama and not plan.tiles:
+                share = self._lama_scale(ctx.width, ctx.height, mask_raw, result.info.get("lama_megapixels", 0.0))
+            drawn_at(layers, share)
+        parts, see_through = result.info.get("see_through"), getattr(self.io, "see_through", None)
+        if see_through is not None and parts and len(parts) == len(layers):
+            see_through(layers, parts)  # where the model left its picture see-through: told in the same way
         if boundary_strength:
             self._match_fibo_boundary(image, layers, ctx, image_rgba, mask_raw, boundary_strength)
         if (flux3_removal and self.option("seam_correction")) or (getattr(self, "job_options", None) or {}).get("edge_match"):
@@ -1616,7 +1683,7 @@ class App:
                 [round(sc.total, 3) for sc in scores],
                 time.monotonic() - started,
             )
-            return self.io.reorder_variations(image, layers, order, _layer_name(title, prompt))
+            return self.io.reorder_variations(image, layers, order, self._named(title, prompt) if prompt else _layer_name(title, ""))
         except Exception as err:  # noqa: BLE001 - ranking must never lose the result
             self.log.warning("fill: ranking skipped: %s", err)
             return layers
@@ -1810,7 +1877,7 @@ class App:
                 image,
                 result.images,
                 plan.context,
-                _layer_name("Generative Expand", prompt),
+                self._named("Generative Expand", prompt),
                 float(mp.feather_image),
                 self.paths.temp,
                 mask_pixels=mask_pixels,
@@ -1845,8 +1912,10 @@ class App:
         target: str,
         *,
         reference_images: tuple[bytes, ...] = (),
+        begin: tuple[bytes, float] | None = None,
     ) -> None:
-        """A prompt and optional references. ``target`` says where it goes: "image" is a new image;
+        """A prompt and optional references. ``begin``: (a PNG, the share that is made anew), for a checkpoint that is to begin
+        from a picture. ``target`` says where it goes: "image" is a new image;
         "layer" a layer of ``width`` x ``height`` (over the selection's box when no size is given);
         "generate" is Generate's rule: a new layer that takes nothing from the document, the whole
         canvas or, with a selection, inside it and masked by it (a new image when none is open)."""
@@ -1902,8 +1971,9 @@ class App:
             ws = geometry.working_size(width, height, self.profile_for(model))
             size = ws.width, ws.height
         request = Txt2ImgRequest(
-            size[0], size[1], prompt, negative, model, self.sampling(model, variations, seed, 1.0),
+            size[0], size[1], prompt, negative, model, self.sampling(model, variations, seed, begin[1] if begin else 1.0),
             reference_images=reference_images,
+            begin=begin[0] if begin else None,
         )
         title = "Generate" if generate else "Text to Image"
         self.log.info(
@@ -1923,7 +1993,7 @@ class App:
                 )
             )
             self.server.touch()
-            name = _layer_name(title, prompt)
+            name = self._named(title, prompt)
             if not on_layer:
                 # Generate's new image is the size that was picked, whatever size the model draws at.
                 sized = {"size": (width, height)} if generate else {}

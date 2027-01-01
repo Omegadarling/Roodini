@@ -152,6 +152,7 @@ class TheToolComesBack(Case):
                     self.assertEqual(self.kept()["tool"], own)
                 self.assertEqual(self.wish(lent, ""), "")
                 self.assertEqual((editor.tool, lent.use, lent.theirs, self.kept()), (back, "", {}, None))
+                self.assertEqual(lent.given[0], own)  # Roodini has put it back, nobody has chosen it (next_step)
 
     def test_the_letter_l_brings_the_lasso_from_before_the_brush(self):
         for own, lasso in (("Move", "PolygonLasso"), ("MagneticLasso", "MagneticLasso"), ("Brush", "SelectionBrush")):
@@ -190,6 +191,7 @@ class TheArtistChooses(Case):
                 editor.tool = "Gradient"
                 self.wish(lent, "")
                 self.assertEqual((editor.tool, lent.use, self.kept()), ("Gradient", "", None))
+                self.assertEqual(lent.given[0], "")
 
     def test_a_tool_chosen_meanwhile_is_theirs_from_then_on(self):
         editor = Editor("Move")

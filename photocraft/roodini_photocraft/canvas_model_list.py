@@ -38,7 +38,7 @@ class ModelList:
         box = cw.frame(body, fill="both", expand=True)
         self.canvas = view = tk.Canvas(box, bg=cw.BG, width=1, height=px(116), bd=0, highlightthickness=0,
                                        yscrollincrement=1, takefocus=True)
-        self.scroll = tk.Scrollbar(box, orient="vertical", command=view.yview, width=px(12))
+        self.scroll = cw.ScrollBar(box, orient="vertical", command=view.yview, width=px(12))
         self.scroll.pack(side="right", fill="y")
         view.pack(side="left", fill="both", expand=True)
         self.content = tk.Frame(view, bg=cw.BG, bd=0)

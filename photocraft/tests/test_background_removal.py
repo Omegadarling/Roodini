@@ -38,7 +38,7 @@ class BackgroundRemovalTests(unittest.TestCase):
         app.io.export_region.return_value = b"original PNG", bytes(80 * 64 * 4)
         self.alpha = bytes([0, 63, 255, 0]) * (80 * 64 // 4)
         app.io.export_selection_mask.return_value = b"selection", self.alpha
-        app.io.prepare_removal_mask.side_effect = lambda _size, pixels: pixels
+        app.io.prepare_removal_mask.side_effect = lambda _size, pixels, **_place: pixels
         app.io.removal_guide.return_value = b"clean plate PNG"
         app.io.insert_results.return_value = []
         self.entry = SimpleNamespace(name="FIBO Dev", id="dev", capabilities=("fill", "edit", "remove"))

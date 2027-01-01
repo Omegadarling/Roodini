@@ -14,7 +14,7 @@ except ImportError as exc:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT.parent / "gimp-roodini")]
 from roodini_photocraft import canvas_engine as ce  # noqa: E402
-from roodini_photocraft import ui  # noqa: E402
+from roodini_photocraft import engine_link, ui  # noqa: E402
 from roodini_photocraft.howto import hint  # noqa: E402
 
 from roodini.backend import BackendError, ModelMissing  # noqa: E402
@@ -100,6 +100,75 @@ class CanvasSettingsTests(unittest.TestCase):
         self.service.warm_up.assert_called_once()
         self.bar.api.post.assert_called_once_with("/api/settings", {"idle_timeout_minutes": 18})
         self.card.close.assert_called_once()
+
+    def test_with_the_tick_it_starts_now(self):
+        """"Ready" was said at once, and the engine began only with the next removal."""
+        self.service.app.settings.autostart = False
+        ce.local_engine(self.card)
+        self.find("Start the AI engine with PhotoCraft", tk.Checkbutton).invoke()
+        self.find("Save settings").invoke()
+        self.bar.api.post.assert_called_once_with("/api/settings", {"autostart": True})
+        self.service.warm_up.assert_called_once_with()
+
+    def test_stop_while_it_runs_and_start_while_it_is_off(self):
+        """There was a Stop button for the engine that did not run, and no Start."""
+        for facts, words in (({"running": True}, ce.STOP_ENGINE), ({"running": False, "startable": True}, "Start the AI engine"),
+                             ({"running": False, "startable": False}, ce.STOP_ENGINE), ({"resting": True}, "Start the AI engine"), ({}, ce.STOP_ENGINE)):
+            with self.subTest(facts):
+                for child in self.card.body.winfo_children():
+                    child.destroy()
+                self.bar.refresher.get.return_value = {"comfy_ok": True, **facts}
+                ce.local_engine(self.card)
+                shown = {b.cget("text") for b in self.all(tk.Button)}
+                self.assertEqual(shown & {ce.STOP_ENGINE, "Start the AI engine"}, {words})
+        self.bar.refresher.get.return_value = {"comfy_ok": True, "resting": True}
+        for child in self.card.body.winfo_children():
+            child.destroy()
+        ce.local_engine(self.card)
+        self.find("Start the AI engine").invoke()
+        self.service.start_engine.assert_called_once_with(asked=True)
+
+    def test_the_card_stays_as_large_as_it_was_when_the_engine_stops(self):
+        """A line with a second Start came above everything else with the press of Stop. In a small window the card then jumped to the lower
+        right, and its buttons lay under the edge."""
+        lama = {"comfy_ok": True, "rows": [{"id": "lama-big", "installed": True, "runnable": True, "capabilities": ["remove"]}], "models": {"remove": [("lama-big", "LaMa")]}}
+        facts = self.card.bar.refresher.get
+        facts.return_value = dict(lama, running=True, startable=True)
+        self.card.ws.bar, off = self.card.bar, SimpleNamespace(startable=True)
+        with patch.object(self.card.bar, "computer", return_value=off):
+            refresh = ce.local_engine(self.card)
+            self.measure()
+            before = self.card.body.winfo_reqheight()
+            self.service.stop_engine.return_value = "The AI engine is off."
+            self.find("Stop the AI engine").invoke()
+            facts.return_value = dict(lama, running=False, startable=True)
+            refresh()
+            self.measure()
+            self.assertEqual(self.card.body.winfo_reqheight(), before)
+            starts = [b for b in self.all(tk.Button) if "Start" in b.cget("text")]
+            self.assertEqual([(b.cget("text"), b["bg"]) for b in starts], [("Start the AI engine", ce.cw.MINT)], "once, and it is the one to press")
+            self.find("The AI engine is off.", tk.Label)
+
+    def test_check_gives_no_instructions_for_gimp(self):
+        """It named the menus of another program, with an address, and the end was cut off."""
+        gimps = ("ComfyUI is not running at http://127.0.0.1:8188. Start ComfyUI yourself, or turn on 'Start backend automatically' in "
+                 "Filters > Roodini > Generative Fill Settings, then press Check backend.")
+        ce.engine(self.card)
+        for own, said in (({"python": "p"}, engine_link.OWN_OFF), (None, "Start ComfyUI, or let Roodini start it")):
+            self.service.app.server.own_engine.return_value = own
+            self.service.check_backend.return_value = SimpleNamespace(ok=False, detail=gimps)
+            with patch.object(ce.threading, "Thread") as thread:
+                self.find("Check").invoke()
+                thread.call_args.kwargs["target"]()
+            told = " ".join(w.cget("text") for w in self.all(tk.Label))
+            self.assertIn(said, told)
+            for word in ("Filters", "127.0.0.1", "backend"):
+                self.assertNotIn(word, told)
+        self.service.check_backend.return_value = SimpleNamespace(ok=True, detail="ComfyUI 0.45.0 on http://127.0.0.1:8188")
+        with patch.object(ce.threading, "Thread") as thread:
+            self.find("Check").invoke()
+            thread.call_args.kwargs["target"]()
+        self.assertIn(engine_link.OWN_SENTENCES[engine_link.READY], [w.cget("text") for w in self.all(tk.Label)])
 
     def test_the_folder_follows_what_the_setup_has_put_there(self):
         """The setup names the engine's folder while this form is open: it shows that one, unless another was just typed."""

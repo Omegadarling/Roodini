@@ -19,9 +19,12 @@ import weakref
 from collections.abc import Callable
 
 SCALE = 1.0
-# bar.json: the artist's Interface size, "auto" (the default) or a percentage. Used at the next start.
+# bar.json: the artist's Interface size, "auto" (the default) or a percentage. Used at once (canvas_bar.Workspace.resized).
 INTERFACE_SIZE = "canvasInterfaceSize"
 SIZES = (100, 125, 150, 175)
+# Only on a screen that still has this much room (design pixels) with them. On one of 4K that Windows shows at 200% every one of the
+# others is smaller than what Automatic gives.
+LARGER, ROOM = (200, 250, 300), (1200, 640)
 _listeners: list = []  # weak references to callables (on_change)
 _aware: bool | None = None
 
@@ -147,7 +150,33 @@ def screen_scale() -> float:
 def chosen(prefs) -> str | int:
     """The Interface size the artist chose in bar.json: "auto", or one of SIZES."""
     value = prefs.get(INTERFACE_SIZE, "auto") if hasattr(prefs, "get") else "auto"
-    return value if type(value) is int and value in SIZES else "auto"
+    return value if type(value) is int and value in SIZES + LARGER else "auto"
+
+
+def offered(root) -> tuple[int, ...]:
+    """The sizes one can choose on this screen, in percent."""
+    try:
+        wide, high = int(root.winfo_screenwidth()), int(root.winfo_screenheight())
+    except Exception:  # noqa: BLE001 - without a screen: those that fit every one
+        return SIZES
+    return SIZES + tuple(size for size in LARGER if wide * 100 >= ROOM[0] * size and high * 100 >= ROOM[1] * size)
+
+
+def next_size(root, step: int):
+    """The next size larger (``step`` 1) or smaller (-1) than the one in use, as ``chosen`` writes it; None: there is none. The
+    screen's own size is "auto", so that Smaller after Larger leaves everything as it was."""
+    now, own = round(SCALE * 100), round(screen_scale() * 100)
+    sizes = sorted({own, *offered(root)})
+    found = [size for size in sizes if (size > now + 1 if step > 0 else size < now - 1)]
+    if not found:
+        return None
+    size = found[0] if step > 0 else found[-1]
+    return "auto" if size == own else size
+
+
+def letters() -> int:
+    """How large Roodini's letters are beside those of other programs on this screen, in percent: the browser follows the screen by itself."""
+    return round(100 * SCALE / screen_scale())
 
 
 def factor(choice, screen: float) -> float:
@@ -160,13 +189,20 @@ def label(choice) -> str:
 
 
 def setup(root, prefs) -> float:
-    """At start, before the first font or toolbar: the factor from the setting and the screen, and Tk's own scaling to
-    match it, so that sizes Tk gives in points (its menus) follow too. Returns the factor."""
-    screen = screen_scale()
-    value = factor(chosen(prefs), screen)
-    if value != screen:
+    """At start, before the first font or toolbar, and again when another size is chosen: the factor from the setting and
+    the screen, and Tk's own scaling to match it, so that sizes Tk gives in points (its menus) follow too. Returns the
+    factor.
+
+    Not on a Mac: Tk reckons the sizes given in pixels through that number there as well, so that larger letters came out as
+    small as before, in boxes that had grown. Its menus are the system's own."""
+    screen, choice = screen_scale(), chosen(prefs)
+    if choice in LARGER and choice not in (there := offered(root)):
+        choice = max(there)  # it was chosen on a larger screen: the toolbar would have no room here
+    value = factor(choice, screen)
+    own = getattr(root, "_roodini_scaling", None)  # Tk's scaling as it was at first
+    if (value != screen or own is not None) and root.tk.call("tk", "windowingsystem") != "aqua":
         try:
-            base = float(root.tk.call("tk", "scaling"))
+            base = root._roodini_scaling = float(root.tk.call("tk", "scaling")) if own is None else own
             root.tk.call("tk", "scaling", base * value / screen)
         except Exception:  # noqa: BLE001 - Tk keeps its own scaling
             pass

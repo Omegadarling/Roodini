@@ -3,6 +3,7 @@
 """Which screen is shown and what it says (setup_view.py): whole evenings as fixed answers, and random states that must each have
 a sound one. Pure functions, so there is nothing to stand in for."""
 
+import itertools
 import os
 import random
 import re
@@ -26,8 +27,9 @@ SIZE = {"engine": 2_071_479_423, "small": 205_669_692, "people": 6_942_953_771, 
 BLANKS = {
     "can": w.KIND["all"], "pc": w.WITH_PC, "amber": "", "drive": "C", "free": "214 GB", "time": "50 minutes", "first": "2 minutes", "n": "11 GB",
     "no": "", "says": w.THEIRS["good"], "version": "0.45.0", "card": "GeForce RTX 4060", "path": "D:\\AI", "folder": "AppData\\Local\\Roodini",
-    "have": "566.14", "need": "580.88", "at": "14:05", "keep": w.KEEP["laptop"], "memory": "8.0 GB", "names": "removing people", "tool": "Edit",
-    "does": dict(w.TOOLS)["Edit"], "works": w.WORKS["some"], "click": w.CLICK_A_LINE, "way": w.WAY["paid"][0], "kept": ""}
+    "have": "566.14", "need": "580.88", "at": "14:05", "keep": w.KEEP["laptop"], "memory": "8.0 GB", "names": "removing people and large things", "tool": "Edit",
+    "does": dict(w.TOOLS)["Edit"], "works": w.WORKS["some"], "click": w.CLICK_A_LINE, "way": w.WAY["paid"][0], "kept": "",
+    "load": "13.7 GB", "besides": w.BESIDES, "all": w.REMOVE_SHORT, "settings": "AppData\\Roaming", "program": "AppData\\Local"}
 A = "going"
 EVERYTHING = dict.fromkeys(ORDER, "done")
 RATE = 5.6e6
@@ -87,34 +89,40 @@ class Stories(unittest.TestCase):
         checked = [replace(i, state="running", step="checking", here=SIZE["change"]) if i.part == "change" else i for i in items(**every)]
         for now in (items(**{**every, "change": "running:0.999"}), checked, items(**{**every, "engine": "running:trying@1.0"})):
             seen = look(items=now, rate=RATE, opened=True)
-            self.assertEqual(v.bar_line(Wish(lesson=self.ALL), seen), "setting up · 99%")
+            self.assertRegex(v.bar_line(Wish(lesson=self.ALL), seen), "^(setting up|testing) · 99%$")
             self.assertNotIn("100%", said(v.view(Wish(lesson=self.ALL), seen)))
 
     def test_an_evening_with_an_8_gb_card(self):
         first = dict(engine="done", small="done")
         self.play((
             ("PhotoCraft opens with the sample", Wish(), look(items=items(engine="running:0.07"), rate=RATE), "sky.paint", "setting up · 1%"),
-            ("she paints", Wish(lesson={"sky": A}), look(items=items(engine="running:0.2"), rate=RATE, step="sky.press"), "sky.press", "setting up · 3%"),
-            ("the line drops meanwhile", Wish(lesson={"sky": A}), look(items=items(engine="waiting:network@0.2"), step="sky.press"), "sky.press", "waiting · 3%"),
+            ("she paints", Wish(lesson={"sky": A}), look(items=items(engine="running:0.2"), rate=RATE, step="sky.press"), "sky.press", "setting up · 2%"),
+            ("the line drops meanwhile", Wish(lesson={"sky": A}), look(items=items(engine="waiting:network@0.2"), step="sky.press"), "sky.press", "waiting · 2%"),
             ("the driver turns out too old meanwhile", Wish(lesson={"sky": A}), look(items=items(engine="failed:driver@0.2"), step="sky.keep", busy=True),
              "sky.keep", "needs you"),
             ("the balloon is gone", Wish(lesson=self.SKY), look(items=items(engine="running:0.4"), rate=RATE), "waiting", "setting up · 5%"),
-            ("the engine is put in place", Wish(lesson=self.SKY), look(items=items(engine="running:unpacking@0.6"), rate=RATE), "waiting", "setting up · 13%"),
-            ("she opens the card", Wish(lesson=self.SKY), look(items=items(engine="running:unpacking@0.6"), rate=RATE, opened=True), "run", "setting up · 13%"),
-            ("the first part is being tried", Wish(lesson=self.SKY), look(items=items(**first, people="running:0.01"), rate=RATE), "waiting", "setting up · 14%"),
-            ("it works", Wish(lesson=self.SKY, proven=ok("small")), look(items=items(**first, people="running:0.02"), rate=RATE), "person.paint", "setting up · 15%"),
+            ("the engine is put in place", Wish(lesson=self.SKY), look(items=items(engine="running:unpacking@0"), rate=RATE), "waiting", "setting up · 12%"),
+            ("  its files are counted", Wish(lesson=self.SKY), look(items=items(engine="running:unpacking@0.6"), rate=RATE), "waiting", "setting up · 15%"),
+            ("  and it is tried out", Wish(lesson=self.SKY), look(items=items(engine="running:trying@1.0"), rate=RATE), "waiting", "testing · 17%"),
+            ("she opens the card", Wish(lesson=self.SKY), look(items=items(engine="running:unpacking@0.6"), rate=RATE, opened=True), "run", "setting up · 15%"),
+            ("the first part is being tried", Wish(lesson=self.SKY), look(items=items(**first, people="running:0.01"), rate=RATE), "waiting", "setting up · 20%"),
+            ("it works", Wish(lesson=self.SKY, proven=ok("small")), look(items=items(**first, people="running:0.02"), rate=RATE), "person.paint", "setting up · 20%"),
             ("she is in a photo of her own by then", Wish(lesson=self.SKY, proven=ok("small")), look(items=items(**first, people="running:0.02"), own_photo=True),
-             "", "setting up · 15%"),
-            ("the person is gone too", Wish(lesson=self.BOTH, proven=ok("small")), look(items=items(**first, people="running:0.1")), "own", "setting up · 18%"),
+             "", "setting up · 20%"),
+            ("  and has kept a result in it: the lesson with the person does not wait for the next evening",
+             Wish(lesson={**self.SKY, "own": "done"}, proven=ok("small")), look(items=items(**first, people="running:0.02"), rate=RATE), "", "setting up · 20%"),
+            ("  or she had skipped the balloon in a version that left out one task alone",
+             Wish(lesson={"sky": "skipped"}, proven=ok("small")), look(items=items(**first, people="running:0.02"), rate=RATE), "own", "setting up · 20%"),
+            ("the person is gone too", Wish(lesson=self.BOTH, proven=ok("small")), look(items=items(**first, people="running:0.1")), "own", "setting up · 23%"),
             ("she kept a result in her own photo", Wish(lesson={**self.BOTH, "own": "kept"}, proven=ok("small")),
-             look(items=items(**first, people="running:0.2"), own_photo=True), "own_done", "setting up · 23%"),
-            ("then the card is gone", Wish(lesson=self.ALL, proven=ok("small")), look(items=items(**first, people="running:0.4"), own_photo=True), "", "setting up · 31%"),
+             look(items=items(**first, people="running:0.2"), own_photo=True), "", "setting up · 27%"),
+            ("then the card is gone", Wish(lesson=self.ALL, proven=ok("small")), look(items=items(**first, people="running:0.4"), own_photo=True), "", "setting up · 35%"),
             ("the drive is full", Wish(lesson=self.ALL, proven=ok("small")), look(items=items(**first, people="waiting:disk@0.4"), own_photo=True), "room", "needs you"),
-            ("the line is gone for two minutes", Wish(lesson=self.ALL), look(items=items(**first, people="waiting:network@0.4"), quiet=120), "", "waiting · 31%"),
-            ("  and she opens the card", Wish(lesson=self.ALL), look(items=items(**first, people="waiting:network@0.4"), quiet=120, opened=True), "offline", "waiting · 31%"),
-            ("  for a quarter of an hour", Wish(lesson=self.SKY), look(items=items(**first, people="waiting:network@0.4"), quiet=900, opened=True), "blocked", "waiting · 31%"),
+            ("the line is gone for two minutes", Wish(lesson=self.ALL), look(items=items(**first, people="waiting:network@0.4"), quiet=120), "", "waiting · 35%"),
+            ("  and she opens the card", Wish(lesson=self.ALL), look(items=items(**first, people="waiting:network@0.4"), quiet=120, opened=True), "offline", "waiting · 35%"),
+            ("  for a quarter of an hour", Wish(lesson=self.SKY), look(items=items(**first, people="waiting:network@0.4"), quiet=900, opened=True), "blocked", "waiting · 35%"),
             ("paused, and she opens the card", Wish(paused=True, proven=ok("small"), lesson=self.ALL), look(items=items(**first, people="queued:0.4"), opened=True),
-             "paused", "paused · 31%"),
+             "paused", "paused · 35%"),
             ("everything is there, the tools are tried", Wish(proven=ok("small", "people"), lesson=self.ALL), look(items=items(**EVERYTHING), opened=True), "testing", ""),
             ("one of them failed", Wish(proven={**ok("small", "people", "select"), "change": {"ok": False, "why": "memory"}}, lesson=self.ALL),
              look(items=items(**EVERYTHING), opened=True), "part", ""),
@@ -143,7 +151,7 @@ class Stories(unittest.TestCase):
             ("the card is not seen", Wish(lesson=self.SKY, proven=ok("small")), look(items=items(engine="done", small="done"), engine=cpu("nocard")), "nocard", "needs you"),
             ("a reason of a later version", Wish(lesson=self.SKY), look(items=first, engine=cpu("heat")), "nocard", "needs you"),
             ("  Try again: it is being tested, so nothing is wrong right now", Wish(lesson=self.ALL, proven=ok("small")),
-             look(items=items(engine="running:trying@1.0", small="done"), engine=cpu("driver"), opened=True), "run", "setting up · 14%"),
+             look(items=items(engine="running:trying@1.0", small="done"), engine=cpu("driver"), opened=True), "run", "testing · 18%"),
             ("  it stays as it was", Wish(lesson=self.ALL, proven=ok("small")),
              look(items=items(engine="done", small="done"), engine=cpu("driver"), opened=True), "driver", "needs you"),
         ))
@@ -169,7 +177,7 @@ class Stories(unittest.TestCase):
             ("  and she opens the card here", Wish(lesson=self.SKY), look(elsewhere=True, opened=True, items=items()), "elsewhere", "setting up · 0%"),
             ("PhotoCraft asks something", Wish(), look(items=items(), dialog=True), "", "setting up · 0%"),
             ("the small window after PhotoCraft closed", Wish(lesson=self.SKY), look(window=True, items=items(engine="done", small="done", people="running:0.5"), rate=RATE),
-             "still", "setting up · 35%"),
+             "still", "setting up · 39%"),
             ("  with everything there", Wish(lesson=self.SKY), look(window=True, items=items(**EVERYTHING)), "here", ""),
             ("  and nothing to load at all", Wish(way="none"), look(window=True), "here", ""),
         ))
@@ -191,10 +199,10 @@ class Stories(unittest.TestCase):
         """She waits for it. The card must not say for ever that it is here in a minute."""
         bad, there = {"small": {"ok": False, "why": "wrong"}}, items(engine="done", small="done", people="running:0.1")
         self.play((
-            ("it comes by itself, once", Wish(lesson=self.SKY, proven=bad), look(items=there), "part", "setting up · 18%"),
-            ("  then a photo of her own", Wish(lesson=self.SKY, proven=bad), look(items=there, told=("part",)), "own", "setting up · 18%"),
-            ("never into the balloon", Wish(lesson={"sky": A}, proven=bad), look(items=there, step="sky.paint"), "sky.paint", "setting up · 18%"),
-            ("it was taken off", Wish(lesson=self.SKY), look(items=items(engine="done", small="removed")), "own", "setting up · 13%"),
+            ("it comes by itself, once", Wish(lesson=self.SKY, proven=bad), look(items=there), "part", "setting up · 23%"),
+            ("  then a photo of her own", Wish(lesson=self.SKY, proven=bad), look(items=there, told=("part",)), "own", "setting up · 23%"),
+            ("never into the balloon", Wish(lesson={"sky": A}, proven=bad), look(items=there, step="sky.paint"), "sky.paint", "setting up · 23%"),
+            ("it was taken off", Wish(lesson=self.SKY), look(items=items(engine="done", small="removed")), "own", "setting up · 18%"),
         ))
         got = v.view(Wish(lesson=self.SKY, proven=bad), look(items=there))
         self.assertEqual((got.part, got.lines[0]), ("small", "The test picture did not come out right. "[:-1]))
@@ -236,11 +244,26 @@ class WholeScreens(unittest.TestCase):
         self.assertEqual(self.screen(wish, seen), [
             "Set up Roodini", "The AI engine: 37,939 of 63,232 files", "Remove small things: next, 196 MB > Get it first",
             "Remove people and large things: later, 6.5 GB > Get it first", "Select with a click or a word: later, 4.6 GB > Get it first",
-            "Change things, make new pictures: later, 2.0 GB > Get it first", "1.9 GB of 15.2 GB, about 45 minutes left.",
+            "Change things, make new pictures: later, 2.0 GB > Get it first", "1.9 GB of 15.2 GB, about 45 minutes left for all of it.",
             "Pause | Show me a removal | What gets installed | Other ways"])
         got = v.view(wish, seen)
         self.assertEqual(got.marks, ("now", "", "", "", ""))
-        self.assertAlmostEqual(got.fraction, 0.127, delta=0.001)
+        self.assertAlmostEqual(got.fraction, 0.148, delta=0.001)
+
+    def test_it_moves_on_while_no_byte_comes(self):
+        """The engine is put in place for two minutes. Somebody looked at the same 17% all the time and asked whether it was stuck."""
+        steps = ("0.9", "1.0", "unpacking@0", "unpacking@0.25", "unpacking@0.5", "unpacking@0.75", "unpacking@1.0", "trying@1.0")
+        shares = [v.done_share(look(items=items(engine=f"running:{s}"), rate=RATE)) for s in steps]
+        shares.append(v.done_share(look(items=items(engine="done"), rate=RATE)))
+        self.assertEqual(shares, sorted(shares))
+        self.assertTrue(all(b - a > 0.01 for a, b in itertools.pairwise(shares[2:7])), shares)
+
+    def test_when_people_can_be_removed_well(self):
+        """The card promised three minutes, and the list then said six: the first part is not the one for people."""
+        wish = Wish(lesson={"sky": "done"})
+        for parts, last in ((dict(engine="running:0.4"), "The part for people comes in about 30 minutes."), (dict(engine="running:0.4", people="none"), None)):
+            got = v.view(wish, look(items=items(**parts), rate=RATE))
+            self.assertEqual((got.key, got.lines[1:]), ("waiting", [last] if last else []))
 
     def test_a_repair_keeps_the_parts(self):
         """While the new engine is put in place they lie beside it. The card said that all of them would be loaded again."""
@@ -251,7 +274,8 @@ class WholeScreens(unittest.TestCase):
         got = v.view(Wish(proven=ok(*(i.part for i in parts[1:]))), seen)
         self.assertEqual((got.key, got.marks), ("run", ("now", "done", "done", "done", "done")))
         self.assertEqual([r[2:4] for r in got.rows[1:]], [(w.STATE["here"], None)] * 4)
-        self.assertEqual(v.done_share(seen), 1.0)
+        self.assertEqual(*v.done_bytes(seen), "nothing is loaded for them")
+        self.assertLess(v.done_share(seen), 1.0, "but it is not over yet")
         self.assertLessEqual(v.until("", seen), v.IN_PLACE)
 
     def test_nothing_that_is_kept_before_the_first_byte(self):
@@ -262,7 +286,8 @@ class WholeScreens(unittest.TestCase):
 
     def test_the_waiting_card_and_its_foot(self):
         got = v.view(Wish(lesson={"sky": "done"}), look(items=items(engine="running:0.4"), rate=RATE))
-        self.assertEqual(got.lines, ["The sky was easy. For people and busy places Roodini uses AI. It will be here in about 7 minutes."])
+        self.assertEqual(got.lines, ["The sky was easy. For people and busy places Roodini uses AI. Its first part will be here in about 7 minutes.",
+                                     "The part for people comes in about 30 minutes."])
         self.assertEqual((got.foot[0], got.foot[2]), ("The AI: first part in about 7 minutes", False))
         got = v.view(Wish(lesson={"sky": A}), look(items=items(engine="waiting:network@0.2"), step="sky.paint"))
         self.assertEqual((got.foot[0], got.foot[2]), ("Waiting: no internet right now", True))
@@ -299,11 +324,25 @@ class WholeScreens(unittest.TestCase):
     def test_a_bar_of_its_own_only_where_something_takes_a_while(self):
         wish, seen = Wish(lesson={"sky": "done"}), dict(items=items(engine="done", small="done", people="running:0.5"), opened=True, progress=0.25)
         self.assertEqual([v.view(wish, look(**seen, page=page)).fraction for page in ("check", "taking", "ways")], [0.25, 0.25, None])
-        self.assertAlmostEqual(v.view(wish, look(**seen)).fraction, 0.35, delta=0.01)
+        self.assertAlmostEqual(v.view(wish, look(**seen)).fraction, 0.39, delta=0.01)
 
     def test_the_small_window_takes_nothing_off(self):
         got = v.view(Wish(), look(window=True, items=items(engine="done", small="done", people="running:0.5")))
         self.assertEqual([r[3] for r in got.rows if r[2] == "here"], [None])
+
+    def test_it_is_not_ready_while_the_engine_is_off(self):
+        """"Roodini is ready", "The AI engine: ready", and beside it in the Computer bar "AI is off"."""
+        wish, seen = Wish(proven=ok(*PARTS)), dict(items=items(**EVERYTHING), opened=True)
+        got = {power: v.view(wish, look(**seen, power=power)) for power in ("", "off", "starting")}
+        self.assertEqual([(g.key, g.title, g.rows[0][2], g.marks[0]) for g in got.values()],
+                         [("ready", "Roodini is ready", "ready", "done"), ("ready_off", "Roodini is set up", "off", "amber"), ("ready_soon", "Roodini is set up", "starting", "now")])
+        self.assertEqual([g.main for g in got.values()], [("close", "Close"), ("start_engine", "Start it"), ("close", "Close")])
+        self.assertEqual([{r[2] for r in g.rows[1:]} for g in got.values()], [{"ready"}, {"here"}, {"here"}], "no tool is ready without the engine")
+        self.assertEqual([r[3][0] for r in got["off"].rows[1:]], ["remove"] * len(PARTS), "and each can be taken off as before")
+        before = dict(due=False, opened=True, items=seen["items"])  # an artist who came before the setup, with parts of hers
+        for power, main, said in (("", None, False), ("off", w.START_IT, True), ("starting", None, False)):
+            made = v.view(None, look(**before, power=power))
+            self.assertEqual((made.key, made.main, w.NOTE["idle"] in made.lines), ("adopt", main, said), power)
 
     def test_a_button_without_use_is_not_offered(self):
         wish, seen = Wish(proven=ok(*PARTS)), dict(items=items(**EVERYTHING), opened=True)
@@ -353,7 +392,7 @@ class RandomStates(unittest.TestCase):
             due=rnd.random() < .7, stop=rnd.choice(["", "", "sac", "room"]), system=rnd.choice(["win32", "win32", "comfy", "intel_mac"]),
             elsewhere=rnd.random() < .03, looking=rnd.random() < .1, way=rnd.choice(["here", "here", "theirs", *OTHER_WAYS]),
             not_planned=dict(rnd.sample([("people", "card"), ("select", "memory"), ("change", "room")], rnd.randint(0, 2))),
-            note=rnd.choice(["", "", w.NOTE["restart"]]), drop=rnd.choice([(), ("service", "demo")]))
+            power=rnd.choice(["", "", "off", "starting"]), note=rnd.choice(["", "", w.NOTE["restart"]]), drop=rnd.choice([(), ("service", "demo")]))
 
     def test_each_has_a_sound_answer(self):
         rnd, seen, wrong = random.Random(3), set(), set()
@@ -370,6 +409,10 @@ class RandomStates(unittest.TestCase):
                     wrong.add(("over PhotoCraft's question", key))
                 if len(got.tones) != len(got.lines) or len(got.marks) != len(got.rows):
                     wrong.add(("a line or a row without its colour", key))
+                if at.power and not at.window and key in ("ready", "ready_slow"):
+                    wrong.add(("ready, with an engine that is off", key))
+                if (got.main or ("",))[0] == "start_engine" and at.power != "off":
+                    wrong.add(("Start, where nothing is to be started", key))
                 if at.busy and not key.startswith(("sky.", "person.", "elsewhere")):
                     wrong.add(("over a run or results", key))
                 if key in ("driver", "nocard", "oldcard") and wish.way != "here" and not any(i.state == "failed" for i in at.items):

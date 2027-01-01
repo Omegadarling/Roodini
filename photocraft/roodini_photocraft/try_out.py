@@ -230,7 +230,7 @@ def _png(im: Image.Image) -> bytes:
 
 def next_part(setup: Any, service: Any, quiet: float = math.inf) -> str:
     """The model to try now, "" for none: Setup's untested ones, while nothing else is going on. ``quiet``: for how many seconds nobody
-    has touched the picture. Small removals do not wait for that, for "Now with AI" waits for them. Whoever has pressed Check everything
+    has touched the picture. Small removals do not wait for that, for the lesson with the person waits for them. Whoever has pressed Check everything
     waits for all of them."""
     if service.busy() or service.engine == "starting":
         return ""

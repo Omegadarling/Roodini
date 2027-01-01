@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = (
-    "Install Roodini.cmd",
+    "Install Roodini for GIMP.cmd",
     "install.ps1",
     "install.sh",
     "README.md",

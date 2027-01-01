@@ -456,7 +456,7 @@ class WholePicture(_ServiceCase):
         (layer,) = self.svc.layers
         self.assertEqual(layer.origin, Rect(0, 0, *SIZE))
         self.assertEqual(layer.mask, b"\xff" * (SIZE[0] * SIZE[1]))
-        self.assertEqual(layer.name, "Edit (OpenAI)")
+        self.assertEqual(layer.name, "Edit (OpenAI) · GPT Image 2.6 Sunburst")
 
     def test_whole_picture_needs_a_model_that_makes_one(self):
         self.build()

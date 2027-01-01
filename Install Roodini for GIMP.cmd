@@ -1,5 +1,6 @@
 @echo off
-rem Roodini installer (built on OpenFill): double-click this file. It runs install.ps1 and waits for a key at the end.
+rem The installer of Roodini for GIMP 3 (built on OpenFill): double-click this file. It runs install.ps1 and waits for a key at the end.
+rem Not for PhotoCraft: that one is "Install Roodini for PhotoCraft", in the download for Windows.
 rem SPDX-License-Identifier: Apache-2.0
 setlocal
 cd /d "%~dp0"

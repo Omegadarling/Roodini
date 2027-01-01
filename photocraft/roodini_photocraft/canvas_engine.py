@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 from types import SimpleNamespace
 
-from roodini.backend import BackendError
+from roodini.backend import BackendError, BackendUnavailable
 from roodini.catalog import LEAVES
 from roodini.config import (
     FIBO_CONTEXT_MODES,
@@ -19,13 +19,14 @@ from roodini.config import (
 )
 from roodini.sources import server_address
 
-from . import canvas_cloud, canvas_start, engine_link, names, ui
+from . import canvas_cloud, canvas_start, engine_link, names, outcome, ui
 from . import canvas_widgets as cw
 from .canvas_model_list import ModelList, model_label
 from .canvas_pictures import Pictures
 from .engine_link import connecting
 from .engine_routes import MODES, mode_for
 from .howto import hint
+from .later import Reading
 from .modelinfo import model_detail
 from .panels import SETTINGS, visibility_key, visibility_row, visibility_scope
 from .scale import px
@@ -71,7 +72,9 @@ NO_ADDRESS = "Roodini cannot use that address. It needs a name or number and the
 SETUP_HERE = "AI engine settings"
 OWN_TITLE = SETUP_HERE
 STOP_ENGINE = "Stop the AI engine"
+PRICES = "Charges may apply. The company sets them."  # beside the first tick, where one line has room
 YOUR_COMPUTERS = "Your computers only"
+ON_THIS_PORT = "local"  # sources.SOURCES: a ComfyUI of the person's own at its usual address on this computer
 # Hints where the table's words are meant for another case (howto.HINTS).
 CHECK_HERE = "Asks the AI engine on this computer whether it works."
 STARTS_IT = " If it is off, Roodini starts it first."
@@ -121,14 +124,16 @@ def _short_label(text, font, width):
     return ui.ellipsize(text, font, width - font.measure(end)) + end
 
 
-def _pick(parent, label, choices, select, **pack):
+def _pick(parent, label, choices, select, now=None, **pack):
+    """``now``: which of the values is in use; the list opens there for the keyboard."""
     def show():
         menu = tk.Menu(button, tearoff=False, bg=cw.BG, fg=cw.TEXT, activebackground=cw.FACE,
                        activeforeground=cw.MINT, font=button.cget("font"))
         font = ui.fonts(button).body
         for name, value in choices:
             menu.add_command(label=_short_label(name, font, px(340)), command=lambda v=value: select(v))
-        cw.popup(button, menu)
+        values, used = [value for _name, value in choices], now() if now is not None else None
+        cw.popup(button, menu, at=values.index(used) if used in values else None)
 
     button = cw.button(parent, label + "   ▾", show, enabled=bool(choices), **pack)
     return button
@@ -173,6 +178,11 @@ def _marked(service, font, name, key, width):
     return _short_label(name, font, width - (font.measure(mark) if mark else 0)) + mark
 
 
+def _own(service):
+    """Whether the engine of this computer is the one Roodini has put here."""
+    return service.app.settings.remote_fibo is False and engine_link.startable(service.app)
+
+
 def _place(service, key):
     """Where the computer of a menu entry is (names.PLACES): Roodini's own engine and Select's local engine are on
     this computer; a saved computer is where its address is (an SSH connection reaches another computer)."""
@@ -202,6 +212,11 @@ def _computers(service, data):
     return []
 
 
+def _shared(service, data):
+    """Which of ``_computers`` works for every tool."""
+    return data.get("sharedId", service.app.settings.fibo_source)
+
+
 def _routes(data, mode):
     return [(c["name"], c["id"]) for c in data["choices"] if mode in c["modes"]]
 
@@ -226,9 +241,7 @@ def _connect(card, status, *, source=None, retry=False):
             card.close()
             card.ws.notice(f"Connected to {names.inline(found.name)}.")
         else:
-            # Roodini's own engine keeps telling its setup in its own words; a computer gets Roodini's sentence.
-            text = (f"Connected to {found.name}." if found.ok and found.remote
-                    else found.detail if found.answered and not found.remote and found.detail else found.text)
+            text = f"Connected to {found.name}." if found.ok and found.remote else found.text
             status.configure(text=ui.ellipsize(" ".join(text.split()), bar.fonts.small, px(880)),
                              fg=cw.MINT if found.ok else WARNING)
             if found.detail:
@@ -265,6 +278,9 @@ def _check_computer(bar, mode, source, finish):
                 state = link.state()
                 text = (engine_link.MODELS_UNREAD.format(name=name) if state == engine_link.READY
                         else link.sentence(engine_link.NOT_ANSWERING))
+            else:  # the core's own words name GIMP's menus and an address
+                text = (engine_link.OWN_SENTENCES[engine_link.READY] if ok
+                        else outcome.explain(BackendUnavailable(detail), app=app).text)
         except Busy:
             text = BUSY_TEXT.format(name=before)
         except RuntimeError as err:
@@ -295,14 +311,15 @@ def engine_menu(ws, menu, choose):
         menu.add_command(label="Reconnect…", command=choose(lambda: ws.panel("reconnect")))
     elif now.state == engine_link.NO_MODELS:  # an engine without a model for the tool: Manage models
         menu.add_command(label=canvas_start.GET_MODEL, command=choose(lambda: ws.panel("models")))
-    elif now.state == engine_link.NOT_RUNNING:  # stopped, and Roodini does not start it: its own settings
+    elif now.state == engine_link.NOT_RUNNING:  # stopped, and Roodini does not start it by itself: a press does, or its settings
+        if now.startable:
+            menu.insert_command(0, label=canvas_start.START_ENGINE, command=choose(lambda: canvas_start.start_engine(ws)))
         menu.add_command(label=canvas_start.ENGINE_SETTINGS, command=choose(lambda: ws.panel("local_engine")))
-    menu.add_command(label=scope + cloud, state="disabled")
+    cw.menu_heading(menu, scope + cloud, bar.fonts.small)
     if routed:
         choices, current = _routes(data, mode), data["routes"][mode]
     else:
-        choices = _computers(service, data)
-        current = data.get("sharedId", service.app.settings.fibo_source)
+        choices, current = _computers(service, data), _shared(service, data)
 
     def check(source=None):
         def finish(found):
@@ -329,12 +346,17 @@ def engine_menu(ws, menu, choose):
             return
         try:
             service.configure_engines(True, {**fresh["routes"], mode: key})
+        except Reading:
+            ws.later.wait(lambda: switch(key, name))
+            return
         except (RuntimeError, ValueError, OSError):
             ws.notice("Could not save the computer assignment. Check Computer settings.")
             return
         bar.refresher.wake.set()
         ws.notice(f"{scope} set to {name}.")
 
+    if _own(service):  # the usual address of a ComfyUI, for whoever has one: beside Roodini's own engine it read as this computer again
+        choices = [(name, key) for name, key in choices if key != ON_THIS_PORT or key == current or service.routes.was_used(key) is True]
     if choices:
         menu.engine_choice = tk.StringVar(menu, current)
         # Where each computer is (round 4 #29): this computer first, then the ones in your network, each with
@@ -345,21 +367,23 @@ def engine_menu(ws, menu, choose):
         for place in names.PLACES:
             if not placed.get(place):
                 continue
-            menu.add_command(label=place, state="disabled")
+            if len(placed) > 1:  # else it only says the computer's own name once more, or what goes without saying
+                cw.menu_heading(menu, place, bar.fonts.small)
             for name, key in placed[place]:
                 menu.add_radiobutton(label=_marked(service, bar.fonts.body, name, key, px(340)), value=key,
                                      variable=menu.engine_choice, command=choose(lambda k=key, n=name: switch(k, n)))
     else:
-        menu.add_command(label=data["shared"], state="disabled")
+        cw.menu_heading(menu, data["shared"])
     if cloud:
-        menu.add_command(label=names.CLOUD, state="disabled")
-        menu.add_command(label=f"{canvas_cloud.provider_name(model)} · runs this tool", state="disabled")
+        cw.menu_heading(menu, names.CLOUD, bar.fonts.small)
+        cw.menu_heading(menu, f"{canvas_cloud.provider_name(model)} · runs this tool")
     menu.add_separator()
     menu.add_command(label="Check connection", command=choose(check))
     menu.add_command(label="Computer settings…", command=choose(lambda: ws.panel("engine")))
 
 
-def _assign(card, status, enabled, mode=None, choice=None):
+def _assign(card, status, enabled, mode=None, choice=None, then=None):
+    """Which computer each tool uses. Whether it is saved; ``then`` is called where that had to wait for a moment."""
     service = card.bar.service
     if choice == "other":
         choice = simpledialog.askstring("Other computer", "ComfyUI address, without a user name or password",
@@ -376,6 +400,13 @@ def _assign(card, status, enabled, mode=None, choice=None):
         routes[mode] = choice
     try:
         service.configure_engines(enabled, routes)
+    except Reading:
+        def again():
+            if not card.closed and _assign(card, status, enabled, mode, choice, then) and then is not None:
+                then()
+
+        card.ws.later.wait(again)
+        return False
     except (RuntimeError, ValueError, OSError) as exc:
         status.configure(text=str(exc), fg=WARNING)
         return False
@@ -387,7 +418,8 @@ def _assign(card, status, enabled, mode=None, choice=None):
 def _return_invokes(button):
     """Aqua's default button binding only guarantees Space. Handle Enter once."""
     def activate(_event):
-        button.invoke()
+        if ui.enter_counts(button):
+            button.invoke()
         return "break"
 
     button.bind("<Return>", activate)
@@ -497,6 +529,9 @@ def _server_form(card, parent, done):
     def remove(key):
         try:
             text, color = f"Removed {service.remove_server(key)}.", cw.MINT
+        except Reading:
+            card.ws.later.wait(lambda: None if card.closed else remove(key))
+            return
         except (RuntimeError, ValueError) as exc:  # Roodini's own sentences
             text, color = str(exc), WARNING
         except OSError:
@@ -555,6 +590,7 @@ def engine(card):
     # Escape also works after focus moves to a tab or back to the window itself.
     if getattr(card, "window", None) is not None:
         card.window.bind("<Escape>", escape)
+        card.own_escape = escape
 
     def add():
         nonlocal cancel_form
@@ -588,6 +624,7 @@ def engine(card):
     ui.tip(check, lambda _event: _about_check(card))
     _return_invokes(add_button)
     _return_invokes(check)
+    is_off = canvas_start.part_line(card, selector, wrap=lambda: px(352), find=canvas_start.engine_off, tone="go", pady=(0, 8), before=area)
     pictures = Pictures(card, selector)  # what Roodini keeps in ComfyUI's folders, and Delete them
     last = None
 
@@ -595,6 +632,7 @@ def engine(card):
         nonlocal last
         if not selector.winfo_manager():
             return
+        is_off()
         data = service.routes.describe()
         pictures.refresh(data)
         target = mode_for(card.ws.mode).title() if data["enabled"] else ""
@@ -607,7 +645,7 @@ def engine(card):
             child.destroy()
         multi = tk.BooleanVar(area, value=data["enabled"])
         def switch_mode():
-            if _assign(card, status, multi.get()):
+            if _assign(card, status, multi.get(), then=refresh):
                 refresh()
             else:
                 multi.set(data["enabled"])
@@ -622,14 +660,16 @@ def engine(card):
                 label = next((n for n, key in choices if key == data["routes"][mode]), "Choose")
                 button = _pick(row, _short_label(label, card.bar.fonts.body, px(207)),
                                [*choices, ("Other ComfyUI URL…", "other")],
-                               lambda k, m=mode: _assign(card, status, True, m, k) and refresh(), expand=True, fill="x")
+                               lambda k, m=mode: _assign(card, status, True, m, k, refresh) and refresh(),
+                               lambda m=mode: data["routes"][m], expand=True, fill="x")
                 ui.tip(button, hint("computer.tool").but(FOR_EDIT if mode == "edit" else None))
         else:
             choices = _computers(service, data)
             _hint(area, EVERY_TOOL)
             if choices:
                 button = _pick(cw.frame(area, pady=5), _short_label(data["shared"], card.bar.fonts.body, px(280)),
-                               choices, lambda key: _connect(card, status, source=key), expand=True, fill="x")
+                               choices, lambda key: _connect(card, status, source=key), lambda: _shared(service, data),
+                               expand=True, fill="x")
                 ui.tip(button, hint("computer.choose"))
             else:
                 cw.label(cw.frame(area, pady=6), _short_label(data["shared"], card.bar.fonts.bold, px(320)), bold=True)
@@ -682,7 +722,7 @@ def generation(card):
         row = cw.frame(body)
         cw.label(row, label, color=cw.DIM)
         control = tk.Scale(row, from_=low, to=high, resolution=1, orient="horizontal", variable=field(key, tk.DoubleVar),
-                           length=px(164), highlightthickness=0, bd=0, bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT,
+                           length=px(164), **cw.slider(), highlightthickness=0, bd=0, bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT,
                            troughcolor=cw.FIELD)
         control.pack(side="right", padx=px(4))
         # A whole-percent scale can round an existing fractional value on creation.
@@ -701,7 +741,7 @@ def generation(card):
             button.configure(text=options[value] + "   ▾")
             refresh()
 
-        button = _pick(row, options[selected.get()], [(name, k) for k, name in options.items()], choose, side="right")
+        button = _pick(row, options[selected.get()], [(name, k) for k, name in options.items()], choose, selected.get, side="right")
         ui.tip(button, hint("gen." + key))
 
     # Which jobs these settings reach, said once at the top (round 4 #30): on a shared computer only an Edit with a
@@ -803,7 +843,9 @@ def local_engine(card):
             folder.set(chosen)
 
     first = cw.frame(body)
-    way_in = canvas_start.way_in(card, body, tone="go", pady=(0, 10), before=first)
+    # That the engine is off says the line below, with Start in the place of Stop. A second Start above everything else came with the press
+    # of Stop, and in a small window the card then moved away and lost its buttons under the edge.
+    way_in = canvas_start.way_in(card, body, tone="go", off=False, pady=(0, 10), before=first)
     cw.label(first, "ComfyUI folder")
     row = cw.frame(body, pady=4)
     ui.tip(cw.button(row, "Browse", browse, side="right"), hint("engine.browse"))
@@ -844,6 +886,8 @@ def local_engine(card):
                 service.warm_up()
             if changes:
                 bar.api.post("/api/settings", changes)
+                if changes.get("autostart"):
+                    service.warm_up()  # now, and not with the next run: "ready" is said of an engine that is
         except Exception:  # noqa: BLE001 - server errors can include options or credentials
             status.configure(text="Could not save. Check the ComfyUI folder and options.", fg=WARNING)
             return
@@ -857,28 +901,41 @@ def local_engine(card):
             except (OSError, RuntimeError):
                 status.configure(text="Could not stop the AI engine. Check the logs.", fg=WARNING)
 
+    def start():
+        if ready():
+            service.start_engine(asked=True)
+            bar.refresher.wake.set()
+            status.configure(text=canvas_start.IT_STARTS, fg=cw.DIM)
+
     actions = cw.frame(body, pady=(8, 0))
     shown = None
 
     def refresh():
-        """Stop the AI engine only once there is one; one bright button: the way to the setup's card while something is missing,
-        else Save."""
+        """Stop the AI engine only once there is one, and Start while it is off; one bright button: the way to the setup's card while something is missing,
+        Start where nothing else starts it, else Save."""
         nonlocal shown, current
         way_in()
         if settings.comfy_dir != current:  # it was chosen elsewhere meanwhile
             if folder.get() == (current or ""):
                 folder.set(settings.comfy_dir or "")
             current = settings.comfy_dir
-        state = bar.refresher.get().get("comfy_ok") is False, bool(canvas_start.needs_setup(bar))
-        if state == shown:
+        facts = bar.refresher.get()
+        state = facts.get("comfy_ok") is False, bool(canvas_start.needs_setup(bar))
+        waits = not any(state) and facts.get("running") is False and facts.get("startable") is True  # for a press: nothing starts it by itself
+        off = waits or (not any(state) and facts.get("resting") is True)
+        if (*state, off, waits) == shown:
             return
-        shown = state
+        if waits and shown is None:
+            status.configure(text=engine_link.OWN_OFF, fg=WARNING)
+        shown = *state, off, waits
         for child in actions.winfo_children():
             child.destroy()
-        if not state[0]:
+        if off:
+            ui.tip(cw.button(actions, canvas_start.START_ENGINE, start, tone="go" if waits else "flat"), hint("engine.start"))
+        elif not state[0]:
             ui.tip(cw.button(actions, STOP_ENGINE, stop, tone="flat"),
                    lambda _event: hint("engine.stop").but(None if settings.autostart else STAYS_OFF))
-        ui.tip(cw.button(actions, "Save settings", save, tone="" if any(state) else "go", fill="x", expand=True),
+        ui.tip(cw.button(actions, "Save settings", save, tone="" if any(state) or waits else "go", fill="x", expand=True),
                hint("engine.save"))
 
     refresh()
@@ -964,7 +1021,7 @@ def reconnect(card):
 
     def switch(key):
         if data["enabled"]:
-            if _assign(card, status, True, mode, key):
+            if _assign(card, status, True, mode, key, attempt):
                 attempt()
         else:
             attempt(key)
@@ -973,7 +1030,8 @@ def reconnect(card):
     if computers:
         width = px(340)
         marked = [(_marked(service, bar.fonts.body, name, key, width), key) for name, key in computers]
-        button = _pick(cw.frame(body, pady=(12, 0)), "Choose another computer", marked, switch, fill="x", expand=True)
+        button = _pick(cw.frame(body, pady=(12, 0)), "Choose another computer", marked, switch,
+                       lambda: data["routes"][mode] if data["enabled"] else _shared(service, data), fill="x", expand=True)
         ui.tip(button, hint("computer.other").but(ONLY_THIS_TOOL if data["enabled"] else None))
     previous = getattr(service, "previous_source", None)
     if (not data["enabled"] and isinstance(previous, tuple) and len(previous) == 2
@@ -1024,7 +1082,7 @@ def cloud(card):
     automatic = tk.BooleanVar(body, data.get("allow_automatic", False))
     row = cw.frame(body, pady=3)
     ui.tip(cw.check(row, "Use cloud services", enabled), hint("cloud.use"))
-    cw.label(row, "Charges may apply.", small=True, color=WARNING, side="right")
+    cw.label(row, PRICES, small=True, color=WARNING, side="right")
     _hint(body, "Cloud models you add can send prompts to enabled providers.")
     # The three consent switches share one group, so the card keeps its height.
     switch = cw.check(cw.frame(body, pady=(0, 1)), AUTOMATIC, automatic)
@@ -1348,7 +1406,7 @@ def _local_models(card, body):
                 if value != scope:
                     toggle(row, visibility_scope(row, value))
 
-            picker = _pick(line, scope, [("Global", "Global"), ("Per mode", "Per mode")], change_scope)
+            picker = _pick(line, scope, [("Global", "Global"), ("Per mode", "Per mode")], change_scope, lambda: scope)
             picker.configure(padx=px(7), pady=px(3))
             ui.tip(picker, hint("models.scope"))
         if modes is None:
@@ -1472,7 +1530,7 @@ def _local_models(card, body):
     search = cw.frame(body, pady=(0, 8))
     cw.label(search, "Find", color=cw.DIM)
     ui.tip(cw.entry(search, query, placeholder="Model name", expand=True, fill="x"), hint("models.find"))
-    picker = _pick(search, tool, [(k, k) for k in FILTERS], lambda key: change(installed, key), side="right")
+    picker = _pick(search, tool, [(k, k) for k in FILTERS], lambda key: change(installed, key), lambda: tool, side="right")
     ui.tip(picker, hint("models.tool"))
     summary = cw.frame(body)
     scope_button = cw.check(summary, "Per mode for all", scope_state, toggle_all)

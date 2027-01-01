@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 from roodini_photocraft import modelinfo, removal_check, removal_plan, removal_table, tips  # noqa: E402
 from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
 from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from roodini_photocraft.service import LAST_METHOD, Service  # noqa: E402
+from roodini_photocraft.service import NOT_RIGHT, SOME_LEFT, Service  # noqa: E402
 
 from roodini import remote_models, workflow  # noqa: E402
 from roodini.app import App  # noqa: E402
@@ -406,9 +406,7 @@ class AutomaticTests(unittest.TestCase):
         image, layers = self.run_auto(svc)
         self.assertEqual([layer.label for layer in layers], ["RORem", "Qwen", "LaMa"])
         self.assertEqual(len(image.layers), 3)  # the grey one is not tracked as a result
-        self.assertEqual(
-            svc.state.notices, ["Ideogram left the selection grey, so Automatic went on to the next method."]
-        )
+        self.assertEqual(svc.state.notices, [])  # nor spoken of: three others are shown
 
     def test_the_grey_repair_is_not_shown_even_when_nothing_else_worked(self):
         svc = service(
@@ -422,7 +420,7 @@ class AutomaticTests(unittest.TestCase):
         )
         image, layers = self.run_auto(svc)
         self.assertTrue(layers and all(layer.label != "Ideogram" for layer in layers))
-        self.assertIn("Every method left part of the object", svc.state.notices[-1])
+        self.assertEqual(svc.state.notices[-1], SOME_LEFT)
         self.assertEqual(len(image.layers), len(layers))
 
     def test_a_good_repair_of_its_own_is_shown_where_the_others_left_the_object(self):
@@ -503,10 +501,8 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         return svc
 
     def told(self, svc, how, beside="Ideogram"):
-        share = removal_plan.percent(plan.share_of(svc.bridge.selection))
         return (
-            f"This selection covers {share} of the picture, and none of the methods that rated best for one that size "
-            f"is installed here, so Automatic used {how}" + (f", with {beside} beside it." if beside else ".")
+            f"None of the best methods for something this size is installed here, so Automatic used {how}" + (f", with {beside} beside it." if beside else ".")
         )
 
     def test_the_table_does_not_count_it_as_one_of_its_methods(self):
@@ -542,7 +538,7 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         image, layers = self.remove(svc)
         self.assertEqual([layer.label for layer in layers], ["H3"])
         self.assertEqual(len(image.layers), 1)
-        self.assertEqual(svc.state.notices, [self.told(svc, "H3"), f"Ideogram left the selection grey. {LAST_METHOD}"])
+        self.assertEqual(svc.state.notices, [self.told(svc, "H3"), NOT_RIGHT])
 
     def test_alone_on_an_engine_the_scenes_method_leads_and_a_grey_repair_is_no_error(self):
         # Nothing else is installed: the older advice gives Local, which needs no engine.
@@ -554,7 +550,7 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         svc = self.greying(plan.service({IDEOGRAM46_INT8_ID}, plan.BOXES[0.03]))
         _image, layers = self.remove(svc)
         self.assertEqual([layer.label for layer in layers], ["Local"])
-        self.assertIn(f"Ideogram left the selection grey. {LAST_METHOD}", svc.state.notices)
+        self.assertIn(NOT_RIGHT, svc.state.notices)
 
     def test_the_older_method_that_fails_leaves_ideograms_repair(self):
         svc = plan.service(self.H3_AND_IDEOGRAM, plan.BOXES[0.03], fail={H3_IMAGE_ID})
@@ -591,14 +587,14 @@ class BesideTheOlderAdviceTests(plan.Pinned):
         self.assertTrue(
             advice["tip"].endswith(
                 "For a selection covering 1% or more, none of the methods that rated best is installed "
-                "here, so Automatic uses the method the colours and edges around it suggest." + added
+                "here, so Automatic uses the method the colors and edges around it suggest." + added
             )
         )
         alone = plan.service({IDEOGRAM46_INT8_ID}, plan.BOXES[0.03]).removal_advice([IDEOGRAM46_INT8_ID])
         self.assertEqual(
             alone["tip"],
             "None of the methods that rated best is installed here, so Automatic uses the method the "
-            "colours and edges around the selection suggest." + added,
+            "colors and edges around the selection suggest." + added,
         )
 
     def test_the_shadow_look_up_knows_the_engine_is_needed_for_the_repair_beside_local(self):

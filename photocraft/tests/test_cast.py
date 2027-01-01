@@ -328,9 +328,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((first.box, first.size, first.small_box), ((10, 100, 71, 401), 61 * 301, (10, 100, 71, 401)))
 
     def test_the_notice_says_what_went_and_how_to_keep_it(self):
-        self.assertEqual(cast.notice("shadow"), "Its shadow was removed too. Untick “Include shadows and reflections” to keep it.")
+        """It stands under the results, where the tick for shadows is not to be seen: "I never ticked anything and I do not see that box."""
+        self.assertEqual(cast.notice("shadow"), "Its shadow was removed too.")
+        self.assertEqual([cast.keeps(words) for words in ("shadow", "reflection", "shadow and reflection", "shadow or reflection", cast.EDGE, "")],
+                         ["shadow", "reflection", "both", "shadow", "", ""])
         self.assertIn("shadow and reflection were removed too", cast.notice("shadow and reflection"))
-        self.assertIn("to keep them", cast.notice("shadow and reflection"))
         self.assertIn("shadow or reflection was removed too", cast.notice("shadow or reflection"))
 
     def test_both_panels_offer_the_option_with_a_tip(self):
@@ -922,6 +924,7 @@ class BridgeTests(unittest.TestCase):
         bridge.client = Mock()
         bridge.client.run.return_value = {"width": SIZE[0], "height": SIZE[1], "hasSelection": True, "selectionBounds": list(bounds)}
         bridge.activate = Mock()
+        bridge.run_in = lambda _image, command, **params: bridge.client.run(command, **params)
         return bridge
 
     def test_a_widened_selection_decides_where_the_job_works(self):
@@ -1044,11 +1047,17 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(svc.selection.model.questions.call_args.args[2], cast.SECONDS)
         self.assertIn("the shadow of the red box", described)
 
-    def test_the_option_turned_off_asks_nothing(self):
+    def test_the_option_turned_off_asks_for_no_shadow(self):
+        """Since 0.57 the object itself is asked for all the same, so that what a brush missed of it goes along. A pick
+        needs none of that: it asks nothing, as before."""
         svc, described = service(self.folder.name)
         image = PCImage(svc.bridge, "doc", 0)
         svc._remove(image, {"removal": "rorem", "cast": False}, 7, 1)
         self.assertIsNone(image.widened)
+        self.assertEqual((svc.state.notices, [words for words in described if " of the " in words]), ([], []))
+        svc, described = service(self.folder.name)
+        svc.selection.outlined = lambda _name, selection: selection
+        svc._remove(PCImage(svc.bridge, "doc", 0), {"removal": "rorem", "cast": False}, 7, 1)
         self.assertEqual((svc.state.notices, described), ([], []))
         svc.selection.model.questions.assert_not_called()
 
@@ -1088,7 +1097,7 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(svc._remove(image, {"removal": "rorem"}, 7, 1), ["layer"])
             self.assertIsNone(image.widened)
             self.assertEqual(svc.state.notices, [cast.missed("busy", "this computer")])
-        self.assertIn("add it to the selection", cast.BUSY)
+        self.assertIn("paint over the shadow", cast.BUSY)
 
     def test_a_timeout_on_the_reflection_question_keeps_the_shadow_already_found(self):
         svc, _described = service(self.folder.name)

@@ -52,6 +52,7 @@ from roodini_photocraft import (  # noqa: E402
     canvas_widgets,
     edit_plan,
     menu,
+    repair_fit,
     ui,
 )
 from roodini_photocraft import canvas_select as select  # noqa: E402
@@ -63,7 +64,7 @@ from roodini_photocraft.removal_advice import AUTO, TEXTURE_REMOVAL  # noqa: E40
 from roodini_photocraft.selection import STALE  # noqa: E402
 from roodini_photocraft.service import TEXTURE_LABEL, JobState  # noqa: E402
 
-from roodini.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, LAMA_ID, ROREM_ID  # noqa: E402
+from roodini.remote_models import FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID, LAMA_ID, QWEN21_LIGHTNING_ID, ROREM_ID  # noqa: E402
 
 CLOUD = "cloud:openai:gpt-image-2.5-flare"
 MISSED = "No object found at that point. Click inside it or describe what to select."
@@ -77,14 +78,15 @@ def widgets(parent, kind=None):
 
 
 def entries(menu_widget):
-    """(type, label, state) of every entry of a Tk menu."""
+    """(type, label, state) of every entry of a Tk menu; a line that only says something counts as disabled."""
     rows = []
     for index in range(menu_widget.index("end") + 1):
         kind = menu_widget.type(index)
         if kind == "separator":
             rows.append((kind, "", ""))
         else:
-            rows.append((kind, menu_widget.entrycget(index, "label"), str(menu_widget.entrycget(index, "state"))))
+            heads = str(menu_widget.entrycget(index, "activeforeground")) == canvas_widgets.DIM  # canvas_widgets.menu_heading, on Windows
+            rows.append((kind, menu_widget.entrycget(index, "label"), "disabled" if heads else str(menu_widget.entrycget(index, "state"))))
     return rows
 
 
@@ -684,19 +686,100 @@ class MoreAfterAutomaticRemoval(drafts.TkCase):
         menu_widget = menus[0]
         self.addCleanup(menu_widget.destroy)
         self.assertEqual(entries(menu_widget), [
-            ("command", "Add one result with", "disabled"), ("command", "FLUX 3 · medium and large objects", "normal"),
-            ("command", "Ideogram 4.6 · railings, grass and lines", "normal"), ("separator", "", ""),
+            ("command", "Another try", "normal"), ("separator", "", ""),
+            ("command", canvas_dropdown.CHOOSE, "disabled"), ("command", "Medium and large objects (FLUX 3)", "normal"),
+            ("command", "Railings, grass and lines (Ideogram 4.6)", "normal"), ("separator", "", ""),
             ("command", "Patch without AI · plain backgrounds, fast  (again)", "normal"),
-            ("command", "RORem · people and objects  (again)", "normal")])
-        menu_widget.invoke(1)
+            ("command", "People and things (RORem)  (again)", "normal")])
+        menu_widget.invoke(3)
         self.ws.add_repair.assert_called_once_with(FLUX3_KLEIN_ID)
         self.bar._model_ids["Ideogram 4.6"] = "another"  # a refresh of the method list in between
-        menu_widget.invoke(2)
+        menu_widget.invoke(4)
         self.ws.add_repair.assert_called_once()
         self.ws.notice.assert_called_with("The method list changed. Choose a method again.")
         self.service.state.variation_set += 1  # other results by now: the old menu does nothing
-        menu_widget.invoke(5)
+        menu_widget.invoke(7)
         self.ws.add_repair.assert_called_once()
+        menu_widget.invoke(0)
+        self.ws.add_repair.assert_called_once()
+
+    def menu(self):
+        """What + More offers now, below the heading that says one can choose oneself."""
+        button, menus = tk.Button(self.root), []
+        with patch.object(canvas_widgets, "popup", side_effect=lambda _button, built, **_: menus.append(built)):
+            canvas_dropdown.more_methods(self.ws, button)
+        self.addCleanup(menus[0].destroy)
+        said = [text for kind, text, _state in entries(menus[0]) if kind == "command"]
+        return said[said.index(canvas_dropdown.CHOOSE) + 1:]
+
+    def test_first_what_is_good_for_it_and_why_the_others_are_not(self):
+        """Marek marked a heap of cables, met "Wires and patterns, fast" and got fog; Omar's yard got a second rear end of his own car
+        from the patch without AI. Both are offered still: last, and with the reason."""
+        lama, patched = "Thin and small things, fast (LaMa)", "Patch without AI · plain backgrounds, fast"
+        rorem, painter = "People and things (RORem)", "All-round, fast (DreamShaper 8)"
+        self.bar._model_ids = {"LaMa": LAMA_ID, TEXTURE_LABEL: TEXTURE_REMOVAL, "Painter": "dreamshaper-8-inpainting", "RORem": "rorem-sdxl"}
+        self.service.layers.clear()
+        self.add("RORem")
+        large, uneven = f"{lama}  ·  {repair_fit.TOO_LARGE}", f"{patched}  ·  {repair_fit.NOT_PLAIN}"
+        for share, thin, plain, wanted in (
+                (0.08, False, False, [painter, rorem + "  (again)", large, uneven]),
+                (0.08, False, None, [painter, patched, rorem + "  (again)", large]),
+                (0.004, False, False, [lama, painter, rorem + "  (again)", uneven]),
+                (0.03, True, False, [lama, painter, rorem + "  (again)", uneven])):
+            with self.subTest(share=share, thin=thin, plain=plain):
+                self.service._removal_share, self.service._removal_thin, self.service._plain_around = share, thin, plain
+                self.assertEqual(self.menu(), wanted)
+        self.service._removal_share, self.service._removal_thin = 0.08, False
+        self.service.layers[0].line = True  # only the thin line under a wide brush was taken out
+        self.assertNotIn(large, self.menu())
+        offers = [("LaMa", LAMA_ID, False), ("RORem", "rorem-sdxl", True)]
+        self.service.layers[0].line = False
+        self.assertEqual(canvas_dropdown.next_method(self.service, offers)[1], "rorem-sdxl")
+
+    def test_another_try_takes_the_next_method_by_itself(self):
+        """The first line of the menu, for whoever knows none of the names: what rated well for a selection this size and
+        made none of the results yet; then one of those again, with another seed; the patch without AI only when there is
+        nothing else."""
+        rorem, lama, patch_only = ("RORem", ROREM_ID), ("LaMa", LAMA_ID), ("Patch", TEXTURE_REMOVAL)
+
+        def offers(*fresh, again=()):
+            return [(label, method, False) for label, method in fresh] + [(label, method, True) for label, method in again]
+
+        for share, offered, wanted in ((0.005, offers(patch_only, lama, again=[rorem]), LAMA_ID),
+                                       (0.05, offers(patch_only, lama, again=[rorem]), ROREM_ID),  # too large for LaMa
+                                       (0.005, offers(patch_only, again=[rorem]), ROREM_ID),
+                                       (0.05, offers(patch_only), TEXTURE_REMOVAL),
+                                       (0.05, offers(patch_only, again=[lama]), LAMA_ID),
+                                       (0.2, offers(("Qwen", QWEN21_LIGHTNING_ID), again=[rorem, patch_only]), QWEN21_LIGHTNING_ID)):
+            with self.subTest([label for label, *_ in offered], share=share):
+                self.assertEqual(canvas_dropdown.next_method(SimpleNamespace(_removal_share=share), offered)[1], wanted)
+        self.assertEqual(canvas_dropdown.next_method(SimpleNamespace(), offers(patch_only, rorem))[1], ROREM_ID)
+        button, menus = tk.Button(self.root), []
+        with patch.object(canvas_widgets, "popup", side_effect=lambda _button, built, **_: menus.append(built)):
+            canvas_dropdown.more_methods(self.ws, button)
+        self.addCleanup(menus[0].destroy)
+        menus[0].invoke(0)
+        self.ws.add_repair.assert_called_once()
+        self.assertIn(self.ws.add_repair.call_args.args[0], (FLUX3_KLEIN_ID, IDEOGRAM46_INT8_ID))
+
+    def test_try_again_under_the_results_tries_at_once(self):
+        """Aisha read "Studio computer does not answer. ... Try again" and got the menu, with railings, wheels and bubbles."""
+        self.ws.add_repair = lambda method, **more: asked.append((method, more))
+        asked, failed = [], {"all_painted": True, "spared": ""}
+        review = self.review()
+        with patch.object(canvas_dropdown, "more_methods") as menu:
+            self.ws.last_repair = self.service.state.variation_set, IDEOGRAM46_INT8_ID, failed
+            review.line.local["again"]()  # the one that failed, the same way
+            self.ws.last_repair = self.service.state.variation_set - 1, IDEOGRAM46_INT8_ID, failed
+            review.line.local["again"]()  # that was under other results: as Another try
+            self.bar._model_ids.pop("Ideogram 4.6")
+            self.ws.last_repair = self.service.state.variation_set, IDEOGRAM46_INT8_ID, failed
+            review.line.local["again"]()  # it is not there any more
+            menu.assert_not_called()
+        self.assertEqual(asked, [(IDEOGRAM46_INT8_ID, failed), (FLUX3_KLEIN_ID, {}), (FLUX3_KLEIN_ID, {})])
+        self.bar._model_ids.clear()
+        review.line.local["again"]()
+        self.ws.notice.assert_called_with(canvas_dropdown.NO_OTHER_METHOD)
 
     def test_more_after_an_edit_without_its_references_goes_on_without_them(self):
         self.ws.mode, self.bar.remove_scene, self.bar.go.disabled = "fill", "", False
@@ -728,6 +811,8 @@ class AddRepair(unittest.TestCase):
 
     def test_one_repair_with_the_method_and_automatic_stays(self):
         canvas_submit.add_repair(self.ws, ROREM_ID)
+        batch = self.service.state.snapshot().get("variationSet")
+        self.assertEqual(self.ws.last_repair, (batch, ROREM_ID, {"all_painted": None, "spared": ""}))  # for Try again
         kind, body = self.service.start.call_args.args
         self.assertEqual(kind, "fill")
         self.assertEqual(body, {"variations": 1, "seed": -1, "model": "active", "prompt": "", "remove": True,

@@ -79,7 +79,7 @@ PICTURE = {"name": "Lake.pcraft", "width": 4096, "height": 4096}
 ARTIST_BOX = (1578, 1689, 940, 718)   # the artist's 940 x 718 marquee on a 4096 x 4096 picture
 EDIT_58 = "This area will be drawn at 58%. Select a smaller area for more detail."
 WHOLE_50 = "The whole picture will be drawn at 50%. A smaller area comes out sharper."
-ENLARGED = "A result drawn below 100% is enlarged to fit and looks soft at 100% zoom."
+ENLARGED = "A result drawn below 100% is enlarged to fit and looks blurry at 100% zoom."
 SMALLER = " Select a smaller area for more detail."  # the cards' hint (howto, "card.soft") goes on so
 
 
@@ -203,10 +203,17 @@ class FigureTests(unittest.TestCase):
                              (None, ""), (True, ""), (float("nan"), ""), (0, ""), ("0.5", "")):
             with self.subTest(drawn=drawn):
                 self.assertEqual(sharpness.figure(drawn), shown)
-        self.assertEqual(sharpness.caption("Qwen", 0.58), "Qwen · 58%")
-        self.assertEqual(sharpness.caption("Wide · FIBO Turbo", 0.79), "Wide · FIBO Turbo · 79%")
+        self.assertEqual(sharpness.caption("Qwen", 0.58), "Qwen · blurry")
+        self.assertEqual(sharpness.caption("Wide · FIBO Turbo", 0.79), "Wide · FIBO Turbo · a bit blurry")
         self.assertEqual(sharpness.caption("Qwen", 0.9), "Qwen")
         self.assertEqual(sharpness.caption("Qwen", None), "Qwen")
+
+    def test_a_word_stands_where_the_figure_would(self):
+        """0.57: "40%" was taken for how far it is, for a mark, or for how sure the AI is. The figure is in the hint."""
+        for drawn, word in ((0.845, "a bit blurry"), (0.70, "a bit blurry"), (0.69, "blurry"), (0.17, "blurry"), (0.85, ""), (1.4, ""),
+                            (None, ""), (True, ""), ("0.5", "")):
+            with self.subTest(drawn=drawn):
+                self.assertEqual((sharpness.word(drawn), bool(sharpness.figure(drawn))), (word, bool(word)))
 
     def test_the_measured_share_or_the_box(self):
         picture = (1000, 1000)
@@ -259,8 +266,9 @@ def fill(model, picture, selection, io=None, job=None, entry_=None, remove=False
     app.io.export_region.side_effect = lambda _image, rect: (b"image", b"")
     # A removal checks that some background is left outside the selection: the mask's own bytes, all clear here.
     app.io.export_selection_mask.side_effect = lambda _image, rect: (b"mask", bytes(rect.area) if remove else b"")
+    app.io.prepare_edit_mask = None  # the border of an edit is not what is looked at here (test_v57_reach)
     if remove:
-        app.io.prepare_removal_mask.side_effect = lambda _size, pixels: pixels
+        app.io.prepare_removal_mask.side_effect = lambda _size, pixels, **_place: pixels
     layers = [Mock(name="result")]
     app.io.insert_results.return_value = layers
     app._check_image = Mock()
@@ -690,13 +698,14 @@ class ResultsCardTests(unittest.TestCase):
         from roodini_photocraft import canvas_results, ui
 
         review = canvas_results.results(self.card).__self__
-        self.assertEqual(review.title.cget("text"), "Method 1 · 58%")
+        self.assertEqual(review.title.cget("text"), "Method 1 · blurry")
         self.assertIn("Drawn at 58% of the picture's resolution and enlarged to fit.", ui.tip_of(review.title))
         self.assertEqual(review.method, "Method 1")   # ratings keep the plain method
         thumbs = [w for w in review.strip.winfo_children() if isinstance(w, tk.Canvas)]
         figures = [[thumb.itemcget(i, "text") for i in thumb.find_withtag("drawn") if thumb.type(i) == "text"]
                    for thumb in thumbs]
-        self.assertEqual(figures, [["58%"], [], []])
+        self.assertEqual(figures, [["blurry"], [], []])
+        self.assertIn("drawn at 58% of the picture's resolution", ui.tip_of(thumbs[0]))
         order = list(thumbs[0].find_all())
         image = next(i for i in order if thumbs[0].type(i) == "image")
         backing = next(i for i in thumbs[0].find_withtag("drawn") if thumbs[0].type(i) == "rectangle")
@@ -819,7 +828,8 @@ class EditCardTests(CardRig):
         self.sync()
         self.assertIsNone(self.amber())
         lines = [w.cget("text") for w in widgets(self.ws.main.body, tk.Label)]
-        self.assertIn("Select an area in PhotoCraft first. Select All edits the whole image.", lines)
+        self.assertIn("Nothing is selected yet. Point at what should change, or take the whole photo.",
+                      [" ".join(line.split()) for line in lines])
 
     def test_a_reference_issue_comes_after_the_soft_line_and_both_fit(self):
         self.open("fill", "Make the shirt green.", AUTO_EDIT)
@@ -893,6 +903,7 @@ class PaidEditCardTests(CardRig):
 
         self.pc["document"] = {"name": "Lake.pcraft", "width": 5000, "height": 3000}   # under the 20 MP cloud limit
         self.pc["selection"] = None
+        self.ws.target = "auto"  # New layer was chosen: without a selection Generate makes a new image else
         self.open("generate", "A boat on a lake at dusk.", generate.AUTO)
         self.assertTrue(self.text(self.amber()).startswith("This may use fal.ai (paid)."))
         labels = [w.cget("text") for w in widgets(self.ws.main.body, tk.Label)]

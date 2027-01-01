@@ -4,7 +4,8 @@
 
 The artist reads five words: computer (the machine that runs the work; "the AI engine" only for the program Roodini
 installs on this computer), model, result, tool and selection. A model's list name is a few plain words: what it is
-called and what it is good for, "FLUX 3 · medium and large objects". The codes in its full name (NVFP4, INT8, GGUF,
+good for, and what it is called behind that, "Medium and large objects (FLUX 3)": to most people the name alone says
+nothing. The tables below hold both as "name · purpose". The codes in its full name (NVFP4, INT8, GGUF,
 BF16, Original…) and the computer it is on stay in its details: the tooltip and the Model details card. Lists of
 computers say where each one is: on this computer, in your network, or a cloud service.
 
@@ -56,22 +57,22 @@ EDIT = {
     TURBO_HERETIC_ID: f"FIBO Turbo{_HERETIC} · a new or different object, fast",
     DEV_ID: "FIBO Dev · finer detail, slow",
     DEV_HERETIC_ID: f"FIBO Dev{_HERETIC} · finer detail, slow",
-    QWEN21_LIGHTNING_ID: "Qwen Lightning · colour, material or lettering, fast",
-    QWEN21_FULL_ID: "Qwen · colour, material or lettering, slow",
+    QWEN21_LIGHTNING_ID: "Qwen Lightning · color, material or lettering, fast",
+    QWEN21_FULL_ID: "Qwen · color, material or lettering, slow",
     FLUX3_KLEIN_ID: "FLUX 3 · repaints the selection",
     H3_IMAGE_ID: "MiniMax H3 · follows instructions, quick",
     MOSS_ANYPAINT_ID: "MOSS AnyPaint · repaints to blend in",
 }
 # Remove: what each method removes best (removal_table's ratings, tips.METHODS and tips.MODELS).
 REMOVE = {
-    "default": "LaMa · wires and patterns, fast",
-    LAMA_ID: "LaMa · wires and patterns, fast",
-    ROREM_ID: "RORem · people and objects",
+    "default": "LaMa · thin and small things, fast",
+    LAMA_ID: "LaMa · thin and small things, fast",
+    ROREM_ID: "RORem · people and things",
     FLUX3_KLEIN_ID: "FLUX 3 · medium and large objects",
     QWEN21_LIGHTNING_ID: "Qwen Lightning · hidden shapes such as a wheel",
     IDEOGRAM46_INT8_ID: "Ideogram 4.6 · railings, grass and lines",
-    IDEOGRAM46_BF16_ID: "Ideogram 4.6 full size · railings, grass and lines",
-    H3_IMAGE_ID: "MiniMax H3 · fills from the background",
+    IDEOGRAM46_BF16_ID: "Ideogram 4.6 large · railings, grass and lines",
+    H3_IMAGE_ID: "MiniMax H3 · copies from the surroundings, for grass, walls, sky",
     MOSS_ANYPAINT_ID: "MOSS AnyPaint · fills from the surroundings",
     DEV_ID: "FIBO Dev · water and bubbles, slow",
     TEXTURE_REMOVAL: "Patch without AI · plain backgrounds, fast",
@@ -88,9 +89,9 @@ GENERATE = {
     DEV_HERETIC_ID: f"FIBO Dev{_HERETIC} · detailed, slow",
     MOSS_IMAGE_ID: "MOSS Image · whole pictures",
     IDEOGRAM46_INT8_ID: "Ideogram 4.6 · logos, posters and lettering",
-    IDEOGRAM46_BF16_ID: "Ideogram 4.6 full size · logos, posters and lettering",
+    IDEOGRAM46_BF16_ID: "Ideogram 4.6 large · logos, posters and lettering",
     IDEOGRAM46_INT8_MAGIC_ID: "Ideogram 4.6, magic prompt · full layouts from a few words",
-    IDEOGRAM46_BF16_MAGIC_ID: "Ideogram 4.6 full size, magic prompt · full layouts from a few words",
+    IDEOGRAM46_BF16_MAGIC_ID: "Ideogram 4.6 large, magic prompt · full layouts from a few words",
 }
 # The models Roodini downloads (models/catalog.json), in every tool. The start card's words (canvas_start.PLAIN)
 # name the tools a starter is for; a tool's own list says what it is good at instead.
@@ -102,9 +103,9 @@ CATALOG = {
     "flux1-fill-dev-gguf-q6": "FLUX.1 Fill · finest detail, for 12 GB cards",
     "flux1-fill-dev": "FLUX.1 Fill · finest detail, large",
     "qwen-image-edit-2511-gguf-q4": "Qwen Image Edit · follows instructions",
-    "lama-big": "LaMa · wires and patterns, fast",
+    "lama-big": "LaMa · thin and small things, fast",
     "mat-places512": "MAT · small objects, fast",
-    "rorem-sdxl": "RORem · people and objects",
+    "rorem-sdxl": "RORem · people and things",
     "flux1-fill-object-removal-lora": "FLUX removal · large selections, slow",
     "realistic-vision-v6-inpainting": "Realistic Vision 6 · photos",
     "dreamshaper-8-inpainting": "DreamShaper 8 · all-round, fast",
@@ -120,15 +121,15 @@ CATALOG = {
 RESULTS = {
     "Local": "Patch without AI",
     "Local background repair": "Patch without AI",
-    "Local color": "Colour without AI",
+    "Local color": "Color without AI",
     "Local text": "Lettering without AI",
 }
 # A removal model in Edit's list, where it removes what is selected.
 REMOVES_IN_EDIT = {
     LAMA_ID: "LaMa · removes objects, fast",
-    ROREM_ID: "RORem · removes people and objects",
+    ROREM_ID: "RORem · removes people and things",
     IDEOGRAM46_INT8_ID: "Ideogram 4.6 · removes objects",
-    IDEOGRAM46_BF16_ID: "Ideogram 4.6 full size · removes objects",
+    IDEOGRAM46_BF16_ID: "Ideogram 4.6 large · removes objects",
 }
 
 
@@ -168,19 +169,45 @@ def plain(name: str, places=()) -> str:
     return text.strip(" ,·") or str(name or "")
 
 
+def purpose_first(text: str) -> str:
+    """"RORem · people and things" as it is shown: "People and things (RORem)". The patch without AI says what it is in its name."""
+    name, dot, purpose = text.partition(" · ")
+    if not dot or text == REMOVE[TEXTURE_REMOVAL]:
+        return text
+    return f"{purpose[:1].upper()}{purpose[1:]} ({name})"
+
+
+def _entry(key: str, tool: str) -> str:
+    """The words of a model Roodini knows ("name · purpose"), or ""."""
+    table = {"remove": REMOVE, "generate": GENERATE}.get(tool, EDIT)
+    return table.get(key) or (REMOVES_IN_EDIT.get(key, "") if tool == "edit" else "") or CATALOG.get(key, "")
+
+
+def brief(label: str, model_id: object = "", mode: str = "", places=()) -> str:
+    """The name alone, where there is no room for more: "RORem", "Patch without AI"."""
+    entry = _entry(model_id, _tool(mode)) if isinstance(model_id, str) else ""
+    return entry.partition(" · ")[0] or model(label, model_id, mode, places)
+
+
+def made_by(label: str, mode: str = "") -> str:
+    """What is at work, on the card of a run that goes on: "People and things (RORem)" for the label a job has ("RORem", "Local", "LaMa
+    (Big-LaMa) · Studio"). One that Roodini has no words for stays as it is."""
+    said, tool = result(label), _tool(mode)
+    name = plain(said)
+    for table in ({"remove": REMOVE, "generate": GENERATE}.get(tool, EDIT), REMOVES_IN_EDIT if tool == "edit" else {}, CATALOG, REMOVE):
+        for entry in table.values():
+            if entry.partition(" · ")[0] in (said, name, name.removesuffix(" Inpainting")):
+                return purpose_first(entry)
+    return said
+
+
 def model(label: str, model_id: object = "", mode: str = "", places=()) -> str:
     """How a model (or removal method) is shown in a tool's list and on its card: a few plain words. ``label`` is its
     full name, the menu's key; ``model_id`` what it runs; ``mode`` the tool (remove, fill, expand, generate)."""
     label = str(label or "")
     key = model_id if isinstance(model_id, str) else ""
-    tool = _tool(mode)
-    table = {"remove": REMOVE, "generate": GENERATE}.get(tool, EDIT)
-    if key in table:
-        return table[key]
-    if tool == "edit" and key in REMOVES_IN_EDIT:
-        return REMOVES_IN_EDIT[key]
-    if key in CATALOG:
-        return CATALOG[key]
+    if entry := _entry(key, _tool(mode)):
+        return purpose_first(entry)
     if key.startswith("cloud:") or not key:
         return strip_places(label, places)  # a cloud model, Automatic, or a word that is no model
     return plain(label, places)
@@ -250,6 +277,13 @@ def shown_model(bar, label: str, mode: str = "") -> str:
     ids = getattr(bar, "_model_ids", None)
     key = ids.get(label, "") if isinstance(ids, dict) else ""
     return model(label, key, mode or tool_mode(bar), computers(bar))
+
+
+def shown_brief(bar, label: str, mode: str = "") -> str:
+    """The name alone of the bar's model or method ``label``."""
+    ids = getattr(bar, "_model_ids", None)
+    key = ids.get(label, "") if isinstance(ids, dict) else ""
+    return brief(label, key, mode or tool_mode(bar), computers(bar)) if label else label
 
 
 def place_of(url: object, ssh_alias: object = None, here: bool = False) -> str:

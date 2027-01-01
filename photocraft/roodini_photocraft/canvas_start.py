@@ -17,13 +17,32 @@ from typing import Any
 
 from roodini.setup_plan import PARTS
 
-from . import canvas_cloud, engine_link, ui
+from . import (
+    canvas_cloud,
+    canvas_reach,
+    engine_link,
+    my_photo,
+    outcome,
+    photocraft_itself,
+    plain_background,
+    quick_mask,
+    removal_plan,
+    sides,
+    soft_shadow,
+    ui,
+    whats_next,
+    words_along,
+)
 from . import canvas_widgets as cw
 from . import setup_words as w
 from .engine_routes import MODES
 from .howto import hint
+from .measure import CALM, CALM_ELSEWHERE
 from .names import CATALOG
+from .pick_queue import Pick
+from .removal_advice import surroundings
 from .scale import px
+from .selection_advice import SelectionSampler, all_selected
 
 ENGINE = "engine"
 MODELS = "models"
@@ -31,13 +50,19 @@ PAINTS = {"generate": "txt2img", "txt2img": "txt2img", "expand": "expand"}  # wh
 PART_MODELS = frozenset(m for models in PARTS.values() for m in models)
 MENU = w.MENU  # Settings, the Computer bar's menu, and every button that leads to the setup's card
 CLICK = " Click to set it up."
+ANOTHER = "This model would paint another picture. To change one thing, point at it."
+NEW_PICTURE = "This makes a new picture. To change your photo, use Edit."
 # What the Computer bar's tooltip adds while the setup is under way, by the keys of setup_words.BAR.
-CLICK_SETUP = {"getting": " Click the line below to see how far it is.", "paused": " Click the line below to go on.", "stuck": " Click the line below to see why.",
+CLICK_SETUP = {**dict.fromkeys(("getting", "trying"), " Click the line below to see how far it is."), "paused": " Click the line below to go on.", "stuck": " Click the line below to see why.",
                "needs": " Click to see why."}
 # The same for this computer's engine without a model for the tool, and stopped where Roodini does not start it
 # (engine_link.NO_MODELS, NOT_RUNNING): the menu's first entry, and what the Computer bar's tooltip adds.
 GET_MODEL, CLICK_MODEL = "Get a model…", " Click to get one."
 ENGINE_SETTINGS, CLICK_SETTINGS = "AI engine settings…", " Click for its settings."
+# The engine that Roodini has put here, while it is off and nothing starts it (engine_link.Computer.startable).
+START_ENGINE, CLICK_START, START = "Start the AI engine", " Click to start it.", outcome.ACTIONS["start"]
+OPEN_IT = "Open it"  # where PhotoCraft does what was written into Edit (photocraft_itself)
+IT_STARTS = "The AI engine is starting. That takes about half a minute."
 LOOKING = "Looking for models on {name}…"
 NO_MODEL = "No model is installed yet. Get one in Settings > Manage models."
 NO_MODEL_HERE = "No model for this tool is installed yet. Get one in Settings > Manage models."
@@ -171,13 +196,49 @@ def _size(rows) -> str:
 @dataclass(frozen=True)
 class Missing:
     """What a card says of something a tool lacks, and the button that helps ("" for none). ``calm``: it comes, and nobody has to do
-    anything for it. Like the Computer bar the line is amber only for what waits for the person."""
+    anything for it. Like the Computer bar the line is amber only for what waits for the person. ``tone``: "go" where that button is the
+    one to press, and not the tool's own."""
 
     words: str
     button: str = ""
     press: Callable[[], None] | None = None
     about: Any = ""
     calm: bool = False
+    tone: str = ""
+    point: bool = False  # Edit has to find a thing for it first: Point at it stands beside it, for whoever means another one
+    anyway: str = ""  # what the button says that runs Edit all the same, where "Run it all the same" does not fit (meant)
+
+
+def start_engine(ws) -> None:
+    """Start was pressed: the engine runs from now on, and the setting stays as it is."""
+    bar = ws.bar
+    if (ws.told or {}).get("text") == engine_link.OWN_OFF:
+        ws.told = None
+    bar.service.start_engine(asked=True)
+    bar.refresher.wake.set()
+    ws.notice(IT_STARTS, tone="ok")
+    if ws.mode == "select" and getattr(ws, "live", None) is not None:
+        ws.live.begin()  # Pick could not go on when Select was opened
+
+
+def engine_off(ws) -> Missing | None:
+    """The tool's computer is this one, and the engine that Roodini has put here is off: why nothing runs, with the button that
+    starts it. A cloud model needs none."""
+    try:
+        now = ws.bar.computer()
+    except Exception:  # noqa: BLE001 - a bar without computers says nothing
+        return None
+    if getattr(now, "startable", False) is not True:
+        return None
+    return Missing(engine_link.OWN_OFF, START, lambda: start_engine(ws), hint("engine.start"))
+
+
+def say_off(ws) -> bool:
+    """A tool was pressed while the engine is off: the line of that tool says so, with the button. False: that is not why it waits."""
+    if engine_off(ws) is None:
+        return False
+    ws.tell(engine_link.OWN_OFF, level="warn", actions=("start",))
+    return True
 
 
 def open_setup(ws) -> None:
@@ -239,9 +300,65 @@ def awaited(ws, part) -> Missing | None:
     return Missing(words, calm=True) if next_one else Missing(words, w.LATER[1], lambda: setup.act("first", part), hint("setup.first"), True)
 
 
+def better_soon(ws, share, available) -> tuple[str, str] | None:
+    """Beside Remove: (line, hint) when what is marked is too large for the methods that are ``available`` here, and the part that does
+    it well is still on its way. The person waits or goes on; nothing is switched off. Nothing is said where all around it is plain."""
+    if share is None or (coming := awaited(ws, "people")) is None:
+        return None
+    if removal_plan.rated(share, {*available, *(PARTS["small"] if awaited(ws, "small") else ())}):
+        return None  # something small, for which nobody has to wait that long
+    setup = setup_here(ws)
+    around = _around(ws)
+    if around in ("plain", "looking"):
+        return None
+    if engine_link.setting_up(setup) in ("paused", "stuck", "needs"):  # nobody can say when
+        return w.BETTER_LATER, coming.words
+    soon = setup.until("people")
+    return tuple(words.format(soon=soon) for words in (w.ROUGH_SOON if around == "rough" else w.BETTER_SOON))
+
+
+READY_FOR = 45.0  # s
+
+
+def soon_or_ready(ws, key, share, available) -> tuple[tuple[str, str], bool] | None:
+    """``better_soon``, and whether the wait is over: ((line, hint), True) for a while after it had said for this very marking (``key``)
+    that waiting is better, and that part has come. She had waited for it, and the line had gone without a word."""
+    if (better := better_soon(ws, share, available)) is not None:
+        ws.awaited_for = key, None
+        return better, False
+    waited, since = getattr(ws, "awaited_for", None) or ("", None)
+    if not key or waited != key or share is None or not removal_plan.rated(share, available):
+        return None
+    if since is None:
+        since = time.monotonic()
+        ws.awaited_for = key, since
+    return (w.READY_NOW, True) if time.monotonic() - since < READY_FOR else None
+
+
+def _around(ws) -> str:
+    """What lies around the marked place (removal_advice.surroundings), "looking" until that is known, or "" where nobody can tell.
+    PhotoCraft is asked for a few colors once for each marking, and not while the hand still paints (as in ``measure``)."""
+    service = ws.bar.service
+    sampler = getattr(service, "advice_sampler", None)
+    if not isinstance(sampler, SelectionSampler):
+        return ""
+    pc, now, tether = ws.bar.watcher.snapshot(), time.monotonic(), ws.bar.tether
+    key = pc.get("selectionKey") or ""
+    if tether.down(1, 2) is True or key != getattr(ws, "_marked", ("", 0.0))[0]:  # Windows' codes of the mouse buttons
+        ws._marked = key, now
+    if sampler.completed != key and now - ws._marked[1] < (CALM if tether.available is True else CALM_ELSEWHERE):
+        return "looking"
+    found = sampler.request(pc)
+    if found["status"] == "ready":
+        return surroundings(found["features"])
+    return "looking" if found["status"] == "sampling" else ""
+
+
 def lacks(ws) -> Missing | None:
     """Why Edit, Generate or Expand cannot run on this computer: their part is on its way, or there is no model for them at all. None
     where they can, also with a cloud model, and where there are only cloud models to choose from."""
+    if (off := engine_off(ws)) is not None:
+        return off
     if setup_here(ws) is None or not _own_engine(ws.bar) or canvas_cloud.manual(ws.bar._model()):
         return None
     bar = ws.bar
@@ -250,20 +367,138 @@ def lacks(ws) -> Missing | None:
         return None
     models = facts.get("models")
     if (models or {}).get(PAINTS.get(tab, "fill")):
-        return None  # one that paints is here; the removal models that Edit lists too do not
+        return None  # one that paints is here
     found = awaited(ws, "change")
     if found is not None or bar._model_ids:
-        return found  # else "Choose a model" is what helps: a paid one, or for Edit a removal model as ever
+        return found  # else "Choose a model" is what helps: a paid one
     if needs_setup(bar) == ENGINE:
         return _to_the_card(ws, engine_link.OWN_SENTENCES[engine_link.NOT_INSTALLED])
-    if facts.get("cached") or not isinstance(models, dict) or (tab not in PAINTS and models.get("remove")):
-        return None  # not looked for yet, or a removal model that Edit does not list
+    if facts.get("cached") or not isinstance(models, dict):
+        return None  # not looked for yet
     return _to_the_card(ws, no_models_line(bar, None).partition(". ")[0] + ".")
 
 
-def part_line(card, parent, *, wrap, find=lacks, tone="", **pack):
+def own_work(ws, words: str | None = None) -> Missing | None:
+    """A wish in Edit's box that PhotoCraft does itself, such as brighter: where, with the button that opens it. Or one for a plain
+    background, which a cut-out gives exactly. ``calm`` where the model in use could do it too; else it would paint a new picture, and
+    Edit runs it only on a press of "Run it all the same"."""
+    draft = ws.drafts.get("fill") if ws.mode == "fill" else None
+    if draft is None:
+        return None
+    pc, bar = ws.bar.watcher.snapshot(), ws.bar
+    doc, chosen = pc.get("document"), pc.get("selection")
+    if not doc:
+        return None
+    part = bool(chosen) and (chosen[2] < doc["width"] or chosen[3] < doc["height"])  # Select All is no part
+    words = draft.get() if words is None else words
+    from . import meant  # it stands on this module
+
+    if (other := meant.line(ws, words, pc)) is not None:
+        return other
+    anew = _own_engine(bar) and not canvas_cloud.manual(bar._model()) and not canvas_reach.told_what_to_do(bar)
+    if (shadow := on_its_ground(ws, words, doc, anew=anew)) is not None:
+        return shadow
+    if (plain := on_plain(ws, words, pc, anew=anew)) is not None:
+        return plain
+    way = photocraft_itself.wish(words, part)
+    if way is None:
+        return another_picture(ws, pc) if anew else None
+    helps = way is not photocraft_itself.COLOUR  # that slider can do nothing for a black and white photo, so it is offered, not urged
+    # Not the count of pc["layers"]: that one leaves out Roodini's own patches, and they are what would stay as it was.
+    return Missing(photocraft_itself.line(way, anew=anew, several=pc.get("flat") is False, part=part, words=words), OPEN_IT if way.menu else "", lambda: ws.invoke(way.where, None, None),
+                   hint("edit.photocraft"), not anew, "go" if anew and helps else "")
+
+
+def another_picture(ws, pc) -> Missing | None:
+    """The whole photo is selected and the model in use paints from a description: somebody wrote "sunglasses" and got a stranger's cat.
+    Pointing at the thing is what helps, so that is the bright button, and the run waits for "Run it all the same". Not with a Change
+    amount of their own: that keeps the photo under it."""
+    if not all_selected(getattr(ws.bar.service, "bridge", None), pc) or canvas_reach.sent(ws.bar, "fill", ws.settings["fill"]).get("strength", 1.0) < 1.0:
+        return None
+    from . import point_at  # it stands on this module
+    from .canvas_live import possible
+
+    return Missing(ANOTHER, outcome.ACTIONS["point"], lambda: point_at.begin(ws), hint("card.make" if possible(ws.bar) else "card.make.card"), tone="go")
+
+
+def to_edit(ws) -> Missing | None:
+    """Generate with a photo open: the way to Edit, for whoever wants something in that photo. Not for somebody who has chosen New image
+    or New layer themself."""
+    if ws.mode != "generate" or getattr(ws, "chosen_target", "") or ws.target != "image" or not ws.bar.watcher.snapshot().get("document"):
+        return None
+    if my_photo.asked(ws):  # the same, asked large
+        return None
+
+    def press():
+        words_along.along(ws, "fill", at_once=True)
+        ws.open_tool("fill")
+
+    return Missing(NEW_PICTURE, "Edit", press, hint("card.edit"), True)
+
+
+def on_its_ground(ws, words: str, doc: dict, *, anew: bool) -> Missing | None:
+    """A shadow was asked for in Edit, and the picture is a thing that was cut out onto a plain color: the button draws one without AI
+    (soft_shadow). A model painted a beige room around the mug, with two."""
+    if not doc.get("name") or getattr(ws.bar.service, "stands_on", "") != doc["name"] or not soft_shadow.asked(words):
+        return None
+    from . import canvas_select_bar  # it stands on this module
+
+    return Missing(soft_shadow.LINE + (plain_background.ANEW if anew else ""), outcome.ACTIONS["soft"], lambda: canvas_select_bar.soft_shadow(ws, words),
+                   hint("do.soft"), not anew, "go")
+
+
+def on_plain(ws, words: str, pc: dict, *, anew: bool) -> Missing | None:
+    """A plain background, or none, was asked for in Edit (plain_background): the button cuts the thing out, as Select's What now? does.
+    What a pick has selected decides how: the background, or the thing. A patch drawn by hand is the outline of nothing, and what is
+    selected may be something else than the words name: then Select finds the thing first, as it does with nothing selected."""
+    from . import canvas_select_bar  # it stands on this module
+
+    around = behind = None
+    if pc.get("selection") and not all_selected(getattr(ws.bar.service, "bridge", None), pc):
+        around, behind = canvas_select_bar.around(ws, pc), canvas_select_bar.background(ws, pc)
+    wish = plain_background.wish(words, behind)
+    if wish is None:
+        return None
+    if around is not None and not plain_background.same(wish.thing, around or canvas_select_bar.searched(ws, pc)):
+        around = None  # "cut out the dog", and the mug is selected
+    if around == "" and plain_background.behind_all(words, canvas_select_bar.searched(ws, pc), sides.shape_of(getattr(ws.bar.service, "bridge", None), pc)):
+        around = None  # "make the background white", and the wall is selected: what stands in front of it is to stay
+
+    def press():
+        now = ws.bar.watcher.snapshot()
+        why = canvas_select_bar.blocked(ws, now) or quick_mask.reason(now)
+        if why or ws.picks.busy:
+            ws.notice(why or whats_next.WAIT)
+            return
+        colour = (wish.colour, wish.name) if wish.colour else ()
+        what = ("white" if colour else "cut") if around == "" else "blank" if colour else "bare"
+        pick = Pick(what, tool="fill", colour=colour, wish=words)
+        if around is None:
+            pick.joins = True
+            pick = Pick("describe", words=f"everything except {wish.thing}" if wish.thing else "the background", tool="fill", after=pick)
+        ws.picks.add(pick)
+        ws.sync()
+
+    return Missing(plain_background.line(wish, anew=anew, selected=plain_background.SELECTED if around == "" else ""), plain_background.button(wish), press,
+                   hint("edit.plain"), not anew, "go", point=around is None)
+
+
+def used_up(ws, mode: str, words: str) -> None:
+    """What ``words`` asked for has been done and kept: the box of the tool is empty for the next wish. They stay in History, where the
+    up arrow finds them. Other words, written meanwhile, stay in the box."""
+    draft = ws.drafts.get(mode)
+    if draft is None or not words or draft.get().strip() != words.strip():
+        return
+    ws.bar.keep_unsent(words)
+    draft.set("")
+    for other in ("generate", "fill"):  # they had come along from there (words_along)
+        if other in ws.drafts and ws.drafts[other].get().strip() == words.strip():
+            ws.drafts[other].set("")
+
+
+def part_line(card, parent, *, wrap, find=lacks, tone="", slim=False, **pack):
     """A line on a card that is there only while something is missing (``find``): why, and the button that helps. ``wrap()`` is the room
-    for both, and ``pack`` names its neighbour (``before``, ``after``), for it is packed when it has something to say. Returns its
+    for both, and ``pack`` names its neighbour (``before``, ``after``), for it is packed when it has something to say. ``slim``: its button is no higher than it has to be. Returns its
     refresh, which answers the words, "" while there is nothing to say."""
     ws, area = card.ws, cw.frame(parent)
     pack = cw.spaced({"fill": "x", **pack})
@@ -274,10 +509,12 @@ def part_line(card, parent, *, wrap, find=lacks, tone="", **pack):
 
     def refresh():
         found, room = find(ws), wrap()
-        key = (found.words, found.button, found.calm, room) if found else None
+        key = (found.words, found.button, found.calm, found.tone, room) if found else None
         if key != shown["key"]:
             shown["key"] = key
             _button(shown, area, found, tone=tone, side="right")
+            if slim and shown["button"] is not None:
+                shown["button"].configure(pady=px(2))
             if found is None:
                 area.pack_forget()
                 label.configure(text="")
@@ -292,15 +529,16 @@ def part_line(card, parent, *, wrap, find=lacks, tone="", **pack):
     return refresh
 
 
-def _button(shown, parent, found, **pack) -> None:
+def _button(shown, parent, found, *, tone="", **pack) -> None:
     """The button of ``found``. It stays the same one while only the words beside it change ("about 12 minutes"): one that is made anew
     under the pointer loses the press that has just begun."""
     words = found.button if found else ""
-    if words == shown["words"]:
+    look = (words, found.tone or tone) if words else ""
+    if look == shown["words"]:
         return
     if shown["button"] is not None:
         shown["button"].destroy()
-    shown.update(words=words, button=cw.button(parent, words, lambda: shown["press"](), **pack) if words else None)
+    shown.update(words=look, button=cw.button(parent, words, lambda: shown["press"](), tone=look[1], **pack) if words else None)
     if words:
         ui.tip(shown["button"], found.about)
 
@@ -309,9 +547,12 @@ def _colour(found) -> str:
     return cw.DIM if found.calm or not found.button else cw.WARN
 
 
-def way_in(card, parent, *, tone="", **pack):
-    """On the cards of the settings, while this computer has no engine or not one model: the way to the setup's card."""
+def way_in(card, parent, *, tone="", off=True, **pack):
+    """On the cards of the settings, while this computer has no engine or not one model: the way to the setup's card. And while the engine
+    is off, unless the card says that itself (``off`` False)."""
     def find(ws):
+        if off and (found := engine_off(ws)) is not None:
+            return found
         setup = setup_here(ws)
         need = "" if setup is None else needs_setup(ws.bar)
         if not need:
@@ -338,12 +579,14 @@ def select_lacks(ws) -> str:
     bar = ws.bar
     refresher = getattr(bar, "refresher", None)
     facts = refresher.get() if refresher is not None else None
-    if not isinstance(facts, dict) or not _own_engine(bar):
+    if not isinstance(facts, dict) or not _own_engine(bar) or bar.service.app_for("select") is not bar.service.app:
         return ""
-    engine = needs_setup(bar) == ENGINE
-    if not engine and facts.get("select_model") is not False:
+    if (off := engine_off(ws)) is not None:
+        return off.words
+    engine, part = needs_setup(bar) == ENGINE, awaited(ws, "select")
+    # What is known of the other tools' computer says nothing of Select's model: then the setup knows whether it is on its way.
+    if not engine and facts.get("select_model") is not False and ("select_model" in facts or part is None):
         return ""
-    part = awaited(ws, "select")
     if part is not None:
         return part.words
     return engine_link.OWN_SENTENCES[engine_link.NOT_INSTALLED] if engine else SELECT_NEEDS
@@ -355,7 +598,7 @@ def select_offer(card, parent, *, small, **pack):
     size and one button that gets it (``select_choice``), then how far the download is. Packed only while something is
     missing.
 
-    Returns its refresh, which answers what the line stands for: "setup" or "models" (keys of outcome.ACTIONS), or "".
+    Returns its refresh, which answers what the line stands for: "start", "setup" or "models" (keys of outcome.ACTIONS), or "".
     ``told``: a pick has just found that the model is missing, which is certain also where the toolbars could not tell.
     ``on`` False hides the line."""
     bar, ws = card.bar, card.ws
@@ -383,7 +626,12 @@ def select_offer(card, parent, *, small, **pack):
         if not _own_engine(bar):  # nothing of this is known, or can be got, where Select runs on another computer
             state.update(asked="", seen=False, said="")
             return None
-        part, engine = awaited(ws, "select"), needs_setup(bar) == ENGINE
+        if (off := engine_off(ws)) is not None:
+            state.update(asked="", seen=False, said="")
+            return "start", off
+        from . import part_wait  # it stands on this module
+
+        part, engine = part_wait.along(ws, awaited(ws, "select")), needs_setup(bar) == ENGINE
         if engine or (part is not None and facts.get("select_model") is not True):
             found = part or _to_the_card(ws, engine_link.OWN_SENTENCES[engine_link.NOT_INSTALLED])
             state.update(asked="", seen=False, said="")

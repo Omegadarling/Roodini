@@ -8,32 +8,41 @@ The cards are Canvas panels ("help" and "news", canvas_bar.builder). Going back 
 
 import sys
 
-from . import __version__, canvas_update, ui, versions
+from . import __version__, canvas_update, letters, setup_run, setup_words, ui, versions
 from . import canvas_widgets as cw
 from .howto import hint
 from .scale import px
-from .tips import TOGGLE_KEYS
+from .tips import TOGGLE_KEYS, TOOLS_KEYS
 
 HELP_TITLE = "Help and shortcuts"
 OPEN_GUIDE = "Open the guide"  # guide.py, in the browser. The "?" in Settings and F1 on a hint open it too
 UNDO_KEYS = "Cmd+Z" if sys.platform == "darwin" else "Ctrl+Z"
 TOOLS = (
-    ("Remove", "Select something and click Remove. Roodini paints in the background where it was."),
+    ("Remove", "Paint over something or click on it, then press Remove it. Roodini paints in the background where it was."),
     ("Select", "Click an object, drag a box around it or type its name. Roodini selects it in PhotoCraft."),
     ("Edit", "Select an area, write what should change and press Enter."),
     ("Expand", "Makes the picture larger and paints the new area to match."),
     ("Generate", "Write what you want to see. Roodini makes a new picture, or a new layer in yours."),
 )
-RESULTS = ("Results come in as new layers above the layer you work on. Click a thumbnail to see one, then Keep it "
-           "or Discard them all.")
-SHORTCUTS = (
+# Only on Windows can Roodini have a key while the keyboard is on PhotoCraft (win_shortcut). Elsewhere a click on Roodini
+# has to come first, and the card says so: it promises no key that does nothing.
+ANYWHERE = sys.platform == "win32"
+FIRST = "" if ANYWHERE else " Click Roodini first."
+RESULTS = ("Results come in as new layers above the layer you work on. Click a thumbnail to see one, or press Left or "
+           f"Right{'' if ANYWHERE else ' after a click on the results'}. Then Keep it or Discard them all. To save the picture: "
+           "the disk at the right end of the toolbar.")
+SHORTCUTS = tuple(row for row in (
     (TOGGLE_KEYS, "Hide Roodini or show it again."),
-    ("Enter", "Run. Shift+Enter starts a new line."),
-    ("Up, Down", "Bring back your earlier prompts."),
-    ("Esc", "Stop a running job, or close a card."),
+    (TOOLS_KEYS, "Use Roodini without a mouse. Arrow keys and Tab go on, Enter presses, Esc goes back. While results "
+                 "wait, it begins at Keep." + FIRST) if TOOLS_KEYS else None,
+    ("Enter", "After painting with the brush: Remove it. While results wait: Keep. In a text box: start. Shift+Enter there: a new line."
+     if ANYWHERE else "In a text box: start. Shift+Enter starts a new line."),
+    ("Esc", "Close a card. Stop a job that has just begun." + FIRST),
+    ("Up, Down", "In a text box: bring back what you wrote before."),
+    ("Page Up, Page Down", "Read on in a long card, with the pointer on it.") if ANYWHERE else None,
     ("F1", "Open the guide at the right place, while a hint shows."),
     (UNDO_KEYS, "In PhotoCraft: brings back results you discarded. After Expand, press Bring back instead."),
-)
+) if row is not None)
 VERSION_LINE = "Roodini for PhotoCraft {version}"
 GO_BACK_PLAIN = "Go back to the previous version"
 GO_BACK = GO_BACK_PLAIN + " ({version})"
@@ -53,6 +62,7 @@ GONE_BACK = "Close PhotoCraft and open it again to use {previous}."
 STAY = "Stay on {running}"
 STAYED = "Roodini stays on {running}."
 NEWS_TITLE = "What's new in {version}"
+NEWS_LINK = "What's new"
 NEWS_MORE = "Help and shortcuts"
 NEWS_CLOSE = "Got it"
 NEWS_DELAY_MS = 2500  # after the bars appear, so a first-start card of its own (the engine) goes first
@@ -73,25 +83,33 @@ def build(card):
     guide = cw.button(cw.frame(area, pady=(2, 8)), OPEN_GUIDE, lambda: card.bar.open_guide(), tone="active",
                       fill="x", expand=True)
     ui.tip(guide, hint("settings.guide"))
+    letters.row(card, area)
     for name, words in TOOLS:
         row = cw.frame(area, pady=(0, 3))
         cw.label(row, name, bold=True).configure(width=max(len(n) for n, _ in TOOLS) + 1, anchor="nw")
         cw.label(row, words).configure(wraplength=px(300), justify="left")
     _line(area, RESULTS, pady=(4, 3), width=400)
     cw.line(area)
+    column = max(len(part) for keys, _ in SHORTCUTS for part in keys.split(", ")) + 1  # long pairs break in two
     for keys, words in SHORTCUTS:
         row = cw.frame(area, pady=(0, 2))
-        cw.label(row, keys, color=cw.MINT).configure(width=max(len(k) for k, _ in SHORTCUTS) + 1, anchor="nw")
+        cw.label(row, keys, color=cw.MINT).configure(width=column, wraplength=card.bar.fonts.body.measure("0" * column),
+                                                     anchor="nw", justify="left")
         cw.label(row, words, small=True).configure(wraplength=px(290), justify="left")
     cw.line(area)
     row = cw.frame(area, pady=(2, 4))
     card.version_label = cw.label(row, VERSION_LINE.format(version=__version__), color=cw.DIM, small=True)
+    if versions.news(versions.changelog(), __version__):  # by itself it comes only to those who know Roodini as it was
+        cw.button(row, NEWS_LINK + "   ›", lambda: open_news(card.ws), tone="flat")
     words, is_new = canvas_update.row_words(card.bar)
     card.updates = cw.button(row, words + "   ›", lambda: card.ws.panel("update"), tone="flat", side="right")
     if is_new:
         card.updates.configure(fg=cw.MINT)
     ui.tip(card.updates, hint("settings.update"))
     card.go_back = going_back(card, cw.frame(area))
+    cw.line(area)
+    settings = setup_run.short_path(card.bar.service.app.paths.base.parent)
+    _line(area, setup_words.REMOVE_ALL.format(settings=settings), color=cw.DIM, small=True, width=400)
 
 
 def confirm_text(where) -> str:
@@ -188,6 +206,8 @@ def on_open(ws):
     if getattr(ws, "news_planned", False):
         return
     ws.news_planned = True
+    ws.knows_roodini = versions.knows(ws.bar.prefs, ws.bar.profile)  # now, before they keep one with this version
+    ws.from_before = versions.from_before(ws.bar.prefs, ws.knows_roodini)
     try:
         ws.bar.root.after(NEWS_DELAY_MS, lambda: show_news(ws, NEWS_TRIES))
     except Exception:  # noqa: BLE001 - never stop the bars for a news card
@@ -198,7 +218,7 @@ def show_news(ws, tries=0):
     """Open the news card if this start follows an update. While another card, a job or its results hold the place,
     try again a little later. Returns True when the card opened."""
     bar = ws.bar
-    if not versions.news_due(bar.prefs):
+    if not versions.news_due(bar.prefs, knows=getattr(ws, "knows_roodini", True)):
         bar._save_prefs()
         return False
     busy = (not ws.active or bar.gui_hidden or ws.side is not None
@@ -207,9 +227,15 @@ def show_news(ws, tries=0):
         if tries > 0:
             bar.root.after(NEWS_RETRY_MS, lambda: show_news(ws, tries - 1))
         return False
-    lines = versions.news(versions.changelog(), __version__, bar.prefs.get(versions.SEEN))
+    seen = bar.prefs.get(versions.SEEN)
     bar.prefs[versions.SEEN] = __version__
     bar._save_prefs()
+    return open_news(ws, seen)
+
+
+def open_news(ws, seen=None):
+    """The card with what is new since the version ``seen``, by itself or from Help. False where there is nothing to say."""
+    lines = versions.news(versions.changelog(), __version__, seen)
     if not lines:
         return False
     ws.news_lines = lines

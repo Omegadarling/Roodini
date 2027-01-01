@@ -8,6 +8,7 @@ the history (one test keeps it inside), and reported as ``expanded`` on groups b
 control protocol says."""
 
 import copy
+import gc
 import io
 import itertools
 import json
@@ -610,10 +611,12 @@ class FolderOnTopTests(Rig):
         bridge.client.run.return_value = {"layers": [
             {"id": 1, "expanded": True}, {"id": 2, "expanded": "yes"}, {"id": 3},
             {"id": 5, "expanded": False, "children": [{"id": 6, "expanded": True}]}]}
-        self.assertEqual([bridge._expanded(i) for i in (1, 2, 3, 4, 5, 6)], [True, None, None, None, False, None])
+        bridge.session = lambda: {"active": 0, "documents": [{"index": 0, "name": "a.jpg"}]}
+        image = PCImage(bridge, "a.jpg", 0)
+        self.assertEqual([bridge._expanded(image, i) for i in (1, 2, 3, 4, 5, 6)], [True, None, None, None, False, None])
         bridge.client.run.assert_called_with("document.inspect")
         bridge.client.run.side_effect = ControlError("command is unavailable while a modal dialog is open")
-        self.assertIsNone(bridge._expanded(1))
+        self.assertIsNone(bridge._expanded(image, 1))
 
 
 class ToolsOnAFolderTests(Rig):
@@ -876,6 +879,9 @@ class KeepButtonTests(unittest.TestCase):
         from roodini_photocraft import canvas_results, ui
 
         self.canvas_results, self.ui = canvas_results, ui
+        gc.collect()  # as in the program (bar.Bar._tidy), nothing is collected on the results' own thread: a card of before,
+        gc.disable()  # with its Tk variables, held it up there for a second each
+        self.addCleanup(gc.enable)
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:

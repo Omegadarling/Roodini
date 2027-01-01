@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prompt toolbars, settings and floating Canvas menus."""
 
+import io
 import tkinter as tk
 from tkinter import filedialog
+
+from PIL import Image, ImageOps
 
 from . import (
     canvas_cloud,
@@ -14,23 +17,30 @@ from . import (
     canvas_update,
     generate_size,
     layer_scope,
+    letters,
+    make_room,
+    my_photo,
     names,
+    point_at,
     quick_mask,
     scale,
     sharpness,
+    sides,
     ui,
 )
 from . import canvas_widgets as cw
+from .bar import rounded
 from .canvas_help import HELP_TITLE
 from .canvas_strip import about_layers
-from .canvas_submit import selection_id, skip_text, whole_picture
+from .canvas_submit import SELECT_FIRST, selection_id, skip_text, whole_picture
 from .edit_plan import AUTO_EDIT
 from .howto import hint
 from .pick_queue import only_picks
 from .removal_advice import AUTO
 from .scale import px
 from .selection import MAX_GROW_PIXELS
-from .tips import MAKE_SELECTION, NO_PICTURE, WAIT_EDITOR, WAIT_JOB
+from .selection_advice import all_selected
+from .tips import NO_PICTURE, SELECTED, WAIT_EDITOR, WAIT_JOB
 
 # Generate with a selection (round 3 #26): said large over the prompt, with the other choice beside it.
 FILLS_SELECTION = "This fills only the selection"
@@ -46,11 +56,18 @@ EDIT_WHOLE_TITLE = "Edit whole picture"
 RUN_WHOLE = "Changes the whole picture the way you wrote it. You then choose one of the results."
 SETTINGS_NO_AMOUNT = "Things to avoid, and a fixed seed."
 GENERATION_THERE = "How the edge of an edit blends in. Only for an Edit with a model you chose yourself."
-# Edit's line without a selection; its button beside it opens Select (tips.MAKE_SELECTION).
-SELECT_FIRST = "Select an area in PhotoCraft first. Select All edits the whole image."
-# Settings > Interface size (round 3 #22): the factor every size follows (scale.px), used from the next start.
+# Beside Edit's line without a selection (SELECT_FIRST): one opens Select for a click (point_at), the other selects all.
+POINT_AT, BACKGROUND, WHOLE_PHOTO = "Point at it", "The background", "The whole photo"
+LEAST_LINE = 190  # pixels the line keeps beside these buttons: where it has less, the one for the background stays away
+MEAN_ANOTHER = "Roodini looks for it. You can also point at it yourself."  # before a cut-out (canvas_start.on_plain)
+# A patch drawn by hand is where people put something new, which the edge of the patch cuts off.
+HAS_TO_FIT = "Something new has to fit into the marked area, with its shadow."
+# The whole photo is selected and the model paints from a description: said before the run, in amber.
+PAINTS_ANEW = ("This model paints the whole photo anew: people, faces and places come out different. "
+               "To change one thing, select only that.")
+# Settings > Interface size (round 3 #22): the factor every size follows (scale.px), used at once.
 INTERFACE_TITLE = "Interface size"
-INTERFACE_NEXT = "Roodini uses the new size the next time it starts."
+PRIVACY = "Privacy and uninstalling"  # an administrator looked for both in Settings; the guide has them
 # Settings > Hints: ui.TIP_KINDS in words.
 HINTS_TITLE = "Hints"
 HINT_KINDS = {"pictures": "With pictures", "words": "Words only", "off": "Off"}
@@ -65,13 +82,15 @@ def _large(widget):
     return font
 
 
-def _choice(parent, getter, items, apply):
+def _choice(parent, getter, items, apply, now=None):
+    """``getter``: the words on the button at first. ``now``: the value in use, where those words do not say it."""
     def popup():
         menu = tk.Menu(parent, tearoff=False, background=cw.BG, foreground=cw.TEXT,
                        activebackground=cw.ACTIVE, activeforeground=cw.MINT, font=ui.fonts(parent).body)
         for caption, value in items():
             menu.add_command(label=caption, command=lambda v=value: apply(v))
-        cw.popup(b, menu)
+        used = [value == now() if now is not None else caption == getter() for caption, value in items()]
+        cw.popup(b, menu, at=used.index(True) if True in used else None)
 
     b = cw.button(parent, getter() + "   ▾", popup)
     return b
@@ -103,7 +122,7 @@ def scope_row(pad, bar, ws, after):
             choice.set(bool(on))
         ws.sync()
 
-    button = _choice(row, lambda: layer_scope.PICTURE_ITEM, items, apply)
+    button = _choice(row, lambda: layer_scope.PICTURE_ITEM, items, apply, lambda: layer_choice(bar))
     ui.tip(button, lambda _event: about_layers(current["view"].tip))
     line = cw.label(row, "", color=cw.DIM, small=True, padx=(8, 3))
     line.configure(justify="left")
@@ -189,9 +208,13 @@ def _variation_buttons(row, bar, compact):
     cw.label(row, "Count" if compact else "Results", small=True, color=cw.DIM, padx=(6, 3))
     buttons = {}
 
+    def automatic():
+        """Edit's Automatic takes more than one model, and lights as many as it makes (Bar.variation_count)."""
+        return bar.tab.get() == "fill" and bar._model() == AUTO_EDIT
+
     def refresh():
         single = bar.single_result_edit(bar.tab.get())
-        selected = 1 if single else bar.variations.get()
+        selected = 1 if single else bar.variation_count(bar.tab.get())
         for n, b in buttons.items():
             bg, fg = (cw.MINT, cw.DARK) if n == selected else (cw.FACE, cw.TEXT)
             if (str(b["state"]) == "disabled") != single:
@@ -202,7 +225,7 @@ def _variation_buttons(row, bar, compact):
     def about(n):
         if bar.single_result_edit(bar.tab.get()):
             return hint("card.count").off(str(hint("card.count.one")))
-        if bar.tab.get() == "fill" and bar._model() == AUTO_EDIT:
+        if automatic():
             return hint("card.count.automatic", count=f"{n} result" + ("s" if n != 1 else ""))
         return hint("card.count")
 
@@ -237,29 +260,45 @@ EXAMPLES = {
     "fill": ("What should change? For example: make the coat blue",
              "What should change? For example: make it blue", "For example: make it blue"),
 }
-NEXT_PROMPT = "Next prompt"
+# The same for a model that paints what is described (canvas_reach.describes), where an instruction misleads.
+DESCRIBE = ("What should be there instead? For example: a blue wool coat", "What should be there? For example: a blue coat",
+            "For example: a blue wool coat")
+# And where everything around a thing is selected, for any model: "the background" of "Change the background".
+BEHIND = ("What should be there instead? For example: a sandy beach", "What should be there? For example: a sandy beach",
+          "For example: a sandy beach")
+# The box on the card of a run, for what comes after it (words_along): its title, and what stands in it while it is empty.
+NEXT_PROMPT = {"generate": "Your next picture", "fill": "Your next change"}
+MEANWHILE = ("You can write it while this one is being made.", "Write it while this one is made.")
 # Automatic in the Model details card (review: "Choose from available methods" read as an instruction).
 AUTOMATIC_TIP = "Tries the models that suit your request. You keep the best result."
+# In place of Run edit where PhotoCraft does it itself and the model in use would paint anew (canvas_start.own_work): not the bright
+# button, that is Open it.
+ALL_THE_SAME = "Run it all the same"
 
 
 def run_from_prompt(ws):
     """Enter in a prompt box. While a job runs, or PhotoCraft is busy, it only says so: the text stays in the box,
     and nothing waits to start by itself. Only picks are no such job: as the button does, the run waits behind them."""
-    if ws.bar.service.busy() and not only_picks(ws):
+    if ws.writing.waits and (ws.bar.service.state.snapshot().get("held") or (ws.bar.service.layers and not ws.bar.service.busy())):
+        ws.writing.show()
+    elif ws.bar.service.busy() and not only_picks(ws):
         ws.notice(WAIT_JOB)
     elif getattr(ws, "pending", False):
         ws.notice(WAIT_EDITOR)
-    elif missing := canvas_start.lacks(ws):  # its line stands over Run, which is off
+    elif (itself := canvas_start.own_work(ws)) is not None and not itself.calm:  # its line stands over Run, with the button that opens it
+        ws.notice(itself.words)
+    elif missing := canvas_start.lacks(ws):  # so does this one: Run is off
         ws.notice(missing.words)
     else:
         ws.submit()
 
 
-def recall_prompt(ws, mode, step):
+def recall_prompt(ws, mode, step, box=None):
     """Up on the prompt's first line (``step`` 1) and Down on its last (-1) go through the earlier prompts in History,
     as the native bar's prompt does (``Bar._recall``). Text History does not hold yet goes to its top first
-    (``Bar.keep_unsent``), so Down brings it back. Where it is in History is kept per tool on the workspace."""
-    bar, var = ws.bar, ws.drafts[mode]
+    (``Bar.keep_unsent``), so Down brings it back. Where it is in History is kept per tool on the workspace. ``box``: the variable
+    of another box than the tool's own."""
+    bar, var = ws.bar, ws.drafts[mode] if box is None else box
     places = getattr(ws, "prompt_recall", None)
     if places is None:
         places = ws.prompt_recall = {}
@@ -298,27 +337,86 @@ def _measure_again(ws):
     ws.bar.root.after_idle(again)
 
 
-def prompt_field(parent, ws, mode, *, width):
-    """The prompt box of ``mode`` (Generate or Edit), on its card or on the running job's card. Its text is the
-    tool's draft, ``ws.drafts[mode]``, which History, Recent and the job read and set."""
-    return cw.prompt_box(parent, ws.drafts[mode], width=width, placeholder=EXAMPLES[mode],
-                         on_enter=lambda: run_from_prompt(ws), on_recall=lambda step: recall_prompt(ws, mode, step),
+def prompt_field(parent, ws, mode, *, width, box=None):
+    """The prompt box of ``mode`` (Generate or Edit), on its card or on the running job's card (``box``: the variable for the
+    words that come next). Its text is the tool's draft, ``ws.drafts[mode]``, which History, Recent and the job read and set. It begins
+    with two lines and grows with the words: what the card takes the photo does not get (canvas_layout.STAND)."""
+    examples = DESCRIBE if mode == "fill" and canvas_reach.describes(getattr(ws, "bar", None)) else EXAMPLES[mode]
+    return cw.prompt_box(parent, ws.drafts[mode] if box is None else box, width=width, placeholder=examples if box is None else MEANWHILE,
+                         on_enter=lambda: run_from_prompt(ws), on_recall=lambda step: recall_prompt(ws, mode, step, box),
                          on_lines=lambda _count: _measure_again(ws), fill="x", expand=True)
 
 
+def selected_line(card, head, own_row=None):
+    """How much of the picture is selected, after the title of the Edit card (``head``), and the small cross that takes the
+    selection away: the same words, hints and clicks as on the Remove bar. In a narrow window they have a row of their own
+    under it, in ``own_row``. Returns what shows them for a look at PhotoCraft."""
+    from .canvas_bar import selection_words
+
+    ws, bar = card.ws, card.bar
+    line = cw.frame(own_row if own_row is not None else head, fill=None, side="top" if own_row is not None else "left")
+    words = cw.button(line, "", lambda: ws.invoke("refine", None, None), tone="flat")
+    zero = bar.fonts.body.measure("0")  # the cross keeps its place when the figure comes
+    words.configure(fg=cw.DIM, padx=px(4), anchor="w", width=-(-bar.fonts.body.measure("Selected: 88.8%") // max(1, zero)))
+    cross = cw.button(line, "", lambda: ws.invoke("deselect", None, None), icon="close", tone="flat")
+    ui.tip(cross, hint("bar.deselect"))
+    from .canvas_live import possible
+
+    anew = cw.button(line, POINT_AT, lambda: point_at.begin(ws), tone="flat")
+    ui.tip(anew, hint("card.make" if possible(bar) else "card.make.card"))
+    line.pack_forget()
+
+    def show(pc, point=True):
+        """``point``: whether the way to point at something else stands here, and not in the card's own line already."""
+        said = selection_words(bar, pc)[1]
+        if point != bool(anew.winfo_manager()):
+            anew.pack(side="left", padx=px((8, 0))) if point else anew.pack_forget()
+        if not said:
+            if line.winfo_manager():
+                line.pack_forget()
+            return
+        _text(words, said)
+        wide, high = pc["selection"][2:4]
+        ui.tip(words, hint("bar.selected" if said != SELECTED else "bar.selected.most", size=f"{wide} × {high}"))
+        if not line.winfo_manager():
+            if own_row is not None:
+                line.pack(anchor="w", after=head)
+            else:
+                line.pack(side="left", padx=px((8, 0)))
+
+    return show
+
+
 def next_prompt(card, width):
-    """The running job's card, for a Generate or an Edit job: the tool's prompt box, so the next prompt can be
-    written while this one runs. Enter there waits for the job (``run_from_prompt``). Returns the box, or None for
-    other jobs."""
+    """The running job's card, for a Generate or an Edit job: a box for the next words, which can be written while this one
+    runs (words_along). Enter there waits for the job (``run_from_prompt``). Returns the box, or None for other jobs."""
     ws = card.ws
-    mode, drafts = getattr(ws, "mode", ""), getattr(ws, "drafts", None)
-    if mode not in EXAMPLES or not isinstance(drafts, dict) or mode not in drafts:
+    mode, boxes = getattr(ws, "mode", ""), getattr(ws, "next_words", None)
+    if mode not in EXAMPLES or not isinstance(boxes, dict) or mode not in boxes:
         return None
     pad = cw.frame(card.body, padx=12, pady=(0, 10))
-    cw.label(pad, NEXT_PROMPT, color=cw.DIM, small=True, side="top", pady=(0, 3))
-    field = prompt_field(cw.frame(pad), ws, mode, width=max(20, width // 10))
+    cw.label(pad, NEXT_PROMPT[mode], color=cw.DIM, small=True, side="top", pady=(0, 3))
+    field = prompt_field(cw.frame(pad), ws, mode, width=max(20, width // 10), box=boxes[mode])
     cw.prompt_tip(field, hint("words.next"))
     return field
+
+
+def shapes(button, bar):
+    """The menu of a new picture's shape: those with a word first, the other proportions behind the last line."""
+    def menu_of(parent):
+        return tk.Menu(parent, tearoff=False, background=cw.BG, foreground=cw.TEXT, activebackground=cw.ACTIVE, activeforeground=cw.MINT, font=ui.fonts(button).body)
+
+    now, menu = bar.size_name.get(), menu_of(button)
+    rows = generate_size.menu(now)
+    for ratio, words in rows:
+        menu.add_command(label=words, command=lambda r=ratio: bar.pick_size(r))
+    others = menu_of(menu)
+    for ratio in generate_size.others(now):
+        others.add_command(label=ratio, command=lambda r=ratio: bar.pick_size(r))
+    menu.add_separator()
+    menu.add_cascade(label="Other shapes", menu=others)
+    button.menu = menu
+    cw.popup(button, menu, at=next(at for at, (ratio, _words) in enumerate(rows) if ratio == now))
 
 
 def prompt(card):
@@ -327,10 +425,11 @@ def prompt(card):
     compact = ws.width < px(800)
     var = ws.drafts[ws.mode]
     gap = 4 if compact else 8
-    pad = cw.frame(card.body, padx=8 if compact else 10, pady=5 if compact else 10)
-    head = cw.frame(pad, pady=(0, 4 if compact else 6))
+    pad = cw.frame(card.body, padx=8 if compact else 10, pady=5 if compact else 10 if generate else 7)
+    head = cw.frame(pad, pady=(0, 4 if compact or not generate else 6))
     cw.label(head, "⠿", color=cw.DIM)
     title = cw.label(head, "Generate" if generate else "Edit selection", bold=True)
+    selected_words = None if generate else selected_line(card, head, own_row=pad if compact else None)
     recent = None
     if generate:
         from . import canvas_recents
@@ -339,10 +438,30 @@ def prompt(card):
     if not generate:
         expand = cw.button(head, "Expand canvas", lambda: ws.open_tool("expand"), tone="flat", side="right")
         ui.tip(expand, hint("card.expand"))
+
+    def take_back():
+        from .canvas_select_bar import take_back as undo  # it stands on this module
+
+        undo(ws)
+
+    def why_not_cut(pc):
+        from .canvas_select_bar import not_found  # as above
+
+        return not_found(ws, pc, var.get())
+
+    def in_front(pc):
+        """What everything around it is selected of, "the dog", or "" (canvas_select_bar.around)."""
+        from .canvas_select_bar import around  # as above
+
+        found = around(ws, pc) if pc.get("selection") else None
+        return found if isinstance(found, str) else ""
+
     # What the last run of this tool left to say (canvas_say): over the field, until closed or the next run.
-    said = canvas_say.Line(pad, ws, local={"again": lambda: ws.submit(),
-                                           "model": lambda: canvas_dropdown.show(ws, model)},
+    said = canvas_say.Line(pad, ws, local={"again": lambda: ws.submit(all_the_same=True),  # it ran before
+                                           "model": lambda: canvas_dropdown.show(ws, model),
+                                           "undo": take_back},  # a cut-out that was asked for here
                            pack={"fill": "x", "pady": (0, 6), "after": head})
+    card.line = said
     # With a selection, a new layer fills only the selection: said large, with "Whole picture" beside it. Edit shows
     # the same choice for a model that can change the whole picture by an instruction.
     fills = cw.frame(pad, pady=(0, 6))
@@ -360,10 +479,11 @@ def prompt(card):
     fills.pack_forget()
     # Leave room for the field border, card padding and workspace margins at 800 px.
     field = prompt_field(cw.frame(pad), ws, ws.mode, width=38 if compact else 80)
-    cw.prompt_tip(field, hint("words." + ws.mode))
+    edits = {"whole": False, "describes": None}  # whether Run changes the whole picture, and what the words are to be
+    cw.prompt_tip(field, lambda: hint("words.describe" if edits["describes"] else "words." + ws.mode))
     if generate:
         sizing = cw.frame(pad, pady=(gap, 0))
-        ratio = _choice(sizing, bar.size_name.get, lambda: [(r, r) for r in generate_size.RATIOS], bar.pick_size)
+        ratio = cw.button(sizing, generate_size.short(bar.size_name.get()) + "   ▾", lambda: shapes(ratio, bar))
         ui.tip(ratio, hint("card.ratio"))
         mp = cw.number(sizing, bar.megapixels, width=5)
         mp.bind("<Return>", lambda _: field.focus_set())
@@ -378,19 +498,34 @@ def prompt(card):
         crop_row.pack_forget()
     row = cw.frame(pad, pady=(gap, 0))
     # Where this computer lacks what the tool needs: why, and the button that helps, over the row with Run.
-    lacks = canvas_start.part_line(card, pad, wrap=lambda: max(px(280), min(px(670), ws.width - px(74))), pady=(gap, 0), before=row)
+    # And a wish that PhotoCraft does itself with a slider: where, and the button that opens it. For that nothing is lacking.
+    itself = {"found": None, "lacks": ""}
+
+    def held():
+        """Edit runs these words only on a press that says so: PhotoCraft does it itself, and the model in use would paint anew."""
+        return itself["found"] is not None and not itself["found"].calm
+
+    def missing(_ws):
+        found = canvas_start.lacks(ws)
+        itself["lacks"] = found.words if found else ""
+        return None if held() else found
+
+    lacks = canvas_start.part_line(card, pad, wrap=lambda: max(px(280), min(px(670), ws.width - px(74))), find=missing, pady=(gap, 0), before=row)
+
+    def by_photocraft(_ws):
+        itself["found"] = None if generate else canvas_start.own_work(ws)
+        return itself["found"]
+
+    own_work = canvas_start.part_line(card, pad, wrap=lambda: max(px(280), min(px(670), ws.width - px(74))), find=by_photocraft, pady=(gap, 0), before=row)
+    use_edit = canvas_start.part_line(card, pad, wrap=lambda: max(px(280), min(px(670), ws.width - px(74))), find=canvas_start.to_edit, slim=True, pady=(gap, 0), before=row)
     model = cw.button(row, "Choose model", lambda: canvas_dropdown.show(ws, model), fill="y")
     model.configure(justify="left", pady=px(2 if compact else 6))
     ui.tip(model, lambda _event: about_model(bar))
     model_key = None
     if generate:
 
-        def pick(choice):
-            ws.target = choice
-            ws.sync()
-
         destination = _choice(row, lambda: "New image",
-                              lambda: [("New image", "image"), ("New layer", "auto")], pick)
+                              lambda: [("New image", "image"), ("New layer", "auto")], ws.choose_target, lambda: ws.target)
         ui.tip(destination, hint("card.target"))
         refs = cw.button(head, "Reference", lambda: ws.panel("references"), side="right")
     else:
@@ -413,8 +548,16 @@ def prompt(card):
     run = cw.button(pad, "Generate" if generate else "Run edit", lambda: ws.submit(skip_references=skip["on"]),
                     icon="canvas-create" if generate else "canvas-wand", tone="go", side="right",
                     fill="x", expand=True, in_=row)
-    about_run, edits = hint("go." + ws.mode), {"whole": False}  # whether Run changes the whole picture (refresh)
+    about_run = hint("go." + ws.mode)
     ui.tip(run, lambda _event: about_run.but(RUN_WHOLE if edits["whole"] else None))
+    # The same in quieter colours, for a wish that PhotoCraft does itself.
+    anyway = None if generate else cw.button(pad, ALL_THE_SAME, lambda: ws.submit(skip_references=skip["on"], all_the_same=True),
+                                             icon="canvas-wand", side="right", fill="x", expand=True, in_=row)
+    if anyway is not None:
+        the_same, keep = hint("edit.anyway"), hint("edit.keep")
+        ui.tip(anyway, lambda _event: keep if getattr(itself["found"], "anyway", "") else the_same)
+        anyway.pack_forget()
+    which = my_photo.row(card, pad, run, pady=(gap, 0)) if generate else None
     run_row, skip_row = row, None
     if not generate:
         skip_row = cw.frame(pad, pady=(5, 0))
@@ -431,13 +574,19 @@ def prompt(card):
     # The soft line's tooltip says what each result is drawn at. ui.tip keeps no empty text, so it reads this instead.
     status_tip = [""]
     ui.tip(status, lambda _event: status_tip[0])
-    # Beside Edit's line that something must be selected first: the way to do it.
-    make = None
+    # Beside Edit's line that something must be selected first: the two ways to do it. The first one also stands beside
+    # the line that the whole photo will be painted anew.
+    point = back = whole_photo = None
     if not generate:
-        make = cw.button(status_row, MAKE_SELECTION, lambda: ws.open_tool("select"), tone="flat", side="right")
-        make.configure(pady=px(1))
-        ui.tip(make, hint("card.make"))
-        make.pack_forget()
+        whole_photo = cw.button(status_row, WHOLE_PHOTO, ws.take_whole, side="right")
+        back = cw.button(status_row, BACKGROUND, lambda: point_at.background(ws), side="right")
+        point = cw.button(status_row, POINT_AT, lambda: point_at.begin(ws), side="right")
+        from .canvas_live import possible
+
+        for button, about in ((point, "card.make" if possible(bar) else "card.make.card"), (back, "card.back"), (whole_photo, "card.all")):
+            button.configure(pady=px(2))
+            ui.tip(button, hint(about))
+            button.pack_forget()
     # A fixed seed, Avoid text or Change amount that every run uses, with Reset (round 4 #30).
     every_run = canvas_reach.row(pad, ws, ws.mode, bar)
     card.settings_line = every_run
@@ -446,7 +595,12 @@ def prompt(card):
         nonlocal model_key
         every_run()
         said.show(canvas_say.here(ws))
-        lacking = lacks()
+        said_so = own_work()
+        lacks()
+        use_edit()
+        if which is not None:
+            which()
+        lacking = itself["lacks"]
         pc = bar.watcher.snapshot()
         doc = pc.get("document")
         # Compact cards put the variation controls on their own row.
@@ -463,6 +617,7 @@ def prompt(card):
         soft, soft_tip = "", ""
         layer_line, shown = "", ""   # a Generate layer's size line, and what it is drawn at where that shows
         if generate:
+            field.other_examples(_naming(bar) or EXAMPLES["generate"])
             layer = bool(doc and ws.target != "image")
             selected = bool(layer and pc.get("selection"))
             whole = selected and whole_picture(ws, pc)
@@ -478,7 +633,7 @@ def prompt(card):
                 fills.pack_forget()
             _text(destination, ("New layer" if layer else "New image") + "   ▾")
             cw.enable(destination, bool(doc), "With no picture open, Generate makes a new image.", ws.notice)
-            _text(ratio, bar.size_name.get() + "   ▾")
+            _text(ratio, generate_size.short(bar.size_name.get()) + "   ▾")
             note = ""
             if layer:
                 for widget in (ratio, mp, unit):
@@ -511,15 +666,19 @@ def prompt(card):
                 crop_row.pack(fill="x", pady=px((3, 0)), after=sizing)
             elif not note and crop_row.winfo_manager():
                 crop_row.pack_forget()
-        whole = False  # Edit changes the whole picture by an instruction (canvas_cloud.whole_edit)
+        whole = anew = False  # Edit changes the whole picture by an instruction (canvas_cloud.whole_edit), or paints it anew
         if not generate:
+            everything = all_selected(getattr(bar.service, "bridge", None), pc)
+            describes = edits["describes"] = canvas_reach.describes(bar)
+            field.other_examples(_naming(bar) or (BEHIND if in_front(pc) else DESCRIBE if describes else EXAMPLES["fill"]))
+            anew = everything and describes
             whole = edits["whole"] = canvas_cloud.whole_edit(bar, pc, prompt=var.get())
             asked = canvas_cloud.wants_whole(bar, pc)
             # The choice, where the model can edit a selection and the whole picture (or Whole picture was chosen for
             # a model that cannot: Only the selection takes it back).
             choice = bool(doc and pc.get("selection") and canvas_cloud.edits_selection(bar)
                           and (asked or canvas_cloud.can_instruct(bar, pc, prompt=var.get())))
-            _text(title, EDIT_WHOLE_TITLE if whole else "Edit selection")
+            _text(title, EDIT_WHOLE_TITLE if whole or everything else "Edit selection")
             if choice:
                 _text(fills_text, EDITS_WHOLE if asked else EDITS_SELECTION)
                 _text(fills_button, ONLY_SELECTION if asked else WHOLE_PICTURE)
@@ -535,7 +694,9 @@ def prompt(card):
         # While only picks run a selection is on its way: Run stays on, and the run waits behind them.
         picking = only_picks(ws)
         unselected = not generate and not pc.get("selection") and not whole and not picking
-        if unselected:
+        if unselected and held():  # nothing has to be selected for a slider
+            issue = said_so
+        elif unselected:
             issue = (quick_mask.reason(pc) or SELECT_FIRST) if doc else NO_PICTURE
         elif not generate and pc.get("selection") and canvas_cloud.wants_whole(bar, pc) and not whole:
             issue = canvas_cloud.SELECTION_ONLY
@@ -588,7 +749,9 @@ def prompt(card):
         paid = "" if off else canvas_cloud.paid_line(bar, ws.mode, pc, prompt=var.get(), size=size,
                                                       values=canvas_reach.sent(bar, ws.mode, ws.settings[ws.mode]),
                                                       references=bool(images), whole=whole)
-        if not generate and not off and not paid:
+        if anew and not off:
+            soft = PAINTS_ANEW
+        elif not generate and not off and not paid:
             soft, soft_tip = bar.edit_drawn(pc, var.get())
         if layer_line:  # the figure is this computer's model's: a paid provider draws at a size of its own
             line = layer_line + (f"  ·  drawn at {shown}" if shown and not paid else "")
@@ -596,23 +759,38 @@ def prompt(card):
             room = max(px(280), min(px(670), ws.width - px(74))) - px(17)
             _text(dimensions, line if bar.fonts.small.measure(line) <= room
                   else _wrap_label(line.replace("  ·  drawn", "\nDrawn"), bar.fonts.small, room))
-        caution = paid or ("" if off else soft)  # in the cards' amber, wrapped by its sentences where it is long
+        caution = paid or ("" if off or held() else soft)  # in the cards' amber, wrapped by its sentences where it is long
         # Quick Mask is said once: by the card's own line while that shows, with the button that leaves it.
         said_above = lacking or ((canvas_say.here(ws) or {}).get("text") if issue == quick_mask.WORDS else "")
-        below = "" if said_above == issue else issue
+        below = "" if said_above == issue or held() else issue  # beside a slider's line none: a press says it
         message = " ".join(text for text in (caution, below) if text)
+        finds = not generate and itself["found"] is not None and itself["found"].point
+        if not generate and not message and not off and not finds and sides.patch(pc):
+            message = below = HAS_TO_FIT
+        missed = finds and why_not_cut(pc)
+        if finds and (missed or not message):
+            message = below = missed or MEAN_ANOTHER
         room = max(px(280), min(px(670), ws.width - px(74)))
-        if issue == SELECT_FIRST:  # wrapped beside its button, never cut
-            _text(status, _wrap_label(issue, bar.fonts.small, room - make.winfo_reqwidth() - px(12)))
+        first = not generate and issue == SELECT_FIRST
+        fits = first and sum(button.winfo_reqwidth() + px(6) for button in (whole_photo, back, point)) <= room - px(LEAST_LINE)
+        ways = () if generate else ((whole_photo, first), (back, fits), (point, first or (caution == PAINTS_ANEW and not held()) or finds))
+        beside = sum(button.winfo_reqwidth() + px(6) for button, on in ways if on)
+        if selected_words is not None:  # Point at it stands once: under the words, in the line of what was pointed at, or here
+            there = "else" in (canvas_say.here(ws) or {}).get("actions", ()) or getattr(itself["found"], "button", "") == POINT_AT
+            selected_words(pc, point=not ways[2][1] and not there)
+        if beside:  # wrapped beside its buttons, never cut
+            _text(status, _wrap_label(message, bar.fonts.small, room - beside - px(6)))
         else:
             _text(status, _status_text(caution, below, bar.fonts.small, room))
-        if make is not None and (issue == SELECT_FIRST) != bool(make.winfo_manager()):
-            if issue == SELECT_FIRST:
-                make.pack(side="right", padx=px(3))
-            else:
-                make.pack_forget()
-        status_tip[0] = hint("card.soft", detail=soft_tip) if soft and caution == soft else ""
-        tone = canvas_cloud.PAID if caution else cw.DIM
+        if [on for _button, on in ways] != [bool(button.winfo_manager()) for button, _on in ways]:
+            for button, _on in ways:
+                button.pack_forget()
+            for button, on in ways:  # from the right
+                if on:
+                    button.pack(side="right", padx=px(3), pady=px((5, 0)))
+        status_tip[0] = "" if not soft or caution != soft else hint("card.all") if anew else hint(
+            "card.soft", detail=soft_tip)
+        tone = canvas_cloud.PAID if caution else cw.WARN if missed else cw.DIM
         if status.cget("fg") != tone:
             status.configure(fg=tone)
         # Empty packed frames otherwise retain the height of the last message.
@@ -622,28 +800,29 @@ def prompt(card):
             status_row.pack_forget()
         cw.enable(run, not off, (WAIT_JOB if busy else issue or blocked) or "Choose a model first.", ws.notice)
         if skip_row is not None:
+            on_purpose = held() and not off
+            now, other = (anyway, run) if on_purpose else (run, anyway)
+            _text(anyway, "  " + (getattr(itself["found"], "anyway", "") or ALL_THE_SAME))
             skip["on"] = bool(images and not limit and not bar.references.adding
                               and (pc.get("selection") or whole or picking)
                               and bar.model_choice.get() in bar._model_ids)
             _text(run, "  Run without references" if skip["on"] else "  Run edit")
             room = max(px(280), min(px(670), ws.width - px(74))) - pick.winfo_reqwidth() - px(12)
             shown = (skip_text(bar), max(px(120), room)) if skip["on"] else None
+            if run_line is not None and (long := bool(shown) or on_purpose) != bool(run_line.winfo_manager()):
+                run_line.pack(fill="x", pady=px((5, 0)), after=run_row) if long else run_line.pack_forget()
+            place = run_line if run_line is not None and run_line.winfo_manager() else run_row
+            if other.winfo_manager() or str(now.pack_info()["in"] if now.winfo_manager() else "") != str(place):
+                other.pack_forget()
+                now.pack(in_=place, side="right", fill="x", expand=True, padx=px(3))
             if shown != skip["shown"]:
                 was, skip["shown"] = skip["shown"], shown
                 if shown:
                     skip_line.configure(text=f"{shown[0]} can't use your references.", wraplength=shown[1])
                     if was is None:
-                        above = run_row
-                        if run_line is not None:
-                            run_line.pack(fill="x", pady=px((5, 0)), after=run_row)
-                            run.pack_configure(in_=run_line)
-                            above = run_line
-                        skip_row.pack(fill="x", pady=px((5, 0)), after=above)
+                        skip_row.pack(fill="x", pady=px((5, 0)), after=place)
                 else:
                     skip_row.pack_forget()
-                    if run_line is not None:
-                        run.pack_configure(in_=run_row)
-                        run_line.pack_forget()
         if callable(recent):
             recent()
 
@@ -801,7 +980,7 @@ def use_prompt(bar, var, value):
 
 
 def history(card):
-    head = cw.header(card, "Prompt history")
+    cw.header(card, "Prompt history")
     body = cw.frame(card.body, padx=9, pady=8)
     bar = card.bar
     if not bar.prefs.get("prompts", []):
@@ -844,9 +1023,12 @@ def history(card):
         clear_button.pack(side="right", padx=px(3))
         refresh()
 
-    # In the header row, so a full history still fits the card.
-    clear_button = cw.button(head, "Clear history", clear, tone="flat", side="right")
-    ui.tip(clear_button, hint("history.clear"))
+    def clears(head):
+        b = cw.button(head, "Clear history", clear, tone="flat", side="right")
+        ui.tip(b, hint("history.clear"))
+        return b
+
+    clear_button = cw.in_title(card, clears)  # in the header row, so a full history still fits the card
     show_entries()
 
     def refresh():
@@ -862,12 +1044,40 @@ def history(card):
     return refresh
 
 
+def _naming(bar):
+    """The gray examples while there are reference pictures that the model takes: how to name them. () else."""
+    if not bar.references.current_rows() or not bar._reference_options(bar.refresher.get())[0]:
+        return ()
+    return tuple(f"For example: {bar.references.sentence(short)}" for short in (False, True))
+
+
+def _small_picture(row, data):
+    """One of the reference pictures, small, at the left of its ``row``: two file names told nobody which one is the cat."""
+    edge = px((52, 52))
+    picture = Image.new("RGB", edge, cw.FIELD)
+    if data:
+        with Image.open(io.BytesIO(data)) as im:
+            seen = ImageOps.contain(im.convert("RGB"), edge, method=Image.Resampling.LANCZOS)
+        picture = seen
+    shown = ui.photo(rounded(picture, px(5), cw.BG))
+    holder = tk.Frame(row, bg=cw.BG, width=edge[0], height=edge[1])
+    holder.pack_propagate(False)
+    holder.pack(side="left", padx=px((3, 0)))
+    label = tk.Label(holder, image=shown, bg=cw.BG, bd=0)
+    label.picture = shown  # Tk keeps no reference of its own
+    label.pack(expand=True)
+
+
 def references(card):
     bar = card.bar
     generate = card.ws.mode == "generate"
-    header = cw.header(card, ("Generate" if generate else "Edit") + " references")
-    model = cw.button(header, "Model   ▾", lambda: canvas_dropdown.show(card.ws, model), tone="flat", side="right")
-    ui.tip(model, lambda _event: about_model(bar))
+    cw.header(card, ("Generate" if generate else "Edit") + " references")
+
+    def choice_of_model(head):
+        model = cw.button(head, "Model   ▾", lambda: canvas_dropdown.show(card.ws, model), tone="flat", side="right")
+        ui.tip(model, lambda _event: about_model(bar))
+
+    cw.in_title(card, choice_of_model)
     area = cw.frame(card.body, padx=11, pady=9)
     description = cw.label(cw.frame(area), "", color=cw.DIM, small=True)
     description.configure(wraplength=px(340), justify="left")
@@ -906,8 +1116,10 @@ def references(card):
             child.destroy()
         for index, image in enumerate(values):
             row = cw.frame(rows, pady=2)
-            label = bar.references.token(index) + "  " + image["name"]
-            ui.tip(cw.label(row, ui.ellipsize(label, bar.fonts.body, px(204))), label)
+            _small_picture(row, bar.references.small(image["id"]))
+            about = cw.frame(row, side="left", fill=None, padx=(8, 0))
+            cw.label(about, bar.references.token(index), side="top", anchor="w")
+            ui.tip(cw.label(about, ui.ellipsize(image["name"], bar.fonts.small, px(150)), color=cw.DIM, small=True, side="top", anchor="w"), image["name"])
             remove = cw.symbol_button(row, "×", lambda k=image["id"]: bar.references._remove(k),
                                       side="right", enabled=not busy)
             ui.tip(remove, hint("refs.remove"))
@@ -951,7 +1163,7 @@ def advanced(card):
         line = cw.frame(area, pady=(0, 7))
         amount.append(cw.check(line, "Change amount", manual))
         scale_bar = tk.Scale(line, from_=0.01, to=1.0, resolution=0.01, orient="horizontal", variable=strength,
-                             command=lambda _: manual.set(True), length=px(165), highlightthickness=0, bd=0,
+                             command=lambda _: manual.set(True), length=px(165), **cw.slider(), highlightthickness=0, bd=0,
                              bg=cw.BG, fg=cw.TEXT, activebackground=cw.MINT, troughcolor=cw.FIELD)
         scale_bar.pack(side="right")
         amount.append(scale_bar)
@@ -1045,8 +1257,16 @@ def advanced(card):
 
 
 def settings(card):
-    head = cw.header(card, "Settings")
-    ui.tip(cw.button(head, "?", lambda: card.bar.open_guide(), tone="flat", side="right"), hint("settings.guide"))
+    cw.header(card, "Settings")
+    cw.in_title(card, lambda head: ui.tip(
+        cw.button(head, "?", lambda: card.bar.open_guide(), tone="flat", side="right"), hint("settings.guide")))
+    interface_size(card)  # first: whoever needs it cannot read the rest
+    from . import canvas_results, canvas_save
+
+    # Whoever looks for a way to save comes here: the button beside this one looks like a menu to them.
+    row = cw.button(card.body, canvas_save.MENU, lambda: canvas_save.open_card(card.ws), tone="flat", side="top", fill="x", padx=9, pady=2)
+    row.configure(width=25, anchor="w")
+    ui.tip(row, hint("bar.save"))
     if canvas_start.setup_here(card.ws) is not None:
         def set_up():
             card.close()  # the setup's card waits while this one is open
@@ -1070,8 +1290,9 @@ def settings(card):
         if target == "update" and is_new:
             row.configure(fg=cw.MINT)
         ui.tip(row, lambda _event, entry="computer" if target == "engine" else target: about(entry))
-    from . import canvas_results
-
+    row = cw.button(card.body, PRIVACY + "   ›", lambda: card.bar.open_guide("privacy"), tone="flat", side="top", fill="x", padx=9, pady=2)
+    row.configure(width=25, anchor="w")
+    ui.tip(row, hint("settings.privacy"))
     # Rate results: the stars and note on the results card, for the artist's own records. The next results card
     # follows it (the panel cannot open while results wait).
     bar = card.bar
@@ -1087,7 +1308,6 @@ def settings(card):
     line = cw.label(cw.frame(area), canvas_results.RATE_LINE, color=cw.DIM, small=True)
     line.configure(wraplength=px(240), justify="left")
     hints_choice(card)
-    interface_size(card)
 
 
 def hints_choice(card):
@@ -1113,11 +1333,10 @@ def hints_choice(card):
 
 
 def interface_size(card):
-    """Settings > Interface size: Automatic (the screen's scale) or a fixed size, kept in bar.json and used from the
-    next start, when the fonts, toolbars and cards are made at that size (scale.setup)."""
+    """Settings > Interface size: Automatic (the screen's scale) or a fixed size, kept in bar.json. The toolbars and cards
+    are made anew at that size at once, this one too (Workspace.resized)."""
     bar = card.bar
-    cw.line(card.body)
-    row = cw.frame(cw.frame(card.body, padx=10, pady=(0, 8)))
+    row = cw.frame(cw.frame(card.body, padx=10, pady=(2, 0)))
     cw.label(row, INTERFACE_TITLE)
     current = {"value": scale.chosen(bar.prefs)}
 
@@ -1125,18 +1344,14 @@ def interface_size(card):
         if value == current["value"]:
             return
         current["value"] = value
-        if value == "auto":
-            bar.prefs.pop(scale.INTERFACE_SIZE, None)
-        else:
-            bar.prefs[scale.INTERFACE_SIZE] = value
-        bar._save_prefs()
         _text(button, scale.label(value) + "   ▾")
-        card.ws.notice(INTERFACE_NEXT)
+        letters.use(card.ws, value)
 
     button = _choice(row, lambda: scale.label(current["value"]),
-                     lambda: [(scale.label(v), v) for v in ("auto", *scale.SIZES)], apply)
+                     lambda: [(scale.label(v), v) for v in ("auto", *scale.offered(bar.root))], apply)
     ui.tip(button, hint("settings.size"))
     card.interface_size = button
+    cw.line(card.body)
     return button
 
 
@@ -1144,26 +1359,29 @@ def layout(card):
     ws, bar = card.ws, card.bar
     cw.header(card, "Toolbar placement")
     area = cw.frame(card.body, padx=10, pady=10)
-    cw.label(cw.frame(area), "Dock the toolbar or drag any group freely.", color=cw.DIM, small=True)
+    cw.label(cw.frame(area), "Put the toolbar here, or drag it anywhere.", color=cw.DIM, small=True)
     grid = cw.frame(area, pady=9)
     for j in range(3):
         row = cw.frame(grid)
         for i in range(3):
             def dock(x=i, y=j):
-                ws.pins["operations"] = [x / 2, y / 2]
-                ws._save()
+                ws.dock(x / 2, y / 2)
 
             b = cw.button(row, ("↖↑↗", "←✥→", "↙↓↘")[j][i], dock, fill="x", expand=True, pady=2)
             b.configure(width=5)
             ui.tip(b, hint("layout.place"))
     remember = tk.BooleanVar(area, ws.remember)
     compact = tk.BooleanVar(area, bar.prefs.get("canvasCompact", False))
+    clear = tk.BooleanVar(area, ws.room.on)
 
     def change():
         bar.prefs["canvasRemember"] = ws.remember = remember.get()
         bar.prefs["canvasCompact"] = compact.get()
+        bar.prefs[make_room.PREF] = clear.get()
         ws._save()
 
+    if bar.tied:  # elsewhere Roodini does not know where PhotoCraft's window is, and so not what lies over the photo
+        ui.tip(cw.check(cw.frame(area), "Keep the photo clear of the toolbar", clear, change), hint("layout.clear"))
     ui.tip(cw.check(cw.frame(area), "Compact toolbar", compact, change), hint("layout.compact"))
     ui.tip(cw.check(cw.frame(area), "Remember positions", remember, change), hint("layout.remember"))
     restore = cw.button(cw.frame(area, pady=(7, 0)), "Restore default positions", lambda: ws.reset("", all_bars=True),

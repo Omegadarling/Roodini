@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import tkinter as tk
 
@@ -28,6 +29,24 @@ REMEMBERED = 12
 SLOP = 3
 # How long the margins rest (ms) before the card works out what the new area will be drawn at (``_plan``).
 PLAN_DELAY = 250
+# The ready-made shapes (ui_expand.PRESETS), each with a word for whoever does not think in ratios.
+SHAPES = (("16:9", "16:9   wide, for screens and slides"), ("3:2", "3:2   as most cameras"), ("4:3", "4:3   as most phones"),
+          ("1:1", "1:1   square"), ("4:5", "4:5   tall, for posts"), ("9:16", "9:16   tall, for a phone's screen"),
+          ("original", "As it is, a quarter larger"))
+# Where the new room goes, and where that leaves the picture (ui_expand.ANCHORS). A side counts only along its own
+# direction: a taller shape gets its room above and below also when the left was chosen. Kept for next time.
+SIDES = (("both", "New room on both sides", "center"), ("left", "New room on the left", "right"),
+         ("right", "New room on the right", "left"), ("top", "New room at the top", "bottom"),
+         ("bottom", "New room at the bottom", "top"))
+SIDE = "expandSide"
+SMALLEST = 8  # px: a shared computer adds no less on a side
+# How wide the line with both sizes and the shape is: "1536 × 1024   →   2144 × 1200 px · about 16:9". A Mac's letters are wider, and there
+# it says only what comes out.
+SIZE_CHARS = 34 if sys.platform == "darwin" else 40
+KNOWN = ("16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16")
+SHAPE = "Shape"
+HAS_IT = "The photo has that shape already. For more room around it, choose “As it is, a quarter larger”."
+TOO_LONG = "This picture would need more than {most} px on one side for that shape."
 
 
 def _parse(strings):
@@ -56,6 +75,36 @@ def _incomplete(strings):
 def _words(names):
     """"Top", "Left and Top", "Left, Top and Bottom"."""
     return " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def shape_of(width, height) -> str:
+    """The name of a picture's shape: "16:9", "about 16:9" where it is that but for a hundredth, or ""."""
+    near = ""
+    for name in KNOWN:
+        across, down = map(int, name.split(":"))
+        off = abs(width * down - height * across)
+        if off < 1.5 * max(across, down):  # within a pixel and a half, as no whole pixel comes nearer
+            return name
+        near = near or (f"about {name}" if off <= 0.01 * height * across else "")
+    return near
+
+
+def shape_margins(size, shape, side="both"):
+    """The margins that give a picture of ``size`` the ``shape`` with its new room on ``side`` (SHAPES, SIDES). It only
+    ever adds: nothing to a picture that has the shape already. None where a side would need more than a field takes."""
+    anchor = next((anchor for name, _words, anchor in SIDES if name == side), "center")
+    width, height = geometry.target_canvas(*size, geometry.preset_ratio(shape, *size))
+    wider, higher = width - size[0], height - size[1]
+    if shape != "original" and ((wider and higher) or max(wider, higher) < SMALLEST):
+        width, height = size  # it has that shape, or but for a few pixels: ``target_canvas`` would make it larger all round
+    margins = []
+    for extra, place in zip((width - size[0], height - size[1]), geometry.ANCHORS[anchor], strict=True):
+        before, after = geometry.split(extra, place)
+        if 0 < before < SMALLEST:
+            before, after = 0, extra
+        margins.append((before, after))
+    (left, right), (top, bottom) = margins
+    return (left, top, right, bottom) if max(left, top, right, bottom) <= geometry.MAX_MARGIN else None
 
 
 def _drag(view, current, handle, dx, dy):
@@ -93,6 +142,9 @@ def _plan(model, size, margins, deliver):
     threading.Thread(target=job, daemon=True, name="Roodini expand plan").start()
 
 
+BESIDE = 404  # design pixels: how wide the line after a Keep is beside the preview
+
+
 def thumb_size(size):
     factor = min(1, 720 / size[0], 320 / size[1])
     return tuple(max(1, round(n * factor)) for n in size)
@@ -122,23 +174,35 @@ class _Expand:
         area = cw.frame(card.body, padx=11, pady=7)
         row = cw.frame(area)
         cw.label(row, "⠿", color=cw.DIM)
-        cw.label(row, "Expand canvas", bold=True)
+        cw.label(row, "Expand" if compact else "Expand canvas", bold=True)
         for text, act, look, about in (
                 ("", lambda: self.ws.panel("advanced"), {"icon": "canvas-sliders"}, about_settings("expand")),
                 ("Edit", lambda: self.ws.open_tool("fill"), {"icon": "back", "tone": "flat"}, hint("card.edit")),
                 ("Reset", lambda: self.set_values(ZERO), {"tone": "flat"}, hint("expand.reset"))):
             ui.tip(cw.button(row, text, act, side="right", **look), about)
+        self.shape = cw.button(row, SHAPE + " ▾" if compact else SHAPE + "   ▾", self.shapes, side="right" if compact else "left",
+                               padx=1 if compact else (10, 3))
+        ui.tip(self.shape, hint("expand.shape"))
         # What the last Expand left to say (canvas_say), under the title row until closed or the next run.
         self.said = canvas_say.Line(area, self.ws, local={"again": self.submit},
                                     pack={"fill": "x", "pady": (2, 4), "after": row})
         if compact:
             row = cw.frame(area)
-        self.size_label = cw.label(row, "", color=cw.MINT, padx=6)
-        self.size_label.configure(width=34)
-        self.area = px((320, 98) if compact else (680, 145))
-        self.canvas = c = tk.Canvas(area, bg=cw.FIELD, width=self.area[0], height=self.area[1],
+        self.size_label = cw.label(row, "", color=cw.MINT, padx=5)
+        self.size_label.configure(width=SIZE_CHARS)
+        # No higher than leaves the card room under the tools' row (canvas_layout.STAND): the row stays where it is.
+        self.area = self.whole_area = px((320, 98) if compact else (680, 104))
+        middle = cw.frame(area) if not compact else area
+        if not compact:  # as wide with the line after a Keep as without it: what stands under it stays where it is
+            tk.Frame(middle, bg=cw.BG, bd=0, width=self.area[0], height=1).pack(side="bottom")
+        self.canvas = c = tk.Canvas(middle, bg=cw.FIELD, width=self.area[0], height=self.area[1],
                                     bd=0, highlightthickness=0)
-        c.pack(pady=px(4))
+        c.pack(pady=px(4), side="top" if compact else "left")
+        # The line after a Keep stays while one goes on (canvas_say.EVERY). Over the preview it would push the row onto the
+        # photo; beside it there is room, which the preview seldom needs.
+        self.beside = None if compact else canvas_say.Line(middle, self.ws, pack={"side": "right", "fill": "both", "expand": True},
+                                                           wrap=px(BESIDE - 50))
+        card.line = self.beside or self.said
         c.bind("<ButtonPress-1>", self.press)
         c.bind("<B1-Motion>", self.move)
         c.bind("<ButtonRelease-1>", self.release)
@@ -152,14 +216,14 @@ class _Expand:
         ui.tip(self.soft, hint("card.soft").but(sharpness.ENLARGED))  # not "select a smaller area": nothing is selected
         self.soft_row.pack_forget()
         # Which layers the Expand reads and where the new area goes (canvas_tools.scope_row), under the preview.
-        self.scope = scope_row(area, self.bar, self.ws, c)
+        self.scope = scope_row(area, self.bar, self.ws, c if compact else middle)
         row = cw.frame(area, pady=(0, 4))
         prompt_row = row
         # The first example that fits the box whole: the compact card's box takes the short one.
         prompt = card.field = cw.entry(row, self.ws.drafts["expand"], width=22, fill="x", expand=True,
                                        placeholder=("Optional: what should the new area show?",
                                                     "Optional: what goes there?"))
-        prompt.bind("<Return>", self.submit)
+        prompt.bind("<Return>", self._enter)
         cw.prompt_tip(prompt, hint("words.expand"))
         self.model_row = cw.frame(area, pady=(0, 4))
         self.model = cw.button(self.model_row, "", lambda: canvas_dropdown.show(self.ws, self.model),
@@ -173,7 +237,7 @@ class _Expand:
         self.none.configure(justify="left", wraplength=self.area[0])
         self.none_row.pack_forget()
         # The same where the setup of this computer can help, with its button (canvas_start.part_line).
-        self.lacks = canvas_start.part_line(card, area, wrap=lambda: self.area[0], pady=(0, 4), after=prompt_row)
+        self.lacks = canvas_start.part_line(card, area, wrap=lambda: self.whole_area[0], pady=(0, 4), after=prompt_row)
         self.prompt_row = prompt_row
         card.numeric_fields = []
         for i, name in enumerate(EDGES):
@@ -186,7 +250,7 @@ class _Expand:
                     field = cw.number(control, self.values[i], width=4, padx=1)
                     card.numeric_fields.append(field)
                     field.configure(justify="center")
-                    field.bind("<Return>", self.submit)
+                    field.bind("<Return>", self._enter)
                     field.bind("<Up>", lambda _, i=i: self.step(i, 8))
                     field.bind("<Down>", lambda _, i=i: self.step(i, -8))
                     ui.tip(field, hint("expand.field"))
@@ -227,6 +291,48 @@ class _Expand:
             self.resetting = False
         self.changed()
 
+    def shapes(self):
+        """The menu of ready-made shapes, and of the side their new room goes on."""
+        menu = tk.Menu(self.shape, tearoff=False, background=cw.BG, foreground=cw.TEXT, font=self.bar.fonts.body,
+                       activebackground=cw.ACTIVE, activeforeground=cw.MINT, selectcolor=cw.MINT)
+        for name, words in SHAPES:
+            menu.add_command(label=words, command=lambda name=name: self.take_shape(name))
+        menu.add_separator()
+        menu.side = tk.StringVar(menu, self.side())
+        for name, words, _anchor in SIDES:
+            menu.add_radiobutton(label=words, variable=menu.side, value=name, command=lambda name=name: self.move_room(name))
+        self.shape.menu = menu
+        cw.popup(self.shape, menu)
+
+    def side(self):
+        found = getattr(self.bar, "prefs", {}).get(SIDE)
+        return found if found in [name for name, *_rest in SIDES] else "both"
+
+    def take_shape(self, name):
+        if self.closed or not self.size:
+            self.ws.notice(NO_PICTURE)
+            return
+        margins = shape_margins(self.size, name, self.side())
+        if margins is None:
+            self.ws.notice(TOO_LONG.format(most=geometry.MAX_MARGIN))
+        else:
+            self.set_values(margins)
+            if not any(margins):
+                self.ws.notice(HAS_IT)
+
+    def move_room(self, side):
+        """The room there is goes to the other side, and so does that of the shapes from now on."""
+        self.bar.prefs[SIDE] = side
+        self.bar._save_prefs()
+        margins = self.margins() if self.size and not self.closed else None
+        if margins and any(margins):
+            anchor = next(anchor for name, _words, anchor in SIDES if name == side)
+            across, down = geometry.ANCHORS[anchor]
+            left, right = geometry.split(margins[0] + margins[2], across)
+            top, bottom = geometry.split(margins[1] + margins[3], down)
+            if max(left, top, right, bottom) <= geometry.MAX_MARGIN:
+                self.set_values((left, top, right, bottom))
+
     def _drafts(self):
         """What was typed for each picture. The workspace keeps it while the card is rebuilt or another tool is used."""
         drafts = getattr(self.ws, "_expand_drafts", None)
@@ -253,7 +359,17 @@ class _Expand:
         return self.thumbnail is None or self.shown != self.key
 
     def refresh(self):
-        self.said.show(canvas_say.here(self.ws))
+        told = canvas_say.here(self.ws)
+        aside = self.beside is not None and told is not None and told.get("tool") == canvas_say.EVERY
+        self.said.show(None if aside else told)
+        if self.beside is not None:
+            self.beside.show(told if aside else None)
+            wide = self.whole_area[0] - (px(BESIDE + 6) if aside else 0)
+            if wide != self.area[0] and not self.drag:
+                self.area = wide, self.area[1]
+                self.canvas.configure(width=wide)
+                if self.size:
+                    self.draw()
         if getattr(self, "chosen", None) is not None:  # made after the first refresh in __init__
             self.chosen()
         pc = self.bar.watcher.snapshot()
@@ -305,8 +421,10 @@ class _Expand:
             if manual and canvas_cloud.pending_settings(self.ws):
                 message = "Reset Advanced settings to use this model."
                 ready, why = False, why or message
-            label = ui.ellipsize(names.shown_model(self.bar, choice, "expand") or "Choose model", self.bar.fonts.body,
-                                 px(257))
+            shown, room = names.shown_model(self.bar, choice, "expand") or "Choose model", px(257)
+            if self.bar.fonts.body.measure(shown) > room:  # the name stands last: "FIBO Turbo" and "FIBO Turbo, fewer refusals" looked the same
+                shown = names.shown_brief(self.bar, choice, "expand")
+            label = ui.ellipsize(shown, self.bar.fonts.body, room)
             if label + "   ▾" != self.model.cget("text"):
                 self.model.configure(text=label + "   ▾")
             tone = canvas_cloud.PAID if manual and message.startswith("This") else cw.DIM
@@ -381,7 +499,11 @@ class _Expand:
         else:
             x, y = self.size
             w, h = geometry.Margins(*margins).canvas(x, y)
-            text = f"{x} × {y}   →   {w} × {h} px"
+            shape = shape_of(w, h)
+            text = f"{w} × {h} px" + (f" · {shape}" if shape else "")
+            whole = f"{x} × {y}   →   {text}" if any(margins) else text
+            font = self.bar.fonts.body
+            text = whole if font.measure(whole) <= SIZE_CHARS * font.measure("0") else text  # never cut: what comes out matters more
         self.size_label.configure(text=text)
         self.draw()
         self._plan_later()
@@ -427,7 +549,7 @@ class _Expand:
         if self.soft.cget("text") != text:
             self.soft.configure(text=text)
         if text and not self.soft_row.winfo_manager():
-            self.soft_row.pack(fill="x", after=self.canvas)
+            self.soft_row.pack(fill="x", after=self.canvas if self.beside is None else self.canvas.master)  # that frame holds the preview
         elif not text and self.soft_row.winfo_manager():
             self.soft_row.pack_forget()
 
@@ -511,6 +633,10 @@ class _Expand:
             self.move(event)
             self.drag = None
             self.draw()
+
+    def _enter(self, event):
+        """Enter in one of its fields: not one that is held down since the press that led here."""
+        return self.submit() if ui.enter_counts(event.widget) else "break"
 
     def submit(self, _event=None):
         pc = self.bar.watcher.snapshot()

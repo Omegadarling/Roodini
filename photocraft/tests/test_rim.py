@@ -6,6 +6,7 @@ import random
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -183,6 +184,43 @@ class RimTests(unittest.TestCase):
         self.assertTrue(stats["capped"])
         self.assertGreater(count(added), 0)
         self.assertLessEqual(count(added), count(selection) * (rim.CAP + 0.05))
+
+    def test_a_socket_above_a_painted_cable_is_no_fringe(self):
+        """The socket went, though nobody had painted it: "Its edge and contact shadow were removed too"."""
+        def grown(seed, _within, _steps, _cap):
+            """What was found beside the selection: a fringe along its right side, and the socket above it."""
+            found = Image.new("L", seed.size)
+            left, top, right, bottom = seed.getbbox()
+            found.paste(255, (right, top, right + 6, bottom))
+            found.paste(255, (left + 10, top - 40, left + 30, top))
+            return found, False
+
+        selection = matte((150, 110, 210, 190))
+        with patch.object(rim, "_grow_capped", grown):
+            added, stats = rim.find(wall(), selection)
+        self.assertEqual(stats["scale"], 1.0)
+        self.assertGreater(count(added, (211, 112, 216, 188)), 400)
+        self.assertEqual(count(added, (150, 60, 210, 109)), 0)
+
+    def test_a_piece_with_a_plug_in_it_is_no_shade(self):
+        """Beside a wider brush the socket's piece touched the marking as broadly as a shade does."""
+        def grown(seed, _within, _steps, _cap):
+            found = Image.new("L", seed.size)
+            left, top, right, _bottom = seed.getbbox()
+            found.paste(255, (left, top - 30, right, top))
+            return found, False
+
+        selection, plain, socket, small = matte((120, 110, 240, 190)), wall(), wall(), wall()
+        ImageDraw.Draw(plain).rectangle((120, 80, 240, 109), fill=(150, 156, 142))  # a soft shade is smooth inside
+        ImageDraw.Draw(socket).rectangle((150, 84, 190, 104), outline=(120, 120, 116), fill=(228, 230, 224))
+        ImageDraw.Draw(socket).ellipse((162, 86, 178, 102), fill=(20, 20, 20))
+        # A small one in a broad shade: the socket on Marek's wall was a twentieth of what was found there.
+        ImageDraw.Draw(small).rectangle((120, 80, 240, 109), fill=(150, 156, 142))
+        ImageDraw.Draw(small).ellipse((166, 90, 173, 97), fill=(20, 20, 20))
+        for picture, taken in ((plain, True), (socket, False), (small, False)):
+            with patch.object(rim, "_grow_capped", grown):
+                added, _stats = rim.find(picture, selection)
+            self.assertIs(added is not None and count(added, (130, 84, 230, 104)) > 0, taken)
 
     def test_a_neighbour_beside_the_selection_is_not_taken(self):
         # A dark bar touching the plate and running on to the picture's edge is another object,

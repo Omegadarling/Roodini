@@ -12,6 +12,7 @@ sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT /
 import test_setup_run as r  # noqa: E402
 from roodini_photocraft import (  # noqa: E402
     canvas_engine,
+    canvas_save,
     canvas_start,
     first_window,
     install,
@@ -58,8 +59,11 @@ class Sentences(unittest.TestCase):
             self.assertIn(f"**{w.ABILITY[part]}** is", GUIDE)
 
     def test_what_is_kept(self):
-        self.assertIn("not saved", w.S["own_done"].lines[0])
-        self.assertIn("keep", w.S["own_done"].lines[1])
+        """What the card "Done" said once is a line after every Keep now (canvas_save.kept)."""
+        self.assertNotIn("own_done", w.S)
+        self.assertEqual(f"{canvas_save.UNCHANGED} {canvas_save.NOT_YET}",
+                         "Your photo file is as it was. The new version is not saved yet.")
+        self.assertIn("not saved", canvas_save.NO_FILE_YET)
 
     def test_a_part_that_is_not_here_does_not_work(self):
         self.assertNotIn("works", w.STATE["slow"])

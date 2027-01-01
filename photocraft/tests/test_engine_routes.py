@@ -48,6 +48,29 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(EngineRoutes(self.app, self.profile).describe(), self.routes.describe())
         self.assertEqual(self.app.settings, Settings(remote_fibo=True))
 
+    def test_a_computer_that_was_chosen_once_is_remembered(self):
+        """An artist who goes back and forth between Roodini's own engine and a ComfyUI of theirs: after a restart on "This computer" the
+        other one had gone from the Computer bar's list."""
+        self.app.settings = Settings(remote_fibo=False)
+        fresh = EngineRoutes(self.app, self.profile)
+        self.assertFalse(fresh.was_used("local"))
+        fresh.select_shared("local")
+        fresh.select_shared("managed")
+        for routes in (fresh, EngineRoutes(self.app, self.profile)):
+            self.assertTrue(routes.was_used("local"))
+            self.assertFalse(routes.was_used("studio"))
+        fresh.save(True, {**dict.fromkeys(("generate", "select", "remove"), SHARED), "edit": "http://localhost:19901"})
+        self.assertTrue(EngineRoutes(self.app, self.profile).was_used("http://localhost:19901"))
+
+    def test_up_to_056_nobody_noted_it(self):
+        """But the file was only there where somebody had chosen."""
+        self.app.settings = Settings(remote_fibo=False)
+        before = {"enabled": False, "routes": dict.fromkeys(("generate", "select", "edit", "remove"), SHARED), "shared": "managed"}
+        for saved, used in ((before, True), ({**before, "used": []}, False), ({**before, "used": ["local", 7]}, True), ({**before, "used": "local"}, True)):
+            with self.subTest(saved.get("used", "nothing")):
+                (self.profile / "engine-routing.json").write_text(json.dumps(saved))
+                self.assertEqual(EngineRoutes(self.app, self.profile).was_used("local"), used)
+
     def test_atomic_validation_keeps_old_assignments(self):
         saved = self.routes.save(True, self.choices)
         old = self.routes.path.read_bytes()

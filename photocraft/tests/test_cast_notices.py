@@ -34,7 +34,7 @@ class MissedTests(unittest.TestCase):
         self.assertEqual(_missed(EngineNotRunning("No engine is running at http://127.0.0.1:8000.")), "off")
         self.assertIn("not answering", CAST_MISSED["off"])
         self.assertNotIn("busy", CAST_MISSED["off"])
-        self.assertIn("add it to the selection", CAST_MISSED["off"])
+        self.assertIn("paint over the shadow", CAST_MISSED["off"])
 
     def test_an_engine_that_did_not_answer_in_time_was_busy(self):
         for problem in (EngineBusy("ComfyUI is not answering."), BackendUnavailable("Studio is not answering."),
@@ -115,7 +115,7 @@ class Fakes:
 class RimStepTests(Fakes, unittest.TestCase):
     """Remove also takes the object's edge and contact shadow just outside the selection (``rim``)."""
 
-    def test_the_edge_left_outside_the_selection_goes_too_and_the_artist_is_told(self):
+    def test_the_edge_left_outside_the_selection_goes_too_without_a_word(self):
         from roodini_photocraft.bridge import PCImage
         from roodini_photocraft.service import RIM_WORDS
 
@@ -127,7 +127,7 @@ class RimStepTests(Fakes, unittest.TestCase):
             self.skipTest("rim found nothing on this synthetic plate (its own tests cover what it takes)")
         self.assertEqual(image.widened.getpixel((183, 150)), 255)   # the shaded edge
         self.assertEqual(image.widened.getpixel((60, 60)), 0)
-        self.assertEqual(svc.state.notices, [cast.notice(RIM_WORDS)])
+        self.assertEqual((svc.state.notices, svc._cast_words), ([], RIM_WORDS))
 
     def test_unticked_nothing_beyond_the_selection_is_taken(self):
         from roodini_photocraft.bridge import PCImage
@@ -152,8 +152,8 @@ class RimStepTests(Fakes, unittest.TestCase):
             self.assertEqual(svc._remove(image, {"removal": "rorem"}, 7, 1), ["layer"])
         self.assertIsNone(image.widened)
 
-    def test_a_skipped_shadow_look_up_is_still_told_and_the_rim_says_only_what_it_took(self):
-        # The rim step still takes the shaded edge, but the object's shadow was never looked for: the artist hears both,
+    def test_a_skipped_shadow_look_up_is_still_told_and_the_rim_adds_no_note(self):
+        # The rim step still takes the shaded edge, but the object's shadow was never looked for: the artist hears that,
         # and nothing that reads as if the shadow had been handled.
         from roodini_photocraft.bridge import PCImage
         from roodini_photocraft.service import RIM_ONLY_WORDS, RIM_WORDS
@@ -167,20 +167,36 @@ class RimStepTests(Fakes, unittest.TestCase):
                 image = PCImage(svc.bridge, "doc", 0)
                 self.assertEqual(svc._remove(image, {"removal": "rorem"}, 7, 1), ["layer"])
                 self.assertEqual(image.widened.getpixel((183, 150)), 255)   # the rim still took the shaded edge
-                self.assertEqual(svc.state.notices, [cast.missed(why, "this computer"), cast.notice(RIM_ONLY_WORDS)])
+                # Busy for a moment is no reason to send anybody looking for a shadow that has gone already.
+                self.assertEqual(svc.state.notices, [] if why == "busy" else [cast.missed(why, "this computer")])
                 self.assertNotIn(cast.notice(RIM_WORDS), svc.state.notices)
                 self.assertEqual(svc._cast_words, RIM_ONLY_WORDS)   # and the choice note records what was taken
-        self.assertIn("contact shadow", cast.notice(RIM_ONLY_WORDS))
 
-    def test_a_look_up_the_engine_answered_with_its_own_error_keeps_the_rims_words(self):
-        # Not the artist's concern (no CAST_MISSED), so the rim's notice is as before.
+    def test_a_busy_computer_says_so_quietly_and_not_about_a_wire(self):
+        """In orange, under a clean table top: "Whose fault is that, mine?" asked one of them."""
+        from PIL import Image, ImageDraw
+        from roodini_photocraft.bridge import PCImage
+
+        picture = Image.new("RGBA", (400, 300), (200, 196, 190, 255))
+        thing, wire = Image.new("L", picture.size), Image.new("L", picture.size)
+        ImageDraw.Draw(thing).rectangle((150, 100, 240, 190), fill=255)
+        ImageDraw.Draw(wire).line((20, 100, 380, 140), fill=255, width=4)
+        for chosen, problem, wanted in ((thing, EngineBusy("busy"), [(cast.missed("busy", "this computer"), "info")]), (wire, EngineBusy("busy"), []),
+                                        (thing, EngineNotRunning("off"), [(cast.missed("off", "this computer"), "warn")])):
+            with self.subTest(wanted=wanted):
+                svc = self.service(picture, chosen, fail=problem)
+                svc._remove(PCImage(svc.bridge, "doc", 0), {"removal": "rorem"}, 7, 1)
+                self.assertEqual(svc.state.notes, wanted)
+
+    def test_a_look_up_the_engine_answered_with_its_own_error_says_nothing(self):
+        # Not the artist's concern (no CAST_MISSED), and that the edge went too helps nobody. The record knows it.
         from roodini_photocraft.bridge import PCImage
         from roodini_photocraft.service import RIM_WORDS
 
         picture, chosen = self.plate()
         svc = self.service(picture, chosen, fail=ComfyApiError("POST /prompt -> HTTP 400: invalid prompt", 400))
         svc._remove(PCImage(svc.bridge, "doc", 0), {"removal": "rorem"}, 7, 1)
-        self.assertEqual(svc.state.notices, [cast.notice(RIM_WORDS)])
+        self.assertEqual((svc.state.notices, svc._cast_words), ([], RIM_WORDS))
 
 
 class StartTests(Fakes, unittest.TestCase):
@@ -208,7 +224,7 @@ class StartTests(Fakes, unittest.TestCase):
         self.assertIs(app, svc.app)
         self.assertEqual(seconds, cast.SECONDS)
         self.assertIs(options["start"], True)
-        self.assertEqual(said, "Starting the AI backend... 12 s")   # the engine's start is shown while it runs
+        self.assertEqual(said, "Starting the AI engine on this computer… 12 s")   # the engine's start is shown while it runs
         svc.app_for.assert_called_once_with("select")
 
     def test_local_needs_no_engine_so_the_look_up_starts_none(self):

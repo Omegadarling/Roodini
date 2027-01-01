@@ -20,6 +20,19 @@ def selection_hint(cast):
     return SELECTION_HINT if cast else SELECTION_HINT_ALONE
 
 
+def surroundings(features) -> str:
+    """What lies around the marked place, for a method that only carries on what it finds there: "plain" (sky, a wall), where the place
+    comes out well without the large part of the AI; "rough" where edges and quite different colors meet it: half a table went with a
+    cable, and a television ran down the wall like paint; else "". From ``selection_advice.inspect_pixels``. The limits come from 23
+    markings in the beginners' photos."""
+    f = features
+    if f["samples"] < 7:
+        return ""
+    if f["edge"] <= 0.05 and f["jump"] < 0.10 and f["range"] < 0.22:
+        return "plain"
+    return "rough" if f["range"] >= 0.40 or f["jump"] >= 0.35 else ""
+
+
 def recommend(features, available, existing_server):
     """Rank tested repair methods using visible cues. Never infer the identity of hidden content."""
     local = (TEXTURE_REMOVAL,)

@@ -110,7 +110,7 @@ class UndoStepsTests(Rig):
         chosen = svc.layers[1]
         self.assertEqual(svc.keep("selected"), "")
         self.assertEqual((pc.artist["history"].count("Brush Tool"), pc.artist["history"][-1]), (own, "Duplicate Layer"))
-        self.assert_on_top(pc, chosen.id, "Object Removal")
+        self.assert_on_top(pc, chosen.id, "Object Removal · RORem")
 
     def test_an_artist_who_does_not_count_eyes_keeps_that_choice(self):
         svc, pc = self.full()
@@ -391,7 +391,7 @@ class LettersTests(unittest.TestCase):
                     patch("roodini_photocraft.local_text.make_layer", return_value=local):
                 svc._edit_auto(image, svc.app, 'change "CAMP" to "PARK"', "", None, 7, 1)
             self.assertEqual(image.widened.getpixel((72, 95)) > 128, fits)
-            self.assertEqual("between the selected letters" in " ".join(svc.state.notices), fits)
+            self.assertEqual("between the letters" in " ".join(svc.state.notices), fits)
 
 
 class WordsTests(unittest.TestCase):
@@ -415,8 +415,8 @@ class WordsTests(unittest.TestCase):
 
         runner.run(job("Running node 3", "Generating: step 1/4"))   # the guide
         runner.run(job("Running node 3", "Generating: step 1/8", "Running node 9"))
-        self.assertEqual(seen, ["Loading the model…", "Drawing the result…",
-                                "Loading the model…", "Drawing the result…", "Finishing…"])
+        self.assertEqual(seen, ["Getting ready…", "Drawing the result…",
+                                "Getting ready…", "Drawing the result…", "Finishing…"])
 
     def test_nothing_is_added_before_it_is_in_the_picture(self):
         runner, state = self.runner((0, 3))

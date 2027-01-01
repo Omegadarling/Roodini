@@ -8,7 +8,7 @@ from PIL import ImageChops, ImageFilter, ImageStat
 
 from . import local_text
 
-NOTICE = "Automatic included the spaces between the selected letters so the new wording can fit."
+NOTICE = "The spaces between the letters were painted over too, so that the new words fit."
 _QUOTED = r"""(?:"[\w -]{1,28}"|'[\w -]{1,28}'|“[\w -]{1,28}”|‘[\w -]{1,28}’)"""
 _LINE = re.compile(
     rf"(change|replace|switch|swap) (?:the )?(?:text|word|words|lettering) "

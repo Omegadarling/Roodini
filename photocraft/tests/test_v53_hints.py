@@ -39,6 +39,7 @@ from roodini_photocraft import (  # noqa: E402
     canvas_pictures,
     canvas_recents,
     canvas_results,
+    canvas_save,
     canvas_say,
     canvas_start,
     canvas_strip,
@@ -46,8 +47,10 @@ from roodini_photocraft import (  # noqa: E402
     cloud_settings,
     howto,
     layer_scope,
+    next_step,
     outcome,
     quick_mask,
+    save_picture,
     scale,
     tether,
     ui,
@@ -65,9 +68,9 @@ GUIDE = next(page for page in (ROOT / "src" / "README.md", ROOT / "README.md") i
 ITS_OWN_WORDS = {"guide"}
 # On the bar of Select and in rarer states of the Remove bar, which this test does not build.
 ON_THE_BARS = ("select.pick", "select.find", "select.edges", "select.intersect", "remove.method.own", "bar.selected")
-ALSO = ("select.model", "select.undo", "select.parts", "remove.make")  # these stand on a card too, or on a strip
+ALSO = ("select.model", "select.undo", "select.parts", "select.both")  # these stand on a card too, or on a strip
 # No hint needed: what they do is all there is to say.
-PLAIN = {"Done", "Cancel", "Close", "Got it"}
+PLAIN = {"Done", "Cancel", "Close", "Got it", canvas_help.NEWS_LINK + "   ›"}
 # On these work cards some are off without a word why: at an end of their row, or while something is made. "": the cards of
 # the results and of a running job.
 QUIET = {"panel:references": {"\u2191", "\u2193", "+ Add image"}, "": {"\u2039", "+ More", "Waiting for preview"}}
@@ -166,7 +169,7 @@ class TheWindow(show.HintRig):
         self.shown()
         found = [w for w in every(self.tips.window) if isinstance(w, tk.Label) and w["text"]]
         self.assertEqual([w["text"] for w in found],
-                         ["Grow the selection", str(hint("remove.grow", pixels=4)), "Select something first."])
+                         ["Make the selection larger", str(hint("remove.grow", pixels=4)), "Select something first."])
         self.assertEqual([w["fg"] for w in found], [ui.TEXT, ui.TEXT, ui.TIP_WHY])
         self.away()
         cw.enable(button, True)
@@ -188,6 +191,18 @@ class TheWindow(show.HintRig):
         self.move(button, 7, 6)
         self.until(lambda: self.tips.window is not None and KEEP_FIRST in labels(self.tips.window))
         self.assertIn(KEEP_FIRST, labels(self.tips.window))
+
+    def test_a_reason_goes_with_what_it_was_about(self):
+        """"Wait until the object is selected." stayed over What now?, which could be pressed by then."""
+        button = self.give(hint("select.next"))
+        cw.enable(button, False, "Wait until the object is selected.")
+        self.assertIn("Wait until the object is selected.", self.rest())
+        cw.enable(button, True)
+        self.until(lambda: self.tips.window is None)
+        self.assertIsNone(self.tips.window)
+        self.move(button, 7, 6)
+        self.until(lambda: self.tips.window is not None)
+        self.assertEqual(labels(self.tips.window)[:2], [hint("select.next").title, str(hint("select.next"))])
 
     def test_left_out_where_there_is_no_room(self):
         about = hint("mode.expand")
@@ -850,12 +865,12 @@ class OnTheLines(show.Rig):
         self.ws.navigate("generate")
         self.ws.told = canvas_say.told("One.", tool="generate", more=(("Two.", "info"),))
         self.ws.sync()
-        button = next(b for b in show.inside(self.ws.main.body, tk.Button) if b["text"] == "1 more")
+        button = next(b for b in show.inside(self.ws.main.body, tk.Button) if b["text"] == "1 more note")
         self.assertEqual(ui.tip_of(button), hint("line.more"))
         button.invoke()
         self.assertEqual((button["text"], ui.tip_of(button)), ("Less", ""))
         button.invoke()
-        self.assertEqual((button["text"], ui.tip_of(button)), ("1 more", hint("line.more")))
+        self.assertEqual((button["text"], ui.tip_of(button)), ("1 more note", hint("line.more")))
 
     def test_a_line_is_no_wider_than_the_small_remove_bar(self):
         self.ws.navigate("remove")
@@ -957,6 +972,7 @@ class EveryControl(Cards):
         self.the_models()
         self.what_is_missing()
         self.help_and_news()
+        self.saving()
         self.a_newer_roodini()
         self.assertGreater(self.seen, 800)
         # No card was left out: one that is added has to be built here too.
@@ -966,8 +982,11 @@ class EveryControl(Cards):
         # And nothing of the table was forgotten.
         self.bar._pill_tip()
         ours = {name for name in HINTS if name in ALSO or not name.startswith(ON_THE_BARS)}
-        self.assertEqual(ours - self.asked.names - {"mode.select" if not canvas_live.possible(self.bar) else
-                                                    "mode.select.card"}, set())
+        # In the place of words.fill, for the models that want it (test_v57_edit); only with letters larger than the screen's
+        # own (test_v57_letters); only while the words and the selection disagree, or results wait (test_v57_fourth_edit).
+        ours -= {"words.describe", "size.smaller", "edit.select", "job.show"}
+        elsewhere = {"mode.select.card", "card.make.card"} if canvas_live.possible(self.bar) else {"mode.select", "card.make"}
+        self.assertEqual(ours - self.asked.names - elsewhere, set())
 
     def toolbars(self):
         for rect in ((0, 0, 1920, 1080), (0, 0, 1000, 700)):
@@ -985,6 +1004,12 @@ class EveryControl(Cards):
             with patch.object(canvas_live, "possible", return_value=possible):
                 tools.draw(tools.state, force=True)
             self.assertEqual(next(tip for *_box, action, tip in tools.hits if action == "select"), hint(name))
+        brush = self.ws.strips["remove"]
+        brush.draw(dataclasses.replace(brush.state, brush="add"), force=True)  # it is in the hand: drawn lit
+        self.assertIn(hint("remove.brush.on"), [tip for *_box, tip in brush.hits])
+        for step in next_step.MARKED:  # after a dot, and after a ring
+            brush.draw(dataclasses.replace(brush.state, step=step), force=True)
+            self.assertIn(hint(step.about), [tip for *_box, tip in brush.hits])
         # While results wait: what a tool is for, then why not now.
         tools.draw(dataclasses.replace(tools.state, locked=True, reason=KEEP_FIRST))
         x, y, *_size = next(box for box, about in tools.about.items() if about == hint("mode.fill"))
@@ -1017,6 +1042,12 @@ class EveryControl(Cards):
             self.assertTrue(self.on_card(choice, self.ws.main.body))
             choice.invoke()
         self.card_of("fill")
+        for words in ("make the photo brighter", "plain white background"):  # PhotoCraft does it itself; a cut-out does
+            self.ws.drafts["fill"].set(words)
+            self.ws.sync()
+            self.check(self.ws.main.body)
+        self.ws.drafts["fill"].set("")
+        self.ws.sync()
         with patch.object(canvas_tools.canvas_cloud, "can_instruct", return_value=True), \
                 patch.object(canvas_tools.canvas_cloud, "edits_selection", return_value=True), \
                 patch.object(self.bar, "edit_drawn", return_value=("Drawn at 40%.", "RORem 40%.")):
@@ -1089,7 +1120,7 @@ class EveryControl(Cards):
         with patch("tkinter.Tk", return_value=self.bar.root):
             rig.setUp()
         body = rig.card.body
-        rig.append(2)  # five: the arrows are there
+        rig.append(4)  # seven: the arrows are there
         for mode, width in (("fill", 1440), ("remove", 480), ("expand", 1440)):
             rig.ws.mode, rig.ws.width = mode, width
             card = rig.make_card()
@@ -1103,6 +1134,13 @@ class EveryControl(Cards):
             review = canvas_results.results(rig.make_card()).__self__
             self.assertEqual(ui.tip_of(review.more), hint("results.method"))
             review.cleanup()
+        rig.ws.mode = "fill"  # an Edit of the whole photo: relatives of one result
+        with patch.object(canvas_results._Results, "_kin", return_value="klein"):
+            card = rig.make_card()
+            review = canvas_results.results(card).__self__
+            self.check(card.body)
+            self.assertEqual(ui.tip_of(review.like), hint("results.like"))
+            review.cleanup()
         rig.service._choice_kind = "generate"
         card = rig.make_card()
         review = canvas_results.results(card).__self__
@@ -1112,7 +1150,7 @@ class EveryControl(Cards):
         # A job of Automatic with a result done, its card with a place for the next words, and results held back.
         rig.service.state = JobState(state="running", kind="fill", text="Edit 2 of 3", fraction=0.4, stage=(1, 3),
                                      candidates_done=1)
-        rig.ws.mode, rig.ws.drafts = "fill", {"fill": tk.StringVar(body)}
+        rig.ws.mode, rig.ws.drafts, rig.ws.next_words = "fill", {"fill": tk.StringVar(body)}, {"fill": tk.StringVar(body)}
         card = rig.make_card()
         canvas_results.progress(card)
         self.check(card.body)
@@ -1128,6 +1166,11 @@ class EveryControl(Cards):
         with patch.object(canvas_results.threading, "Thread"):
             self.service.layers, self.service.state.snapshot.return_value = [SimpleNamespace(label="Edit")], waiting
             self.check(self.panel_of("compare"))
+            self.ws.panel(None)
+            waiting["variations"] = ["Edit (1)", "Edit (2)"]  # with two of them it says what stands at the left
+            body = self.panel_of("compare")
+            self.check(body)
+            self.assertIn(hint("compare.left"), [ui.tip_of(b) for b in show.inside(body, tk.Button)])
             self.service.layers, self.service.state.snapshot.return_value = [], idle
             self.ws.panel(None)
 
@@ -1241,14 +1284,15 @@ class EveryControl(Cards):
         del self.service.cloud
 
     def the_engine(self):
-        for facts in ({"comfy_ok": False}, {"comfy_ok": True, "rows": around.start.rows(lama_big=True)}):
+        lama = {"comfy_ok": True, "rows": around.start.rows(lama_big=True)}
+        for facts in ({"comfy_ok": False}, lama, {**lama, "models": {"remove": around.LAMA}, "running": False, "startable": True}):
             self.own_engine(**facts)
             self.check(self.panel_of("engine"))
             body = self.panel_of("local_engine")
             self.check(body)
             shown = {" ".join(b["text"].split()) for b in show.inside(body, tk.Button)}
-            self.assertEqual({around.w.MENU, canvas_engine.STOP_ENGINE} & shown,
-                             {canvas_engine.STOP_ENGINE if facts["comfy_ok"] else around.w.MENU})
+            self.assertEqual({around.w.MENU, canvas_engine.STOP_ENGINE, canvas_start.START_ENGINE} & shown,
+                             {canvas_start.START_ENGINE if "running" in facts else canvas_engine.STOP_ENGINE if facts["comfy_ok"] else around.w.MENU})
 
     def the_models(self):
         """Installed and Available, with a model in every state, and the key that some need."""
@@ -1307,6 +1351,22 @@ class EveryControl(Cards):
                         self.check(body)
         self.ws.news_lines = ["Something new."]
         self.check(self.panel_of("news"))
+
+    def saving(self):
+        """While the picture is read, once it is, and with the question about a file that is there already."""
+        ready = save_picture.Ready("Harbour.jpg", Image.new("RGB", (8, 6)), touched=True)
+        with patch.object(canvas_save.threading, "Thread"):
+            body = self.panel_of("save")
+            self.check(body)
+            card = self.ws.side.save
+            card.working = ""
+            card._is_read((ready, Path("Pictures"), "Harbour edited"))
+            card._refresh()
+            self.check(body)
+            card.ask.pack()
+            self.check(body)
+            card.touched = False
+            self.ws.panel(None)
 
     def a_newer_roodini(self):
         with tempfile.TemporaryDirectory(prefix="roodini hints ") as folder, patch.object(self.service, "updates", create=True):

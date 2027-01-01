@@ -15,11 +15,11 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini")]
 
-from roodini_photocraft import removal_plan, removal_table  # noqa: E402
+from roodini_photocraft import removal_plan, removal_table, repair_fit  # noqa: E402
 from roodini_photocraft.bridge import PCImage, PCLayer  # noqa: E402
 from roodini_photocraft.removal_check import object_remains, persistence  # noqa: E402
 from roodini_photocraft.removal_plan import AUTO_REMOVAL  # noqa: E402
-from roodini_photocraft.service import JobState, Service, WebRunner, _joined  # noqa: E402
+from roodini_photocraft.service import SOME_LEFT, JobState, Service, WebRunner, _joined  # noqa: E402
 
 from roodini import quality  # noqa: E402
 from roodini.geometry import Rect  # noqa: E402
@@ -224,7 +224,7 @@ class AutomaticTests(unittest.TestCase):
         image, layers = self.run_auto(svc)
         self.assertEqual([layer.label for layer in layers], ["RORem", "LaMa"])
         self.assertEqual(len(image.layers), 2)  # the rejected repair is not tracked as a result
-        self.assertIn("Qwen left the object in place", svc.state.notices[0])
+        self.assertEqual(svc.state.notices, [])  # nor spoken of: two others are shown
 
     def test_a_method_that_fails_does_not_cost_the_other_repairs(self):
         svc = service(
@@ -251,7 +251,7 @@ class AutomaticTests(unittest.TestCase):
         svc = service(self.profile, {ROREM_ID: self.picture, QWEN21_LIGHTNING_ID: self.picture, LAMA_ID: self.picture})
         _image, layers = self.run_auto(svc)
         self.assertEqual(len(layers), 2)
-        self.assertIn("Every method left part of the object", svc.state.notices[-1])
+        self.assertEqual(svc.state.notices[-1], SOME_LEFT)
         self.assertIsNone(svc.state.candidate_at)
 
     def test_no_repair_at_all_is_an_error_and_more_variations_ask_for_more_results(self):
@@ -304,6 +304,27 @@ class AutomaticTests(unittest.TestCase):
         self.assertEqual(_joined([layer.label for layer in layers]),
                          "Three results: RORem, Qwen and Patch without AI. Keep the best one.")
 
+    def test_in_an_even_sky_a_result_whose_patch_shows_is_not_the_first(self):
+        """A balloon out of a clear sky: the first of four left a dark band, with the green Keep under it."""
+        def patched(by):
+            picture, place = wall(), (98, 78, 142, 122)
+            picture.paste(picture.crop(place).point(lambda level: level + by), place)
+            return picture
+
+        for by, first in ((0, "RORem"), (4, "RORem"), (12, "Qwen")):
+            with self.subTest(by):
+                svc = service(self.profile, {ROREM_ID: patched(by), QWEN21_LIGHTNING_ID: wall(), LAMA_ID: wall()})
+                self.local_repair(svc, wall())
+                _image, layers = self.run_auto(svc)
+                self.assertEqual((layers[0].label, {layer.label for layer in layers}), (first, {"RORem", "Qwen", "Local"}))
+                self.assertEqual([layer.visible for layer in layers], [True, False, False])
+        svc = service(self.profile, {ROREM_ID: patched(12), QWEN21_LIGHTNING_ID: patched(-12), LAMA_ID: wall()})
+        self.local_repair(svc, wall())
+        self.assertEqual([layer.label for layer in self.run_auto(svc)[1]], ["Local", "RORem", "Qwen"])
+        svc = service(self.profile, {ROREM_ID: patched(12), QWEN21_LIGHTNING_ID: wall(), LAMA_ID: wall()})
+        self.local_repair(svc, None)  # not an even place: nobody can say what belongs there
+        self.assertEqual([layer.label for layer in self.run_auto(svc)[1]], ["RORem", "Qwen"])
+
     def test_textured_surroundings_or_a_failing_local_repair_leave_the_two(self):
         for outcome in (None, RuntimeError("no scratch document")):
             svc = service(self.profile, {ROREM_ID: wall(), QWEN21_LIGHTNING_ID: wall(), LAMA_ID: wall()})
@@ -311,6 +332,43 @@ class AutomaticTests(unittest.TestCase):
             _image, layers = self.run_auto(svc)
             self.assertEqual([layer.label for layer in layers], ["RORem", "Qwen"])
             self.assertEqual(svc.state.notices, [])
+
+    def test_it_remembers_whether_the_surroundings_were_plain_and_the_marking_a_line(self):
+        """What + More says beside the patch without AI and beside LaMa, also after it has added a result."""
+        for outcome, plain in ((wall(), True), (None, False), (RuntimeError("no scratch document"), None)):
+            svc = service(self.profile, {ROREM_ID: wall(), QWEN21_LIGHTNING_ID: wall(), LAMA_ID: wall()})
+            self.local_repair(svc, outcome)
+            _image, svc.layers = self.run_auto(svc)
+            self.assertEqual((svc._plain_around, svc._removal_thin), (plain, False))
+            svc._remove(PCImage(svc.bridge, "picture.png", 0), {"removal": LAMA_ID}, 7, 1)  # + More
+            self.assertIs(svc._plain_around, plain)
+
+    def test_what_was_so_thin_before_says_nothing_of_the_next_removal(self):
+        """After a wire a large thing was taken out by a cloud service, which measures its share alone: LaMa was offered as if made for it."""
+        svc = service(self.profile, {LAMA_ID: wall()})
+        svc._removal_thin, svc._removal_share, svc._plain_around, svc.layers = True, 0.004, False, []
+        svc._remove(PCImage(svc.bridge, "picture.png", 0), {"removal": LAMA_ID}, 7, 1)
+        self.assertEqual((svc._removal_thin, svc._removal_share, svc._plain_around), (None, None, None))
+        svc._removal_share = 0.2  # as cloud_jobs notes it
+        with patch.object(removal_table, "SIZES", ((0.01, (("lama", 1),)), (1.01, (("flux3", 1),)))):
+            self.assertEqual(repair_fit.why_not(svc, LAMA_ID), repair_fit.TOO_LARGE)
+
+    def test_while_only_lama_is_there_the_surroundings_are_looked_at_all_the_same(self):
+        table = (0.01, (("lama", 1),)), (1.01, (("flux3", 1),))  # nothing rated for something large is there yet
+        with patch.object(removal_table, "SIZES", table), patch.object(repair_fit, "plain", return_value=False) as looked:
+            svc = service(self.profile, {LAMA_ID: wall()})
+            svc.bridge.picture, svc.bridge.selection = scene((60, 40, 180, 160))
+            self.run_auto(svc)
+        looked.assert_called_once()
+        self.assertIs(svc._plain_around, False)
+
+    def test_plain_surroundings(self):
+        marked = Image.new("L", (400, 300))
+        ImageDraw.Draw(marked).rectangle((180, 130, 220, 170), fill=255)
+        backdrop, boards = Image.new("RGBA", marked.size, (180, 176, 170, 255)), Image.effect_noise(marked.size, 90).convert("RGBA")
+        self.assertIs(repair_fit.plain(backdrop, marked), True)
+        self.assertIs(repair_fit.plain(boards, marked), False)
+        self.assertIsNone(repair_fit.plain(boards, None))
 
     def test_a_smooth_repair_that_leaves_the_object_is_not_shown(self):
         svc = service(self.profile, {ROREM_ID: wall(), QWEN21_LIGHTNING_ID: wall(), LAMA_ID: wall()})

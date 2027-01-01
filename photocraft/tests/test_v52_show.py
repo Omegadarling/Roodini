@@ -17,6 +17,7 @@ import threading
 import time
 import unittest
 import weakref
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -581,8 +582,8 @@ class TheSecondPicturesToolbars(Rig):
             with self.subTest(name=name):
                 box = canvas_layout._box(strip.point, (strip.width, strip.height))
                 self.assertTrue(box[0] >= 100 and box[1] >= 120 and box[2] <= 1500 and box[3] <= 1000, box)
-        self.assertEqual(self.ws.strips["remove"].point[1] + self.ws.strips["remove"].height,
-                         1000 - canvas_layout.GAP)
+        # At the lower edge, above the scroll bar, with room for the layer row that the first Keep brings (0.57).
+        self.assertEqual(self.ws.strips["remove"].point[1] + canvas_layout.STAND, 1000 - 16 - canvas_layout.GAP)
 
 
 class SwitchedOff(Rig):
@@ -602,10 +603,12 @@ class SwitchedOff(Rig):
                 self.assertEqual(strip._hit(at)[1], tips.NO_SELECTION)
             self.assertEqual(strip._hit(remove), ("explain", tips.NO_SELECTION))  # a click still says only why
 
-    def test_the_tools_while_results_wait(self):
-        canvas.CanvasTests._waiting_results(self)
+    def test_the_tools_while_they_are_off(self):
+        """While a job runs or results wait the row is not there at all (0.57). Drawn off, as for a moment before that, each tool says what
+        it is for and why it is off."""
         self.ws.sync()
         strip = self.ws.strips["operations"]
+        strip.draw(replace(strip.state, locked=True, reason=tips.KEEP_FIRST))
         for action, _words, _icon, x, width in canvas_strip.TOOLBAR:
             at = event(x + width // 2, 27)
             card = action == "select" and not canvas_live.possible(self.bar)
@@ -682,7 +685,7 @@ class HintRig(unittest.TestCase):
             return lambda widget: real(widget) if real(widget) > 1 else getattr(widget, wanted)()
 
         for target, name, value in (
-                (ui, "TIP_DELAY", self.DELAY), (ui, "TIP_LOOK", 20), (ui, "TIP_CAME", 0),
+                (ui, "TIP_DELAY", self.DELAY), (ui, "TIP_LOOK", 20), (ui, "TIP_CAME", 0), (ui, "TIP_AWAY", 0.05),
                 (ui, "screen_area", Mock(return_value=SCREEN)),
                 (tk.Misc, "winfo_viewable", lambda widget: self.viewable(widget)),
                 (tk.Misc, "winfo_width", measured("winfo_width", "winfo_reqwidth")),
@@ -771,6 +774,8 @@ class HintRig(unittest.TestCase):
     def hint(self):
         """Where the tooltip lies on screen."""
         window = self.tips.window
+        # Linux says 0, 0 until the window has been put there, which is a moment later.
+        self.until(lambda: not window.geometry().endswith("+0+0"))
         x, y = map(int, re.fullmatch(r"\d+x\d+\+(-?\d+)\+(-?\d+)", window.geometry()).groups())
         return x, y, x + window.winfo_reqwidth(), y + window.winfo_reqheight()
 
@@ -786,7 +791,7 @@ class HintRig(unittest.TestCase):
 
     def away(self):
         """The pointer leaves for a place without a tooltip."""
-        self.pointer = self.pointer[0] + 3000, self.pointer[1]
+        self.pointer = SCREEN[2] - 2, SCREEN[3] - 2
         self.left()
         self.run_for(0.1)
 
@@ -962,6 +967,45 @@ class AHintGoesWhenItsControlIsUsed(HintRig):
         self.move(made[0], 50, 40)
         self.assertEqual(self.shown(), "Result 2, shown")
 
+    def test_a_pointer_on_no_screen_has_not_moved_away(self):
+        """Windows showed another desktop for a moment, and told of a pointer at (-3, 0). Then it was where he had pressed, and the hint came."""
+        find = self.button(self.window)
+        self.move(find)
+        self.press(find)
+        self.release(find)
+        at, self.pointer = self.pointer, (-3, 0)
+        self.left()
+        self.run_for(0.1)
+        self.pointer = at
+        self.move(find)
+        self.none_comes()
+        with patch.object(ui, "TIP_AWAY", 5):  # nor one that has slipped off it for a moment
+            other = self.button(self.window, x=300, text="Something else.")
+            self.move(other)
+            self.root.update()
+            self.move(find)
+            self.none_comes()
+        self.away()
+        self.move(find)
+        self.assertEqual(self.shown(), "What it does.")
+
+    def test_another_control_that_comes_under_the_pointer_after_a_press(self):
+        """After Find the whole bar was another one, and the hint of Remove it lay over the mast that he wanted to look at."""
+        find = self.button(self.window, x=60, width=40, text="Searches.")
+        self.move(find, 20, 10)
+        self.press(find, 20, 10)
+        self.release(find, 20, 10)
+        find.destroy()
+        self.on = None  # Tk says nothing of a widget that is gone
+        remove = self.button(self.window, x=0, width=130, text="Takes it out.")
+        self.move(remove, 80, 10)
+        self.none_comes()
+        self.move(remove, 110, 12)  # beside the place where Find was, and still on this one
+        self.none_comes()
+        self.away()
+        self.move(remove, 80, 10)
+        self.assertEqual(self.shown(), "Takes it out.")
+
     def test_a_control_that_is_gone_is_let_go_at_once(self):
         # A reference cycle would keep a thumbnail's picture until the garbage collector runs, on whatever thread.
         thumb = tk.Canvas(self.window)
@@ -1002,7 +1046,7 @@ class AHintGoesWhenItsControlIsUsed(HintRig):
         self.run_for(0.1)
         self.release(button)
         button.destroy()
-        self.on, self.pointer = None, (0, 0)
+        self.on, self.pointer = None, (SCREEN[2] - 2, SCREEN[3] - 2)
         self.run_for(0.1)
         self.move(self.button(self.window))  # another one there, and the pointer comes back
         self.shown()
@@ -1110,12 +1154,31 @@ class AWindowThatComesToThePointer(HintRig):
         self.assertEqual(self.shown(), "What it does.")
         self.away()
 
+    def test_nor_does_one_that_came_while_somebody_else_had_the_screen(self):
+        """Five of eight novices saw a large hint lie on their result, with the mouse untouched."""
+        spot = 20, 14
+        for seen in (True, False):  # Windows does not tell where the pointer lies while another desktop is in front
+            with self.subTest(seen=seen):
+                self.pointer = self.control.winfo_rootx() + spot[0], self.control.winfo_rooty() + spot[1]
+                self.tips.seen()
+                with patch.object(self.tips, "_nowhere", return_value=not seen):
+                    if not seen:
+                        self.pointer = 1184438080, 619
+                    self.comes("<Map>")
+                self.tips._came = {name: at - 61 for name, at in self.tips._came.items()}  # a minute ago
+                self.move(self.control, *spot)
+                self.none_comes()
+                self.move(self.control, 40, 14)
+                self.assertEqual(self.shown(), "What it does.")
+                self.away()
+
     def test_nothing_is_kept_of_a_window_that_is_gone(self):
         self.comes()
         name = str(self.window)
         self.window.destroy()
         self.root.update()
         self.assertNotIn(name, self.tips._came)
+        self.assertNotIn(name, self.tips._lay)
 
 
 class AHintGoesWithItsControl(HintRig):
@@ -1486,7 +1549,7 @@ class WhereAHintGoes(HintRig):
             at = left + rnd.randint(0, w - part[0]), top + rnd.randint(0, h - part[1])
             card, control = (left, top, left + w, top + h), (*at, at[0] + part[0], at[1] + part[1])
             bar = turn % 3 == 0  # the card is one of several that make a bar: its own window is only a part of that
-            stub = SimpleNamespace(root=SimpleNamespace(), owner=fake(control, fake(control if bar else card)), _kept=card,
+            stub = SimpleNamespace(root=SimpleNamespace(), owner=fake(control, fake(control if bar else card)), _kept=card, _keyed=False,
                                    _at=(at[0] + rnd.randrange(part[0]), at[1] + rnd.randrange(part[1])),
                                    _screen=lambda _box, screen=screen: screen)
             x, y = ui.Tips._clear_of(stub, width, height)
@@ -1609,13 +1672,13 @@ class HintsOnTheBar(HintRig):
             self.root.update()
             self.assertIsNone(self.tips.window, step)
         self.release(strip.cv, 15, 32)
-        self.assertIn("remove", self.ws.pins)
+        self.assertIn(canvas_layout.PLACE, self.ws.pins)
         self.none_comes()
 
-    def test_parts_put_somewhere_else_are_no_part_of_the_bar(self):
-        self.ws.pins["engine"], self.ws.last_layout = [0.0, 0.0], None
+    def test_parts_that_lie_apart_are_no_part_of_the_bar(self):
         self.show()
         row, remove, engine = (self.ws.strips[name] for name in ("operations", "remove", "engine"))
+        engine.place((engine.point[0] + 200, engine.point[1] - 300))
         row_box, remove_box, engine_box = (canvas_layout._box(strip.point, (strip.width, strip.height))
                                            for strip in (row, remove, engine))
         self.assertEqual(self.ws.tip_zone(row.window), canvas_layout.together(row_box, [remove_box]))

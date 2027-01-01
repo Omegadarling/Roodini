@@ -118,7 +118,7 @@ verified Fooocus inpaint patch.
 In PhotoCraft the same models are under **Settings › Manage models**.
 
 A flat list in four sections; each row shows the name and its state on one
-line, then size, license and whether it fits this PC in small grey text, and
+line, then size, license and whether it fits this PC in small gray text, and
 one button at the right that follows the state (Download, Downloading 43% -
 Cancel, Set active, Active; Ready for removal models, which Remove object
 uses by itself). A small menu holds Delete this model, Open the model page
@@ -214,7 +214,7 @@ then says:
   not enough free disk space for what is still to download;
 - **Could not check this PC**: no graphics card information.
 
-Hovering the grey line shows the numbers behind the verdict.
+Hovering the gray line shows the numbers behind the verdict.
 
 ### Models that need a Hugging Face login
 

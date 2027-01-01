@@ -248,14 +248,23 @@ def _choices(bar, tool):
 def extend(bar, choices, wanted, *, keep=False):
     """Merge cloud rows *after* choosing a local default. Never default to a paid request. ``keep``: the list is not
     known now (the computer does not answer) or lacks the artist's pick, so the current choice stays as it is, or the
-    wanted one while there is none; never a fallback to the first."""
+    wanted one while there is none; never a fallback to the first.
+
+    A choice that is not in the list gives way to another one only as long as it is missing (``bar._gave_way``): a busy
+    computer leaves models out of one answer and has them again ten seconds later."""
     tool = task(bar)
     current = bar.model_choice.get()
+    gave = bar._gave_way
+    chosen, instead = gave.pop(tool, (None, None))
+    if chosen is not None and current in ("", instead):  # else the artist has picked something since
+        current = chosen
     if current not in choices:
         if keep:
             current = current or wanted or ""
         else:
-            current = wanted if wanted in choices else next(iter(choices), "")
+            missing, current = current, wanted if wanted in choices else next(iter(choices), "")
+            if missing and current:
+                gave[tool] = missing, current
     pick = bar._cloud_picks.get(tool)
     if pick:
         current = UNAVAILABLE

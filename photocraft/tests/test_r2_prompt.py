@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A real box for the prompt (usability review 0.44.3, round 3, item 23).
 
-The prompt on the Generate and Edit cards is a box of three lines that grows to eight with the text. Enter runs and
+The prompt on the Generate and Edit cards is a box of two lines that grows to eight with the text. Enter runs and
 Shift+Enter makes a new line. Ctrl+Z and Ctrl+Y undo and redo, a right-click opens the box's own Cut, Copy, Paste and
 Select all, and Up on the first line brings earlier prompts from History. While a Generate or Edit job runs, its card
 keeps the box, so the next prompt can be written; Enter there waits for the job. The box's text is the tool's draft,
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "photocraft"), str(ROOT / "gimp-roodini"), str(ROOT / "photocraft" / "tests")]
 
 import test_r1_words as words  # noqa: E402
-from roodini_photocraft import canvas_tools  # noqa: E402
+from roodini_photocraft import canvas_tools, ui  # noqa: E402
 from roodini_photocraft import canvas_widgets as cw  # noqa: E402
 from roodini_photocraft.tips import WAIT_JOB  # noqa: E402
 
@@ -49,12 +49,12 @@ class PromptBoxCase(words.Fixture):
 
 
 class BoxTests(PromptBoxCase):
-    def test_three_lines_that_grow_to_eight(self):
+    def test_two_lines_that_grow_to_eight(self):
         for mode in ("generate", "fill"):
             with self.subTest(mode=mode):
                 field, draft = self.box(mode), self.ws.drafts[mode]
                 draft.set("")
-                self.assertEqual(int(field["height"]), 3)
+                self.assertEqual(int(field["height"]), 2)
                 self.assertEqual(field["wrap"], "word")
                 draft.set("one\ntwo\nthree\nfour\nfive")
                 self.assertEqual(int(field["height"]), 5)
@@ -62,7 +62,7 @@ class BoxTests(PromptBoxCase):
                 draft.set("\n".join(f"line {n}" for n in range(20)))
                 self.assertEqual(int(field["height"]), 8)  # at most eight: the rest scrolls in the box
                 draft.set("a lighthouse")
-                self.assertEqual(int(field["height"]), 3)
+                self.assertEqual(int(field["height"]), 2)
         self.service.start.assert_not_called()
 
     def test_a_454_character_prompt_shows_whole(self):
@@ -88,7 +88,9 @@ class BoxTests(PromptBoxCase):
                 submit.assert_not_called()
                 self.assertEqual(self.ws.drafts[mode].get(), "a lighthouse\n")
                 field.insert("insert", "at dusk")
-                self.assertEqual(field._enter(), "break")  # Enter: runs, and adds no line
+                ui.enter_is_up(field._root())
+                for _held_down in range(2):
+                    self.assertEqual(field._enter(), "break")  # Enter: runs, once, and adds no line
                 submit.assert_called_once_with()
                 self.assertEqual(self.ws.drafts[mode].get(), "a lighthouse\nat dusk")
         self.service.start.assert_not_called()
@@ -257,17 +259,17 @@ class RunningJobTests(PromptBoxCase):
                 field = card.field
                 self.assertIsInstance(field, cw.PromptText)
                 labels = [w["text"] for w in self.widgets(card.body, tk.Label)]
-                self.assertIn(canvas_tools.NEXT_PROMPT, labels)
-                self.assertEqual(field.get(), "a lighthouse at dusk")
-                field.insert("end", ", in fog")
-                self.assertEqual(draft.get(), "a lighthouse at dusk, in fog")
+                self.assertIn(canvas_tools.NEXT_PROMPT[mode], labels)
+                self.assertEqual(field.get(), "", "\"is it going to do it twice?\"")
+                field.insert("end", "a harbor in fog")
+                self.assertEqual(draft.get(), "a lighthouse at dusk", "what runs is still in the tool's box")
                 self.assertEqual(field._enter(), "break")  # Running still waits for the job
                 self.assertEqual(self.toast(), WAIT_JOB)
                 self.service.start.assert_not_called()
                 self.service.cancel.assert_not_called()
                 self.end_job()
                 self.assertEqual(self.ws.main.name, mode)
-                self.assertEqual(self.ws.main.field.get(), "a lighthouse at dusk, in fog")
+                self.assertEqual(self.ws.main.field.get(), "a harbor in fog")
 
     def test_other_jobs_keep_their_card_as_it_was(self):
         self.ws.navigate("remove")
@@ -278,8 +280,8 @@ class RunningJobTests(PromptBoxCase):
 
     def test_a_resize_while_the_job_runs_keeps_the_next_prompt(self):
         self.box("fill")
-        self.ws.drafts["fill"].set("abcdefghij" * 12)
         self.run_job("fill")
+        self.ws.next_words["fill"].set("abcdefghij" * 12)
         card, field = self.ws.main, self.ws.main.field
         field.mark_set("insert", "1.33")
         self.fixture.tether.rect.return_value = (0, 0, 799, 925)

@@ -9,6 +9,7 @@ without its .jpg; "" for none) and the section of the guide that tells more. ``h
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 
@@ -31,6 +32,10 @@ class Hint(str):
         words = re.sub(r"\{(\w+)\}", lambda found: str(fill.get(found[1], found[0])), words)
         return Hint(words, self.title, self.picture, self.topic, self.reason)
 
+    def section(self, topic) -> Hint:
+        """The same hint, and F1 opens the guide at another section; "" leaves it at its own."""
+        return Hint(str(self), self.title, self.picture, topic or self.topic, self.reason)
+
     def off(self, reason) -> Hint:
         """The same hint for a control that is off now, and why."""
         return Hint(str(self), self.title, self.picture, self.topic, reason)
@@ -43,7 +48,8 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Describe it in words. It becomes a new picture, or a new layer in this one.", "generate", "generate"),
     "mode.select": (
         "Select an object",
-        "What you point at lights up. Click it. Remove and Edit then work on it.", "select", "select"),
+        "What you point at lights up: click it. Or type what you mean, such as the red cup. Remove and Edit then work on it.",
+        "select", "select"),
     "mode.select.card": (
         "Select an object",
         "Click it in a small preview, or type what it is. Remove and Edit then work on it.", "select", "select"),
@@ -52,22 +58,31 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Select it, write what should change and press Enter. The rest stays as it is.", "edit", "edit"),
     "mode.expand": (
         "Expand the picture",
-        "Say how many pixels to add on each side. Roodini paints what could be there.", "expand", "expand"),
+        "Choose a shape, such as 16:9, or drag an edge outward. Roodini paints what could be there.", "expand",
+        "expand"),
     "mode.remove": (
         "Remove an object",
-        "Select it and click Remove. Roodini paints the background where it was.", "remove", "remove"),
+        "Paint over it or click on it, then press Remove it. Roodini paints the background where it was.", "remove", "remove"),
     "bar.hide": (
         "Hide Roodini",
         "Only Joey, the small kangaroo, stays. Click him or press {keys} to bring Roodini back. Running jobs "
         "go on.", "", "toolbar"),
+    "bar.name": (
+        "Roodini",
+        "Drag it to move the whole toolbar. A click hides everything: only Joey, the small kangaroo, stays. Click him or "
+        "press {keys} to bring Roodini back.", "", "toolbar"),
     "bar.joey": ("Show Roodini", "Click Joey or press {keys}. Drag him to another place.", "", "toolbar"),
     "bar.move": (
         "Move it",
-        "Drag to move it. Right-click for more, such as the way back to its usual place.", "", "toolbar"),
+        "Drag to move it. The whole toolbar comes along and stays where you put it, for every tool. Right-click for more, "
+        "such as the way back to its usual place.", "", "toolbar"),
     "bar.layout": (
         "Toolbar placement",
         "Where the toolbar lies, and the way back to buttons with words.", "", "toolbar"),
     "bar.computer": ("The computer that does the work", "{sentence} Click to choose another one.", "", "computers"),
+    "bar.save": (
+        "Save a picture…",
+        "Makes a new file, a JPG or PNG, of the picture as you see it now. Your photo's own file stays as it is.", "", "save"),
     "bar.settings": (
         "Settings and help",
         "The computer, models, paid services, the toolbar's place and size, updates, shortcuts and the guide.", "", "settings"),
@@ -75,9 +90,11 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "How much is selected",
         "{size} pixels. Soft edges count in part. Click to correct the edge.", "", "selections"),
     "bar.selected.most": (
-        "How much is selected",
-        "{size} pixels. At most this much: it is not measured yet. Click to measure it and correct the edge.",
-        "", "selections"),
+        "Something is selected",
+        "It lies in {size} pixels of the picture. Click to correct the edge.", "", "selections"),
+    "bar.deselect": (
+        "Select nothing",
+        "Takes the selection away. The picture stays as it is.", "", "selections"),
     "layers": (
         "Which layers Roodini sees",
         "Roodini looks at \u201c{name}\u201d and the layers under it. The result goes directly above it.",
@@ -93,24 +110,30 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "", "remove-methods"),
     "remove.method.own": ("How the gap is filled", "{model}. Click to choose another method.", "", "remove-methods"),
     "remove.brush": (
-        "Paint to add",
-        "PhotoCraft's Selection Brush. Paint over the object. It works with nothing selected yet.",
+        "Mark by painting",
+        "Marks what you paint over, with PhotoCraft's Selection Brush. It works with nothing selected yet.",
         "select-paint", "select-paint"),
+    "remove.brush.on": (
+        "The brush is in your hand",
+        "Paint over what should go. Click again to put the brush down.", "select-paint", "select-paint"),
     "remove.less": (
-        "Paint to take away",
-        "The same brush, taking away. It changes the selection, never the picture.", "brush-less", "select-paint"),
+        "Unmark by painting",
+        "Unmarks what you paint over. It changes the marking, never your photo.", "brush-less", "select-paint"),
     "remove.exact": (
         "Make it exact",
         "Turns your rough selection into the exact object in it. With a method you chose yourself, press Grow"
         " afterwards.", "select-exact", "select-exact"),
     "remove.grow": (
-        "Grow the selection",
+        "Make the selection larger",
         "Each click makes it {pixels} px wider all round. Good when a rim of the object is left over.",
         "grow", "remove"),
-    "remove.pixels": ("How much Grow adds", "Choose the pixels for each click on Grow.", "", "remove"),
+    "remove.pixels": (
+        "How much larger",
+        "How many pixels wider the selection gets all round with each click on the button beside this.", "", "remove"),
     "remove.go": (
-        "Remove",
-        "Takes out what is selected and paints the background behind it. You then choose one of the results.",
+        "Remove it",
+        "Takes out what is selected and paints the background behind it. You then choose one of the results."
+        + (" After painting, Enter does the same." if sys.platform == "win32" else ""),
         "remove", "remove"),
     "remove.cast": (
         "Shadows and reflections",
@@ -119,9 +142,22 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "remove.count": (
         "Results to expect",
         "About how many you can choose from. Click to change the method.", "", "results"),
-    "remove.make": (
-        "Make a selection",
-        "Opens Select. PhotoCraft's own selection tools and the brush on this bar work too.", "select", "selections"),
+
+    "remove.click": (
+        "Click on it instead",
+        "Then one click on the thing marks it, and you press Remove it.",
+        "select", "select"),
+    "remove.more": (
+        "One more thing",
+        "The next thing you click is marked too, and what is marked already stays.",
+        "select-add", "select"),
+    "remove.whole": (
+        "The whole thing",
+        "Finds the thing under your dot and marks all of it.", "select", "select"),
+    "remove.ring": (
+        "Only what you painted",
+        "PhotoCraft's brush fills a ring by itself. This takes the inside out again and leaves the painted ring.",
+        "", "select-paint"),
 
     # The new Select bar ----------------------------------------------------------------------------------------------
     "select.pick": (
@@ -164,7 +200,19 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "select-edges", "select-edges"),
     "select.parts": (
         "Add what is attached",
-        "Adds what hangs on the object, such as a leash or a string. It is lit in the picture.", "", "select"),
+        "Adds what hangs on the object, such as a leash or a string. It is lit in green in the picture: look first.", "", "select"),
+    "select.both": (
+        "Both of them",
+        "What you picked before is selected again, together with this one. Quicker: hold Shift while you click.",
+        "select-add", "select-more"),
+    "select.next": (
+        "What to do with it",
+        "Remove it, change it, or cut it out: alone, or on white. Or turn the selection around, to everything else.",
+        "", "select-next"),
+    "select.rect": (
+        "All that is in the box",
+        "Selects the box as you drew it, without looking for a thing in it. Then press Remove, or write in Edit what should be there.",
+        "select-box", "select-more"),
     "select.model": (
         "Select needs a model of its own",
         "It is downloaded once. Select then works on this computer, also without internet.", "", "models"),
@@ -178,14 +226,14 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "select.whole": (
         "Attached parts",
         "What hangs on the object comes along: a bin's wheel, a skier's skis, a kite's string.", "", "select"),
-    "select.overlay": ("Show the selection", "Shows in colour what is selected, in a small preview.", "", "select"),
+    "select.overlay": ("Show the selection", "Shows in color what is selected, in a small preview.", "", "select"),
     "select.refine": (
         "Correct the edge",
         "Opens a small preview where you paint, grow or soften the selection.", "", "select-edges"),
-    "refine.overlay": ("In colour", "Shows the selection in colour over the picture.", "", "select-edges"),
+    "refine.overlay": ("In color", "Shows the selection in color over the picture.", "", "select-edges"),
     "refine.matte": (
         "Black and white",
-        "White is selected, black is not. Grey is selected in part.", "", "select-edges"),
+        "White is selected, black is not. Gray is selected in part.", "", "select-edges"),
     "refine.split": (
         "Half and half",
         "The picture on the left, the selection in black and white on the right.", "", "select-edges"),
@@ -212,14 +260,18 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "words.fill": (
         "Say what should change",
         "Enter runs it, Shift+Enter starts a new line, Up and Down bring back earlier texts.", "", "edit-words"),
+    "words.describe": (
+        "Say what should be there",
+        "This model paints what you describe: a blue wool coat, not \u201cmake the coat blue\u201d. Name only what is new. "
+        "Enter runs it, Shift+Enter starts a new line.", "", "edit-words"),
     "words.expand": (
         "What the new area shows",
         "You can leave it empty. The picture then simply goes on.", "", "expand"),
-    "words.next": ("Your next text", "Write it while this job runs. Run it when the job has finished.", "", "results"),
-    "card.recent": ("A picture you made", "Shift-click to use its words again. {size} px.", "", "generate"),
+    "words.next": ("What comes next", "For your next picture or change. It does not run by itself: press the button when this one is finished.", "", "results"),
+    "card.recent": ("A picture you made", "Click to open it. Shift-click to use its words, shape and references again. {size} px.", "", "generate"),
     "card.recent.show": (
         "Show this picture",
-        "Puts picture {number} of {count} in front. Shift-click to use its words again.", "", "generate"),
+        "Puts picture {number} of {count} in front. Shift-click to use its words, shape and references again.", "", "generate"),
     "card.history": ("Earlier texts", "What you wrote before. Click one to use it again.", "", "edit"),
     "card.expand": ("Expand", "Opens Expand, which makes the picture larger.", "", "expand"),
     "card.edit": ("Edit", "Opens Edit, which changes a part of the picture.", "", "edit"),
@@ -233,7 +285,7 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Each one is a layer, and you choose one afterwards. More take longer.", "", "results"),
     "card.count.automatic": (
         "How many results",
-        "At least {count}. Automatic tries more than one model, so you may get more to compare.", "", "results"),
+        "You get {count}. With Automatic the model that suits your words best comes first.", "", "results"),
     "card.count.one": (
         "How many results",
         "This model makes one result. Your number stays for other models.", "", "results"),
@@ -246,8 +298,21 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Lists the models that take all the pictures you added.", "", "references"),
     "card.settings": ("Settings for every run", "Things to avoid, a fixed seed, and how much may change.", "", "edit"),
     "card.make": (
-        "Make a selection",
-        "Opens Select. PhotoCraft's own selection tools work too.", "select", "selections"),
+        "Point at it",
+        "Then click the thing in the picture, and Edit goes on with your words. PhotoCraft's own selection tools "
+        "work too.", "select", "selections"),
+    "card.make.card": (  # where Select is a card with a small preview (canvas_live.possible)
+        "Point at it",
+        "Opens Select. Click the thing in its small preview, and Edit goes on with your words. PhotoCraft's own selection "
+        "tools work too.", "select", "selections"),
+    "card.back": (
+        "The background",
+        "Selects everything around the main thing in the picture, and Edit goes on with your words. What stands in front stays as it is.",
+        "", "selections"),
+    "card.all": (
+        "The whole photo",
+        "Selects everything. To change one thing in it, select only that: the rest then stays as it is.",
+        "", "edit-whole"),
     "card.whole.generate": (
         "Fill the whole picture",
         "The new layer covers the whole picture. The selection stays as it is.", "", "generate"),
@@ -259,11 +324,12 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "card.ratio": ("The picture's shape", "Wide, square or tall.", "", "generate"),
     "card.size": (
         "How large it gets",
-        "In megapixels (MP). The figure beside it is what the model really draws.", "", "generate"),
+        "In megapixels (MP). Printed, 1 MP is enough for a postcard, 2 MP for half a page and 4 MP for a full page. The figure beside it is "
+        "what the model really draws.", "", "generate"),
     "card.target": (
         "New image or new layer",
         "New image opens a picture of its own. New layer puts it into this one.", "new-or-layer", "generate"),
-    "card.soft": ("Softer than your picture", "{detail} Select a smaller area for more detail.", "", "soft"),
+    "card.soft": ("Blurrier than your picture", "{detail} Select a smaller area for more detail.", "", "soft"),
     "go.generate": (
         "Generate",
         "Makes the picture from your words. You then choose one of the results.", "generate", "generate"),
@@ -289,6 +355,10 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "expand.canvas": (
         "Drag an edge",
         "Drag an edge or a corner outward. The part with the small squares is what gets added.", "expand", "expand"),
+    "expand.shape": (
+        "The picture's shape",
+        "Wide, square or tall: the four numbers fill themselves in. Also where the new room goes: on both sides, or on "
+        "one. Nothing is ever cut off.", "", "expand-shape"),
     "expand.more": (
         "A little more",
         "Adds {pixels} px on this side. The Up key in the field does the same.", "", "expand"),
@@ -305,24 +375,36 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "results.show": ("Show this result", "Puts it into your picture. The others stay hidden.", "", "results"),
     "results.hold": (
         "See the original",
-        "Shows the place as it was, for as long as you hold the button down.", "hold", "results"),
-    "results.compare": ("Before and after", "Shows both side by side.", "compare", "results"),
+        "While you hold the button down, your photo looks as it did before all of Roodini's changes.", "hold", "results"),
+    "results.compare": (
+        "Side by side",
+        "Shows the original beside this result, or two results. Turn the mouse wheel over them to come closer.",
+        "compare", "results"),
+    "compare.left": (
+        "The left picture",
+        "Puts the original, the photo as it was before this step or another result beside the one in your picture.", "", "results"),
+    "compare.changed": (
+        "Show what changed", "A thin line around what this result paints over. Outside it your photo is as it was.", "", "results"),
     "results.discard": (
         "Discard",
         "Takes all these results out. Bring back returns them until you run again.", "", "results"),
     "results.more": (
         "More results",
         "Makes more to compare, with the same settings and the same selection.", "", "results"),
+    "results.like": (
+        "More like this one",
+        "Makes more pictures that take after the one you see: the same look, another view of it.", "", "results"),
     "results.method": ("Try another method", "Adds one result with a method you choose.", "", "remove-methods"),
     "results.all": (
         "Keep all",
         "Every result stays as a layer. Only the one you chose is visible.", "keep-all", "results"),
     "results.keep": (
         "Keep",
-        "Keeps the one you see and takes the others out. Bring back returns them until you run again.", "", "results"),
+        "Keeps the one you see and takes the others out. Bring back returns them until you run again."
+        + (" Enter does the same." if sys.platform == "win32" else ""), "", "results"),
     "results.change": (
         "Change this one",
-        "Keeps this picture and opens Edit, to change one thing in it.", "change-this", "generate"),
+        "Keeps this picture and opens Edit, to change one thing in it. Bring back returns the others until you run again.", "change-this", "generate"),
     "results.star": (
         "Your rating",
         "For your own records, on this computer. Click the same star again to clear it.", "", "settings"),
@@ -332,6 +414,7 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "job.preview": ("Preview", "Shows the picture while it is being painted.", "", "results"),
     "job.cancel": ("Cancel", "Stops the job. Your picture stays as it is.", "", "results"),
     "job.finished": ("Use what is finished", "Stops the rest and shows you the finished results.", "", "results"),
+    "job.show": ("Show the results", "What you have written stays, and is in the box again after you keep or discard.", "", "results"),
     "held.discard": (
         "Discard",
         "Takes the finished results away. Bring back returns them until you run again.", "", "results"),
@@ -374,20 +457,30 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "Generation",
         "How long a model works on a picture, how closely it follows your words, and how the edges blend in.",
         "", "settings"),
-    "settings.layout": ("Toolbar placement", "Where the toolbar lies, and buttons without words.", "", "toolbar"),
+    "settings.layout": ("Toolbar placement", "Where the toolbar lies, and a smaller one.", "", "toolbar"),
     "settings.help": (
         "Help and shortcuts",
         "What each tool does, the keys, the guide and the version.", "", "shortcuts"),
+    "settings.privacy": (
+        "Privacy and uninstalling",
+        "Opens the guide: what leaves this computer, what is kept where, and how to get rid of it.", "", "privacy"),
     "settings.rate": (
         "Rate results",
         "Adds stars and a note to the results, for your own records on this computer.", "", "settings"),
     "settings.hints": ("Hints", "These small cards: with pictures, with words only, or none at all.", "", "settings"),
     "settings.size": (
         "Interface size",
-        "Larger or smaller toolbars, cards and text, from the next start. Automatic follows your screen.",
+        "Larger or smaller toolbars, cards and text, at once. Automatic follows your screen.",
         "", "settings"),
+    "size.larger": (
+        "Larger letters", "Makes all of Roodini one size larger, at once. Every size is in Settings, Interface size.", "", "settings"),
+    "size.smaller": ("Smaller letters", "Makes all of Roodini one size smaller again.", "", "settings"),
     "layout.place": ("Put it here", "Moves the toolbar to this place.", "", "toolbar"),
-    "layout.compact": ("Smaller toolbar", "Shows the tools as icons without words.", "", "toolbar"),
+    "layout.clear": (
+        "The photo makes room",
+        "When a photo opens, Roodini shows it smaller and higher up, so that the toolbar lies beside it. A view you "
+        "choose yourself stays.", "", "toolbar"),
+    "layout.compact": ("Smaller toolbar", "Shows the tools as icons. Only the one in use has its name.", "", "toolbar"),
     "layout.remember": ("Remember positions", "Toolbars and cards come back where you left them.", "", "toolbar"),
     "layout.restore": ("Usual places", "Puts every toolbar and card back where it was at first.", "", "toolbar"),
     "settings.update": (
@@ -450,14 +543,16 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "engine.browse": ("Browse", "Choose the folder in a window.", "", "computers"),
     "engine.autostart": (
         "Start it with PhotoCraft",
-        "The first run then does not wait about a minute for it. Without the tick Roodini never starts it: you start "
-        "ComfyUI yourself.", "", "computers"),
+        "The first run then does not wait about a minute for it. Without the tick it stays off until you start it.", "", "computers"),
     "engine.idle": (
         "Stop it when idle",
         "Frees the graphics card after this many minutes without work. 0 keeps it running.", "", "computers"),
     "engine.extra": (
         "Extra options",
         "For people who know ComfyUI, such as --lowvram for a small graphics card.", "", "computers"),
+    "engine.start": (
+        "Start the AI engine",
+        "It starts now, and stays on until you close PhotoCraft or it has nothing to do. Your settings stay as they are.", "", "computers"),
     "engine.stop": (
         "Stop the AI engine",
         "Frees the graphics card now. It starts again with the next run.", "", "computers"),
@@ -536,8 +631,9 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "How strictly the result keeps to your words. 5 to 8 is usual. Higher can look harsh.", "", "settings"),
     "gen.grow_percent": (
         "How far it may paint",
-        "How far past the selection it may paint, so that the edges blend.", "", "settings"),
-    "gen.feather_percent": ("Soft edge", "How softly the new layer fades into the picture.", "", "settings"),
+        "How far past the selection it may paint, so that the edges blend. At 15, with the softness at 6, Roodini goes by the shape of what you marked.",
+        "", "settings"),
+    "gen.feather_percent": ("Soft edge", "How softly the new layer fades into the picture. At 6, with the margin at 15, Roodini decides.", "", "settings"),
     "gen.auto_feather": (
         "Soften the edge",
         "Softens the selection's edge inward before an edit, so that no seam shows.", "", "settings"),
@@ -554,16 +650,44 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
         "How much around it",
         "More helps the result fit in. Less keeps finer detail.", "", "settings"),
     "gen.fibo_boundary_match": (
-        "Match the colours",
-        "Shifts the result's colours to those at the selection's edge.", "", "settings"),
+        "Match the colors",
+        "Shifts the result's colors to those at the selection's edge.", "", "settings"),
     "gen.fibo_boundary_strength": ("How strongly", "High values can tint the whole result.", "", "settings"),
     "gen.save": ("Save", "Keeps these settings for the next runs.", "", "settings"),
+
+    # Save a picture -----------------------------------------------------------------------------------------------------
+    "save.one": ("The picture", "The new version alone, as you see it now.", "", "save"),
+    "save.both": (
+        "Before and after",
+        "One picture with the photo as it was at the left and the new version at the right.", "", "save"),
+    "save.words": ("Before and After", "Small words in a corner of each half, so that everybody knows which is which.", "", "save"),
+    "save.name": ("The new file's name", "Your photo keeps its own. A name that is taken is never used without asking.", "", "save"),
+    "save.jpg": ("JPG", "Opens everywhere. The usual choice for a photo. Saved in very high quality, {quality} of 100.", "", "save"),
+    "save.png": ("PNG", "Larger, without any loss, and it keeps see-through parts.", "", "save"),
+    "save.folder": ("Another folder", "Choose where the new file goes. Else it lies beside your photo.", "", "save"),
+    "save.ai": (
+        "A note about AI",
+        "Goes into the file, not onto the picture: picture programs and some web sites show it.", "", "save"),
+    "save.go": ("Save", "Writes the picture as you see it now, in full size, as a new file.", "", "save"),
+    "save.replace": ("Replace it", "The file that is there is gone afterwards.", "", "save"),
+    "save.other": ("Use another name", "Puts a free name into the field.", "", "save"),
 
     # The line under a tool -------------------------------------------------------------------------------------------
     "line.close": ("Close this message", "It also goes when you run again.", "", "results"),
     "line.details": ("Details", "The technical text, for a report.", "", "trouble"),
     "line.copy": ("Copy", "Copies the technical text.", "", "trouble"),
     "line.more": ("More", "Shows what else there is to say about this run.", "", "results"),
+    "edit.photocraft": (
+        "PhotoCraft does this", "Opens it in PhotoCraft. There you move a slider, and nothing else in your photo changes.", "", "edit"),
+    "edit.plain": (
+        "Cut out, not painted", "Cuts the thing out exactly and puts it on a plain color, or on nothing. Everything else is only hidden, and Undo beside the line here brings it back.", "", "edit-plain"),
+    "edit.anyway": (
+        "Run it all the same", "The chosen model does not see what is there now. It paints something new from your words, and you can discard it.", "", "edit"),
+    "card.mine": ("Change my photo", "Opens Edit with your words. There you choose what changes.", "", "edit"),
+    "card.new": ("Make a new picture", "Paints something new from your words. Your photo stays as it is.", "", "generate"),
+    "edit.select": ("Select what you wrote", "Selects it in place of what is selected now, and the edit runs.", "", "edit"),
+    "edit.keep": ("Keep this selection", "Runs the edit on what is selected now.", "", "edit"),
+    "do.start": ("Start it", "Starts the AI engine now. Your settings stay as they are.", "", "computers"),
     "do.computer": ("Choose another computer", "Shows the computers you can use.", "", "computers"),
     "do.setup": ("Computer settings", "Roodini's own AI engine on this computer.", "", "computers"),
     "do.models": ("Manage models", "Get the model that is missing.", "", "models"),
@@ -573,7 +697,30 @@ HINTS: dict[str, tuple[str, str, str, str]] = {
     "do.log": ("View logs", "Opens the folder with Roodini's records.", "", "trouble"),
     "do.again": ("Try again", "Runs the same thing once more.", "", "trouble"),
     "do.bring": ("Bring back", "Puts the results that were taken out back into the picture.", "", "results"),
+    "do.save": ("Save a picture", "Makes a new file, a JPG or PNG. Your photo's own file stays as it is.", "", "save"),
+    "do.soft": (
+        "Soft shadow", "Draws a soft gray shadow where it stands, without AI. Undo takes it away.", "", "edit-plain"),
+    "do.hold": (
+        "Hold for original",
+        "While you hold it, the photo looks as it did before Roodini's changes. Let go, and they are back. "
+        "On the keyboard hold the space bar or Enter.", "", "results"),
+    "do.folder": ("Show in folder", "Opens the folder with the new file.", "", "save"),
+    "do.next": ("Next photo", "Opens another photo from the same folder. This one stays open in its tab.", "", "save"),
+    "do.person": ("The whole person", "Selects all of the person instead. Your words stay.", "", "selections"),
+    "do.all": ("All of it", "Selects the larger thing you clicked on. Your words stay.", "", "selections"),
+    "do.else": ("Something else", "Lets you click once more. Your words stay.", "", "selections"),
+    "do.point": (
+        "Point at it", "Takes these results out and lets you click what should change. Your words stay, and the results can be "
+        "brought back.", "", "selections"),
+    "do.tour": ("The other tools", "Shows in four short steps what else Roodini can do.", "", "toolbar"),
     "do.better": ("Get one more part", "Roodini downloads it, and Remove uses it from then on.", "", "install"),
+    "do.shadow": ("Leave it in the photo", "Adds one more result that takes out only what you marked.", "", "remove-shadows"),
+    "do.strip": (
+        "Hide PhotoCraft's strip",
+        "The gray strip with Deselect goes. PhotoCraft's Window menu brings it back: Contextual Task Bar.", "", "toolbar"),
+    "do.mark": (
+        "Mark them", "Puts these results away and marks what stands behind as well. Click one more then adds the next thing.",
+        "select-add", "select"),
     "do.outline": ("Show it", "Switches PhotoCraft's outline around selections on again.", "", "selections"),
     "do.unmask": (
         "Leave Quick Mask",

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from .. import engine_files, hardware, job_inputs, png, workflow
@@ -76,6 +77,7 @@ class ComfyBackend(Backend):
         self._progress = Progress()
         self._first_step = 0.0  # monotonic time of the first sampling step of the current job
         self._prompt_id: str | None = None
+        self._see_through: list[bytes] = []  # of the current job's results (``workflow.SEE_THROUGH_NODE``)
 
     # ------------------------------------------------------------------
 
@@ -90,8 +92,17 @@ class ComfyBackend(Backend):
                     node = candidate
                     break
             self._caps = workflow.Capabilities(inpaint_nodes=bool(info), native_lama=bool(node),
-                                               native_lama_node=node or workflow.NATIVE_LAMA_NODE)
+                                               native_lama_node=node or workflow.NATIVE_LAMA_NODE,
+                                               lama_megapixels=workflow.lama_limit(self._card_memory()) if node else 0.0)
         return self._caps
+
+    def _card_memory(self) -> int:
+        """The memory of the graphics card this engine computes on, 0 for a processor and where it does not say."""
+        try:
+            device = (self.client.system_stats().get("devices") or [{}])[0]
+            return int(device.get("vram_total") or 0) if str(device.get("type", "")).lower() == "cuda" else 0
+        except Exception:  # noqa: BLE001 - then the node's own reckoning counts, as before
+            return 0
 
     def health(self) -> HealthStatus:
         try:
@@ -179,9 +190,10 @@ class ComfyBackend(Backend):
             # of the nodes that only depend on them (image and mask preparation, VAE encode) instead of
             # running them again.
             job = _content_id(image_data, mask_data)
-            image_ref = job_inputs.upload(self.client, f"sb-{job}-image.png", image_data)
-            mask_ref = job_inputs.upload(self.client, f"sb-{job}-mask.png", mask_data)
-            reference_refs = _upload_references(self.client, references, cancel)
+            with self._until_cancelled(cancel):
+                image_ref = job_inputs.upload(self.client, f"sb-{job}-image.png", image_data)
+                mask_ref = job_inputs.upload(self.client, f"sb-{job}-mask.png", mask_data)
+                reference_refs = _upload_references(self.client, references, cancel)
         except ComfyApiError as err:
             raise BackendUnavailable(f"upload failed: {err}") from err
         if references:
@@ -229,6 +241,10 @@ class ComfyBackend(Backend):
         info = {"job": job, "graph": graph, "backend": self.name}
         if fallback:
             info["prefill_fallback"] = "no-opencv"
+        if self._see_through:
+            info["see_through"] = self._see_through
+        if caps.native_lama and caps.lama_megapixels:
+            info["lama_megapixels"] = caps.lama_megapixels
         return GenerationResult(images, seed, info)
 
     def txt2img(
@@ -248,12 +264,17 @@ class ComfyBackend(Backend):
                 workflow.validate_generate_references(request.model, len(references))
                 _check_reference_pngs(references, start=1)
                 self._report(progress, 0.0, "Uploading reference images...")
-            refs = _upload_references(self.client, references, cancel)
+            with self._until_cancelled(cancel):
+                refs = _upload_references(self.client, references, cancel)
+                begin = _upload_references(self.client, (request.begin,), cancel) if request.begin else ()
             if refs and cancel and cancel():
                 raise GenerationCancelled("cancelled before submitting Generate")
             prefix = f"{engine_files.OWN}/txt2img-{job}"
             graph = self._keep_here(
-                workflow.build_txt2img(request, seed, filename_prefix=prefix, reference_refs=refs), prefix
+                workflow.build_txt2img(
+                    request, seed, filename_prefix=prefix, reference_refs=refs, **({"begin_ref": begin[0]} if begin else {})
+                ),
+                prefix,
             )
         except ComfyApiError as err:
             raise BackendUnavailable(f"upload failed: {err}") from err
@@ -272,6 +293,19 @@ class ComfyBackend(Backend):
         return GenerationResult(images, seed, {"job": job, "graph": graph, "backend": self.name})
 
     # ------------------------------------------------------------------
+
+    @contextmanager
+    def _until_cancelled(self, cancel: CancelCallback | None):
+        """A Cancel also ends the client's rests before it tries a closed connection once more (``ComfyClient.given_up``)."""
+        self.client.given_up = cancel
+        try:
+            yield
+        except ComfyApiError as err:
+            if cancel and cancel() and not err.status:
+                raise GenerationCancelled(str(err)) from err
+            raise
+        finally:
+            self.client.given_up = None
 
     def _run(
         self,
@@ -294,7 +328,8 @@ class ComfyBackend(Backend):
             finished = time.monotonic()
             self._report(progress, 0.99, "Downloading result...")
             try:
-                images = self.client.output_images(entry, workflow.OUTPUT_NODE)
+                with self._until_cancelled(cancel):
+                    images = self.client.output_images(entry, workflow.OUTPUT_NODE)
                 break
             except ComfyApiError as err:
                 # Not found: ComfyUI handed back its cached result of the same graph (the same edit with a fixed seed),
@@ -316,7 +351,21 @@ class ComfyBackend(Backend):
             )
         if not images:
             raise WorkflowRejected("the workflow finished without producing an image")
+        self._see_through = self._parts_shown(graph, entry, len(images))
         return images
+
+    def _parts_shown(self, graph: dict, entry: dict, results: int) -> list[bytes]:
+        """The small pictures of where each result shows the photo instead of what the model drew, [] where the graph
+        makes none or they cannot be had: then nobody is told, and the results are there all the same."""
+        if workflow.SEE_THROUGH_NODE not in graph:
+            return []
+        try:
+            parts = self.client.output_images(entry, workflow.SEE_THROUGH_NODE)
+        except ComfyApiError as err:
+            if self.log:
+                self.log.info("the see-through parts could not be downloaded: %s", err)
+            return []
+        return parts if len(parts) == results else []
 
     def _queue_and_wait(self, graph, steps, batch, timeout, started, progress, preview, cancel, model):
         """Queue ``graph`` and wait for its history entry: (entry, when it was queued). A loader out of address space
@@ -325,7 +374,8 @@ class ComfyBackend(Backend):
             deadline = time.monotonic() + timeout
             self._report(progress, 0.02, "Submitting workflow...")
             try:
-                prompt_id = self.client.queue_prompt(graph)
+                with self._until_cancelled(cancel):
+                    prompt_id = self.client.queue_prompt(graph)
                 self._prompt_id = prompt_id
             except ComfyApiError as err:
                 raise self._translate_queue_error(err, graph) from err

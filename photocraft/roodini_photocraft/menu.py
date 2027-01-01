@@ -28,7 +28,8 @@ from typing import Any
 
 from . import brand, layer_scope
 from .control import ControlClient, ControlError
-from .selection_advice import document_key, selection_key, tab_file
+from .right_tab import in_front, run_if, same_tab
+from .selection_advice import document_key, selected_by, selection_key, tab_file
 
 # (action, menu label). The label is also the name of the history step the entry leaves.
 # One entry: everything else is in the Roodini bar it opens.
@@ -234,6 +235,7 @@ class DocInfo:
     height: int = 0
     mode: str = ""
     selection: list[int] | None = None
+    selected_by: tuple = ()  # the steps of its History that have made it (selection_advice.selected_by)
     active_layer_kind: str = ""
     documents: int = 0
     updated: float = 0.0
@@ -256,14 +258,19 @@ class DocInfo:
     quick_mask: bool = False
     menu_open: bool = False
     stamp: int = 0
+    brush: float | None = None  # how wide PhotoCraft's Selection Brush paints, in the picture's pixels
+    brushless: bool = False  # this PhotoCraft has none (``brushless``)
     flat: bool | None = None
+    unfinished: bool = False  # a transform or a crop is not applied yet (``unfinished_of``)
     rulers: bool | None = None  # whether PhotoCraft shows its rulers: a preference, which ``ui.inspect`` does not tell
+    history: tuple = ()  # the names of the picture's steps, oldest first: what its selection was made with (sides)
     tabs: tuple = ()  # every open picture (``tabs_of``): the first removal looks for its sample among them
 
     def facts(self) -> dict[str, Any]:
         """The same under the names of ``facts_of``, with the rulers and the picture's revision."""
         return {"tool": self.tool, "pickMode": self.pick_mode, "quickMask": self.quick_mask, "menuOpen": self.menu_open,
-                "stamp": self.stamp, "flat": self.flat, "rulers": self.rulers, "revision": self.revision, "tabs": self.tabs}
+                "stamp": self.stamp, "flat": self.flat, "unfinished": self.unfinished, "rulers": self.rulers,
+                "revision": self.revision, "tabs": self.tabs, "brush": self.brush, "brushless": self.brushless}
 
     def snapshot(self) -> dict[str, Any]:
         if not self.connected:
@@ -276,6 +283,7 @@ class DocInfo:
             "document": {"name": self.name, "width": self.width, "height": self.height, "mode": self.mode,
                          "index": self.index, "path": self.path},
             "selection": self.selection,
+            "selectedBy": self.selected_by,
             "documentKey": document_key(
                 self.index, self.name, self.revision, self.width, self.height, self.selection, self.active_layer
             ),
@@ -285,6 +293,7 @@ class DocInfo:
             "layers": self.layers,
             "view": self.view,
             "chrome": self.chrome,
+            "history": self.history,
             **self.facts(),
         }
 
@@ -364,8 +373,41 @@ def _rect_of(value) -> list[float] | None:
 
 # The panels Tab hides in PhotoCraft (as in Photoshop): the tools, the options bar and the dock.
 TAB_PANELS = ("dock", "toolbar", "options_bar")
-# Flags a PhotoCraft may give for panels hidden with Tab. None is confirmed live: read defensively (live check).
+# Flags a PhotoCraft may give for panels hidden with Tab. 0.25 gives none of them, and does not say it in ``panels``
+# either: ``_all_away`` finds it out there.
 TAB_FLAGS = ("panelsHidden", "panels_hidden", "hidePanels", "hide_panels")
+EDGE = 14  # points: the canvas is that near to the window's side while no panel stands there (10 in 0.25)
+UNSAVED = "discard"  # what 0.25 calls its question whether the changes shall be saved, before it closes a picture or itself
+
+
+def _docks(layout) -> set[str]:
+    """The sides ("Start", "End") at which PhotoCraft's own list of its panels (``docking.layout``) has some."""
+    found, rest = set(), [layout]
+    while rest:
+        one = rest.pop()
+        if isinstance(one, dict):
+            dock = one.get("Dock")
+            if isinstance(dock, dict) and any(group.get("panels") for column in dock.get("columns") or ()
+                                              for group in column.get("groups") or ()):
+                found.add(str(dock.get("side")))
+            rest += one.values()
+        elif isinstance(one, list):
+            rest += one
+    return found
+
+
+def _all_away(ui: dict, canvas, window) -> bool | None:
+    """Whether Tab has hidden PhotoCraft's panels, as 0.25 shows it: its list of them goes on naming what stands at the
+    sides, and the canvas reaches the window's edge there all the same. An artist who has closed them for good has none
+    in that list. Not in Full Screen Mode, where the edge is always reached; None where any of it is not told."""
+    docking = ui.get("docking")
+    if canvas is None or None in window or not isinstance(docking, dict) or not isinstance(docking.get("layout"), dict):
+        return None
+    if (ui.get("view") or {}).get("screen_mode") == "fullScreen":
+        return False
+    room = {"Start": canvas[0], "End": window[0] - canvas[2]}
+    sides = _docks(docking["layout"].get("root")) & set(room)
+    return bool(sides) and all(room[side] <= EDGE for side in sides)
 
 
 def _canvas_area(rects: dict, index) -> list[float] | None:
@@ -382,10 +424,12 @@ def _canvas_area(rects: dict, index) -> list[float] | None:
 def chrome_of(ui: dict) -> dict | None:
     """What of PhotoCraft's window Roodini's toolbars must keep clear of, from a ``ui.inspect`` reply, in window
     points: ``canvas`` (``_canvas_area``, the area the picture is shown in) and ``window`` (its width and height);
-    ``holes`` (PhotoCraft's floating task bar while it shows); ``dialog``, True while a dialog is open (``dialogs``,
+    ``holes`` (PhotoCraft's floating task bar while it shows); ``strip``, whether that one hangs under the picture (it is
+    switched on, and nobody has moved or pinned it); ``dialog``, True while a dialog is open (``dialogs``,
     confirmed live, or the start-up shortcuts question ``kysOffer`` or the updates window ``updatesOpen``); and
-    ``tab``, True while Tab has hidden PhotoCraft's panels: a flag of TAB_FLAGS, or ``panels`` reporting each of
-    TAB_PANELS off. A missing field is None (or [] for holes): the toolbars then keep their usual ways."""
+    ``tab``, True while Tab has hidden PhotoCraft's panels: a flag of TAB_FLAGS, ``panels`` reporting each of
+    TAB_PANELS off, or ``_all_away``. A missing field is None (or [] for holes): the toolbars then keep their usual
+    ways."""
     try:
         if not isinstance(ui, dict):
             return None
@@ -398,11 +442,14 @@ def chrome_of(ui: dict) -> dict | None:
             hole = _rect_of(task_bar.get("rect"))
             if hole is not None:
                 holes.append(hole)
+        strip = isinstance(task_bar, dict) and task_bar.get("enabled") is True and not (
+            task_bar.get("pinned") or task_bar.get("at") or task_bar.get("offset"))
         dialog = None
         if isinstance(ui.get("dialogs"), list):
             dialog = len(ui["dialogs"]) > 0
         if ui.get("kysOffer") or ui.get("updatesOpen") is True:
             dialog = True
+        asks = next((one["fields"] for one in ui.get("dialogs") or () if isinstance(one, dict) and one.get("id") == UNSAVED and isinstance(one.get("fields"), dict)), None)
         view = ui.get("view") if isinstance(ui.get("view"), dict) else {}
         tab = None
         panels = ui.get("panels")
@@ -411,9 +458,13 @@ def chrome_of(ui: dict) -> dict | None:
         if any(ui.get(k) is True or view.get(k) is True for k in TAB_FLAGS):
             tab = True
         session = ui.get("session") if isinstance(ui.get("session"), dict) else {}
-        return {"canvas": _canvas_area(rects, session.get("active")),
-                "window": size if None not in size and min(size) > 0 else None,
-                "holes": holes, "dialog": dialog, "tab": tab}
+        canvas = _canvas_area(rects, session.get("active"))
+        away = _all_away(ui, canvas, size)
+        if away is not None:
+            tab = tab or away
+        found = {"canvas": canvas, "window": size if None not in size and min(size) > 0 else None,
+                 "holes": holes, "strip": strip, "dialog": dialog, "tab": tab}
+        return found if asks is None else {**found, "asks": {name: asks.get(name) for name in ("document", "command", "remaining")}}
     except (AttributeError, TypeError, ValueError):
         return None
 
@@ -435,7 +486,7 @@ def facts_of(ui: dict) -> dict:
     ``pickMode``: that tool's selection mode (MODES), None for a tool without one. ``quickMask``: whether it is on.
     ``menuOpen``: something is open or unfinished over the picture that PhotoCraft reports. ``stamp``: a number that
     changes with everything a menu, a panel or the options bar can change, and not with the zoom. ``flat``: the picture
-    is one layer. What an older PhotoCraft does not report is None or False."""
+    is one layer. ``brush``: how wide its Selection Brush paints. What an older PhotoCraft does not report is None or False."""
 
     def part(name):
         return ui.get(name) if isinstance(ui.get(name), dict) else {}
@@ -453,9 +504,29 @@ def facts_of(ui: dict) -> dict:
         "pickMode": MODES[mode] if tool in MODE_TOOLS and type(mode) is int and 0 <= mode < 4 else None,
         "quickMask": doc.get("quickMask") is True,
         "menuOpen": opened,
+        "brush": _number(part("selectionBrush").get("size")),
         "stamp": hash(json.dumps([ui.get(name) for name in CHANGES], sort_keys=True, default=str)),
         "flat": len(layers) == 1 and not layers[0].get("children") if isinstance(layers, list) and layers else None,
     }
+
+
+def brushless(ui: dict) -> bool:
+    """Whether this PhotoCraft is too old to have a Selection Brush: its report tells of its ordinary brush and of no other (0.23.1).
+    Asked for it all the same, it writes "unknown command" in orange into its own status line."""
+    return isinstance(ui, dict) and "brush" in ui and "selectionBrush" not in ui
+
+
+def unfinished_of(ui: dict) -> bool:
+    """Whether a transform or a crop is not applied yet: PhotoCraft's Esc and Enter end it. No look names one, but
+    meanwhile the menu of the Layers panel cannot make a new layer (0.25), or it is gone. False where that menu is not
+    reported, as by an older PhotoCraft."""
+    if not isinstance(ui.get("document"), dict) or not isinstance(ui.get("panelMenus"), dict):
+        return False
+    rows = ui["panelMenus"].get("layers")
+    if not isinstance(rows, list) or not rows:
+        return False
+    return not any(isinstance(row, dict) and row.get("id") == "layer.new.layer" and row.get("enabled") is not False
+                   for row in rows)
 
 
 def tabs_of(ui: dict) -> tuple:
@@ -552,9 +623,14 @@ class Watcher:
             tabs = tabs_of(ui)
         except (AttributeError, TypeError, ValueError):
             tabs = ()
+        try:
+            unfinished = unfinished_of(ui)
+        except (AttributeError, TypeError, ValueError):
+            unfinished = False
         return {"tool": found.get("tool"), "pick_mode": found.get("pickMode"),
                 "quick_mask": found.get("quickMask", False), "menu_open": found.get("menuOpen", False),
-                "stamp": found.get("stamp", 0), "flat": found.get("flat"), "rulers": self.info.rulers, "tabs": tabs}
+                "stamp": found.get("stamp", 0), "brush": found.get("brush"), "flat": found.get("flat"), "unfinished": unfinished, "rulers": self.info.rulers,
+                "tabs": tabs, "brushless": brushless(ui)}
 
     def own_revisions(self, index: int, name: str) -> int:
         """How far picks of Roodini's entries have moved this document's revision so far: each pick leaves a step and
@@ -667,8 +743,11 @@ class Watcher:
             picked = LABEL_ACTION[history[-1]]
             try:  # the entry changed nothing: take its step out of the history (and Redo)
                 seen = int(d.get("revision") or revision)   # with the entry's step
-                self.client.run("history.deleteState", state=len(history) - 1)
-                d = self.client.run("document.inspect") or d
+                # Never out of another picture's, nor another step: what is deleted does not come back.
+                gone, _ = run_if(self.client, lambda now: same_tab(active, [in_front(now)]), "history.deleteState", state=len(history) - 1)
+                if not gone:
+                    return None  # something else was done in this moment: the next look sees the step again
+                d = self.client.run("document.inspect", document=key[0]) or d
                 with self.lock:   # the entry's step moved the revision by one, as every step does, and so did its deletion
                     self._own[key] = self._own.get(key, 0) + 1 + max(0, int(d.get("revision") or seen) - seen)
             except ControlError:
@@ -687,6 +766,7 @@ class Watcher:
                 height=int(d.get("height") or 0),
                 mode=str(d.get("mode") or ""),
                 selection=[int(v) for v in bounds] if bounds else None,
+                selected_by=selected_by(d.get("history")) if bounds else (),
                 active_layer_kind=layer_kind,
                 documents=len(docs),
                 updated=time.time(),
@@ -694,6 +774,7 @@ class Watcher:
                 revision=int(d.get("revision", revision)),
                 active_layer=d.get("activeLayer"),
                 path=path,
+                history=tuple(map(str, d.get("history") or ())),
                 layers=self._layers(d, key[1]),
                 view=view,
                 chrome=chrome,

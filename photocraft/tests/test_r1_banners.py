@@ -512,6 +512,7 @@ class GenerateCardTests(unittest.TestCase):
 
     def test_the_line_shows_only_while_the_area_is_longer_than_the_model_draws(self):
         ws = self.canvas
+        ws.target = "auto"  # New layer was chosen: without a selection Generate makes a new image else
         ws.navigate("generate")
         ws.sync()
         self.assertEqual(self.line(), WIDE)

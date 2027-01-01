@@ -602,6 +602,31 @@ class TheThread(unittest.TestCase):
             watch.stop()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_what_was_pressed_on_another_screen_of_windows_is_forgotten(self):
+        """Such as its question about an administrator, or signing in. Windows shows no program where the pointer is meanwhile, and
+        told of that press afterwards: it counted as a click beside the picture, and Pick was paused for nothing."""
+        found, notes, shown = hands._Windows(Mock(hwnd=0)), {LEFT}, [1]
+
+        def pressed(code):
+            before = code in notes
+            notes.discard(code)
+            return int(before)
+
+        found.user = Mock(GetCursorInfo=lambda _info: shown[0], GetAsyncKeyState=pressed)
+        found.pointer()
+        self.assertEqual(found.state(LEFT), (False, True), "a tap here counts")
+        shown[0] = 0
+        found.pointer()
+        notes.update((LEFT, KEYS["enter"]))
+        found.tapped.add(RIGHT)  # that somebody else who asks has told of
+        shown[0] = 1
+        found.pointer()
+        self.assertEqual([found.state(code) for code in (LEFT, RIGHT, KEYS["enter"])], [(False, False)] * 3)
+        notes.add(LEFT)
+        found.pointer()
+        self.assertEqual(found.state(LEFT), (False, True), "and the next one does again")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
     def test_windows_is_asked_with_the_size_it_wants_every_time(self):
         """It clears the size of a CURSORINFO, and refuses a question without one."""
         found = hands._Windows(Mock(hwnd=0))

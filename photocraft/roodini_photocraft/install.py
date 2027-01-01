@@ -794,7 +794,10 @@ def uninstall_windows_dialog() -> int:
     import ctypes
 
     _print_any_name()
-    message = ctypes.windll.user32.MessageBoxW
+
+    def message(owner, text, title, flags):  # in front: one opened behind the folder's window, and nothing more seemed to happen
+        return ctypes.windll.user32.MessageBoxW(owner, text, title, flags | 0x50000)
+
     try:
         return _ask_and_uninstall(message)
     except Exception as err:  # noqa: BLE001 - no terminal is behind it: whatever goes wrong is said here
